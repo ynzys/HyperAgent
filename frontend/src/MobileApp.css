@@ -258,6 +258,11 @@
 .mobile-billing-settings .web-billing-section { margin-top: 20px; padding-top: 14px; }
 .mobile-billing-settings .web-billing-section h2 { font-size: 16px; }
 .mobile-billing-settings .web-billing-history { min-width: 0; }
+.mobile-billing-settings .web-billing-topup-controls { align-items: stretch; flex-direction: column; }
+.mobile-billing-settings .web-billing-topup-controls label,
+.mobile-billing-settings .web-billing-topup-controls input,
+.mobile-billing-settings .web-billing-topup-controls select { width: 100%; }
+.mobile-billing-settings .web-billing-topup-order { align-items: flex-start; flex-direction: column; }
 .mobile-billing-settings .web-auth-billing-row { align-items: flex-start; flex-direction: column; gap: 6px; }
 .mobile-billing-settings .web-auth-billing-row > div:last-child { align-items: flex-start; flex-direction: row; justify-content: space-between; }
 .mobile-update-section { display: grid; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border, #e3e7ec); }

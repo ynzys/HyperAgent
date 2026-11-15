@@ -58,6 +58,14 @@ def _stamp(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
 
 
+def _add_months(value: datetime, months: int) -> datetime:
+    month_index = value.year * 12 + value.month - 1 + months
+    year, month_zero = divmod(month_index, 12)
+    month = month_zero + 1
+    import calendar
+    return value.replace(year=year, month=month, day=min(value.day, calendar.monthrange(year, month)[1]))
+
+
 def _token_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -177,6 +185,10 @@ class AccountServiceGrant:
     concurrency_limit: int
     revision: int
     all_agents: bool = False
+    subscription_period_kind: str = "none"
+    subscription_period_quota_fen: int = 0
+    subscription_cycle_key: str | None = None
+    subscription: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -195,7 +207,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 19
+    SCHEMA_VERSION = 22
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -740,6 +752,116 @@ class WebIdentityStore:
                     """
                 )
                 version = 19
+            if version < 20:
+                grant_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(account_service_grants)")}
+                reservation_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_run_quota_reservations)")}
+                alters = []
+                if "subscription_period_kind" not in grant_columns:
+                    alters.append("ALTER TABLE account_service_grants ADD COLUMN subscription_period_kind TEXT NOT NULL DEFAULT 'none' CHECK(subscription_period_kind IN ('none','day','week'));")
+                if "subscription_period_quota_fen" not in grant_columns:
+                    alters.append("ALTER TABLE account_service_grants ADD COLUMN subscription_period_quota_fen INTEGER NOT NULL DEFAULT 0 CHECK(subscription_period_quota_fen >= 0);")
+                if "subscription_period_key" not in reservation_columns:
+                    alters.append("ALTER TABLE web_run_quota_reservations ADD COLUMN subscription_period_key TEXT;")
+                if "subscription_period_quota_units" not in reservation_columns:
+                    alters.append("ALTER TABLE web_run_quota_reservations ADD COLUMN subscription_period_quota_units INTEGER NOT NULL DEFAULT 0 CHECK(subscription_period_quota_units >= 0);")
+                self._conn.executescript(
+                    f"""
+                    BEGIN IMMEDIATE;
+                    {''.join(alters)}
+                    CREATE INDEX IF NOT EXISTS ix_web_run_quota_account_period
+                        ON web_run_quota_reservations(account_id,subscription_period_key,status);
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(20,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 20
+            if version < 21:
+                order_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_payment_orders)")}
+                alters = []
+                for name, definition in (
+                    ("product_kind", "TEXT NOT NULL DEFAULT 'topup' CHECK(product_kind IN ('topup','subscription'))"),
+                    ("subscription_plan_id", "TEXT"),
+                    ("plan_name", "TEXT NOT NULL DEFAULT ''"),
+                    ("subscription_quota_fen", "INTEGER NOT NULL DEFAULT 0 CHECK(subscription_quota_fen >= 0)"),
+                    ("subscription_period_kind", "TEXT NOT NULL DEFAULT 'none' CHECK(subscription_period_kind IN ('none','day','week'))"),
+                    ("subscription_period_quota_fen", "INTEGER NOT NULL DEFAULT 0 CHECK(subscription_period_quota_fen >= 0)"),
+                ):
+                    if name not in order_columns:
+                        alters.append(f"ALTER TABLE web_payment_orders ADD COLUMN {name} {definition};")
+                self._conn.executescript(
+                    f"""
+                    BEGIN IMMEDIATE;
+                    {''.join(alters)}
+                    CREATE TABLE IF NOT EXISTS web_subscription_plans (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        price_fen INTEGER NOT NULL CHECK(price_fen > 0),
+                        monthly_quota_fen INTEGER NOT NULL CHECK(monthly_quota_fen > 0),
+                        period_kind TEXT NOT NULL CHECK(period_kind IN ('none','day','week')),
+                        period_quota_fen INTEGER NOT NULL DEFAULT 0 CHECK(period_quota_fen >= 0),
+                        active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS web_account_subscriptions (
+                        id TEXT PRIMARY KEY,
+                        account_id TEXT NOT NULL REFERENCES web_accounts(id) ON DELETE CASCADE,
+                        payment_order_id TEXT NOT NULL UNIQUE REFERENCES web_payment_orders(id),
+                        plan_id TEXT REFERENCES web_subscription_plans(id) ON DELETE SET NULL,
+                        plan_name TEXT NOT NULL,
+                        price_fen INTEGER NOT NULL CHECK(price_fen > 0),
+                        monthly_quota_fen INTEGER NOT NULL CHECK(monthly_quota_fen > 0),
+                        period_kind TEXT NOT NULL CHECK(period_kind IN ('none','day','week')),
+                        period_quota_fen INTEGER NOT NULL DEFAULT 0 CHECK(period_quota_fen >= 0),
+                        starts_at TEXT NOT NULL,
+                        expires_at TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_web_account_subscriptions_active
+                        ON web_account_subscriptions(account_id,starts_at,expires_at);
+                    CREATE INDEX IF NOT EXISTS ix_web_subscription_plans_active
+                        ON web_subscription_plans(active,name);
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(21,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 21
+            if version < 22:
+                self._conn.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    ALTER TABLE web_account_subscriptions RENAME TO web_account_subscriptions_v21;
+                    CREATE TABLE web_account_subscriptions (
+                        id TEXT PRIMARY KEY,
+                        account_id TEXT NOT NULL REFERENCES web_accounts(id) ON DELETE CASCADE,
+                        payment_order_id TEXT UNIQUE REFERENCES web_payment_orders(id),
+                        plan_id TEXT REFERENCES web_subscription_plans(id) ON DELETE SET NULL,
+                        plan_name TEXT NOT NULL,
+                        price_fen INTEGER NOT NULL CHECK(price_fen > 0),
+                        monthly_quota_fen INTEGER NOT NULL CHECK(monthly_quota_fen > 0),
+                        period_kind TEXT NOT NULL CHECK(period_kind IN ('none','day','week')),
+                        period_quota_fen INTEGER NOT NULL DEFAULT 0 CHECK(period_quota_fen >= 0),
+                        starts_at TEXT NOT NULL,
+                        expires_at TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
+                    INSERT INTO web_account_subscriptions(
+                        id,account_id,payment_order_id,plan_id,plan_name,price_fen,monthly_quota_fen,
+                        period_kind,period_quota_fen,starts_at,expires_at,created_at
+                    ) SELECT id,account_id,payment_order_id,plan_id,plan_name,price_fen,monthly_quota_fen,
+                        period_kind,period_quota_fen,starts_at,expires_at,created_at
+                    FROM web_account_subscriptions_v21;
+                    DROP TABLE web_account_subscriptions_v21;
+                    CREATE INDEX ix_web_account_subscriptions_active
+                        ON web_account_subscriptions(account_id,starts_at,expires_at);
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(22,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 22
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -1659,19 +1781,135 @@ class WebIdentityStore:
                 raise
 
     def service_grant(self, account_id: str) -> AccountServiceGrant:
+        now = _utcnow()
         with self._lock:
             row = self._conn.execute("SELECT * FROM account_service_grants WHERE account_id=?", (account_id,)).fetchone()
+            active_subscription = self._conn.execute(
+                "SELECT * FROM web_account_subscriptions WHERE account_id=? AND starts_at<=? AND expires_at>? "
+                "ORDER BY starts_at DESC,created_at DESC LIMIT 1",
+                (account_id, _stamp(now), _stamp(now)),
+            ).fetchone()
         if row is None:
-            return AccountServiceGrant(account_id, False, False, (), (), 0, 0, 3, 1, False)
-        return AccountServiceGrant(
+            grant = AccountServiceGrant(account_id, False, False, (), (), 0, 0, 3, 1, False)
+        else:
+            grant = AccountServiceGrant(
             account_id=row["account_id"], api_enabled=bool(row["api_enabled"]),
             service_enabled=bool(row["service_enabled"]),
             allowed_agents=tuple(json.loads(row["allowed_agents"])),
             allowed_models=tuple(json.loads(row["allowed_models"])), monthly_quota=0,
-            monthly_quota_fen=int(row["monthly_quota_fen"]) if "monthly_quota_fen" in row.keys() else 0,
+            monthly_quota_fen=0,
             concurrency_limit=int(row["concurrency_limit"]), revision=int(row["revision"]),
             all_agents=bool(row["all_agents"]),
+            subscription_period_kind="none",
+            subscription_period_quota_fen=0,
         )
+        if active_subscription is None:
+            return grant
+        subscription = dict(active_subscription)
+        starts_at = datetime.fromisoformat(str(active_subscription["starts_at"]))
+        elapsed_months = (now.year - starts_at.year) * 12 + now.month - starts_at.month
+        cycle_start = _add_months(starts_at, elapsed_months)
+        if cycle_start > now:
+            elapsed_months -= 1
+            cycle_start = _add_months(starts_at, elapsed_months)
+        cycle_key = f"sub:{active_subscription['id']}:{elapsed_months}"
+        return AccountServiceGrant(
+            account_id=grant.account_id,
+            api_enabled=grant.api_enabled,
+            service_enabled=grant.service_enabled,
+            allowed_agents=grant.allowed_agents,
+            allowed_models=grant.allowed_models,
+            monthly_quota=grant.monthly_quota,
+            monthly_quota_fen=int(active_subscription["monthly_quota_fen"]),
+            concurrency_limit=grant.concurrency_limit,
+            revision=grant.revision,
+            all_agents=grant.all_agents,
+            subscription_period_kind=str(active_subscription["period_kind"]),
+            subscription_period_quota_fen=int(active_subscription["period_quota_fen"]),
+            subscription_cycle_key=cycle_key,
+            subscription=subscription,
+        )
+
+    def list_subscription_plans(self, *, active_only: bool = False) -> list[dict[str, object]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM web_subscription_plans "
+                + ("WHERE active=1 " if active_only else "")
+                + "ORDER BY price_fen,name,id"
+            ).fetchall()
+        return [{**dict(row), "active": bool(row["active"])} for row in rows]
+
+    def save_subscription_plan(
+        self, *, plan_id: str | None, name: str, price_fen: int, monthly_quota_fen: int,
+        period_kind: str, period_quota_fen: int, active: bool, actor_account_id: str,
+    ) -> dict[str, object]:
+        clean_name = " ".join(name.split())
+        if (not clean_name or len(clean_name) > 80 or not 100 <= price_fen <= MAX_ACCOUNT_CREDIT_FEN or
+                not 1 <= monthly_quota_fen <= MAX_ACCOUNT_CREDIT_FEN or
+                period_kind not in {"none", "day", "week"} or
+                not 0 <= period_quota_fen <= MAX_ACCOUNT_CREDIT_FEN or
+                (period_kind == "none" and period_quota_fen != 0) or
+                (period_kind != "none" and (period_quota_fen == 0 or period_quota_fen > monthly_quota_fen))):
+            raise IdentityError("Invalid subscription plan")
+        now = _stamp(_utcnow())
+        plan_id = plan_id or uuid.uuid4().hex
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._conn.execute(
+                    "INSERT INTO web_subscription_plans(id,name,price_fen,monthly_quota_fen,period_kind,period_quota_fen,active,created_at,updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,price_fen=excluded.price_fen,"
+                    "monthly_quota_fen=excluded.monthly_quota_fen,period_kind=excluded.period_kind,period_quota_fen=excluded.period_quota_fen,"
+                    "active=excluded.active,updated_at=excluded.updated_at",
+                    (plan_id, clean_name, price_fen, monthly_quota_fen, period_kind, period_quota_fen, int(active), now, now),
+                )
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,actor_account_id,action,result,created_at) VALUES(?,?,?,'success',?)",
+                    (uuid.uuid4().hex, actor_account_id, "billing.subscription_plan.saved", now),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            row = self._conn.execute("SELECT * FROM web_subscription_plans WHERE id=?", (plan_id,)).fetchone()
+        return {**dict(row), "active": bool(row["active"])}
+
+    def assign_account_subscription(
+        self, account_id: str, plan_id: str, *, actor_account_id: str,
+    ) -> dict[str, object]:
+        now = _stamp(_utcnow())
+        subscription_id = uuid.uuid4().hex
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                if self._conn.execute("SELECT 1 FROM web_accounts WHERE id=?", (account_id,)).fetchone() is None:
+                    raise IdentityError("Account is unavailable")
+                plan = self._conn.execute(
+                    "SELECT * FROM web_subscription_plans WHERE id=? AND active=1", (plan_id,),
+                ).fetchone()
+                if plan is None:
+                    raise IdentityError("订阅套餐不可用")
+                self._conn.execute(
+                    "UPDATE web_account_subscriptions SET expires_at=? WHERE account_id=? AND expires_at>?",
+                    (now, account_id, now),
+                )
+                expires_at = _stamp(_add_months(datetime.fromisoformat(now), 1))
+                self._conn.execute(
+                    "INSERT INTO web_account_subscriptions(id,account_id,payment_order_id,plan_id,plan_name,price_fen,monthly_quota_fen,period_kind,period_quota_fen,starts_at,expires_at,created_at) "
+                    "VALUES(?,?,NULL,?,?,?,?,?,?,?,?,?)",
+                    (subscription_id, account_id, plan["id"], plan["name"], int(plan["price_fen"]),
+                     int(plan["monthly_quota_fen"]), str(plan["period_kind"]), int(plan["period_quota_fen"]),
+                     now, expires_at, now),
+                )
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) VALUES(?,?,?,'billing.subscription.assigned','success',?)",
+                    (uuid.uuid4().hex, actor_account_id, account_id, now),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return self.billing_account(account_id, limit=50)
 
     @staticmethod
     def _access_key_payload(row: sqlite3.Row) -> dict[str, object]:
@@ -1899,9 +2137,17 @@ class WebIdentityStore:
         self.set_token_prices_fen_per_million(price, price, actor_account_id=actor_account_id)
         return price
 
-    def billing_account(self, account_id: str, *, limit: int = 50) -> dict[str, object]:
+    def billing_account(self, account_id: str, *, limit: int = 50, page: int = 1) -> dict[str, object]:
         current = _utcnow()
-        month_key = f"{current.year:04d}-{current.month:02d}"
+        grant = self.service_grant(account_id)
+        month_key = grant.subscription_cycle_key or f"{current.year:04d}-{current.month:02d}"
+        if grant.subscription_period_kind == "day":
+            period_key = f"day:{current.date().isoformat()}"
+        elif grant.subscription_period_kind == "week":
+            iso_year, iso_week, _ = current.isocalendar()
+            period_key = f"week:{iso_year:04d}-W{iso_week:02d}"
+        else:
+            period_key = None
         with self._lock:
             account = self._conn.execute("SELECT id FROM web_accounts WHERE id=?", (account_id,)).fetchone()
             if account is None:
@@ -1909,11 +2155,17 @@ class WebIdentityStore:
             balance = self._conn.execute(
                 "SELECT balance_units,debt_units FROM web_account_balances WHERE account_id=?", (account_id,),
             ).fetchone()
+            page_size = max(1, min(limit, 100))
+            total = int(self._conn.execute(
+                "SELECT COUNT(*) FROM web_billing_transactions WHERE account_id=?", (account_id,),
+            ).fetchone()[0])
+            pages = max(1, (total + page_size - 1) // page_size)
+            page = max(1, min(page, pages))
             items = self._conn.execute(
                 "SELECT id,amount_units,kind,tokens,token_price_fen_per_million,input_tokens,output_tokens,subscription_amount_units,unpaid_amount_units,payment_order_id,"
                 "input_price_fen_per_million,output_price_fen_per_million,run_id,note,created_at "
-                "FROM web_billing_transactions WHERE account_id=? ORDER BY created_at DESC,id DESC LIMIT ?",
-                (account_id, max(1, min(limit, 100))),
+                "FROM web_billing_transactions WHERE account_id=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
+                (account_id, page_size, (page - 1) * page_size),
             ).fetchall()
             transactions = []
             for row in items:
@@ -1925,10 +2177,7 @@ class WebIdentityStore:
                     item["input_amount_units"] = None
                     item["output_amount_units"] = None
                 transactions.append(item)
-            grant = self._conn.execute(
-                "SELECT monthly_quota_fen FROM account_service_grants WHERE account_id=?", (account_id,),
-            ).fetchone()
-            subscription_quota_fen = int(grant[0]) if grant else 0
+            subscription_quota_fen = grant.monthly_quota_fen
             subscription_used = self._conn.execute(
                 "SELECT COALESCE(SUM(settled_subscription_amount_units),0) FROM web_run_quota_reservations "
                 "WHERE account_id=? AND month_key=? AND status='settled'", (account_id, month_key),
@@ -1940,6 +2189,24 @@ class WebIdentityStore:
             quota_units = subscription_quota_fen * _CURRENCY_UNITS_PER_FEN
             used_units = int(subscription_used or 0)
             held_units = int(subscription_held or 0)
+            period_used = period_held = 0
+            if period_key:
+                period_used = int(self._conn.execute(
+                    "SELECT COALESCE(SUM(settled_subscription_amount_units),0) FROM web_run_quota_reservations "
+                    "WHERE account_id=? AND subscription_period_key=? AND status='settled'",
+                    (account_id, period_key),
+                ).fetchone()[0] or 0)
+                period_held = int(self._conn.execute(
+                    "SELECT COALESCE(SUM(reserved_subscription_amount_units),0) FROM web_run_quota_reservations "
+                    "WHERE account_id=? AND subscription_period_key=? AND status='reserved'",
+                    (account_id, period_key),
+                ).fetchone()[0] or 0)
+            period_quota_units = grant.subscription_period_quota_fen * _CURRENCY_UNITS_PER_FEN
+            upcoming_subscriptions = self._conn.execute(
+                "SELECT id,plan_name,price_fen,monthly_quota_fen,period_kind,period_quota_fen,starts_at,expires_at "
+                "FROM web_account_subscriptions WHERE account_id=? AND starts_at>? AND expires_at>starts_at "
+                "ORDER BY starts_at,id", (account_id, _stamp(current)),
+            ).fetchall()
             return {
                 "account_id": account_id,
                 "balance_units": int(balance[0]) if balance else 0,
@@ -1950,23 +2217,52 @@ class WebIdentityStore:
                     "used_units": used_units,
                     "reserved_units": held_units,
                     "remaining_units": max(quota_units - used_units - held_units, 0),
+                    "period_kind": grant.subscription_period_kind,
+                    "period_quota_fen": grant.subscription_period_quota_fen,
+                    "period_used_units": period_used,
+                    "period_reserved_units": period_held,
+                    "period_remaining_units": max(period_quota_units - period_used - period_held, 0) if period_key else 0,
                 },
+                "current_subscription": ({
+                    "id": str(grant.subscription["id"]),
+                    "plan_name": str(grant.subscription["plan_name"]),
+                    "price_fen": int(grant.subscription["price_fen"]),
+                    "starts_at": str(grant.subscription["starts_at"]),
+                    "expires_at": str(grant.subscription["expires_at"]),
+                } if grant.subscription else None),
+                "upcoming_subscriptions": [dict(row) for row in upcoming_subscriptions],
+                "transactions_pagination": {"page": page, "page_size": page_size, "total": total, "pages": pages},
                 "transactions": transactions,
             }
 
-    def create_payment_order(self, account_id: str, amount_fen: int) -> dict[str, object]:
-        if not 1 <= amount_fen <= MAX_ACCOUNT_CREDIT_FEN:
+    def create_payment_order(
+        self, account_id: str, amount_fen: int, *, product_kind: str = "topup",
+        subscription_plan_id: str | None = None,
+    ) -> dict[str, object]:
+        if not 100 <= amount_fen <= MAX_ACCOUNT_CREDIT_FEN:
             raise IdentityError("充值金额超出支持范围")
+        if product_kind not in {"topup", "subscription"}:
+            raise IdentityError("支付订单类型无效")
         order_id = uuid.uuid4().hex
         created_at = _stamp(_utcnow())
         with self._lock:
             if self._conn.execute("SELECT 1 FROM web_accounts WHERE id=?", (account_id,)).fetchone() is None:
                 raise IdentityError("Account is unavailable")
+            plan = None
+            if product_kind == "subscription":
+                plan = self._conn.execute(
+                    "SELECT * FROM web_subscription_plans WHERE id=? AND active=1", (subscription_plan_id,),
+                ).fetchone()
+                if plan is None or int(plan["price_fen"]) != amount_fen:
+                    raise IdentityError("订阅套餐不可用")
             self._conn.execute(
-                "INSERT INTO web_payment_orders(id,account_id,amount_fen,status,created_at) VALUES(?,?,?,'creating',?)",
-                (order_id, account_id, amount_fen, created_at),
+                "INSERT INTO web_payment_orders(id,account_id,amount_fen,status,created_at,product_kind,subscription_plan_id,plan_name,subscription_quota_fen,subscription_period_kind,subscription_period_quota_fen) "
+                "VALUES(?,?,?,'creating',?,?,?,?,?,?,?)",
+                (order_id, account_id, amount_fen, created_at, product_kind, plan["id"] if plan else None,
+                 plan["name"] if plan else "", int(plan["monthly_quota_fen"]) if plan else 0,
+                 plan["period_kind"] if plan else "none", int(plan["period_quota_fen"]) if plan else 0),
             )
-            return {"id": order_id, "account_id": account_id, "amount_fen": amount_fen, "status": "creating", "created_at": created_at}
+            return dict(self._conn.execute("SELECT * FROM web_payment_orders WHERE id=?", (order_id,)).fetchone())
 
     def attach_gateway_payment(self, account_id: str, order_id: str, gateway_order_no: str, code_url: str, qr_data: str) -> dict[str, object]:
         with self._lock:
@@ -2004,6 +2300,22 @@ class WebIdentityStore:
             ).fetchone()
             return dict(row) if row is not None else None
 
+    def pending_payment_orders(
+        self, account_id: str, *, after_id: str = "", limit: int = 3,
+    ) -> list[dict[str, object]]:
+        """Rotate through an account's pending orders without starving older orders."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM web_payment_orders WHERE account_id=? AND status='pending' AND id>? ORDER BY id LIMIT ?",
+                (account_id, after_id, max(1, min(limit, 10))),
+            ).fetchall()
+            if not rows and after_id:
+                rows = self._conn.execute(
+                    "SELECT * FROM web_payment_orders WHERE account_id=? AND status='pending' ORDER BY id LIMIT ?",
+                    (account_id, max(1, min(limit, 10))),
+                ).fetchall()
+        return [dict(row) for row in rows]
+
     def payment_order_by_gateway_order_no(self, gateway_order_no: str) -> dict[str, object]:
         with self._lock:
             row = self._conn.execute(
@@ -2030,22 +2342,38 @@ class WebIdentityStore:
                     return self.billing_account(account_id)
                 if order["status"] != "pending":
                     raise IdentityError("支付状态或金额与充值订单不匹配")
-                amount_units = paid_amount_fen * _CURRENCY_UNITS_PER_FEN
-                balance = self._conn.execute(
-                    "SELECT balance_units,debt_units FROM web_account_balances WHERE account_id=?", (account_id,),
-                ).fetchone()
-                current_debt = int(balance["debt_units"]) if balance else 0
-                debt_payment = min(amount_units, current_debt)
-                self._conn.execute(
-                    "INSERT INTO web_account_balances(account_id,balance_units,debt_units,updated_at) VALUES(?,?,?,?) "
-                    "ON CONFLICT(account_id) DO UPDATE SET balance_units=balance_units+excluded.balance_units,debt_units=debt_units-excluded.debt_units,updated_at=excluded.updated_at",
-                    (account_id, amount_units - debt_payment, debt_payment, now),
-                )
-                self._conn.execute(
-                    "INSERT INTO web_billing_transactions(id,account_id,amount_units,kind,note,created_at,payment_order_id) "
-                    "VALUES(?,?,?,'adjustment',?,?,?)",
-                    (uuid.uuid4().hex, account_id, amount_units, f"扫码充值 ¥{paid_amount_fen / 100:.2f}", now, order_id),
-                )
+                if order["product_kind"] == "topup":
+                    amount_units = paid_amount_fen * _CURRENCY_UNITS_PER_FEN
+                    balance = self._conn.execute(
+                        "SELECT balance_units,debt_units FROM web_account_balances WHERE account_id=?", (account_id,),
+                    ).fetchone()
+                    current_debt = int(balance["debt_units"]) if balance else 0
+                    debt_payment = min(amount_units, current_debt)
+                    self._conn.execute(
+                        "INSERT INTO web_account_balances(account_id,balance_units,debt_units,updated_at) VALUES(?,?,?,?) "
+                        "ON CONFLICT(account_id) DO UPDATE SET balance_units=balance_units+excluded.balance_units,debt_units=debt_units-excluded.debt_units,updated_at=excluded.updated_at",
+                        (account_id, amount_units - debt_payment, debt_payment, now),
+                    )
+                    self._conn.execute(
+                        "INSERT INTO web_billing_transactions(id,account_id,amount_units,kind,note,created_at,payment_order_id) "
+                        "VALUES(?,?,?,'adjustment',?,?,?)",
+                        (uuid.uuid4().hex, account_id, amount_units, f"扫码充值 ¥{paid_amount_fen / 100:.2f}", now, order_id),
+                    )
+                if order["product_kind"] == "subscription":
+                    latest = self._conn.execute(
+                        "SELECT expires_at FROM web_account_subscriptions WHERE account_id=? ORDER BY expires_at DESC LIMIT 1",
+                        (account_id,),
+                    ).fetchone()
+                    starts = max(now, str(latest["expires_at"])) if latest else now
+                    starts_at = datetime.fromisoformat(starts)
+                    expires_at = _stamp(_add_months(starts_at, 1))
+                    self._conn.execute(
+                        "INSERT INTO web_account_subscriptions(id,account_id,payment_order_id,plan_id,plan_name,price_fen,monthly_quota_fen,period_kind,period_quota_fen,starts_at,expires_at,created_at) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (uuid.uuid4().hex, account_id, order_id, order["subscription_plan_id"], order["plan_name"],
+                         paid_amount_fen, int(order["subscription_quota_fen"]), str(order["subscription_period_kind"]),
+                         int(order["subscription_period_quota_fen"]), starts, expires_at, now),
+                    )
                 self._conn.execute(
                     "UPDATE web_payment_orders SET status='paid',paid_at=? WHERE id=? AND status='pending'",
                     (now, order_id),
@@ -2134,6 +2462,8 @@ class WebIdentityStore:
         input_price_fen_per_million: int = 0,
         output_price_fen_per_million: int = 0,
         token_price_fen_per_million: int = 0,
+        subscription_period_kind: str = "none",
+        subscription_period_quota_fen: int = 0,
     ) -> None:
         """Atomically reserve one Web Run slot, quota tokens, and estimated spend."""
         if estimated_input_tokens is None:
@@ -2145,6 +2475,14 @@ class WebIdentityStore:
             input_price_fen_per_million = output_price_fen_per_million = token_price_fen_per_million
         current = _utcnow()
         now = _stamp(current)
+        if subscription_period_kind == "day":
+            subscription_period_key = f"day:{current.date().isoformat()}"
+        elif subscription_period_kind == "week":
+            iso_year, iso_week, _ = current.isocalendar()
+            subscription_period_key = f"week:{iso_year:04d}-W{iso_week:02d}"
+        else:
+            subscription_period_key = None
+        subscription_period_quota_units = max(int(subscription_period_quota_fen), 0) * _CURRENCY_UNITS_PER_FEN
         stale_pending_before = _stamp(current - timedelta(minutes=2))
         active_ids = set(active_run_ids)
         with self._lock:
@@ -2159,8 +2497,8 @@ class WebIdentityStore:
                 released_pending_ids: set[str] = set()
                 for row in rows:
                     run_id = row["run_id"]
-                    if run_id and run_id not in active_ids:
-                        usage = run_usage.get(run_id, (0, 0))
+                    if run_id and run_id not in active_ids and run_id in run_usage:
+                        usage = run_usage[run_id]
                         input_tokens, output_tokens = usage if isinstance(usage, tuple) else (max(int(usage), 0), 0)
                         self._settle_reservation_locked(row, input_tokens, output_tokens, now)
                         reserved_run_ids.discard(run_id)
@@ -2192,9 +2530,26 @@ class WebIdentityStore:
                         "SELECT COALESCE(SUM(reserved_subscription_amount_units),0) FROM web_run_quota_reservations "
                         "WHERE account_id=? AND month_key=? AND status='reserved'", (account_id, month_key),
                     ).fetchone()[0]
+                    period_remaining_units: int | None = None
+                    if subscription_period_key is not None:
+                        period_used = self._conn.execute(
+                            "SELECT COALESCE(SUM(settled_subscription_amount_units),0) FROM web_run_quota_reservations "
+                            "WHERE account_id=? AND subscription_period_key=? AND status='settled'",
+                            (account_id, subscription_period_key),
+                        ).fetchone()[0]
+                        period_held = self._conn.execute(
+                            "SELECT COALESCE(SUM(reserved_subscription_amount_units),0) FROM web_run_quota_reservations "
+                            "WHERE account_id=? AND subscription_period_key=? AND status='reserved'",
+                            (account_id, subscription_period_key),
+                        ).fetchone()[0]
+                        period_remaining_units = max(
+                            subscription_period_quota_units - int(period_used or 0) - int(period_held or 0), 0,
+                        )
                     reserved_subscription_amount_units = min(
                         reserved_amount_units, max(quota_units - int(subscription_used or 0) - int(subscription_held or 0), 0),
                     )
+                    if period_remaining_units is not None:
+                        reserved_subscription_amount_units = min(reserved_subscription_amount_units, period_remaining_units)
                     reserved_balance_amount_units = reserved_amount_units - reserved_subscription_amount_units
                     balance = self._conn.execute(
                         "SELECT balance_units,debt_units FROM web_account_balances WHERE account_id=?", (account_id,),
@@ -2213,13 +2568,15 @@ class WebIdentityStore:
                         raise IdentityError("余额不足，请联系管理员调整余额。")
 
                 self._conn.execute(
-                    "INSERT INTO web_run_quota_reservations(id,account_id,conversation_id,month_key,reserved_tokens,status,created_at,updated_at,token_price_fen_per_million,reserved_amount_units,input_price_fen_per_million,output_price_fen_per_million,reserved_input_amount_units,reserved_output_amount_units,subscription_quota_units,reserved_subscription_amount_units,reserved_balance_amount_units) VALUES(?,?,?,?,?,'reserved',?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO web_run_quota_reservations(id,account_id,conversation_id,month_key,reserved_tokens,status,created_at,updated_at,token_price_fen_per_million,reserved_amount_units,input_price_fen_per_million,output_price_fen_per_million,reserved_input_amount_units,reserved_output_amount_units,subscription_quota_units,reserved_subscription_amount_units,reserved_balance_amount_units,subscription_period_key,subscription_period_quota_units) VALUES(?,?,?,?,?,'reserved',?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (reservation_id, account_id, conversation_id, month_key, estimated_total_tokens, now, now,
                      max(input_price_fen_per_million, 0), reserved_amount_units, max(input_price_fen_per_million, 0),
                      max(output_price_fen_per_million, 0), reserved_input_amount_units, reserved_output_amount_units,
                      max(monthly_quota_fen, 0) * _CURRENCY_UNITS_PER_FEN,
                      reserved_subscription_amount_units if input_price_fen_per_million > 0 or output_price_fen_per_million > 0 else 0,
-                     reserved_balance_amount_units if input_price_fen_per_million > 0 or output_price_fen_per_million > 0 else 0),
+                     reserved_balance_amount_units if input_price_fen_per_million > 0 or output_price_fen_per_million > 0 else 0,
+                     subscription_period_key,
+                     subscription_period_quota_units if input_price_fen_per_million > 0 or output_price_fen_per_million > 0 else 0),
                 )
                 self._conn.commit()
             except Exception:
@@ -2304,10 +2661,27 @@ class WebIdentityStore:
             "WHERE account_id=? AND month_key=? AND status='reserved' AND id<>?",
             (row["account_id"], row["month_key"], row["id"]),
         ).fetchone()[0]
-        subscription_amount = min(
-            amount,
-            max(int(row["subscription_quota_units"]) - int(subscription_used or 0) - int(subscription_held or 0), 0),
+        subscription_remaining = max(
+            int(row["subscription_quota_units"]) - int(subscription_used or 0) - int(subscription_held or 0), 0,
         )
+        period_key = row["subscription_period_key"]
+        period_quota_units = int(row["subscription_period_quota_units"] or 0)
+        if period_key:
+            period_used = self._conn.execute(
+                "SELECT COALESCE(SUM(settled_subscription_amount_units),0) FROM web_run_quota_reservations "
+                "WHERE account_id=? AND subscription_period_key=? AND status='settled'",
+                (row["account_id"], period_key),
+            ).fetchone()[0]
+            period_held = self._conn.execute(
+                "SELECT COALESCE(SUM(reserved_subscription_amount_units),0) FROM web_run_quota_reservations "
+                "WHERE account_id=? AND subscription_period_key=? AND status='reserved' AND id<>?",
+                (row["account_id"], period_key, row["id"]),
+            ).fetchone()[0]
+            subscription_remaining = min(
+                subscription_remaining,
+                max(period_quota_units - int(period_used or 0) - int(period_held or 0), 0),
+            )
+        subscription_amount = min(amount, subscription_remaining)
         requested_balance_amount = amount - subscription_amount
         balance = self._conn.execute(
             "SELECT balance_units,debt_units FROM web_account_balances WHERE account_id=?", (row["account_id"],),
@@ -2365,8 +2739,8 @@ class WebIdentityStore:
                 ).fetchall()
                 for row in rows:
                     run_id = row["run_id"]
-                    if run_id and run_id not in active_run_ids:
-                        usage = run_usage.get(run_id, (0, 0))
+                    if run_id and run_id not in active_run_ids and run_id in run_usage:
+                        usage = run_usage[run_id]
                         input_tokens, output_tokens = usage if isinstance(usage, tuple) else (max(int(usage), 0), 0)
                         changed = int(self._settle_reservation_locked(row, input_tokens, output_tokens, now))
                         settled += changed
@@ -2385,9 +2759,9 @@ class WebIdentityStore:
     def set_service_grant(self, account_id: str, *, api_enabled: bool, service_enabled: bool,
                           allowed_agents: list[str], allowed_models: list[str],
                           monthly_quota: int, concurrency_limit: int, all_agents: bool = False,
-                          monthly_quota_fen: int = 0, actor_account_id: str) -> AccountServiceGrant:
-        if (not 0 <= monthly_quota_fen <= MAX_ACCOUNT_CREDIT_FEN or
-                not 1 <= concurrency_limit <= MAX_CONCURRENCY_LIMIT):
+                          monthly_quota_fen: int = 0, subscription_period_kind: str = "none",
+                          subscription_period_quota_fen: int = 0, actor_account_id: str) -> AccountServiceGrant:
+        if not 1 <= concurrency_limit <= MAX_CONCURRENCY_LIMIT:
             raise IdentityError("Invalid service grant limits")
         agents = sorted({str(value).strip() for value in allowed_agents if str(value).strip()})
         models = sorted({str(value).strip() for value in allowed_models if str(value).strip()})
@@ -2404,15 +2778,15 @@ class WebIdentityStore:
                 if account is None:
                     raise IdentityError("Account is unavailable")
                 if service_enabled and account["role"] != "admin" and not (
-                    all_agents or agents or models or monthly_quota_fen > 0 or concurrency_limit > 1
+                    all_agents or agents or models or concurrency_limit > 1
                 ):
                     raise IdentityError(
                         "Service permission needs at least one Agent, model, quota or a concurrency limit above 1"
                     )
                 self._conn.execute(
-                    "INSERT INTO account_service_grants(account_id,api_enabled,service_enabled,allowed_agents,allowed_models,monthly_quota,concurrency_limit,all_agents,revision,updated_at,monthly_quota_fen) "
-                    "VALUES(?,?,?,?,?,?,?,?,1,?,?) ON CONFLICT(account_id) DO UPDATE SET api_enabled=excluded.api_enabled,service_enabled=excluded.service_enabled,allowed_agents=excluded.allowed_agents,allowed_models=excluded.allowed_models,monthly_quota=excluded.monthly_quota,monthly_quota_fen=excluded.monthly_quota_fen,concurrency_limit=excluded.concurrency_limit,all_agents=excluded.all_agents,revision=account_service_grants.revision+1,updated_at=excluded.updated_at",
-                    (account_id, int(api_enabled), int(service_enabled), json.dumps(agents), json.dumps(models), 0, concurrency_limit, int(all_agents), now, monthly_quota_fen),
+                    "INSERT INTO account_service_grants(account_id,api_enabled,service_enabled,allowed_agents,allowed_models,monthly_quota,concurrency_limit,all_agents,revision,updated_at,monthly_quota_fen,subscription_period_kind,subscription_period_quota_fen) "
+                    "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET api_enabled=excluded.api_enabled,service_enabled=excluded.service_enabled,allowed_agents=excluded.allowed_agents,allowed_models=excluded.allowed_models,monthly_quota=excluded.monthly_quota,monthly_quota_fen=excluded.monthly_quota_fen,subscription_period_kind=excluded.subscription_period_kind,subscription_period_quota_fen=excluded.subscription_period_quota_fen,concurrency_limit=excluded.concurrency_limit,all_agents=excluded.all_agents,revision=account_service_grants.revision+1,updated_at=excluded.updated_at",
+                    (account_id, int(api_enabled), int(service_enabled), json.dumps(agents), json.dumps(models), 0, concurrency_limit, int(all_agents), now, 0, "none", 0),
                 )
                 self._conn.execute("UPDATE web_accounts SET api_enabled=?,authz_revision=authz_revision+1,updated_at=? WHERE id=?", (int(api_enabled), now, account_id))
                 self._conn.execute("INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) VALUES(?,?,?,?,?,?)", (str(uuid.uuid4()), actor_account_id, account_id, "authorization.grant_updated", "success", now))
@@ -2507,8 +2881,7 @@ class WebIdentityStore:
         quota and the default concurrency would block re-application while granting
         nothing, which is a dead end for the user.
         """
-        return (grant.all_agents or bool(grant.allowed_agents or grant.allowed_models) or
-                grant.monthly_quota_fen > 0 or grant.concurrency_limit > 1)
+        return grant.all_agents or bool(grant.allowed_agents or grant.allowed_models) or grant.concurrency_limit > 1
 
     @staticmethod
     def grant_satisfies(kind: str, grant: AccountServiceGrant) -> bool:
@@ -2586,7 +2959,9 @@ class WebIdentityStore:
         service_enabled = bool(current["service_enabled"]) if current is not None else False
         agents = list(json.loads(current["allowed_agents"])) if current is not None else []
         models = list(json.loads(current["allowed_models"])) if current is not None else []
-        quota_fen = int(current["monthly_quota_fen"]) if current is not None else 0
+        quota_fen = 0
+        period_kind = "none"
+        period_quota_fen = 0
         concurrency = int(current["concurrency_limit"]) if current is not None else 1
         all_agents = bool(current["all_agents"]) if current is not None else False
 
@@ -2604,9 +2979,6 @@ class WebIdentityStore:
                 agents = [str(value) for value in requested_agents]
             if isinstance(requested_models, list):
                 models = [str(value) for value in requested_models]
-            requested_quota_fen = payload.get("monthly_quota_fen")
-            if isinstance(requested_quota_fen, int) and not isinstance(requested_quota_fen, bool) and requested_quota_fen >= 0:
-                quota_fen = requested_quota_fen
             requested_concurrency = payload.get("concurrency_limit")
             if isinstance(requested_concurrency, int) and not isinstance(requested_concurrency, bool) and requested_concurrency >= 1:
                 concurrency = requested_concurrency
@@ -2615,7 +2987,7 @@ class WebIdentityStore:
         clean_models = sorted({value.strip() for value in models if value.strip()})
         if len(clean_agents) > MAX_SERVICE_GRANT_ITEMS or len(clean_models) > MAX_SERVICE_GRANT_ITEMS:
             raise IdentityError("Service grant scope exceeds the supported number of Agents or models")
-        if not 0 <= quota_fen <= MAX_ACCOUNT_CREDIT_FEN or not 1 <= concurrency <= MAX_CONCURRENCY_LIMIT:
+        if not 1 <= concurrency <= MAX_CONCURRENCY_LIMIT:
             raise IdentityError("Service grant limits exceed the supported maximum")
         if all_agents:
             clean_agents = []
@@ -2623,18 +2995,19 @@ class WebIdentityStore:
         # Approving a service request with nothing to grant would create an enabled-but-empty
         # grant that blocks future requests while giving the user no capability. Refuse instead.
         if kind == "service_grant" and not (
-            account_is_admin or all_agents or clean_agents or clean_models or quota_fen > 0 or concurrency > 1
+            account_is_admin or all_agents or clean_agents or clean_models or concurrency > 1
         ):
             raise IdentityError(
                 "Service permission needs at least one Agent, model, quota or a concurrency limit above 1"
             )
 
         self._conn.execute(
-            "INSERT INTO account_service_grants(account_id,api_enabled,service_enabled,allowed_agents,allowed_models,monthly_quota,concurrency_limit,all_agents,revision,updated_at,monthly_quota_fen) "
-            "VALUES(?,?,?,?,?,?,?,?,1,?,?) ON CONFLICT(account_id) DO UPDATE SET api_enabled=excluded.api_enabled,service_enabled=excluded.service_enabled,"
+            "INSERT INTO account_service_grants(account_id,api_enabled,service_enabled,allowed_agents,allowed_models,monthly_quota,concurrency_limit,all_agents,revision,updated_at,monthly_quota_fen,subscription_period_kind,subscription_period_quota_fen) "
+            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET api_enabled=excluded.api_enabled,service_enabled=excluded.service_enabled,"
             "allowed_agents=excluded.allowed_agents,allowed_models=excluded.allowed_models,monthly_quota=excluded.monthly_quota,monthly_quota_fen=excluded.monthly_quota_fen,"
+            "subscription_period_kind=excluded.subscription_period_kind,subscription_period_quota_fen=excluded.subscription_period_quota_fen,"
             "concurrency_limit=excluded.concurrency_limit,all_agents=excluded.all_agents,revision=account_service_grants.revision+1,updated_at=excluded.updated_at",
-            (account_id, int(api_enabled), int(service_enabled), json.dumps(clean_agents), json.dumps(clean_models), 0, concurrency, int(all_agents), now, quota_fen),
+            (account_id, int(api_enabled), int(service_enabled), json.dumps(clean_agents), json.dumps(clean_models), 0, concurrency, int(all_agents), now, quota_fen, period_kind, period_quota_fen),
         )
         self._conn.execute(
             "UPDATE web_accounts SET api_enabled=?,authz_revision=authz_revision+1,updated_at=? WHERE id=?",

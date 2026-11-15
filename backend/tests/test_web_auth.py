@@ -1539,6 +1539,9 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
         denied_platform_writer = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
                                              json={"content": "platform agent", "capability_refs": ["agent:writer"]})
         assert denied_platform_writer.status_code == 403
+        # Complete the previous mock run explicitly; an absent runtime snapshot
+        # must not be treated as proof that it finished with zero usage.
+        assert store.settle_run_quota_reservation("run-1", 0)
         store.set_service_grant(
             account_id, api_enabled=False, service_enabled=True, allowed_agents=["writer"],
             allowed_models=[model_scope_key("profile-a", "model-a")], monthly_quota=0, concurrency_limit=1, actor_account_id=account_id,
@@ -1571,6 +1574,7 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
 
         catalog.conversation_detail = detail_with_current_run
         catalog.events_after = lambda _run_id, _sequence: [(1, "model_usage", {"total_tokens": 50})]
+        assert store.settle_run_quota_reservation("run-2", 0)
         over_legacy_quota = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
                                         json={"content": "allowed", "capability_refs": ["agent:writer"]})
         assert over_legacy_quota.status_code == 200
@@ -1967,6 +1971,35 @@ def test_admin_can_configure_unified_token_price_and_adjust_account_balance(tmp_
         store.close()
 
 
+def test_admin_assigns_subscription_from_plan_catalog_only(tmp_path):
+    store, client = _client(tmp_path)
+    try:
+        target_id = _active_account(store, client, login="subscription-member")
+        admin_id = _active_account(store, client, login="subscription-admin", role="admin")
+        plan = store.save_subscription_plan(
+            plan_id=None, name="Team", price_fen=7900, monthly_quota_fen=15000,
+            period_kind="week", period_quota_fen=4000, active=True, actor_account_id=admin_id,
+        )
+        url = f"/api/web/v1/auth/admin/accounts/{target_id}/subscription"
+        admin_headers = {**_csrf(client), "x-hydroagent-runtime-token": "test-admin-token"}
+
+        no_csrf = client.post(url, headers={"x-hydroagent-runtime-token": "test-admin-token"}, json={"plan_id": plan["id"]})
+        assert no_csrf.status_code == 403
+        tampered = client.post(url, headers=admin_headers, json={"plan_id": plan["id"], "monthly_quota_fen": 1})
+        assert tampered.status_code == 422
+
+        assigned = client.post(url, headers=admin_headers, json={"plan_id": plan["id"]})
+        assert assigned.status_code == 200
+        assert assigned.json()["current_subscription"]["plan_name"] == "Team"
+        assert assigned.json()["monthly_subscription"]["quota_fen"] == 15000
+        assert assigned.json()["monthly_subscription"]["period_kind"] == "week"
+        assert assigned.json()["monthly_subscription"]["period_quota_fen"] == 4000
+        assert store.billing_account(target_id)["balance_units"] == 0
+    finally:
+        client.close()
+        store.close()
+
+
 def test_admin_can_manage_payhydro_key_and_https_service_address(tmp_path, monkeypatch):
     monkeypatch.setenv("HYDROAGENT_PAYHYDRO_API_KEY", "deployment-key")
     monkeypatch.delenv("HYDROAGENT_PAYHYDRO_BASE_URL", raising=False)
@@ -2051,7 +2084,7 @@ def test_non_admin_cannot_read_payhydro_settings(tmp_path):
         store.close()
 
 
-def test_user_top_up_uses_server_fixed_amount_and_verifies_gateway_before_credit(tmp_path, monkeypatch):
+def test_user_top_up_accepts_custom_amount_and_verifies_gateway_before_credit(tmp_path, monkeypatch):
     import app.web_auth as web_auth_module
 
     monkeypatch.setenv("HYDROAGENT_PAYHYDRO_API_KEY", "server-only-key")
@@ -2096,7 +2129,7 @@ def test_user_top_up_uses_server_fixed_amount_and_verifies_gateway_before_credit
         captured["query_headers"] = kwargs["headers"]
         captured["query_params"] = kwargs["params"]
         return FakeResponse({"success": True, "order": {
-            "status": "paid",
+                "status": "paid" if captured.get("gateway_paid") else "pending",
             "amount": captured["create_payload"]["amount"],
             "attach": captured["create_payload"]["attach"],
         }})
@@ -2106,24 +2139,24 @@ def test_user_top_up_uses_server_fixed_amount_and_verifies_gateway_before_credit
     try:
         account_id = _active_account(store, client, login="topup-user")
         headers = _csrf(client)
-        invalid = client.post("/api/web/v1/auth/me/billing/top-up", headers=headers, json={"amount_fen": 501})
+        invalid = client.post("/api/web/v1/auth/me/billing/top-up", headers=headers, json={"amount_fen": 99})
         assert invalid.status_code == 422
 
-        created = client.post("/api/web/v1/auth/me/billing/top-up", headers=headers, json={"amount_fen": 100})
+        created = client.post("/api/web/v1/auth/me/billing/top-up", headers=headers, json={"amount_fen": 501})
         assert created.status_code == 200
         order = created.json()["order"]
-        assert order["amount_fen"] == 100
+        assert order["amount_fen"] == 501
         assert order["status"] == "pending"
         assert order["qr_data"].startswith("data:image/png;base64,")
         resumed = client.get("/api/web/v1/auth/me/billing")
         assert resumed.status_code == 200
-        assert 100 in resumed.json()["topup_amounts_fen"]
         assert resumed.json()["pending_topup_order"]["id"] == order["id"]
         assert resumed.json()["pending_topup_order"]["qr_data"] == order["qr_data"]
         assert captured["create_url"] == "https://pay.hydrocoder.com/api/v1/pay/create"
         assert captured["headers"]["X-API-Key"] == "server-only-key"
         assert "server-only-key" not in created.text
 
+        captured["gateway_paid"] = True
         notified = client.post("/api/web/v1/auth/payhydro/notify", json={"order_no": "PH-TEST-1", "status": "paid"})
         assert notified.status_code == 200
         assert notified.json()["success"] is True
@@ -2148,10 +2181,86 @@ def test_user_top_up_uses_server_fixed_amount_and_verifies_gateway_before_credit
         assert captured["query_headers"]["Content-Type"] == "application/json"
         assert captured["query_params"] == {"order_no": "PH-TEST-1"}
         billing = client.get("/api/web/v1/auth/me/billing").json()
-        assert billing["balance_units"] == 100_000_000
+        assert billing["balance_units"] == 501_000_000
         assert len([item for item in billing["transactions"] if item.get("payment_order_id") == order["id"]]) == 1
         assert billing["transactions"][0]["payment_order_id"] == order["id"]
         assert billing["pending_topup_order"] is None
+    finally:
+        client.close()
+        store.close()
+
+
+def test_user_subscription_is_activated_only_after_verified_payment(tmp_path, monkeypatch):
+    import app.web_auth as web_auth_module
+
+    monkeypatch.setenv("HYDROAGENT_PAYHYDRO_API_KEY", "server-only-key")
+    monkeypatch.delenv("HYDROAGENT_PAYHYDRO_BASE_URL", raising=False)
+
+    class FakeResponse:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.payload
+
+    captured = {}
+
+    def create_order(url, **kwargs):
+        captured["payload"] = kwargs["json"]
+        return FakeResponse({
+            "success": True,
+            "order_no": "PH-SUB-TEST-1",
+            "amount": kwargs["json"]["amount"],
+            "code_url": "weixin://wxpay/subscription",
+            "qrcode": "data:image/png;base64,c3Vic2NyaXB0aW9u",
+        })
+
+    def query_order(_url, **kwargs):
+        return FakeResponse({"success": True, "order": {
+            "status": "paid",
+            "amount": captured["payload"]["amount"],
+            "attach": captured["payload"]["attach"],
+        }})
+
+    monkeypatch.setattr(web_auth_module.httpx, "post", create_order)
+    monkeypatch.setattr(web_auth_module.httpx, "get", query_order)
+    store, client = _client(tmp_path)
+    try:
+        account_id = _active_account(store, client, login="subscriber")
+        initial_balance = store.billing_account(account_id)["balance_units"]
+        plan = store.save_subscription_plan(
+            plan_id=None, name="Standard", price_fen=9900, monthly_quota_fen=12000,
+            period_kind="day", period_quota_fen=500, active=True, actor_account_id=account_id,
+        )
+
+        created = client.post(
+            "/api/web/v1/auth/me/billing/subscribe",
+            headers=_csrf(client),
+            json={"plan_id": plan["id"]},
+        )
+        assert created.status_code == 200, created.text
+        order = created.json()["order"]
+        assert order["product_kind"] == "subscription"
+        assert order["plan_name"] == "Standard"
+        assert order["amount_fen"] == 9900
+        assert order["status"] == "pending"
+        assert store.billing_account(account_id)["current_subscription"] is None
+        assert store.billing_account(account_id)["balance_units"] == initial_balance
+
+        notified = client.post(
+            "/api/web/v1/auth/payhydro/notify", json={"order_no": "PH-SUB-TEST-1", "status": "paid"},
+        )
+        assert notified.status_code == 200, notified.text
+        billing = store.billing_account(account_id)
+        assert billing["current_subscription"]["plan_name"] == "Standard"
+        assert billing["current_subscription"]["price_fen"] == 9900
+        assert billing["monthly_subscription"]["quota_fen"] == 12000
+        assert billing["monthly_subscription"]["period_kind"] == "day"
+        assert billing["balance_units"] == initial_balance
+        assert store.payment_order(account_id, order["id"])["status"] == "paid"
     finally:
         client.close()
         store.close()
@@ -2668,8 +2777,12 @@ def test_approving_a_permission_request_enables_the_grant_end_to_end(tmp_path):
                            json={"api_enabled": True, "service_enabled": True, "allowed_agents": ["analyst"], "allowed_models": [], "concurrency_limit": 4})
         assert saved.status_code == 200
         assert saved.json()["grant"]["service_enabled"] is True
+        assert saved.json()["grant"]["monthly_quota_fen"] == 0
+        assert saved.json()["grant"]["subscription_period_kind"] == "none"
+        assert saved.json()["grant"]["subscription_period_quota_fen"] == 0
         permissions = client.get("/api/web/v1/auth/me/permissions").json()
         assert permissions["effective"]["service_grant"] is True
+        assert permissions["grant"]["subscription_period_kind"] == "none"
         assert "monthly_quota" not in permissions["grant"]
 
         revoked = client.put(f"/api/web/v1/auth/admin/accounts/{alice_id}/authorization",
@@ -2815,3 +2928,163 @@ def test_mobile_voice_input_requires_ownership_csrf_and_cleans_temporary_audio(t
         assert client.post(route, headers=headers, files=files).status_code == 400
     identity.close()
     runtime.close()
+
+
+@pytest.mark.parametrize('trigger', ['billing', 'poll'])
+def test_payment_fallback_reconciles_hidden_paid_orders_for_current_account(tmp_path, monkeypatch, trigger):
+    import app.web_auth as module
+    monkeypatch.setenv('HYDROAGENT_PAYHYDRO_API_KEY', 'test-payment-key')
+    store, client = _client(tmp_path)
+    try:
+        other_id = _active_account(store, client, login='other-payer')
+        other_order = store.create_payment_order(other_id,100)
+        store.attach_gateway_payment(other_id,other_order['id'],'OTHER','url','qr')
+        account_id = _active_account(store, client, login='fallback-payer')
+        plan = store.save_subscription_plan(plan_id=None,name='Recovered',price_fen=100,monthly_quota_fen=1000,period_kind='day',period_quota_fen=100,active=True,actor_account_id=account_id)
+        older = store.create_payment_order(account_id,100,product_kind='subscription',subscription_plan_id=plan['id'])
+        store.attach_gateway_payment(account_id,older['id'],'OLDER-PAID','url','qr')
+        newer = store.create_payment_order(account_id,500)
+        store.attach_gateway_payment(account_id,newer['id'],'NEWER-PENDING','url','qr')
+        seen=[]
+        def query(url, **kwargs):
+            number=kwargs['params']['order_no'];seen.append(number)
+            assert number != 'OTHER'
+            data={'status':'pending'} if number=='NEWER-PENDING' else {'status':'paid','amount':100,'attach':older['id']}
+            return SimpleNamespace(raise_for_status=lambda:None,json=lambda:{'success':True,'order':data})
+        monkeypatch.setattr(module.httpx,'get',query)
+        url='/api/web/v1/auth/me/billing' if trigger=='billing' else f"/api/web/v1/auth/me/billing/top-up/{newer['id']}"
+        result=client.get(url)
+        assert result.status_code == 200,result.text
+        assert store.payment_order(account_id,older['id'])['status'] == 'paid'
+        assert store.payment_order(account_id,newer['id'])['status'] == 'pending'
+        assert store.payment_order(other_id,other_order['id'])['status'] == 'pending'
+        assert store.billing_account(account_id)['current_subscription']['plan_name'] == 'Recovered'
+        assert seen.count('OLDER-PAID') == 1
+        assert seen.count('NEWER-PENDING') == 1
+        # Repeated billing reads neither duplicate the entitlement nor hammer the gateway.
+        client.get('/api/web/v1/auth/me/billing')
+        assert seen.count('OLDER-PAID') == 1
+        assert store._conn.execute('SELECT COUNT(*) FROM web_account_subscriptions WHERE account_id=?',(account_id,)).fetchone()[0] == 1
+    finally:
+        client.close();store.close()
+
+
+def test_payment_fallback_rotates_batches_and_isolates_gateway_failures(tmp_path, monkeypatch):
+    import app.web_auth as module
+    import httpx
+    monkeypatch.setenv('HYDROAGENT_PAYHYDRO_API_KEY','test-payment-key')
+    store,client=_client(tmp_path)
+    try:
+        account_id=_active_account(store,client,login='batch-payer')
+        orders=[]
+        for n in range(7):
+            order=store.create_payment_order(account_id,100)
+            store.attach_gateway_payment(account_id,order['id'],f'BATCH-{n}','url','qr')
+            orders.append(order)
+        ordered=sorted(orders,key=lambda item:item['id'])
+        failed_id=ordered[0]['id']; paid_id=ordered[1]['id']
+        by_number={f'BATCH-{n}':order for n,order in enumerate(orders)}
+        seen=[]
+        def query(url,**kwargs):
+            order=by_number[kwargs['params']['order_no']];seen.append(order['id'])
+            if order['id']==failed_id:raise httpx.ConnectError('gateway offline')
+            data={'status':'paid','amount':100,'attach':paid_id} if order['id']==paid_id else {'status':'pending'}
+            return SimpleNamespace(raise_for_status=lambda:None,json=lambda:{'success':True,'order':data})
+        monkeypatch.setattr(module.httpx,'get',query)
+        clock=[100.0]
+        monkeypatch.setattr(module,'time',SimpleNamespace(monotonic=lambda:clock[0]))
+        for _ in range(4):
+            result=client.get('/api/web/v1/auth/me/billing')
+            assert result.status_code == 200,result.text
+            clock[0]+=11
+        assert set(seen)=={order['id'] for order in orders}
+        assert seen.count(failed_id)>=2
+        assert store.payment_order(account_id,paid_id)['status']=='paid'
+        assert store.billing_account(account_id)['balance_units']==100_000_000
+    finally:
+        client.close();store.close()
+
+
+def test_billing_sends_local_snapshot_before_slow_gateway_reconciliation(tmp_path, monkeypatch):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    import app.web_auth as module
+
+    monkeypatch.setenv("HYDROAGENT_PAYHYDRO_API_KEY", "test-payment-key")
+    store, client = _client(tmp_path)
+    released = threading.Event()
+    response_sent = threading.Event()
+    gateway_started = threading.Event()
+    try:
+        account_id = _active_account(store, client, login="fast-billing")
+        order = store.create_payment_order(account_id, 100)
+        store.attach_gateway_payment(account_id, order["id"], "SLOW-PAID", "url", "qr")
+        def query(url, **kwargs):
+            gateway_started.set()
+            assert released.wait(5), "test did not release gateway"
+            return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
+                "success": True, "order": {"status": "paid", "amount": 100, "attach": order["id"]},
+            })
+        monkeypatch.setattr(module.httpx, "get", query)
+        base_app = client.app
+        response_times = []
+        async def observed_app(scope, receive, send):
+            async def observed_send(message):
+                await send(message)
+                if message["type"] == "http.response.body" and not message.get("more_body"):
+                    response_times.append(time.perf_counter())
+                    response_sent.set()
+            await base_app(scope, receive, observed_send)
+        with TestClient(observed_app) as observed, ThreadPoolExecutor() as executor:
+            observed.cookies.update(client.cookies)
+            started = time.perf_counter()
+            pending = executor.submit(observed.get, "/api/web/v1/auth/me/billing")
+            try:
+                assert response_sent.wait(2), "billing response waited on payment gateway"
+                assert gateway_started.wait(2)
+                assert not pending.done(), "gateway should still be blocked after response was sent"
+            finally:
+                released.set()
+            result = pending.result(timeout=5)
+            assert result.status_code == 200
+            assert result.json()["balance_units"] == 0
+            assert store.billing_account(account_id)["balance_units"] == 100_000_000
+            print(f"Local billing response sent in {(response_times[0] - started) * 1000:.1f} ms before gateway completed")
+    finally:
+        released.set()
+        client.close()
+        store.close()
+
+
+def test_billing_history_pagination_is_consistent_and_account_scoped(tmp_path):
+    store, client = _client(tmp_path)
+    try:
+        account_id = _active_account(store, client, login="history-payer", role="admin")
+        for n in range(63):
+            store.adjust_account_balance(account_id, 100, actor_account_id=account_id, note=f"history-{n:02d}")
+        first = client.get("/api/web/v1/auth/me/billing").json()
+        assert first["transactions_pagination"] == {"page": 1, "page_size": 10, "total": 63, "pages": 7}
+        assert len(first["transactions"]) == 10
+        seen = []
+        for page in range(1, 8):
+            user = client.get(f"/api/web/v1/auth/me/billing?page={page}")
+            admin = client.get(f"/api/web/v1/auth/admin/accounts/{account_id}/billing?page={page}", headers={"x-hydroagent-runtime-token": "test-admin-token"})
+            assert user.status_code == admin.status_code == 200
+            assert user.json()["transactions"] == admin.json()["transactions"]
+            assert user.json()["transactions_pagination"] == admin.json()["transactions_pagination"]
+            seen.extend(row["id"] for row in user.json()["transactions"])
+        assert len(seen) == len(set(seen)) == 63
+        last = client.get("/api/web/v1/auth/me/billing?page=999").json()
+        assert last["transactions_pagination"]["page"] == 7
+        assert len(last["transactions"]) == 3
+        assert client.get("/api/web/v1/auth/me/billing?page=0").status_code == 422
+        other_id = _active_account(store, client, login="history-other")
+        other = client.get("/api/web/v1/auth/me/billing?page=7").json()
+        assert other["transactions"] == []
+        assert other["transactions_pagination"] == {"page": 1, "page_size": 10, "total": 0, "pages": 1}
+        denied = client.get(f"/api/web/v1/auth/admin/accounts/{account_id}/billing?page=7")
+        assert denied.status_code == 403
+    finally:
+        client.close()
+        store.close()

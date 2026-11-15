@@ -1120,13 +1120,14 @@ export type WebInvitation = {
   redeemed_email: string | null;
   created_at: string;
 };
-export type WebGrant = { account_id: string; api_enabled: boolean; service_enabled: boolean; all_agents: boolean; allowed_agents: string[]; allowed_models: string[]; monthly_quota_fen?: number; concurrency_limit: number; revision: number };
+export type WebGrant = { account_id: string; api_enabled: boolean; service_enabled: boolean; all_agents: boolean; allowed_agents: string[]; allowed_models: string[]; monthly_quota_fen?: number; subscription_period_kind?: "none" | "day" | "week"; subscription_period_quota_fen?: number; concurrency_limit: number; revision: number };
 export type WebBillingTransaction = { id: string; amount_units: number; subscription_amount_units?: number; unpaid_amount_units?: number; payment_order_id?: string | null; kind: "usage" | "adjustment"; tokens: number; token_price_fen_per_million: number; input_tokens: number | null; output_tokens: number | null; input_price_fen_per_million: number; output_price_fen_per_million: number; input_amount_units: number | null; output_amount_units: number | null; run_id: string | null; note: string; created_at: string };
-export type WebBillingPaymentOrder = { id: string; amount_fen: number; status: "creating" | "pending" | "paid" | "closed" | "failed"; qr_data?: string | null; created_at: string; paid_at?: string | null };
+export type WebBillingPaymentOrder = { id: string; amount_fen: number; status: "creating" | "pending" | "paid" | "closed" | "failed"; qr_data?: string | null; created_at: string; paid_at?: string | null; product_kind?: "topup" | "subscription"; plan_name?: string };
+export type WebSubscriptionPlan = { id: string; name: string; price_fen: number; monthly_quota_fen: number; period_kind: "none" | "day" | "week"; period_quota_fen: number; active: boolean; created_at?: string; updated_at?: string };
 export type WebPayHydroSettings = { api_key: string; api_key_configured: boolean; base_url: string; managed_settings_available: boolean };
-export type WebBillingAccount = { account_id: string; balance_units: number; debt_units?: number; monthly_subscription?: { month_key: string; quota_fen: number; used_units: number; reserved_units: number; remaining_units: number }; transactions: WebBillingTransaction[]; input_price_fen_per_million?: number; output_price_fen_per_million?: number; topup_amounts_fen?: number[]; topup_enabled?: boolean; pending_topup_order?: WebBillingPaymentOrder | null };
+export type WebBillingAccount = { account_id: string; balance_units: number; debt_units?: number; monthly_subscription?: { month_key: string; quota_fen: number; used_units: number; reserved_units: number; remaining_units: number; period_kind?: "none" | "day" | "week"; period_quota_fen?: number; period_used_units?: number; period_reserved_units?: number; period_remaining_units?: number }; current_subscription?: { id: string; plan_name: string; price_fen: number; starts_at: string; expires_at: string } | null; upcoming_subscriptions?: { id: string; plan_name: string; price_fen: number; monthly_quota_fen: number; period_kind: "none" | "day" | "week"; period_quota_fen: number; starts_at: string; expires_at: string }[]; subscription_plans?: WebSubscriptionPlan[]; transactions_pagination?: { page: number; page_size: number; total: number; pages: number }; transactions: WebBillingTransaction[]; input_price_fen_per_million?: number; output_price_fen_per_million?: number; topup_amounts_fen?: number[]; topup_enabled?: boolean; pending_topup_order?: WebBillingPaymentOrder | null };
 export type WebPermissionRequest = { id: string; account_id: string; kind: "api_access" | "service_grant"; payload: Record<string, unknown>; status: string; created_at: string; reviewed_by: string | null; reviewed_at: string | null };
-export type WebServiceGrantApproval = { all_agents: boolean; allowed_agents: string[]; allowed_models?: string[]; monthly_quota_fen?: number; concurrency_limit: number };
+export type WebServiceGrantApproval = { all_agents: boolean; allowed_agents: string[]; allowed_models?: string[]; concurrency_limit: number };
 export type WebPermissions = { account: WebAccount; grant: WebGrant; projects: string[]; effective: { api_access: boolean; service_grant: boolean }; requests: WebPermissionRequest[] };
 export type WebDefaultModel = { model_profile_id: string; model_id: string };
 export type WebAccessKey = {
@@ -1267,8 +1268,9 @@ const webAuth = {
   },
   me: () => webAuthRequest<{ account: WebAccount }>("/me"),
   permissions: () => webAuthRequest<WebPermissions>("/me/permissions"),
-  billing: () => webAuthRequest<WebBillingAccount & { input_price_fen_per_million: number; output_price_fen_per_million: number; currency: "CNY"; balance_unit: string }>("/me/billing"),
+  billing: (page?: number) => webAuthRequest<WebBillingAccount & { input_price_fen_per_million: number; output_price_fen_per_million: number; currency: "CNY"; balance_unit: string }>(page ? `/me/billing?page=${page}` : "/me/billing"),
   createBillingTopUp: (amount_fen: number) => webAuthRequest<{ order: WebBillingPaymentOrder }>("/me/billing/top-up", { method: "POST", body: JSON.stringify({ amount_fen }) }),
+  createBillingSubscription: (plan_id: string) => webAuthRequest<{ order: WebBillingPaymentOrder }>("/me/billing/subscribe", { method: "POST", body: JSON.stringify({ plan_id }) }),
   billingTopUpOrder: (id: string) => webAuthRequest<{ order: WebBillingPaymentOrder }>(`/me/billing/top-up/${encodeURIComponent(id)}`),
   defaultModel: () => webAuthRequest<{ default_model: WebDefaultModel | null }>("/me/default-model"),
   saveDefaultModel: (model: WebDefaultModel) => webAuthRequest<{ default_model: WebDefaultModel }>("/me/default-model", { method: "PUT", body: JSON.stringify(model) }),
@@ -1298,11 +1300,15 @@ const webAuth = {
   smtpSettings: () => webAuthRequest<WebSmtpSettings>("/admin/smtp"),
   adminAccounts: () => webAuthRequest<{ items: WebAccount[] }>("/admin/accounts"),
   adminBillingPrice: () => webAuthRequest<{ input_price_fen_per_million: number; output_price_fen_per_million: number; currency: "CNY"; unit: "per_million_tokens" }>("/admin/billing/price"),
+  adminSubscriptionPlans: () => webAuthRequest<{ items: WebSubscriptionPlan[] }>("/admin/billing/plans"),
+  createAdminSubscriptionPlan: (plan: Omit<WebSubscriptionPlan, "id" | "created_at" | "updated_at">) => webAuthRequest<{ plan: WebSubscriptionPlan }>("/admin/billing/plans", { method: "POST", body: JSON.stringify(plan) }),
+  updateAdminSubscriptionPlan: (id: string, plan: Omit<WebSubscriptionPlan, "id" | "created_at" | "updated_at">) => webAuthRequest<{ plan: WebSubscriptionPlan }>(`/admin/billing/plans/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(plan) }),
   saveAdminBillingPrice: (input_price_fen_per_million: number, output_price_fen_per_million: number) => webAuthRequest<{ input_price_fen_per_million: number; output_price_fen_per_million: number; currency: "CNY"; unit: "per_million_tokens"; message: string }>("/admin/billing/price", { method: "PUT", body: JSON.stringify({ input_price_fen_per_million, output_price_fen_per_million }) }),
   adminPayHydroSettings: () => webAuthRequest<WebPayHydroSettings>("/admin/billing/payhydro"),
   saveAdminPayHydroSettings: (settings: { api_key?: string; clear_api_key?: boolean; base_url: string }) => webAuthRequest<WebPayHydroSettings & { message: string }>("/admin/billing/payhydro", { method: "PUT", body: JSON.stringify(settings) }),
-  adminAccountBilling: (id: string) => webAuthRequest<WebBillingAccount>(`/admin/accounts/${encodeURIComponent(id)}/billing`),
+  adminAccountBilling: (id: string, page?: number) => webAuthRequest<WebBillingAccount>(`/admin/accounts/${encodeURIComponent(id)}/billing${page ? `?page=${page}` : ""}`),
   adjustAdminAccountBalance: (id: string, amount_fen: number, note: string) => webAuthRequest<WebBillingAccount>(`/admin/accounts/${encodeURIComponent(id)}/billing/adjust`, { method: "POST", body: JSON.stringify({ amount_fen, note }) }),
+  adminAssignSubscription: (id: string, plan_id: string) => webAuthRequest<WebBillingAccount>(`/admin/accounts/${encodeURIComponent(id)}/subscription`, { method: "POST", body: JSON.stringify({ plan_id }) }),
   adminInvitations: () => webAuthRequest<{ items: WebInvitation[] }>("/admin/invitations"),
   createInvitation: (expires_in_hours: 24 | 72 | 168 | 720) => webAuthRequest<{ id: string; code: string; code_hint: string; expires_at: string; created_at: string }>("/admin/invitations", { method: "POST", body: JSON.stringify({ expires_in_hours }) }),
   deleteInvitation: (id: string) => webAuthRequest<{ ok: boolean }>(`/admin/invitations/${encodeURIComponent(id)}`, { method: "DELETE" }),

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, ChevronDown, ChevronUp, Copy, Eye, EyeOff, Trash2 } from "lucide-react";
-import { api, type RuntimeEventConnectionStatus, type WebAccount, type WebBillingAccount, type WebBillingPaymentOrder, type WebBillingTransaction, type WebGrant } from "./api";
+import { api, type RuntimeEventConnectionStatus, type WebAccount, type WebBillingAccount, type WebBillingPaymentOrder, type WebBillingTransaction, type WebSubscriptionPlan } from "./api";
 import { useI18n } from "./i18n";
 import { subscribeRuntimeEvents, subscribeRuntimeEventStatus } from "./runtime-events";
-
-const ENABLE_TOP_UP_STATUS_POLLING = false;
+import { ModalShell } from "./Modal";
+import "./DeleteDialog.css";
 
 function amount(units: number): string {
   return `¥${(units / 100_000_000).toFixed(2)}`;
@@ -36,23 +36,82 @@ function BillingSummary({ billing, t }: { billing: WebBillingAccount; t: ReturnT
       {(billing.debt_units ?? 0) > 0 && <div><span>{t("settings.billingUnpaid")}</span><strong>{amount(billing.debt_units ?? 0)}</strong></div>}
       <div><span>{t("settings.billingMonthUsedQuota")}</span><strong>{amount(billing.monthly_subscription?.used_units ?? 0)} / {amount((billing.monthly_subscription?.quota_fen ?? 0) * 1_000_000)}</strong></div>
       <div><span>{t("settings.billingSubscriptionRemaining")}</span><strong>{amount(billing.monthly_subscription?.remaining_units ?? 0)}</strong></div>
+      {billing.monthly_subscription?.period_kind !== "none" && billing.monthly_subscription?.period_kind && <div><span>{t(billing.monthly_subscription.period_kind === "day" ? "settings.billingDailyLimit" : "settings.billingWeeklyLimit")}</span><strong>{amount(billing.monthly_subscription.period_used_units ?? 0)} / {amount((billing.monthly_subscription.period_quota_fen ?? 0) * 1_000_000)}</strong></div>}
       <div><span>{t("settings.billingInputPrice")}</span><strong>{billing.input_price_fen_per_million ? `¥${(billing.input_price_fen_per_million / 100).toFixed(2)}` : t("settings.billingNotEnabled")}</strong></div>
       <div><span>{t("settings.billingOutputPrice")}</span><strong>{billing.output_price_fen_per_million ? `¥${(billing.output_price_fen_per_million / 100).toFixed(2)}` : t("settings.billingNotEnabled")}</strong></div>
     </div>
+    <BillingSubscriptions billing={billing} t={t} />
     {(!billing.input_price_fen_per_million || !billing.output_price_fen_per_million) && <p className="web-auth-hint">{t("settings.billingPricesMissing")}</p>}
-    <BillingHistory transactions={billing.transactions} t={t} />
   </>;
 }
 
-function BillingHistory({ transactions, t }: { transactions: WebBillingTransaction[]; t: ReturnType<typeof useI18n>["t"] }) {
+function BillingSubscriptions({ billing, t }: { billing: WebBillingAccount; t: ReturnType<typeof useI18n>["t"] }) {
+  const { formatDateTime } = useI18n();
+  const dateOptions = { dateStyle: "medium", timeStyle: "medium" } as const;
+  return <>
+    {billing.current_subscription && <p className="web-auth-message">{t("settings.billingCurrentPlan", {
+      name: billing.current_subscription.plan_name,
+      starts: formatDateTime(billing.current_subscription.starts_at, dateOptions),
+      expires: formatDateTime(billing.current_subscription.expires_at, dateOptions),
+    })}</p>}
+    {!!billing.upcoming_subscriptions?.length && <section aria-label={t("settings.billingUpcomingPlans")}>
+      <h3>{t("settings.billingUpcomingPlans")}</h3>
+      <p className="web-auth-hint">{t("settings.billingUpcomingPlansHint")}</p>
+      <div className="web-auth-billing-list">{billing.upcoming_subscriptions.map((subscription) => <div className="web-auth-billing-row" key={subscription.id}>
+        <div><strong>{subscription.plan_name}</strong>
+          <span>{t("settings.billingSubscriptionDates", { starts: formatDateTime(subscription.starts_at, dateOptions), expires: formatDateTime(subscription.expires_at, dateOptions) })}</span>
+          <span>{t("settings.billingUpcomingQuota", { amount: amount(subscription.monthly_quota_fen * 1_000_000) })}{subscription.period_kind !== "none" && ` · ${t(subscription.period_kind === "day" ? "settings.billingDailyLimit" : "settings.billingWeeklyLimit")}: ${amount(subscription.period_quota_fen * 1_000_000)}`}</span>
+        </div>
+        <div><strong>{amount(subscription.price_fen * 1_000_000)}</strong></div>
+      </div>)}</div>
+    </section>}
+  </>;
+}
+
+function BillingHistory({ billing, admin = false, t }: { billing: WebBillingAccount; admin?: boolean; t: ReturnType<typeof useI18n>["t"] }) {
   const [expanded, setExpanded] = useState(false);
+  const [pagedBilling, setPagedBilling] = useState<WebBillingAccount | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const requestVersion = useRef(0);
+  useEffect(() => {
+    ++requestVersion.current;
+    setPagedBilling(null);
+    setLoading(false);
+    setError("");
+    return () => { ++requestVersion.current; };
+  }, [billing]);
+  const shown = pagedBilling ?? billing;
+  const total = shown.transactions_pagination?.total ?? shown.transactions.length;
+  const pagination = shown.transactions_pagination?.page_size === 10 ? shown.transactions_pagination : { page: 1, page_size: 10, total, pages: Math.max(1, Math.ceil(total / 10)) };
+  async function changePage(page: number) {
+    const version = ++requestVersion.current;
+    setLoading(true);
+    setError("");
+    try {
+      const value = admin ? await api.webAuth.adminAccountBilling(billing.account_id, page) : await api.webAuth.billing(page);
+      if (requestVersion.current === version) setPagedBilling(value);
+    } catch (cause) {
+      if (requestVersion.current === version) setError(cause instanceof Error ? cause.message : t("settings.billingReadFailed"));
+    } finally {
+      if (requestVersion.current === version) setLoading(false);
+    }
+  }
   return <section className="web-billing-history">
     <button className="web-billing-history-toggle" type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
-      <span>{t("settings.billingHistory", { count: transactions.length })}</span>{expanded ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+      <span>{t("settings.billingHistory", { count: pagination.total })}</span>{expanded ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
     </button>
-    {expanded && (transactions.length
-      ? <div className="web-auth-billing-list">{transactions.map((item) => <BillingRow key={item.id} item={item} t={t} />)}</div>
-      : <p className="web-auth-hint">{t("settings.billingHistoryEmpty")}</p>)}
+    {expanded && <>
+      {shown.transactions.length
+        ? <div className="web-auth-billing-list" aria-busy={loading}>{shown.transactions.slice(0, 10).map((item) => <BillingRow key={item.id} item={item} t={t} />)}</div>
+        : <p className="web-auth-hint">{t("settings.billingHistoryEmpty")}</p>}
+      {pagination.pages > 1 && <nav className="web-billing-history-pagination" aria-label={t("settings.billingHistoryPagination")}>
+        <button type="button" className="web-auth-secondary" disabled={loading || pagination.page <= 1} onClick={() => void changePage(pagination.page - 1)}>{t("settings.billingHistoryPrevious")}</button>
+        <span className="web-auth-hint" aria-live="polite">{t("settings.billingHistoryPage", { page: pagination.page, pages: pagination.pages, total: pagination.total })}</span>
+        <button type="button" className="web-auth-secondary" disabled={loading || pagination.page >= pagination.pages} onClick={() => void changePage(pagination.page + 1)}>{t("settings.billingHistoryNext")}</button>
+      </nav>}
+      {error && <p className="web-auth-error" role="alert">{error}</p>}
+    </>}
   </section>;
 }
 
@@ -61,28 +120,34 @@ function BillingRow({ item, t }: { item: WebBillingTransaction; t: ReturnType<ty
   return <div className="web-auth-billing-row"><div><strong>{item.kind === "usage" ? t("settings.billingModelUsage") : item.payment_order_id ? t("settings.billingTopUpTitle") : t("settings.billingBalanceAdjustment")}</strong><span>{transactionDetails(item, t, formatNumber)}</span></div><div><strong className={item.amount_units < 0 ? "web-auth-billing-debit" : "web-auth-billing-credit"}>{amount(item.amount_units)}</strong><span>{formatDateTime(item.created_at)}</span></div></div>;
 }
 
-function BillingTopUp({ billing, amountFen, onAmountChange, onCreate, busy, order, t }: {
+function BillingTopUp({ billing, amountYuan, onAmountChange, onCreate, selectedPlanId, onPlanChange, onSubscribe, busy, order, t }: {
   billing: WebBillingAccount;
-  amountFen: number;
-  onAmountChange: (value: number) => void;
+  amountYuan: string;
+  onAmountChange: (value: string) => void;
   onCreate: () => void;
+  selectedPlanId: string;
+  onPlanChange: (value: string) => void;
+  onSubscribe: () => void;
   busy: boolean;
   order: WebBillingPaymentOrder | null;
   t: ReturnType<typeof useI18n>["t"];
 }) {
-  const options = billing.topup_amounts_fen ?? [];
   return <section className="web-billing-topup">
     <h2>{t("settings.billingTopUpTitle")}</h2>
     {billing.topup_enabled ? <div className="web-billing-topup-controls">
-      <label>{t("settings.billingTopUpAmount")}<select value={amountFen} disabled={busy || options.length === 0} onChange={(event) => onAmountChange(Number(event.target.value))}>
-        {options.map((option) => <option key={option} value={option}>{amount(option * 1_000_000)}</option>)}
-      </select></label>
-      <button className="web-auth-submit" type="button" onClick={onCreate} disabled={busy || options.length === 0}>{busy ? t("settings.billingProcessing") : t("settings.billingCreateQr")}</button>
+      <label>{t("settings.billingTopUpAmount")}<input type="number" min="1" max="100000000" step="0.01" value={amountYuan} disabled={busy} onChange={(event) => onAmountChange(event.target.value)} /></label>
+      <button className="web-auth-submit" type="button" onClick={onCreate} disabled={busy}>{busy ? t("settings.billingProcessing") : t("settings.billingCreateQr")}</button>
+      {billing.subscription_plans?.length ? <>
+        <label>{t("settings.billingChoosePlan")}<select value={selectedPlanId} disabled={busy} onChange={(event) => onPlanChange(event.target.value)}>
+          {billing.subscription_plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {amount(plan.price_fen * 1_000_000)} / {t("settings.billingPerMonth")}</option>)}
+        </select></label>
+        <button className="web-auth-submit" type="button" onClick={onSubscribe} disabled={busy || !selectedPlanId}>{busy ? t("settings.billingProcessing") : t("settings.billingSubscribe")}</button>
+      </> : null}
     </div> : <p className="web-auth-hint">{t("settings.billingTopUpUnavailable")}</p>}
     {order && <div className="web-billing-topup-order" aria-live="polite">
       {order.qr_data && order.status === "pending" && <img src={order.qr_data.startsWith("data:") ? order.qr_data : `data:image/png;base64,${order.qr_data}`} alt={t("settings.billingQrAlt")} />}
       <div><strong>{t(`settings.billingOrderStatus.${order.status}`)}</strong><span>{amount(order.amount_fen * 1_000_000)}</span></div>
-      {order.status === "pending" && <p className="web-auth-hint">{t("settings.billingWaitingPayment")}</p>}
+      {order.status === "pending" && <p className="web-auth-hint">{t(order.product_kind === "subscription" ? "settings.billingWaitingSubscription" : "settings.billingWaitingPayment")}</p>}
     </div>}
   </section>;
 }
@@ -99,13 +164,22 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
   const [payHydroSettingsAvailable, setPayHydroSettingsAvailable] = useState(true);
   const [accounts, setAccounts] = useState<WebAccount[]>([]);
   const [accountId, setAccountId] = useState("");
-  const [grant, setGrant] = useState<WebGrant | null>(null);
   const [billing, setBilling] = useState<WebBillingAccount | null>(null);
-  const [topUpAmountFen, setTopUpAmountFen] = useState(500);
+  const [topUpAmount, setTopUpAmount] = useState("5.00");
   const [topUpOrder, setTopUpOrder] = useState<WebBillingPaymentOrder | null>(null);
+  const [selectedPlanId, setSelectedPlanId] = useState("");
+  const [selectedAssignmentPlanId, setSelectedAssignmentPlanId] = useState("");
+  const [pendingAssignment, setPendingAssignment] = useState<{ accountId: string; planId: string; planName: string; currentPlanName: string } | null>(null);
+  const [subscriptionPlans, setSubscriptionPlans] = useState<WebSubscriptionPlan[]>([]);
+  const [editingPlanId, setEditingPlanId] = useState("");
+  const [planName, setPlanName] = useState("");
+  const [planPrice, setPlanPrice] = useState("");
+  const [planQuota, setPlanQuota] = useState("");
+  const [planPeriodKind, setPlanPeriodKind] = useState<"none" | "day" | "week">("none");
+  const [planPeriodQuota, setPlanPeriodQuota] = useState("");
+  const [planActive, setPlanActive] = useState(true);
   const [eventStreamStatus, setEventStreamStatus] = useState<RuntimeEventConnectionStatus>("disconnected");
   const [lastBillingSync, setLastBillingSync] = useState<Date | null>(null);
-  const [quota, setQuota] = useState("0.00");
   const [adjustment, setAdjustment] = useState("");
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState(true);
@@ -115,17 +189,14 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
 
   async function loadAccount(id: string) {
     const requestVersion = ++accountLoadVersion.current;
-    if (!id) { setGrant(null); setBilling(null); setLoading(false); return; }
+    if (!id) { setBilling(null); setLoading(false); return; }
     setLoading(true);
-    setGrant(null);
     setBilling(null);
     setFeedback(null);
     try {
-      const [authorization, accountBilling] = await Promise.all([api.webAuth.adminAuthorization(id), api.webAuth.adminAccountBilling(id)]);
+      const accountBilling = await api.webAuth.adminAccountBilling(id);
       if (requestVersion !== accountLoadVersion.current) return;
-      setGrant(authorization.grant);
       setBilling(accountBilling);
-      setQuota(((authorization.grant.monthly_quota_fen ?? 0) / 100).toFixed(2));
     } catch (error) {
       if (requestVersion !== accountLoadVersion.current) return;
       setFeedback({ kind: "error", text: error instanceof Error ? error.message : t("settings.billingReadFailed") });
@@ -140,6 +211,12 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
         if (active) {
           setInputPrice((price.input_price_fen_per_million / 100).toFixed(2));
           setOutputPrice((price.output_price_fen_per_million / 100).toFixed(2));
+        }
+      }));
+      tasks.push(api.webAuth.adminSubscriptionPlans().then(({ items }) => {
+        if (active) {
+          setSubscriptionPlans(items);
+          setSelectedAssignmentPlanId((current) => items.some((plan) => plan.id === current && plan.active) ? current : items.find((plan) => plan.active)?.id ?? "");
         }
       }));
       tasks.push(api.webAuth.adminPayHydroSettings().then((settings) => {
@@ -158,9 +235,9 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
         if (active) {
           setBilling(value);
           setTopUpOrder(value.pending_topup_order ?? null);
+          const plans = value.subscription_plans ?? [];
+          if (plans.length) setSelectedPlanId((current) => plans.some((plan) => plan.id === current) ? current : plans[0].id);
           setLastBillingSync(new Date());
-          const options = value.topup_amounts_fen ?? [];
-          if (options.length) setTopUpAmountFen((current) => options.includes(current) ? current : options[0]);
         }
       }));
     }
@@ -205,8 +282,10 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
   }, [admin, topUpOrder?.id, t]);
 
   useEffect(() => {
-    if (!ENABLE_TOP_UP_STATUS_POLLING || !topUpOrder || topUpOrder.status !== "pending") return;
+    if (!topUpOrder || topUpOrder.status !== "pending") return;
     let active = true;
+    let timer: number | undefined;
+    const delay = eventStreamStatus === "connected" ? 15000 : 5000;
     const poll = async () => {
       try {
         const result = await api.webAuth.billingTopUpOrder(topUpOrder.id);
@@ -215,23 +294,106 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
         if (result.order.status === "paid") {
           setBilling(await api.webAuth.billing());
           setFeedback({ kind: "success", text: t("settings.billingTopUpPaid") });
+          return;
         }
       } catch (error) {
         if (active) setFeedback({ kind: "error", text: error instanceof Error ? error.message : t("settings.billingTopUpQueryFailed") });
       }
+      if (active) timer = window.setTimeout(() => { void poll(); }, delay);
     };
-    const timer = window.setInterval(() => { void poll(); }, 3000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [topUpOrder?.id, topUpOrder?.status, t]);
+    timer = window.setTimeout(() => { void poll(); }, delay);
+    return () => { active = false; if (timer !== undefined) window.clearTimeout(timer); };
+  }, [eventStreamStatus, topUpOrder?.id, topUpOrder?.status, t]);
 
   async function createTopUp() {
+    const yuan = Number(topUpAmount);
+    const amountFen = Math.round(yuan * 100);
+    if (!Number.isFinite(yuan) || yuan < 1 || yuan > 100_000_000 || Math.abs(yuan * 100 - amountFen) > 0.000001) {
+      setFeedback({ kind: "error", text: t("settings.billingTopUpAmountInvalid") });
+      return;
+    }
     setBusy(true);
     setFeedback(null);
     try {
-      const result = await api.webAuth.createBillingTopUp(topUpAmountFen);
+      const result = await api.webAuth.createBillingTopUp(amountFen);
       setTopUpOrder(result.order);
     } catch (error) {
       setFeedback({ kind: "error", text: error instanceof Error ? error.message : t("settings.billingTopUpCreateFailed") });
+    } finally { setBusy(false); }
+  }
+
+  async function createSubscription() {
+    if (!selectedPlanId) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const result = await api.webAuth.createBillingSubscription(selectedPlanId);
+      setTopUpOrder(result.order);
+    } catch (error) {
+      setFeedback({ kind: "error", text: error instanceof Error ? error.message : t("settings.billingSubscribeFailed") });
+    } finally { setBusy(false); }
+  }
+
+  async function assignSubscription() {
+    if (!pendingAssignment || busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      setBilling(await api.webAuth.adminAssignSubscription(pendingAssignment.accountId, pendingAssignment.planId));
+      setFeedback({ kind: "success", text: t("settings.billingAssignPlanSaved", { name: pendingAssignment.planName }) });
+    } catch (error) {
+      setFeedback({ kind: "error", text: error instanceof Error ? error.message : t("settings.billingAssignPlanFailed") });
+    } finally { setBusy(false); setPendingAssignment(null); }
+  }
+
+  function editPlan(plan: WebSubscriptionPlan) {
+    setEditingPlanId(plan.id);
+    setPlanName(plan.name);
+    setPlanPrice((plan.price_fen / 100).toFixed(2));
+    setPlanQuota((plan.monthly_quota_fen / 100).toFixed(2));
+    setPlanPeriodKind(plan.period_kind);
+    setPlanPeriodQuota(plan.period_quota_fen ? (plan.period_quota_fen / 100).toFixed(2) : "");
+    setPlanActive(plan.active);
+  }
+
+  function resetPlanForm() {
+    setEditingPlanId("");
+    setPlanName("");
+    setPlanPrice("");
+    setPlanQuota("");
+    setPlanPeriodKind("none");
+    setPlanPeriodQuota("");
+    setPlanActive(true);
+  }
+
+  async function savePlan(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const priceFen = Math.round(Number(planPrice) * 100);
+    const quotaFen = Math.round(Number(planQuota) * 100);
+    const periodFen = Math.round(Number(planPeriodQuota || 0) * 100);
+    if (!planName.trim() || !Number.isFinite(priceFen) || priceFen < 1 || !Number.isFinite(quotaFen) || quotaFen < 1 ||
+        (planPeriodKind !== "none" && (!Number.isFinite(periodFen) || periodFen < 1 || periodFen > quotaFen)) ||
+        Math.abs(Number(planPrice) * 100 - priceFen) > 0.000001 || Math.abs(Number(planQuota) * 100 - quotaFen) > 0.000001 ||
+        (planPeriodKind !== "none" && Math.abs(Number(planPeriodQuota) * 100 - periodFen) > 0.000001)) {
+      setFeedback({ kind: "error", text: t("settings.billingPlanValidation") });
+      return;
+    }
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const payload = { name: planName.trim(), price_fen: priceFen, monthly_quota_fen: quotaFen, period_kind: planPeriodKind, period_quota_fen: planPeriodKind === "none" ? 0 : periodFen, active: planActive };
+      const result = editingPlanId
+        ? await api.webAuth.updateAdminSubscriptionPlan(editingPlanId, payload)
+        : await api.webAuth.createAdminSubscriptionPlan(payload);
+      setSubscriptionPlans((current) => {
+        const next = current.filter((plan) => plan.id !== result.plan.id);
+        next.push(result.plan);
+        return next.sort((a, b) => a.price_fen - b.price_fen || a.name.localeCompare(b.name));
+      });
+      resetPlanForm();
+      setFeedback({ kind: "success", text: t("settings.billingPlanSaved") });
+    } catch (error) {
+      setFeedback({ kind: "error", text: error instanceof Error ? error.message : t("settings.billingPlanSaveFailed") });
     } finally { setBusy(false); }
   }
 
@@ -284,45 +446,6 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
     }
   }
 
-  async function saveSubscription() {
-    if (!grant || grant.account_id !== accountId) return;
-    const yuan = Number(quota);
-    if (!Number.isFinite(yuan) || yuan < 0 || Math.abs(yuan * 100 - Math.round(yuan * 100)) > 0.000001) {
-      setFeedback({ kind: "error", text: t("settings.billingSubscriptionValidation") });
-      return;
-    }
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const result = await api.webAuth.saveAuthorization(accountId, {
-        api_enabled: grant.api_enabled, service_enabled: grant.service_enabled,
-        all_agents: grant.all_agents, allowed_agents: grant.allowed_agents,
-        allowed_models: grant.allowed_models,
-        monthly_quota_fen: Math.round(yuan * 100), concurrency_limit: grant.concurrency_limit,
-      });
-      const savedQuotaFen = result.grant.monthly_quota_fen ?? Math.round(yuan * 100);
-      setGrant(result.grant);
-      setQuota((savedQuotaFen / 100).toFixed(2));
-      setBilling((current) => {
-        if (!current || current.account_id !== accountId || !current.monthly_subscription) return current;
-        const quotaUnits = savedQuotaFen * 1_000_000;
-        const usedUnits = current.monthly_subscription.used_units;
-        const reservedUnits = current.monthly_subscription.reserved_units;
-        return {
-          ...current,
-          monthly_subscription: {
-            ...current.monthly_subscription,
-            quota_fen: savedQuotaFen,
-            remaining_units: Math.max(quotaUnits - usedUnits - reservedUnits, 0),
-          },
-        };
-      });
-      setFeedback({ kind: "success", text: t("settings.billingSubscriptionSaved") });
-    } catch (error) {
-      setFeedback({ kind: "error", text: error instanceof Error ? error.message : t("settings.billingSubscriptionSaveFailed") });
-    } finally { setBusy(false); }
-  }
-
   async function adjustBalance(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const yuan = Number(adjustment);
@@ -358,6 +481,23 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
       </div>
     </section>}
     {admin && <section className="web-billing-section">
+      <h2>{t("settings.billingPlansSection")}</h2>
+      <p className="web-auth-hint">{t("settings.billingPlansDescription")}</p>
+      <form className="web-billing-plan-catalog-form" onSubmit={(event) => void savePlan(event)}>
+        <label>{t("settings.billingPlanName")}<input value={planName} maxLength={80} onChange={(event) => setPlanName(event.target.value)} disabled={busy} /></label>
+        <label>{t("settings.billingPlanPrice")}<input type="number" min="0.01" step="0.01" value={planPrice} onChange={(event) => setPlanPrice(event.target.value)} disabled={busy} /></label>
+        <label>{t("settings.billingPlanMonthlyQuota")}<input type="number" min="0.01" step="0.01" value={planQuota} onChange={(event) => setPlanQuota(event.target.value)} disabled={busy} /></label>
+        <label>{t("settings.billingPeriodKind")}<select value={planPeriodKind} onChange={(event) => setPlanPeriodKind(event.target.value as "none" | "day" | "week")} disabled={busy}><option value="none">{t("settings.billingNoPeriodLimit")}</option><option value="day">{t("settings.billingDailyLimit")}</option><option value="week">{t("settings.billingWeeklyLimit")}</option></select></label>
+        {planPeriodKind !== "none" && <label>{t("settings.billingPeriodQuota")}<input type="number" min="0.01" step="0.01" value={planPeriodQuota} onChange={(event) => setPlanPeriodQuota(event.target.value)} disabled={busy} /></label>}
+        <label className="web-billing-plan-active"><input type="checkbox" checked={planActive} onChange={(event) => setPlanActive(event.target.checked)} disabled={busy} />{t("settings.billingPlanAvailable")}</label>
+        <div className="web-billing-plan-actions"><button className="primary" type="submit" disabled={busy}>{editingPlanId ? t("settings.billingPlanUpdate") : t("settings.billingPlanCreate")}</button>{editingPlanId && <button type="button" onClick={resetPlanForm} disabled={busy}>{t("common.cancel")}</button>}</div>
+      </form>
+      <div className="web-billing-plan-list">{subscriptionPlans.map((plan) => <div className="web-billing-plan-row" key={plan.id}>
+        <div><strong>{plan.name}</strong><span>{amount(plan.price_fen * 1_000_000)} / {t("settings.billingPerMonth")} · {t("settings.billingPlanIncludes", { amount: amount(plan.monthly_quota_fen * 1_000_000) })}{plan.period_kind !== "none" ? ` · ${t(plan.period_kind === "day" ? "settings.billingDailyLimit" : "settings.billingWeeklyLimit")} ${amount(plan.period_quota_fen * 1_000_000)}` : ""}</span></div>
+        <div><span>{plan.active ? t("settings.billingPlanAvailable") : t("settings.billingPlanUnavailable")}</span><button type="button" onClick={() => editPlan(plan)} disabled={busy}>{t("settings.billingPlanEdit")}</button></div>
+      </div>)}{!subscriptionPlans.length && <p className="web-auth-hint">{t("settings.billingPlansEmpty")}</p>}</div>
+    </section>}
+    {admin && <section className="web-billing-section">
       <h2>{t("settings.billingPayHydroSection")}</h2>
       <p className="web-auth-hint">{t("settings.billingPayHydroDescription")}</p>
       <div className="web-billing-payhydro-form">
@@ -372,28 +512,43 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
     </section>}
     {!admin && billing && <>
       <BillingSummary billing={billing} t={t} />
-      <BillingTopUp billing={billing} amountFen={topUpAmountFen} onAmountChange={setTopUpAmountFen} onCreate={() => void createTopUp()} busy={busy} order={topUpOrder} t={t} />
+      <BillingTopUp billing={billing} amountYuan={topUpAmount} onAmountChange={setTopUpAmount} onCreate={() => void createTopUp()} selectedPlanId={selectedPlanId} onPlanChange={setSelectedPlanId} onSubscribe={() => void createSubscription()} busy={busy} order={topUpOrder} t={t} />
+      <BillingHistory billing={billing} t={t} />
     </>}
     {admin && <section className="web-billing-section">
       <h2>{t("settings.billingAccountsSection")}</h2>
       <label className="web-billing-account-picker">{t("settings.billingSelectAccount")}<select aria-label={t("settings.billingAccountAccessible")} value={accountId} disabled={!accounts.length || busy} onChange={(event) => setAccountId(event.target.value)}><option value="">{t("settings.billingSelectAccountPlaceholder")}</option>{accounts.map((item) => <option key={item.id} value={item.id}>{item.display_name}（{item.login} · {item.email}）</option>)}</select></label>
-      {loading ? <p className="web-auth-hint">{t("settings.billingAccountLoading")}</p> : billing && grant ? <>
-        <div className="web-auth-summary"><div><span>{t("settings.billingBalance")}</span><strong>{amount(billing.balance_units)}</strong></div>{(billing.debt_units ?? 0) > 0 && <div><span>{t("settings.billingUnpaid")}</span><strong>{amount(billing.debt_units ?? 0)}</strong></div>}<div><span>{t("settings.billingMonthUsedQuota")}</span><strong>{amount(billing.monthly_subscription?.used_units ?? 0)} / {amount((billing.monthly_subscription?.quota_fen ?? 0) * 1_000_000)}</strong></div><div><span>{t("settings.billingSubscriptionRemaining")}</span><strong>{amount(billing.monthly_subscription?.remaining_units ?? 0)}</strong></div></div>
+      {loading ? <p className="web-auth-hint">{t("settings.billingAccountLoading")}</p> : billing ? <>
+        <div className="web-auth-summary"><div><span>{t("settings.billingBalance")}</span><strong>{amount(billing.balance_units)}</strong></div>{(billing.debt_units ?? 0) > 0 && <div><span>{t("settings.billingUnpaid")}</span><strong>{amount(billing.debt_units ?? 0)}</strong></div>}<div><span>{t("settings.billingMonthUsedQuota")}</span><strong>{amount(billing.monthly_subscription?.used_units ?? 0)} / {amount((billing.monthly_subscription?.quota_fen ?? 0) * 1_000_000)}</strong></div><div><span>{t("settings.billingSubscriptionRemaining")}</span><strong>{amount(billing.monthly_subscription?.remaining_units ?? 0)}</strong></div>{billing.monthly_subscription?.period_kind && billing.monthly_subscription.period_kind !== "none" && <div><span>{t(billing.monthly_subscription.period_kind === "day" ? "settings.billingDailyLimit" : "settings.billingWeeklyLimit")}</span><strong>{amount(billing.monthly_subscription.period_used_units ?? 0)} / {amount((billing.monthly_subscription.period_quota_fen ?? 0) * 1_000_000)}</strong></div>}</div>
+        <BillingSubscriptions billing={billing} t={t} />
         <div className="web-billing-plan-form">
-          <label>{t("settings.billingSubscriptionAmountLabel")}<input aria-label={t("settings.billingSubscriptionAmountAccessible")} type="number" min="0" step="0.01" value={quota} onChange={(event) => setQuota(event.target.value)} disabled={busy} /></label>
-          <p className="web-auth-hint">{t("settings.billingSubscriptionDescription")}</p>
-          <button className="web-auth-submit" type="button" onClick={() => void saveSubscription()} disabled={busy}>{t("settings.billingSaveSubscription")}</button>
+          <label>{t("settings.billingAssignPlanLabel")}<select aria-label={t("settings.billingAssignPlanAccessible")} value={selectedAssignmentPlanId} onChange={(event) => setSelectedAssignmentPlanId(event.target.value)} disabled={busy || !subscriptionPlans.some((plan) => plan.active)}>
+            {subscriptionPlans.filter((plan) => plan.active).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {amount(plan.price_fen * 1_000_000)} / {t("settings.billingPerMonth")} · {t("settings.billingPlanIncludes", { amount: amount(plan.monthly_quota_fen * 1_000_000) })}{plan.period_kind !== "none" ? ` · ${t(plan.period_kind === "day" ? "settings.billingDailyLimit" : "settings.billingWeeklyLimit")} ${amount(plan.period_quota_fen * 1_000_000)}` : ""}</option>)}
+          </select></label>
+          <p className="web-auth-hint">{t("settings.billingAssignPlanDescription")}</p>
+          <button className="web-auth-submit" type="button" onClick={() => {
+            const plan = subscriptionPlans.find((item) => item.id === selectedAssignmentPlanId && item.active);
+            if (plan) setPendingAssignment({ accountId, planId: plan.id, planName: plan.name, currentPlanName: billing.current_subscription?.plan_name ?? t("settings.billingNoCurrentPlan") });
+          }} disabled={busy || !selectedAssignmentPlanId}>{busy ? t("settings.billingProcessing") : t("settings.billingAssignPlan")}</button>
         </div>
         <form className="web-billing-balance-form" onSubmit={(event) => void adjustBalance(event)}>
           <label>{t("settings.billingAdjustmentAmountLabel")}<input aria-label={t("settings.billingAdjustmentAmountAccessible")} type="number" step="0.01" value={adjustment} onChange={(event) => setAdjustment(event.target.value)} placeholder={t("settings.billingAdjustmentAmountPlaceholder")} disabled={busy} /></label>
           <label>{t("settings.billingAdjustmentNoteLabel")}<input aria-label={t("settings.billingAdjustmentNoteAccessible")} value={note} onChange={(event) => setNote(event.target.value)} maxLength={200} placeholder={t("settings.billingAdjustmentNotePlaceholder")} disabled={busy} /></label>
           <button className="web-auth-submit" type="submit" disabled={busy}>{busy ? t("settings.billingProcessing") : t("settings.billingAdjustBalance")}</button>
         </form>
-        <BillingHistory transactions={billing.transactions.slice(0, 10)} t={t} />
+        <BillingHistory key={billing.account_id} billing={billing} admin t={t} />
       </> : !accountId ? <p className="web-auth-hint">{t("settings.billingNoAccounts")}</p> : null}
     </section>}
     {feedback && <p className={feedback.kind === "error" ? "web-auth-error" : "web-auth-message"} role={feedback.kind === "error" ? "alert" : "status"}>{feedback.text}</p>}
     {!admin && loading && <p className="web-auth-hint">{t("settings.billingLoading")}</p>}
     {!admin && !loading && !billing && <p className="web-auth-error" role="alert">{feedback?.text ?? t("settings.billingReadFailed")}</p>}
+    {pendingAssignment && <ModalShell className="conversation-confirmation" role="alertdialog" labelledBy="billing-assignment-title" onClose={() => { if (!busy) setPendingAssignment(null); }}>
+      <div className="confirmation-heading"><h2 id="billing-assignment-title">{t("settings.billingAssignPlan")}</h2></div>
+      <p>{t("settings.billingAssignPlanConfirm", { current: pendingAssignment.currentPlanName, next: pendingAssignment.planName })}</p>
+      <footer>
+        <button type="button" onClick={() => setPendingAssignment(null)} disabled={busy}>{t("common.cancel")}</button>
+        <button type="button" className="danger" onClick={() => void assignSubscription()} disabled={busy}>{busy ? t("settings.billingProcessing") : t("settings.billingAssignPlan")}</button>
+      </footer>
+    </ModalShell>}
   </section>;
 }

@@ -1056,7 +1056,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
               <button type="button" className="settings-navigation-group-toggle" aria-expanded={expandedAdminNavGroups.administration} aria-controls="settings-nav-administration" onClick={() => setExpandedAdminNavGroups((current) => ({ ...current, administration: !current.administration }))}><span>用户与计费</span>{expandedAdminNavGroups.administration ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}</button>
               <div hidden={!expandedAdminNavGroups.administration} className="settings-navigation-group-items" id="settings-nav-administration">
                 <button type="button" className={section === "users" ? "selected" : ""} onClick={() => setSection("users")} aria-current={section === "users" ? "page" : undefined}><UserRound size={16} /><span>用户管理</span></button>
-                <button type="button" className={section === "billing" ? "selected" : ""} onClick={() => setSection("billing")} aria-current={section === "billing" ? "page" : undefined}><WalletCards size={16} /><span>Token 费用</span></button>
+                <button type="button" className={section === "billing" ? "selected" : ""} onClick={() => setSection("billing")} aria-current={section === "billing" ? "page" : undefined}><WalletCards size={16} /><span>订阅管理</span></button>
                 <button type="button" className={section === "configManagement" ? "selected" : ""} onClick={() => setSection("configManagement")} aria-current={section === "configManagement" ? "page" : undefined}><Settings2 size={16} /><span>SMTP服务管理</span></button>
               </div>
             </div>

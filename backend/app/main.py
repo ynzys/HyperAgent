@@ -1284,6 +1284,7 @@ async def send_embedded_agent_message(session_id: str, body: AgentServiceMessage
         if billing_account is None or billing_account.status != "active":
             raise HTTPException(402, api_error("billing_account_unavailable", "Agent Service billing account is unavailable"))
         billing_grant = await asyncio.to_thread(WEB_IDENTITY_STORE.service_grant, billing_account_id)
+        month_key = billing_grant.subscription_cycle_key or month_key
         input_price, output_price = await asyncio.to_thread(WEB_IDENTITY_STORE.token_prices_fen_per_million)
     content = body.content.strip()
     context = str(record.get("context") or "").strip()
@@ -1312,39 +1313,41 @@ async def send_embedded_agent_message(session_id: str, body: AgentServiceMessage
             active_conversation_ids: set[str] = set()
             run_usage: dict[str, tuple[int, int]] = {}
             used_tokens = 0
-            project_id = record["project_id"]
-            conversations = {}
-            for lifecycle_state in ("active", "archived"):
-                conversations.update({item.id: item for item in await asyncio.to_thread(store.conversations, project_id, lifecycle_state)})
-            for conversation in conversations.values():
-                detail = await asyncio.to_thread(store.conversation_detail, conversation.id)
-                for previous_run in detail.runs:
-                    status = str(getattr(previous_run.status, "value", previous_run.status))
-                    if status in {"queued", "resolving", "running", "waiting_approval", "resuming"}:
-                        active_run_ids.add(previous_run.id)
-                        active_conversation_ids.add(conversation.id)
-                    input_tokens = output_tokens = 0
-                    for _, kind, payload in await asyncio.to_thread(store.events_after, previous_run.id, 0):
-                        if kind != "model_usage" or not isinstance(payload, dict):
-                            continue
-                        total = payload.get("total_tokens")
-                        total = total if isinstance(total, int) and not isinstance(total, bool) and total >= 0 else 0
-                        event_input = payload.get("input_tokens")
-                        event_output = payload.get("output_tokens")
-                        event_input = event_input if isinstance(event_input, int) and not isinstance(event_input, bool) and event_input >= 0 else None
-                        event_output = event_output if isinstance(event_output, int) and not isinstance(event_output, bool) and event_output >= 0 else None
-                        if event_input is None and event_output is None:
-                            event_input, event_output = total, 0
-                        elif event_input is None:
-                            event_input = max(total - (event_output or 0), 0)
-                        elif event_output is None:
-                            event_output = max(total - event_input, 0)
-                        input_tokens += event_input
-                        output_tokens += event_output
-                    run_usage[previous_run.id] = (input_tokens, output_tokens)
-                    started_at = getattr(previous_run, "started_at", None)
-                    if started_at and str(started_at).startswith(month_key):
-                        used_tokens += input_tokens + output_tokens
+            project_ids = set(await asyncio.to_thread(WEB_IDENTITY_STORE.owned_project_ids, billing_account_id))
+            project_ids.add(record["project_id"])
+            for project_id in project_ids:
+                conversations = {}
+                for lifecycle_state in ("active", "archived"):
+                    conversations.update({item.id: item for item in await asyncio.to_thread(store.conversations, project_id, lifecycle_state)})
+                for conversation in conversations.values():
+                    detail = await asyncio.to_thread(store.conversation_detail, conversation.id)
+                    for previous_run in detail.runs:
+                        status = str(getattr(previous_run.status, "value", previous_run.status))
+                        if status in {"queued", "resolving", "running", "waiting_approval", "resuming"}:
+                            active_run_ids.add(previous_run.id)
+                            active_conversation_ids.add(conversation.id)
+                        input_tokens = output_tokens = 0
+                        for _, kind, payload in await asyncio.to_thread(store.events_after, previous_run.id, 0):
+                            if kind != "model_usage" or not isinstance(payload, dict):
+                                continue
+                            total = payload.get("total_tokens")
+                            total = total if isinstance(total, int) and not isinstance(total, bool) and total >= 0 else 0
+                            event_input = payload.get("input_tokens")
+                            event_output = payload.get("output_tokens")
+                            event_input = event_input if isinstance(event_input, int) and not isinstance(event_input, bool) and event_input >= 0 else None
+                            event_output = event_output if isinstance(event_output, int) and not isinstance(event_output, bool) and event_output >= 0 else None
+                            if event_input is None and event_output is None:
+                                event_input, event_output = total, 0
+                            elif event_input is None:
+                                event_input = max(total - (event_output or 0), 0)
+                            elif event_output is None:
+                                event_output = max(total - event_input, 0)
+                            input_tokens += event_input
+                            output_tokens += event_output
+                        run_usage[previous_run.id] = (input_tokens, output_tokens)
+                        started_at = getattr(previous_run, "started_at", None)
+                        if started_at and str(started_at).startswith(month_key):
+                            used_tokens += input_tokens + output_tokens
             try:
                 estimate = await asyncio.to_thread(service.context_usage, record["conversation_id"], content)
                 estimated_input_tokens = max(int(estimate.estimated_prompt_tokens), 1)
@@ -1359,6 +1362,8 @@ async def send_embedded_agent_message(session_id: str, body: AgentServiceMessage
                     conversation_id=record["conversation_id"],
                     month_key=month_key,
                     monthly_quota_fen=billing_grant.monthly_quota_fen,
+                    subscription_period_kind=billing_grant.subscription_period_kind,
+                    subscription_period_quota_fen=billing_grant.subscription_period_quota_fen,
                     concurrency_limit=billing_grant.concurrency_limit,
                     used_tokens=used_tokens,
                     active_run_ids=active_run_ids,

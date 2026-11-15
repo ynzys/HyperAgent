@@ -23,7 +23,7 @@ vi.mock("../ScheduleSettings", () => ({
 
 import { Settings } from "../Settings";
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const account: WebAccount = {
   id: "user-1",
@@ -38,6 +38,59 @@ const account: WebAccount = {
 };
 
 describe("Web Settings", () => {
+  it.each([false, true])("paginates history without changing the account summary (admin=%s)", async (admin) => {
+    const { WebBillingSettings } = await import("../WebBillingSettings");
+    const tx = { id: "tx-page-one", amount_units: 100_000_000, kind: "adjustment" as const, tokens: 0, token_price_fen_per_million: 0, run_id: null, note: "First page record", input_tokens: null, output_tokens: null, input_price_fen_per_million: 0, output_price_fen_per_million: 0, input_amount_units: null, output_amount_units: null, created_at: "2026-11-15T10:00:00Z" };
+    const first = { account_id: account.id, balance_units: 300_000_000, transactions: [tx], transactions_pagination: { page: 1, page_size: 10, total: 11, pages: 2 }, input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY" as const, balance_unit: "1e-8 CNY" };
+    const second = { ...first, transactions: [{ ...tx, id: "tx-page-two", note: "Second page record" }], transactions_pagination: { ...first.transactions_pagination, page: 2 } };
+    const userRead = vi.spyOn(api.webAuth, "billing").mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValueOnce(first);
+    const adminRead = vi.spyOn(api.webAuth, "adminAccountBilling").mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValueOnce(first);
+    vi.spyOn(api.webAuth, "adminAccounts").mockResolvedValue({ items: [account] });
+    vi.spyOn(api.webAuth, "adminBillingPrice").mockResolvedValue({ input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", unit: "per_million_tokens" });
+    vi.spyOn(api.webAuth, "adminSubscriptionPlans").mockResolvedValue({ items: [] });
+    vi.spyOn(api.webAuth, "adminPayHydroSettings").mockResolvedValue({ api_key: "", api_key_configured: false, base_url: "https://pay.hydrocoder.com/api/v1", managed_settings_available: true });
+    render(<WebBillingSettings admin={admin} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Balance history (11)" }));
+    expect(screen.getByText("First page record")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("Second page record")).toBeInTheDocument();
+    if (admin) expect(adminRead).toHaveBeenLastCalledWith(account.id, 2);
+    else expect(userRead).toHaveBeenLastCalledWith(2);
+    expect(screen.queryByText("First page record")).not.toBeInTheDocument();
+    expect(screen.getByText("Page 2 / 2 · 11 records")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(await screen.findByText("First page record")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Balance history (11)" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it.each([false, true])("shows paid future subscriptions with dates and allowance (admin=%s)", async (admin) => {
+    const { WebBillingSettings } = await import("../WebBillingSettings");
+    const billing = {
+      account_id: account.id, balance_units: 0, transactions: [], input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY" as const, balance_unit: "1e-8 CNY",
+      current_subscription: { id: "current", plan_name: "Current Standard", price_fen: 9900, starts_at: "2026-11-15T08:00:00Z", expires_at: "2026-12-15T08:00:00Z" },
+      upcoming_subscriptions: [
+        { id: "future-one", plan_name: "Next Basic", price_fen: 100, monthly_quota_fen: 500, period_kind: "day" as const, period_quota_fen: 100, starts_at: "2026-12-15T08:00:00Z", expires_at: "2027-01-15T08:00:00Z" },
+        { id: "future-two", plan_name: "Later Standard", price_fen: 9900, monthly_quota_fen: 9900, period_kind: "none" as const, period_quota_fen: 0, starts_at: "2027-01-15T08:00:00Z", expires_at: "2027-02-15T08:00:00Z" },
+      ],
+    };
+    vi.spyOn(api.webAuth, "billing").mockResolvedValue(billing);
+    vi.spyOn(api.webAuth, "adminAccountBilling").mockResolvedValue(billing);
+    vi.spyOn(api.webAuth, "adminAccounts").mockResolvedValue({ items: [account] });
+    vi.spyOn(api.webAuth, "adminBillingPrice").mockResolvedValue({ input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", unit: "per_million_tokens" });
+    vi.spyOn(api.webAuth, "adminSubscriptionPlans").mockResolvedValue({ items: [] });
+    vi.spyOn(api.webAuth, "adminPayHydroSettings").mockResolvedValue({ api_key: "", api_key_configured: false, base_url: "https://pay.hydrocoder.com/api/v1", managed_settings_available: true });
+    render(<WebBillingSettings admin={admin} />);
+    const region = await screen.findByRole("region", { name: "Upcoming subscriptions" });
+    expect(within(region).getAllByText(/Next Basic|Later Standard/).map((item) => item.textContent)).toEqual(["Next Basic", "Later Standard"]);
+    expect(within(region).getByText(/Period allowance: ¥5.00.*Daily limit: ¥1.00/)).toBeInTheDocument();
+    expect(within(region).getByText("¥99.00")).toBeInTheDocument();
+    expect(within(region).getAllByText(/ends at expiry/)).toHaveLength(2);
+    expect(screen.getByText(/Current plan: Current Standard/)).toHaveTextContent(/current period:/);
+    expect(screen.queryByText(/allowance this month/)).not.toBeInTheDocument();
+  });
+
   it("provides token pricing on a dedicated administrator page", async () => {
     const onSectionChange = vi.fn();
     const getPrice = vi.spyOn(api.webAuth, "adminBillingPrice").mockResolvedValue({ input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", unit: "per_million_tokens" });
@@ -47,9 +100,15 @@ describe("Web Settings", () => {
       .mockResolvedValueOnce({ api_key: "new-secret", api_key_configured: true, base_url: "https://pay.example.test/api/v1", managed_settings_available: true, message: "PayHydro saved" })
       .mockResolvedValueOnce({ api_key: "", api_key_configured: false, base_url: "https://pay.example.test/api/v1", managed_settings_available: true, message: "PayHydro saved" });
     vi.spyOn(api.webAuth, "adminAccounts").mockResolvedValue({ items: [account] });
-    const getAuthorization = vi.spyOn(api.webAuth, "adminAuthorization").mockResolvedValue({ account, grant: { account_id: account.id, api_enabled: true, service_enabled: true, all_agents: false, allowed_agents: ["writer"], allowed_models: [], monthly_quota_fen: 1000, concurrency_limit: 2, revision: 1 } });
-    const getBilling = vi.spyOn(api.webAuth, "adminAccountBilling").mockResolvedValue({ account_id: account.id, balance_units: 250_000_000, monthly_subscription: { month_key: "2026-11", quota_fen: 1000, used_units: 250_000_000, reserved_units: 0, remaining_units: 750_000_000 }, transactions: [{ id: "tx-admin", amount_units: -100_000_000, kind: "usage", tokens: 1000, token_price_fen_per_million: 100, input_tokens: 1000, output_tokens: 0, input_price_fen_per_million: 100, output_price_fen_per_million: 200, input_amount_units: 100_000, output_amount_units: 0, run_id: "run-1", note: "模型 Token 用量", created_at: "2026-11-14T10:00:00Z" }] });
-    const saveAuthorization = vi.spyOn(api.webAuth, "saveAuthorization").mockResolvedValue({ grant: { account_id: account.id, api_enabled: true, service_enabled: true, all_agents: false, allowed_agents: ["writer"], allowed_models: [], monthly_quota_fen: 1500, concurrency_limit: 2, revision: 2 } });
+    const plan = { id: "plan-standard", name: "Standard", price_fen: 9900, monthly_quota_fen: 12000, period_kind: "day" as const, period_quota_fen: 1000, active: true };
+    vi.spyOn(api.webAuth, "adminSubscriptionPlans").mockResolvedValue({ items: [plan] });
+    const assignSubscription = vi.spyOn(api.webAuth, "adminAssignSubscription").mockResolvedValue({
+      account_id: account.id, balance_units: 250_000_000,
+      current_subscription: { id: "sub-new", plan_name: plan.name, price_fen: plan.price_fen, starts_at: "2026-11-15T00:00:00Z", expires_at: "2026-12-15T00:00:00Z" },
+      monthly_subscription: { month_key: "sub:sub-new:0", quota_fen: plan.monthly_quota_fen, used_units: 0, reserved_units: 0, remaining_units: plan.monthly_quota_fen * 1_000_000, period_kind: plan.period_kind, period_quota_fen: plan.period_quota_fen, period_used_units: 0, period_reserved_units: 0, period_remaining_units: plan.period_quota_fen * 1_000_000 },
+      transactions: [{ id: "tx-admin", amount_units: -100_000_000, kind: "usage", tokens: 1000, token_price_fen_per_million: 100, input_tokens: 1000, output_tokens: 0, input_price_fen_per_million: 100, output_price_fen_per_million: 200, input_amount_units: 100_000, output_amount_units: 0, run_id: "run-1", note: "模型 Token 用量", created_at: "2026-11-14T10:00:00Z" }],
+    });
+    const getBilling = vi.spyOn(api.webAuth, "adminAccountBilling").mockResolvedValue({ account_id: account.id, balance_units: 250_000_000, current_subscription: { id: "sub-1", plan_name: "Standard", price_fen: 9900, starts_at: "2026-11-01T00:00:00Z", expires_at: "2026-12-01T00:00:00Z" }, monthly_subscription: { month_key: "2026-11", quota_fen: 1000, used_units: 250_000_000, reserved_units: 0, remaining_units: 750_000_000 }, transactions: [{ id: "tx-admin", amount_units: -100_000_000, kind: "usage", tokens: 1000, token_price_fen_per_million: 100, input_tokens: 1000, output_tokens: 0, input_price_fen_per_million: 100, output_price_fen_per_million: 200, input_amount_units: 100_000, output_amount_units: 0, run_id: "run-1", note: "模型 Token 用量", created_at: "2026-11-14T10:00:00Z" }] });
     render(<Settings
       profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
       webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} webAccount={{ ...account, role: "admin" }}
@@ -59,7 +118,7 @@ describe("Web Settings", () => {
     />);
 
     fireEvent.click(screen.getByRole("button", { name: "用户与计费" }));
-    fireEvent.click(screen.getByRole("button", { name: "Token 费用" }));
+    fireEvent.click(screen.getByRole("button", { name: "订阅管理" }));
     expect(onSectionChange).toHaveBeenCalledWith("billing");
     expect(await screen.findByLabelText("Input Token price")).toHaveValue(1);
     expect(await screen.findByLabelText("Output Token price")).toHaveValue(2);
@@ -86,7 +145,24 @@ describe("Web Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save prices" }));
     await waitFor(() => expect(savePrice).toHaveBeenCalledWith(125, 250));
     expect(await screen.findByText("Input and output Token prices were saved.")).toBeInTheDocument();
-    expect(await screen.findByLabelText("Monthly subscription amount (CNY)")).toHaveValue(10);
+    expect(await screen.findByText(/Current plan: Standard/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Monthly subscription amount (CNY)")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Balance adjustment amount (CNY)")).toBeInTheDocument();
+    const nativeConfirm = vi.fn();
+    vi.stubGlobal("confirm", nativeConfirm);
+    fireEvent.click(screen.getByRole("button", { name: "Assign and replace plan" }));
+    const confirmation = screen.getByRole("alertdialog", { name: "Assign and replace plan" });
+    expect(within(confirmation).getByText(/Standard.*Standard/)).toBeInTheDocument();
+    expect(assignSubscription).not.toHaveBeenCalled();
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(assignSubscription).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Assign and replace plan" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Assign and replace plan" }));
+    await waitFor(() => expect(assignSubscription).toHaveBeenCalledWith(account.id, plan.id));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(nativeConfirm).not.toHaveBeenCalled();
+    expect(await screen.findByText(/Current plan: Standard/)).toBeInTheDocument();
     expect(screen.getByText("¥2.50")).toBeInTheDocument();
     const historyToggle = screen.getByRole("button", { name: "Balance history (1)" });
     expect(historyToggle).toHaveAttribute("aria-expanded", "false");
@@ -94,13 +170,6 @@ describe("Web Settings", () => {
     fireEvent.click(historyToggle);
     expect(screen.getByRole("button", { name: "Balance history (1)" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText(/模型 Token 用量/)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Monthly subscription amount (CNY)"), { target: { value: "15.00" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save subscription" }));
-    await waitFor(() => expect(saveAuthorization).toHaveBeenCalledWith(account.id, expect.objectContaining({ monthly_quota_fen: 1500 })));
-    expect(await screen.findByText("Monthly subscription allowance was saved.")).toBeInTheDocument();
-    expect(screen.getByText("¥2.50 / ¥15.00")).toBeInTheDocument();
-    expect(screen.getByText("¥12.50")).toBeInTheDocument();
-    expect(getAuthorization).toHaveBeenCalledOnce();
     expect(getBilling).toHaveBeenCalledOnce();
     expect(getPrice).toHaveBeenCalledOnce();
     expect(getPayHydroSettings).toHaveBeenCalledOnce();
@@ -121,6 +190,7 @@ describe("Web Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "用量与余额" }));
     expect(await screen.findByRole("heading", { name: "Usage and balance", level: 1 })).toBeInTheDocument();
     expect((await screen.findAllByText("¥1.25")).length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByRole("spinbutton", { name: /Top-up amount/ }), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: "Create payment QR code" }));
     await waitFor(() => expect(createTopUp).toHaveBeenCalledWith(1000));
     expect(await screen.findByAltText("WeChat Pay QR code")).toHaveAttribute("src", "data:image/png;base64,cXJjb2Rl");
@@ -157,7 +227,7 @@ describe("Web Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "用量与余额" }));
     expect(await screen.findByAltText("WeChat Pay QR code")).toHaveAttribute("src", "data:image/png;base64,cGF5");
     expect(screen.getByText("Waiting for payment")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Top-up amount" })).toHaveValue("500");
+    expect(screen.getByRole("spinbutton", { name: /Top-up amount/ })).toHaveValue(5);
   });
 
   it("refreshes the top-up and balance when a billing event is pushed", async () => {
@@ -239,6 +309,45 @@ describe("Web Settings", () => {
     expect(getOrder).toHaveBeenCalledOnce();
   });
 
+  it("uses low-frequency polling as a fallback while the event stream is connected", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(api.webAuth, "billing").mockResolvedValue({
+      account_id: account.id,
+      balance_units: 0,
+      input_price_fen_per_million: 100,
+      output_price_fen_per_million: 200,
+      currency: "CNY",
+      balance_unit: "1e-8 CNY",
+      topup_enabled: true,
+      topup_amounts_fen: [500],
+      pending_topup_order: { id: "pending-topup", amount_fen: 500, status: "pending", qr_data: "data:image/png;base64,cGF5", created_at: "2026-11-15T10:00:00Z" },
+      transactions: [],
+    });
+    const getOrder = vi.spyOn(api.webAuth, "billingTopUpOrder").mockResolvedValue({ order: {
+      id: "pending-topup", amount_fen: 500, status: "pending", qr_data: "data:image/png;base64,cGF5", created_at: "2026-11-15T10:00:00Z",
+    } });
+    let reportStatus!: (status: "connected" | "reconnecting" | "disconnected") => void;
+    vi.spyOn(api, "runtimeEvents").mockImplementation((_handler, onStatus) => {
+      reportStatus = onStatus!;
+      return { close: vi.fn() };
+    });
+    render(<Settings
+      profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} webAccount={account}
+      onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()}
+    />);
+    fireEvent.click(screen.getByRole("button", { name: "用量与余额" }));
+    act(() => { reportStatus("disconnected"); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByText("Waiting for payment")).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(getOrder).toHaveBeenCalledOnce();
+    await act(async () => { reportStatus("connected"); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(getOrder).toHaveBeenCalledTimes(2);
+  });
+
   it("shows administrators version information without desktop update controls", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
@@ -258,7 +367,7 @@ describe("Web Settings", () => {
     expect(screen.getByText("Web interface version")).toBeInTheDocument();
     expect(screen.getByText(version)).toBeInTheDocument();
     expect(await screen.findByText("Android app version")).toBeInTheDocument();
-    expect(screen.getByText("0.2.79")).toBeInTheDocument();
+    expect(await screen.findByText("0.2.79")).toBeInTheDocument();
     expect(screen.getByText(/An administrator upgrades the Web service on the server/)).toBeInTheDocument();
     const downloadLink = screen.getByRole("link", { name: "Open Web release downloads" });
     expect(downloadLink).toHaveAttribute("href", "https://hdupdate.myseek.fun/hydroagent/web/download.html");
@@ -293,7 +402,7 @@ describe("Web Settings", () => {
     expect(screen.getByText("Web interface version")).toBeInTheDocument();
     expect(screen.getByText(version)).toBeInTheDocument();
     expect(await screen.findByText("Android app version")).toBeInTheDocument();
-    expect(screen.getByText("0.2.79")).toBeInTheDocument();
+    expect(await screen.findByText("0.2.79")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Open Web release downloads" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Android app download page" })).toHaveAttribute("href", "https://hdupdate.myseek.fun/hydroagent/app/android/download.html");
   });

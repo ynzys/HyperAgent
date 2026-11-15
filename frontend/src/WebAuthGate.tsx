@@ -606,7 +606,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
         api_enabled: managedGrant.api_enabled, service_enabled: managedGrant.service_enabled,
         all_agents: managedGrant.all_agents,
         allowed_agents: allowedAgents,
-        allowed_models: managedGrant.allowed_models, monthly_quota_fen: managedGrant.monthly_quota_fen ?? 0,
+        allowed_models: managedGrant.allowed_models,
         concurrency_limit: managedGrant.concurrency_limit,
       });
       if (requestId === managedAuthorizationRequest.current && activeManagedAccountId === accountId) {

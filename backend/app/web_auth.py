@@ -38,7 +38,7 @@ from typing import Callable, Literal
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
@@ -627,7 +627,6 @@ class AdminServiceGrantRequest(BaseModel):
     all_agents: bool = False
     allowed_agents: list[str] = Field(default_factory=list, max_length=MAX_SERVICE_GRANT_ITEMS)
     allowed_models: list[str] = Field(default_factory=list, max_length=MAX_SERVICE_GRANT_ITEMS)
-    monthly_quota_fen: int = Field(default=0, ge=0, le=MAX_ACCOUNT_CREDIT_FEN)
     concurrency_limit: int = Field(default=3, ge=1, le=MAX_CONCURRENCY_LIMIT)
 
 
@@ -643,9 +642,29 @@ class AdminBalanceAdjustmentRequest(BaseModel):
     note: str = Field(min_length=1, max_length=200)
 
 
+class AdminSubscriptionAssignmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan_id: str = Field(min_length=1, max_length=64)
+
+
 class BillingTopUpRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    amount_fen: int = Field(gt=0, le=MAX_ACCOUNT_CREDIT_FEN)
+    amount_fen: int = Field(ge=100, le=MAX_ACCOUNT_CREDIT_FEN)
+
+
+class BillingSubscribeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan_id: str = Field(min_length=1, max_length=64)
+
+
+class AdminSubscriptionPlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=80)
+    price_fen: int = Field(ge=100, le=MAX_ACCOUNT_CREDIT_FEN)
+    monthly_quota_fen: int = Field(ge=1, le=MAX_ACCOUNT_CREDIT_FEN)
+    period_kind: str = Field(default="none", pattern="^(none|day|week)$")
+    period_quota_fen: int = Field(default=0, ge=0, le=MAX_ACCOUNT_CREDIT_FEN)
+    active: bool = True
 
 
 class AdminPayHydroSettingsRequest(BaseModel):
@@ -663,7 +682,6 @@ class AdminPermissionReviewRequest(BaseModel):
     all_agents: bool | None = None
     allowed_agents: list[str] | None = Field(default=None, max_length=MAX_SERVICE_GRANT_ITEMS)
     allowed_models: list[str] | None = Field(default=None, max_length=MAX_SERVICE_GRANT_ITEMS)
-    monthly_quota_fen: int | None = Field(default=None, ge=0, le=MAX_ACCOUNT_CREDIT_FEN)
     concurrency_limit: int | None = Field(default=None, ge=1, le=MAX_CONCURRENCY_LIMIT)
 
 
@@ -898,7 +916,7 @@ def create_web_auth_router(
         return payment_setting("HYDROAGENT_PAYHYDRO_BASE_URL", "https://pay.hydrocoder.com/api/v1").rstrip("/")
 
     def payment_order_payload(order: dict[str, object]) -> dict[str, object]:
-        return {key: order.get(key) for key in ("id", "amount_fen", "status", "qr_data", "created_at", "paid_at")}
+        return {key: order.get(key) for key in ("id", "amount_fen", "status", "qr_data", "created_at", "paid_at", "product_kind", "plan_name")}
 
     async def refresh_payment_order(order: dict[str, object], account_id: str) -> dict[str, object]:
         if order["status"] != "pending":
@@ -939,6 +957,30 @@ def create_web_auth_router(
         if publish is not None:
             publish("billing.updated", account_id=account_id)
             logger.info("Billing update event published after payment state change")
+
+    payment_reconcile_state: dict[str, tuple[float, str]] = {}
+    payment_reconcile_inflight: set[str] = set()
+
+    async def reconcile_pending_payments(account_id: str, *, exclude_order_id: str | None = None) -> None:
+        if not payhydro_api_key() or account_id in payment_reconcile_inflight:
+            return
+        last_check, cursor = payment_reconcile_state.get(account_id, (float("-inf"), ""))
+        if time.monotonic() - last_check < 10:
+            return
+        payment_reconcile_inflight.add(account_id)
+        try:
+            orders = await asyncio.to_thread(store.pending_payment_orders, account_id, after_id=cursor, limit=3)
+            payment_reconcile_state[account_id] = (time.monotonic(), str(orders[-1]["id"]) if orders else "")
+
+            async def verify(order):
+                try:
+                    await refresh_payment_order(order, account_id)
+                except (HTTPException, httpx.HTTPError, ValueError, TypeError, KeyError):
+                    logger.warning("Pending payment reconciliation failed; will retry")
+
+            await asyncio.gather(*(verify(order) for order in orders if order["id"] != exclude_order_id))
+        finally:
+            payment_reconcile_inflight.discard(account_id)
 
     def notify_catalog_change(account_id: str, project_id: str, conversation_id: str | None = None) -> None:
         publish = getattr(runtime_service, "publish_workspace_event", None)
@@ -3664,7 +3706,7 @@ def create_web_auth_router(
         reservation_id = None
         async with account_run_locks[account.id]:
             if grant is not None:
-                month_key = datetime.now(UTC).strftime("%Y-%m")
+                month_key = grant.subscription_cycle_key or datetime.now(UTC).strftime("%Y-%m")
                 active_run_ids: set[str] = set()
                 active_conversation_ids: set[str] = set()
                 run_usage: dict[str, tuple[int, int]] = {}
@@ -3714,6 +3756,8 @@ def create_web_auth_router(
                         month_key=month_key,
                         monthly_quota=0,
                         monthly_quota_fen=grant.monthly_quota_fen,
+                        subscription_period_kind=grant.subscription_period_kind,
+                        subscription_period_quota_fen=grant.subscription_period_quota_fen,
                         concurrency_limit=grant.concurrency_limit,
                         used_tokens=used_tokens,
                         active_run_ids=active_run_ids,
@@ -3883,7 +3927,7 @@ def create_web_auth_router(
                 used_tokens = 0
                 run_usage: dict[str, tuple[int, int]] = {}
                 now = datetime.now(UTC)
-                month_key = f"{now.year:04d}-{now.month:02d}"
+                month_key = grant.subscription_cycle_key or f"{now.year:04d}-{now.month:02d}"
                 for project_id in owned_projects:
                     conversations_by_id = {}
                     for lifecycle_state in ("active", "archived"):
@@ -3931,6 +3975,8 @@ def create_web_auth_router(
                         month_key=month_key,
                         monthly_quota=0,
                         monthly_quota_fen=grant.monthly_quota_fen,
+                        subscription_period_kind=grant.subscription_period_kind,
+                        subscription_period_quota_fen=grant.subscription_period_quota_fen,
                         concurrency_limit=grant.concurrency_limit,
                         used_tokens=used_tokens,
                         active_run_ids=active_run_ids,
@@ -4164,6 +4210,8 @@ def create_web_auth_router(
             "allowed_agents": list(grant.allowed_agents),
             "allowed_models": list(grant.allowed_models),
             "monthly_quota_fen": grant.monthly_quota_fen,
+            "subscription_period_kind": grant.subscription_period_kind,
+            "subscription_period_quota_fen": grant.subscription_period_quota_fen,
             "concurrency_limit": grant.concurrency_limit, "revision": grant.revision,
         }, "projects": sorted(await asyncio.to_thread(authorization.project_ids, account.id)),
         # Effective authorization wins over request history: an approval that was later revoked
@@ -4175,9 +4223,12 @@ def create_web_auth_router(
         "requests": [_permission_request_payload(item) for item in requests]}
 
     @router.get("/me/billing")
-    async def my_billing(request: Request, response: Response):
+    async def my_billing(request: Request, response: Response, background_tasks: BackgroundTasks, page: int = Query(1, ge=1)):
         account = await _authenticated_account(request, store, session_cookie)
-        result = await asyncio.to_thread(store.billing_account, account.id, limit=50)
+        # Send the local snapshot first. Gateway latency must not delay opening
+        # billing; reconciliation publishes billing.updated when it changes data.
+        background_tasks.add_task(reconcile_pending_payments, account.id)
+        result = await asyncio.to_thread(store.billing_account, account.id, limit=10, page=page)
         pending_order = await asyncio.to_thread(store.latest_pending_payment_order, account.id)
         input_price, output_price = await asyncio.to_thread(store.token_prices_fen_per_million)
         response.headers["Cache-Control"] = "no-store"
@@ -4185,6 +4236,7 @@ def create_web_auth_router(
                 "output_price_fen_per_million": output_price,
                 "currency": "CNY", "balance_unit": "1e-8 CNY",
                 "topup_amounts_fen": payment_amount_options(),
+                "subscription_plans": await asyncio.to_thread(store.list_subscription_plans, active_only=True),
                 "topup_enabled": bool(payhydro_api_key()),
                 "pending_topup_order": payment_order_payload(pending_order) if pending_order else None}
 
@@ -4193,8 +4245,8 @@ def create_web_auth_router(
         account = await _authenticated_account(request, store, session_cookie)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
-        if body.amount_fen not in payment_amount_options():
-            raise HTTPException(422, "请选择有效的充值档位")
+        if not 100 <= body.amount_fen <= MAX_ACCOUNT_CREDIT_FEN:
+            raise HTTPException(422, "充值金额必须在支持范围内，且不少于 1 元")
         api_key = payhydro_api_key()
         if not api_key:
             raise HTTPException(503, "扫码充值服务尚未配置")
@@ -4238,13 +4290,62 @@ def create_web_auth_router(
             logger.warning("PayHydro order creation failed: %s", type(exc).__name__)
             raise HTTPException(502, "暂时无法创建扫码充值订单，请稍后重试") from exc
 
+    @router.post("/me/billing/subscribe")
+    async def create_billing_subscription(body: BillingSubscribeRequest, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        plans = await asyncio.to_thread(store.list_subscription_plans, active_only=True)
+        plan = next((item for item in plans if item["id"] == body.plan_id), None)
+        if plan is None:
+            raise HTTPException(404, "订阅套餐不存在或已下架")
+        api_key = payhydro_api_key()
+        if not api_key:
+            raise HTTPException(503, "扫码充值服务尚未配置")
+        base_url = payhydro_base_url()
+        if urlsplit(base_url).scheme != "https":
+            raise HTTPException(503, "扫码充值服务地址必须使用 HTTPS")
+        local_order = await asyncio.to_thread(
+            store.create_payment_order, account.id, int(plan["price_fen"]),
+            product_kind="subscription", subscription_plan_id=body.plan_id,
+        )
+        try:
+            gateway_request = {
+                "amount": int(plan["price_fen"]),
+                "description": f"HydroAgent {plan['name']}月度订阅",
+                "pay_type": "native",
+                "attach": local_order["id"],
+            }
+            if urlsplit(preview_frame_origin).scheme == "https":
+                gateway_request["notify_url"] = f"{preview_frame_origin}/api/web/v1/auth/payhydro/notify"
+            response = await asyncio.to_thread(
+                httpx.post, f"{base_url}/pay/create", headers={"X-API-Key": api_key},
+                json=gateway_request, timeout=15.0,
+            )
+            response.raise_for_status()
+            result = response.json()
+            if not isinstance(result, dict) or not result.get("success") or not result.get("order_no") or not result.get("code_url") or not result.get("qrcode"):
+                raise ValueError("支付服务未返回有效的二维码订单")
+            if int(result.get("amount", -1)) != int(plan["price_fen"]):
+                raise ValueError("支付服务返回的订单金额不匹配")
+            order = await asyncio.to_thread(
+                store.attach_gateway_payment, account.id, str(local_order["id"]),
+                str(result["order_no"]), str(result["code_url"]), str(result["qrcode"]),
+            )
+            return {"order": payment_order_payload(order)}
+        except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+            await asyncio.to_thread(store.fail_payment_order, account.id, str(local_order["id"]))
+            logger.warning("PayHydro subscription order creation failed: %s", type(exc).__name__)
+            raise HTTPException(502, "暂时无法创建订阅支付订单，请稍后重试") from exc
+
     @router.get("/me/billing/top-up/{order_id}")
-    async def get_billing_top_up(order_id: str, request: Request):
+    async def get_billing_top_up(order_id: str, request: Request, background_tasks: BackgroundTasks):
         account = await _authenticated_account(request, store, session_cookie)
         try:
             order = await asyncio.to_thread(store.payment_order, account.id, order_id)
         except IdentityError as exc:
             raise HTTPException(404, str(exc)) from exc
+        background_tasks.add_task(reconcile_pending_payments, account.id, exclude_order_id=order_id)
         try:
             order = await refresh_payment_order(order, account.id)
         except HTTPException:
@@ -4427,6 +4528,43 @@ def create_web_auth_router(
         return {"input_price_fen_per_million": input_price, "output_price_fen_per_million": output_price,
                 "currency": "CNY", "unit": "per_million_tokens"}
 
+    @router.get("/admin/billing/plans")
+    async def admin_list_subscription_plans(request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        return {"items": await asyncio.to_thread(store.list_subscription_plans)}
+
+    @router.post("/admin/billing/plans")
+    async def admin_create_subscription_plan(body: AdminSubscriptionPlanRequest, request: Request):
+        actor = await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            plan = await asyncio.to_thread(
+                store.save_subscription_plan,
+                plan_id=None, name=body.name, price_fen=body.price_fen,
+                monthly_quota_fen=body.monthly_quota_fen, period_kind=body.period_kind,
+                period_quota_fen=body.period_quota_fen, active=body.active, actor_account_id=actor.id,
+            )
+        except IdentityError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"plan": plan}
+
+    @router.put("/admin/billing/plans/{plan_id}")
+    async def admin_update_subscription_plan(plan_id: str, body: AdminSubscriptionPlanRequest, request: Request):
+        actor = await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            plan = await asyncio.to_thread(
+                store.save_subscription_plan,
+                plan_id=plan_id, name=body.name, price_fen=body.price_fen,
+                monthly_quota_fen=body.monthly_quota_fen, period_kind=body.period_kind,
+                period_quota_fen=body.period_quota_fen, active=body.active, actor_account_id=actor.id,
+            )
+        except IdentityError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"plan": plan}
+
     @router.get("/admin/billing/payhydro")
     async def admin_get_payhydro_settings(request: Request, response: Response):
         await _require_admin(request, store, session_cookie, admin_token)
@@ -4504,10 +4642,10 @@ def create_web_auth_router(
                 "currency": "CNY", "unit": "per_million_tokens", "message": "输入和输出 Token 单价已保存。"}
 
     @router.get("/admin/accounts/{account_id}/billing")
-    async def admin_get_account_billing(account_id: str, request: Request):
+    async def admin_get_account_billing(account_id: str, request: Request, page: int = Query(1, ge=1)):
         await _require_admin(request, store, session_cookie, admin_token)
         try:
-            return await asyncio.to_thread(store.billing_account, account_id, limit=50)
+            return await asyncio.to_thread(store.billing_account, account_id, limit=10, page=page)
         except IdentityError as exc:
             raise HTTPException(404, str(exc)) from exc
 
@@ -4523,6 +4661,23 @@ def create_web_auth_router(
             )
         except IdentityError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @router.post("/admin/accounts/{account_id}/subscription")
+    async def admin_assign_account_subscription(
+        account_id: str, body: AdminSubscriptionAssignmentRequest, request: Request,
+    ):
+        actor = await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            billing = await asyncio.to_thread(
+                store.assign_account_subscription, account_id, body.plan_id,
+                actor_account_id=actor.id,
+            )
+        except IdentityError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        notify_billing_change(account_id)
+        return billing
 
     @router.get("/admin/invitations")
     async def admin_list_invitations(request: Request):
@@ -4614,7 +4769,6 @@ def create_web_auth_router(
                 all_agents=body.all_agents,
                 allowed_agents=body.allowed_agents, allowed_models=body.allowed_models,
                 monthly_quota=0, concurrency_limit=body.concurrency_limit,
-                monthly_quota_fen=body.monthly_quota_fen,
                 actor_account_id=actor.id)
         except IdentityError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -4637,7 +4791,6 @@ def create_web_auth_router(
                     "all_agents": body.all_agents,
                     "allowed_agents": body.allowed_agents,
                     "allowed_models": body.allowed_models,
-                    "monthly_quota_fen": body.monthly_quota_fen,
                     "concurrency_limit": body.concurrency_limit,
                 }.items() if value is not None
             }
@@ -4825,6 +4978,9 @@ def _grant_payload(grant: AccountServiceGrant) -> dict[str, object]:
             "all_agents": grant.all_agents,
             "allowed_agents": list(grant.allowed_agents), "allowed_models": list(grant.allowed_models),
             "monthly_quota_fen": grant.monthly_quota_fen,
+            "subscription_period_kind": grant.subscription_period_kind,
+            "subscription_period_quota_fen": grant.subscription_period_quota_fen,
+            "subscription": grant.subscription,
             "concurrency_limit": grant.concurrency_limit,
             "revision": grant.revision}
 

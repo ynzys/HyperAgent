@@ -329,3 +329,51 @@ def test_external_projects_remain_hidden_from_workspace_without_legacy_global_to
 
     main.store.archive_project(project.id)
     assert project.id not in {item["id"] for item in client.get("/projects?state=archived").json()}
+
+@pytest.mark.asyncio
+async def test_embedded_billing_shares_subscription_cycle_limits_and_other_projects(monkeypatch, tmp_path):
+    from app import main
+    from app.web_identity import WebIdentityStore
+    identity = WebIdentityStore(tmp_path / 'billing.sqlite3')
+    try:
+        account, token = identity.create_pending_account(login='shared-billing', email='shared@example.test', display_name='Shared', password='shared-password-123')
+        identity.verify_email(token)
+        plan = identity.save_subscription_plan(plan_id=None, name='Daily', price_fen=100, monthly_quota_fen=1000, period_kind='day', period_quota_fen=100, active=True, actor_account_id=account.id)
+        identity.assign_account_subscription(account.id, plan['id'], actor_account_id=account.id)
+        identity.adjust_account_balance(account.id, 1000, actor_account_id=account.id, note='test balance')
+        grant = identity.service_grant(account.id)
+        identity.reserve_run_quota(account.id, reservation_id='other-reservation', conversation_id='other-chat', month_key=grant.subscription_cycle_key, monthly_quota_fen=1000, subscription_period_kind='day', subscription_period_quota_fen=100, concurrency_limit=3, used_tokens=0, active_run_ids=set(), active_conversation_ids=set(), run_usage={}, estimated_input_tokens=1_000_000, input_price_fen_per_million=100, output_price_fen_per_million=200)
+        identity.bind_run_quota_reservation('other-reservation', 'other-running')
+        monkeypatch.setattr(identity, 'owned_project_ids', lambda _: ['other-project', 'embedded-project'])
+        monkeypatch.setattr(main, 'WEB_IDENTITY_STORE', identity)
+        record = {'project_id':'embedded-project','conversation_id':'embedded-chat','agent_name':'test','context':''}
+        runtime = SimpleNamespace(
+            embedded_agent_session=lambda *_: record,
+            agent_service_app=lambda _: {'billing_account_id':account.id},
+            project=lambda _: SimpleNamespace(),
+            conversations=lambda project, state: [SimpleNamespace(id='other-chat')] if project=='other-project' and state=='active' else [],
+            conversation_detail=lambda _: SimpleNamespace(runs=[SimpleNamespace(id='other-running',status='running',started_at=None)]),
+            events_after=lambda *_: [],
+        )
+        monkeypatch.setattr(main, 'store', runtime)
+        monkeypatch.setattr(main, 'agent_manager', SimpleNamespace(resolve=lambda *_: SimpleNamespace(scope='project')))
+        monkeypatch.setattr(main, 'app_integration_manager', SimpleNamespace(status=lambda _: False))
+        monkeypatch.setattr(main, 'service', SimpleNamespace(context_usage=lambda *_: SimpleNamespace(estimated_prompt_tokens=1)))
+        async def start(*args, **kwargs):
+            raise RuntimeError('stop before model invocation')
+        monkeypatch.setattr(main, 'conversation_ingress', SimpleNamespace(start_desktop=start))
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as exc:
+            await main.send_embedded_agent_message('session',main.AgentServiceMessageRequest(content='test'),SimpleNamespace(state=SimpleNamespace(agent_service_app_id='app')))
+        assert exc.value.status_code == 409
+        other = identity._conn.execute("SELECT * FROM web_run_quota_reservations WHERE id='other-reservation'").fetchone()
+        assert other['status'] == 'reserved'
+        row = identity._conn.execute("SELECT * FROM web_run_quota_reservations WHERE id!='other-reservation'").fetchone()
+        assert row['month_key'] == grant.subscription_cycle_key
+        assert row['subscription_period_key'].startswith('day:')
+        assert row['subscription_period_quota_units'] == 100_000_000
+        assert row['reserved_subscription_amount_units'] == 0
+        assert identity.settle_run_quota_reservation('other-running',1_000_000)
+        assert identity.billing_account(account.id)['monthly_subscription']['used_units'] == 100_000_000
+    finally:
+        identity.close()

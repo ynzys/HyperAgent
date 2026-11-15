@@ -38,6 +38,176 @@ def test_payment_order_settlement_is_atomic_and_idempotent(tmp_path):
         store.close()
 
 
+def test_subscription_payment_freezes_plan_and_renews_from_current_expiry(tmp_path):
+    store = WebIdentityStore(tmp_path / "payment.sqlite3")
+    try:
+        account, token = store.create_pending_account(
+            login="plan-user", email="plan-user@example.com", display_name="Plan User", password="plan-user-password-123"
+        )
+        account = store.verify_email(token)
+        initial_billing = store.billing_account(account.id)
+        plan = store.save_subscription_plan(
+            plan_id=None, name="Standard", price_fen=9900, monthly_quota_fen=9900,
+            period_kind="day", period_quota_fen=500, active=True, actor_account_id=account.id,
+        )
+        first = store.create_payment_order(account.id, 9900, product_kind="subscription", subscription_plan_id=plan["id"])
+        store.attach_gateway_payment(account.id, first["id"], "PH-SUB-1", "weixin://pay", "qr")
+        assert store.payment_order(account.id, first["id"])["status"] == "pending"
+        assert store.billing_account(account.id)["current_subscription"] is None
+
+        store.save_subscription_plan(
+            plan_id=plan["id"], name="Standard Plus", price_fen=12900, monthly_quota_fen=12900,
+            period_kind="week", period_quota_fen=3000, active=True, actor_account_id=account.id,
+        )
+        paid = store.settle_payment_order(account.id, first["id"], paid_amount_fen=9900)
+        first_subscription = paid["current_subscription"]
+        assert first_subscription["plan_name"] == "Standard"
+        assert first_subscription["price_fen"] == 9900
+        assert paid["balance_units"] == initial_billing["balance_units"]
+        assert paid["monthly_subscription"]["quota_fen"] == 9900
+        assert paid["monthly_subscription"]["period_kind"] == "day"
+
+        second = store.create_payment_order(account.id, 12900, product_kind="subscription", subscription_plan_id=plan["id"])
+        store.attach_gateway_payment(account.id, second["id"], "PH-SUB-2", "weixin://pay", "qr")
+        after_renewal = store.settle_payment_order(account.id, second["id"], paid_amount_fen=12900)
+        repeated_renewal = store.settle_payment_order(account.id, second["id"], paid_amount_fen=12900)
+        assert after_renewal["current_subscription"]["plan_name"] == "Standard"
+        assert repeated_renewal["balance_units"] == initial_billing["balance_units"]
+        subscriptions = store._conn.execute(
+            "SELECT plan_name,price_fen,starts_at,expires_at FROM web_account_subscriptions WHERE account_id=? ORDER BY starts_at",
+            (account.id,),
+        ).fetchall()
+        assert len(subscriptions) == 2
+        assert subscriptions[0]["plan_name"] == "Standard"
+        assert subscriptions[1]["plan_name"] == "Standard Plus"
+        assert subscriptions[1]["price_fen"] == 12900
+        assert subscriptions[1]["starts_at"] == subscriptions[0]["expires_at"]
+        assert store._conn.execute(
+            "SELECT COUNT(*) FROM web_account_subscriptions WHERE account_id=?", (account.id,),
+        ).fetchone()[0] == 2
+    finally:
+        store.close()
+
+
+def test_admin_assignment_replaces_existing_subscription_with_plan_snapshot(tmp_path):
+    store = WebIdentityStore(tmp_path / "admin-subscription.sqlite3")
+    try:
+        account, token = store.create_pending_account(
+            login="assigned-user", email="assigned-user@example.com", display_name="Assigned User",
+            password="assigned-user-password-123",
+        )
+        account = store.verify_email(token)
+        original_plan = store.save_subscription_plan(
+            plan_id=None, name="Original", price_fen=9900, monthly_quota_fen=8000,
+            period_kind="week", period_quota_fen=2000, active=True, actor_account_id=account.id,
+        )
+        original_order = store.create_payment_order(
+            account.id, 9900, product_kind="subscription", subscription_plan_id=original_plan["id"],
+        )
+        store.attach_gateway_payment(account.id, original_order["id"], "PH-ORIGINAL", "weixin://pay", "qr")
+        store.settle_payment_order(account.id, original_order["id"], paid_amount_fen=9900)
+        queued_order = store.create_payment_order(
+            account.id, 9900, product_kind="subscription", subscription_plan_id=original_plan["id"],
+        )
+        store.attach_gateway_payment(account.id, queued_order["id"], "PH-QUEUED", "weixin://pay", "qr")
+        store.settle_payment_order(account.id, queued_order["id"], paid_amount_fen=9900)
+
+        replacement_plan = store.save_subscription_plan(
+            plan_id=None, name="Internal", price_fen=5000, monthly_quota_fen=12000,
+            period_kind="day", period_quota_fen=1000, active=True, actor_account_id=account.id,
+        )
+        billing = store.assign_account_subscription(account.id, replacement_plan["id"], actor_account_id=account.id)
+
+        assert billing["current_subscription"]["plan_name"] == "Internal"
+        assert billing["current_subscription"]["price_fen"] == 5000
+        assert billing["monthly_subscription"]["quota_fen"] == 12000
+        assert billing["monthly_subscription"]["period_kind"] == "day"
+        assert billing["monthly_subscription"]["period_quota_fen"] == 1000
+        assert billing["balance_units"] == 0
+        rows = store._conn.execute(
+            "SELECT plan_name,payment_order_id,starts_at,expires_at FROM web_account_subscriptions WHERE account_id=? ORDER BY created_at",
+            (account.id,),
+        ).fetchall()
+        assert len(rows) == 3
+        assert rows[0]["plan_name"] == "Original"
+        assert rows[0]["payment_order_id"] == original_order["id"]
+        assert rows[1]["plan_name"] == "Original"
+        assert rows[1]["payment_order_id"] == queued_order["id"]
+        assert rows[0]["expires_at"] == rows[1]["expires_at"] == rows[2]["starts_at"]
+        assert rows[2]["plan_name"] == "Internal"
+        assert rows[2]["payment_order_id"] is None
+        assert store._conn.execute(
+            "SELECT action FROM web_audit_events WHERE account_id=? ORDER BY created_at DESC LIMIT 1", (account.id,),
+        ).fetchone()[0] == "billing.subscription.assigned"
+
+        store.save_subscription_plan(
+            plan_id=replacement_plan["id"], name="Internal v2", price_fen=6000, monthly_quota_fen=13000,
+            period_kind="none", period_quota_fen=0, active=False, actor_account_id=account.id,
+        )
+        with pytest.raises(IdentityError, match="套餐不可用"):
+            store.assign_account_subscription(account.id, replacement_plan["id"], actor_account_id=account.id)
+    finally:
+        store.close()
+
+
+def test_schema_v21_subscription_migration_preserves_paid_subscriptions(tmp_path):
+    path = tmp_path / "subscription-migration.sqlite3"
+    store = WebIdentityStore(path)
+    account, token = store.create_pending_account(
+        login="migration-user", email="migration-user@example.com", display_name="Migration User",
+        password="migration-user-password-123",
+    )
+    account = store.verify_email(token)
+    plan = store.save_subscription_plan(
+        plan_id=None, name="Legacy", price_fen=5000, monthly_quota_fen=7000,
+        period_kind="none", period_quota_fen=0, active=True, actor_account_id=account.id,
+    )
+    order = store.create_payment_order(account.id, 5000, product_kind="subscription", subscription_plan_id=plan["id"])
+    store.attach_gateway_payment(account.id, order["id"], "PH-MIGRATION", "weixin://pay", "qr")
+    store.settle_payment_order(account.id, order["id"], paid_amount_fen=5000)
+    store._conn.execute("PRAGMA foreign_keys=OFF")
+    store._conn.executescript(
+        """
+        ALTER TABLE web_account_subscriptions RENAME TO web_account_subscriptions_v22;
+        CREATE TABLE web_account_subscriptions (
+            id TEXT PRIMARY KEY,
+            account_id TEXT NOT NULL REFERENCES web_accounts(id) ON DELETE CASCADE,
+            payment_order_id TEXT NOT NULL UNIQUE REFERENCES web_payment_orders(id),
+            plan_id TEXT REFERENCES web_subscription_plans(id) ON DELETE SET NULL,
+            plan_name TEXT NOT NULL,
+            price_fen INTEGER NOT NULL CHECK(price_fen > 0),
+            monthly_quota_fen INTEGER NOT NULL CHECK(monthly_quota_fen > 0),
+            period_kind TEXT NOT NULL CHECK(period_kind IN ('none','day','week')),
+            period_quota_fen INTEGER NOT NULL DEFAULT 0 CHECK(period_quota_fen >= 0),
+            starts_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        INSERT INTO web_account_subscriptions SELECT * FROM web_account_subscriptions_v22;
+        DROP TABLE web_account_subscriptions_v22;
+        CREATE INDEX ix_web_account_subscriptions_active ON web_account_subscriptions(account_id,starts_at,expires_at);
+        DELETE FROM web_schema_migrations WHERE version>=22;
+        """
+    )
+    store._conn.execute("PRAGMA foreign_keys=ON")
+    store.close()
+
+    migrated = WebIdentityStore(path)
+    try:
+        billing = migrated.billing_account(account.id)
+        assert billing["current_subscription"]["plan_name"] == "Legacy"
+        assert billing["monthly_subscription"]["quota_fen"] == 7000
+        payment_order_column = next(
+            row for row in migrated._conn.execute("PRAGMA table_info(web_account_subscriptions)")
+            if row["name"] == "payment_order_id"
+        )
+        assert payment_order_column["notnull"] == 0
+        versions = [row[0] for row in migrated._conn.execute("SELECT version FROM web_schema_migrations ORDER BY version")]
+        assert versions == list(range(1, WebIdentityStore.SCHEMA_VERSION + 1))
+    finally:
+        migrated.close()
+
+
 def test_web_startup_bootstraps_random_admin_once_and_persists_credentials(tmp_path, monkeypatch):
     from app import main
 
@@ -315,25 +485,33 @@ def test_usage_over_estimate_never_makes_balance_negative_and_records_debt(tmp_p
 
 
 def test_monthly_subscription_credit_expires_by_month_and_balance_pays_overage(tmp_path):
-    from datetime import datetime, timezone
-
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")
     try:
         _, token = store.create_pending_account(
             login="subscription-user", email="subscription@example.com", display_name="Subscription User", password="subscription-user-password"
         )
         account = store.verify_email(token)
-        current_month = datetime.now(timezone.utc).strftime("%Y-%m")
         assert store.set_token_prices_fen_per_million(100, 100, actor_account_id=account.id) == (100, 100)
         store.set_service_grant(
             account.id, api_enabled=False, service_enabled=True, allowed_agents=["writer"], allowed_models=[],
-            monthly_quota=0, monthly_quota_fen=100, concurrency_limit=2, actor_account_id=account.id,
+            monthly_quota=0, monthly_quota_fen=100, subscription_period_kind="day",
+            subscription_period_quota_fen=50, concurrency_limit=2, actor_account_id=account.id,
         )
+        assert store.service_grant(account.id).monthly_quota_fen == 0
+        assert store.service_grant(account.id).subscription_period_kind == "none"
+        plan = store.save_subscription_plan(
+            plan_id=None, name="Monthly", price_fen=100, monthly_quota_fen=100,
+            period_kind="none", period_quota_fen=0, active=True, actor_account_id=account.id,
+        )
+        order = store.create_payment_order(account.id, 100, product_kind="subscription", subscription_plan_id=plan["id"])
+        store.attach_gateway_payment(account.id, order["id"], "PH-MONTHLY-TEST", "weixin://pay", "qr")
+        store.settle_payment_order(account.id, order["id"], paid_amount_fen=100)
+        current_cycle = store.service_grant(account.id).subscription_cycle_key
         store.adjust_account_balance(account.id, 200, actor_account_id=account.id, note="long-lived balance")
 
         store.reserve_run_quota(
             account.id, reservation_id="subscription-run-reservation", conversation_id="subscription-chat",
-            month_key=current_month, monthly_quota=0, monthly_quota_fen=100, concurrency_limit=2,
+            month_key=current_cycle, monthly_quota=0, monthly_quota_fen=100, concurrency_limit=2,
             used_tokens=0, active_run_ids=set(), active_conversation_ids=set(), run_usage={},
             estimated_input_tokens=2_000_000, estimated_output_tokens=0,
             input_price_fen_per_million=100, output_price_fen_per_million=100,
@@ -344,16 +522,69 @@ def test_monthly_subscription_credit_expires_by_month_and_balance_pays_overage(t
         billing = store.billing_account(account.id)
         assert billing["balance_units"] == 100_000_000
         assert billing["monthly_subscription"] == {
-            "month_key": current_month,
+            "month_key": current_cycle,
             "quota_fen": 100,
             "used_units": 100_000_000,
             "reserved_units": 0,
             "remaining_units": 0,
+            "period_kind": "none",
+            "period_quota_fen": 0,
+            "period_used_units": 0,
+            "period_reserved_units": 0,
+            "period_remaining_units": 0,
         }
         transaction = billing["transactions"][0]
         assert transaction["subscription_amount_units"] == 100_000_000
         assert transaction["amount_units"] == -100_000_000
         assert transaction["input_amount_units"] == 200_000_000
+    finally:
+        store.close()
+
+
+def test_daily_subscription_limit_caps_monthly_credit_and_charges_balance_overage(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        _, token = store.create_pending_account(
+            login="daily-limit-user", email="daily-limit@example.com", display_name="Daily Limit User", password="daily-limit-user-password"
+        )
+        account = store.verify_email(token)
+        store.set_token_prices_fen_per_million(100, 100, actor_account_id=account.id)
+        store.set_service_grant(
+            account.id, api_enabled=False, service_enabled=True, allowed_agents=["writer"], allowed_models=[],
+            monthly_quota=0, concurrency_limit=2, actor_account_id=account.id,
+        )
+        plan = store.save_subscription_plan(
+            plan_id=None, name="Daily", price_fen=100, monthly_quota_fen=1_000,
+            period_kind="day", period_quota_fen=500, active=True, actor_account_id=account.id,
+        )
+        order = store.create_payment_order(account.id, 100, product_kind="subscription", subscription_plan_id=plan["id"])
+        store.attach_gateway_payment(account.id, order["id"], "PH-DAILY-TEST", "weixin://pay", "qr")
+        store.settle_payment_order(account.id, order["id"], paid_amount_fen=100)
+        current_cycle = store.service_grant(account.id).subscription_cycle_key
+        store.adjust_account_balance(account.id, 2_000, actor_account_id=account.id, note="long-lived balance")
+
+        for reservation_id, run_id, tokens in (
+            ("daily-run-a", "daily-run-a-bound", 1_000_000),
+            ("daily-run-b", "daily-run-b-bound", 5_000_000),
+        ):
+            store.reserve_run_quota(
+                account.id, reservation_id=reservation_id, conversation_id=reservation_id,
+                month_key=current_cycle, monthly_quota=0, monthly_quota_fen=1_000,
+                subscription_period_kind="day", subscription_period_quota_fen=500, concurrency_limit=2,
+                used_tokens=0, active_run_ids=set(), active_conversation_ids=set(), run_usage={},
+                estimated_input_tokens=tokens, input_price_fen_per_million=100, output_price_fen_per_million=100,
+            )
+            store.bind_run_quota_reservation(reservation_id, run_id)
+            assert store.settle_run_quota_reservation(run_id, tokens, 0) is True
+
+        billing = store.billing_account(account.id)
+        assert billing["balance_units"] == 1_900_000_000
+        assert billing["monthly_subscription"]["used_units"] == 500_000_000
+        assert billing["monthly_subscription"]["period_kind"] == "day"
+        assert billing["monthly_subscription"]["period_used_units"] == 500_000_000
+        assert billing["monthly_subscription"]["period_remaining_units"] == 0
+        assert billing["transactions"][0]["subscription_amount_units"] == 400_000_000
+        assert billing["transactions"][0]["amount_units"] == -100_000_000
     finally:
         store.close()
 
@@ -1052,5 +1283,57 @@ def test_permission_requests_are_returned_newest_first(tmp_path):
         assert [item.id for item in items] == [second.id, first.id]
         assert items[0].status == "pending"
         assert items[1].status == "rejected"
+    finally:
+        store.close()
+
+
+def test_unknown_run_is_not_settled_by_partial_account_snapshot(tmp_path):
+    store = WebIdentityStore(tmp_path / 'unknown-run.sqlite3')
+    try:
+        account, token = store.create_pending_account(login='unknown-run',email='unknown@example.test',display_name='Unknown',password='unknown-password-123')
+        store.verify_email(token)
+        store.adjust_account_balance(account.id,1000,actor_account_id=account.id,note='test credit')
+        for key in ('running-other-project', 'new-request'):
+            store.reserve_run_quota(account.id,reservation_id=key,conversation_id=key,month_key='2026-11',concurrency_limit=3,used_tokens=0,active_run_ids=set(),active_conversation_ids=set(),run_usage={},estimated_input_tokens=1_000_000,input_price_fen_per_million=100,output_price_fen_per_million=200)
+            if key == 'running-other-project':
+                store.bind_run_quota_reservation(key,'running-other-project')
+        assert store.reconcile_run_quota_reservations(account.id,active_run_ids=set(),active_conversation_ids={'new-request'},run_usage={}) == (0,0)
+        assert store.settle_run_quota_reservation('running-other-project',1_000_000)
+        assert store.billing_account(account.id)['balance_units'] == 900_000_000
+    finally:
+        store.close()
+
+
+def test_billing_lists_upcoming_subscription_snapshots_and_clears_replaced_queue(tmp_path, monkeypatch):
+    import app.web_identity as module
+    now = datetime(2026, 11, 15, 8, tzinfo=UTC)
+    monkeypatch.setattr(module, "_utcnow", lambda: now)
+    store = WebIdentityStore(tmp_path / "upcoming.sqlite3")
+    try:
+        account, token = store.create_pending_account(login="queued-user", email="queued@example.com", display_name="Queued", password="queued-password-123")
+        account = store.verify_email(token)
+        other, token = store.create_pending_account(login="other-queued", email="other-queued@example.com", display_name="Other", password="queued-password-123")
+        other = store.verify_email(token)
+        plan = store.save_subscription_plan(plan_id=None, name="Original", price_fen=9900, monthly_quota_fen=9900, period_kind="day", period_quota_fen=500, active=True, actor_account_id=account.id)
+        for index in range(3):
+            order = store.create_payment_order(account.id, 9900, product_kind="subscription", subscription_plan_id=plan["id"])
+            store.attach_gateway_payment(account.id, order["id"], f"QUEUE-{index}", "url", "qr")
+            store.settle_payment_order(account.id, order["id"], paid_amount_fen=9900)
+        store.save_subscription_plan(plan_id=plan["id"], name="Edited", price_fen=100, monthly_quota_fen=100, period_kind="none", period_quota_fen=0, active=False, actor_account_id=account.id)
+        billing = store.billing_account(account.id)
+        queued = billing["upcoming_subscriptions"]
+        assert len(queued) == 2
+        assert queued[0]["starts_at"] == billing["current_subscription"]["expires_at"]
+        assert queued[1]["starts_at"] == queued[0]["expires_at"]
+        assert all(row["plan_name"] == "Original" and row["monthly_quota_fen"] == 9900 and row["price_fen"] == 9900 and row["period_quota_fen"] == 500 for row in queued)
+        assert store.billing_account(other.id)["upcoming_subscriptions"] == []
+        now = datetime.fromisoformat(queued[0]["starts_at"])
+        advanced = store.billing_account(account.id)
+        assert advanced["current_subscription"]["id"] == queued[0]["id"]
+        assert [row["id"] for row in advanced["upcoming_subscriptions"]] == [queued[1]["id"]]
+        replacement = store.save_subscription_plan(plan_id=None, name="Replacement", price_fen=100, monthly_quota_fen=100, period_kind="none", period_quota_fen=0, active=True, actor_account_id=account.id)
+        replaced = store.assign_account_subscription(account.id, replacement["id"], actor_account_id=account.id)
+        assert replaced["current_subscription"]["plan_name"] == "Replacement"
+        assert replaced["upcoming_subscriptions"] == []
     finally:
         store.close()

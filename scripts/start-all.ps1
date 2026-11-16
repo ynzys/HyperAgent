@@ -13,9 +13,17 @@ New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
 Set-ProductEnvValue "DATA_DIR" $dataRoot
 Set-ProductEnvValue "LOG_DIR" $logRoot
 $runtimePort = [int]$Product.ports.developmentRuntime
+$vitePort = [int]$Product.ports.viteDevelopment
+$viteModeVariable = "VITE_$($Product.technicalPrefix)_MODE"
+$viteApiVariable = "VITE_$($Product.technicalPrefix)_API_URL"
+$viteMobileVariable = "VITE_$($Product.technicalPrefix)_MOBILE_APP"
+$previousViteEnvironment = @{}
+foreach ($name in @($viteModeVariable, $viteApiVariable, $viteMobileVariable)) {
+    $current = Get-Item -Path "Env:$name" -ErrorAction SilentlyContinue
+    $previousViteEnvironment[$name] = if ($current) { [pscustomobject]@{ Exists = $true; Value = $current.Value } } else { [pscustomobject]@{ Exists = $false; Value = $null } }
+}
 $env:HYDROAGENT_MODE = "desktop"
 $env:HYDROAGENT_ENVIRONMENT = "desktop-development"
-$vitePort = [int]$Product.ports.viteDevelopment
 Set-ProductEnvValue "RUNTIME_PORT" "$runtimePort"
 
 $backendLog = Join-Path $logRoot "backend.log"
@@ -154,6 +162,11 @@ $ownsBackend = $false
 $ownsVite = $false
 
 try {
+    # start-web.ps1 leaves Vite variables in the calling PowerShell session.
+    # Force the desktop bundle to use the local Runtime and restore afterward.
+    Set-Item -Path "Env:$viteModeVariable" -Value "desktop"
+    Remove-Item -Path "Env:$viteApiVariable" -ErrorAction SilentlyContinue
+    Set-Item -Path "Env:$viteMobileVariable" -Value "false"
     Update-SidecarIfNeeded
     $backendPort = Get-NetTCPConnection -LocalPort $runtimePort -State Listen -ErrorAction SilentlyContinue
     if ($backendPort) {
@@ -257,6 +270,14 @@ try {
     if ($ownsBackend) {
         Stop-ProcessTree $backendProcess
         Write-Host "  已停止本次启动的 Runtime" -ForegroundColor Gray
+    }
+    foreach ($name in $previousViteEnvironment.Keys) {
+        $previous = $previousViteEnvironment[$name]
+        if ($previous.Exists) {
+            Set-Item -Path "Env:$name" -Value $previous.Value
+        } else {
+            Remove-Item -Path "Env:$name" -ErrorAction SilentlyContinue
+        }
     }
     Set-Location $root
 }

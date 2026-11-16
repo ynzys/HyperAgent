@@ -81,7 +81,7 @@ describe("MobileApp", () => {
     expect(screen.queryByRole("button", { name: "计费管理" })).not.toBeInTheDocument();
   });
 
-  it("shows the separate billing administration page to mobile admins", async () => {
+  it("lets mobile admins use the same subscription page as regular users", async () => {
     prepareApi();
     const admin = { ...account, role: "admin" as const };
     vi.mocked(api.webAuth.me).mockResolvedValue({ account: admin });
@@ -90,25 +90,27 @@ describe("MobileApp", () => {
       allowed_agents: ["writer"], allowed_models: [], monthly_quota_fen: 1000,
       concurrency_limit: 2, revision: 1,
     };
-    const adminPrice = vi.spyOn(api.webAuth, "adminBillingPrice").mockResolvedValue({
-      input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", unit: "per_million_tokens",
-    });
-    const adminAccounts = vi.spyOn(api.webAuth, "adminAccounts").mockResolvedValue({ items: [account] });
     vi.spyOn(api.webAuth, "adminAuthorization").mockResolvedValue({ account, grant });
-    vi.spyOn(api.webAuth, "adminAccountBilling").mockResolvedValue({
-      account_id: account.id, balance_units: 125_000_000, debt_units: 0, transactions: [],
+    const billing = vi.spyOn(api.webAuth, "billing").mockResolvedValue({
+      account_id: admin.id, balance_units: 125_000_000, debt_units: 0, transactions: [],
       monthly_subscription: { month_key: "2026-11", quota_fen: 1000, used_units: 0, reserved_units: 0, remaining_units: 1_000_000_000 },
+      input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", balance_unit: "1e-8 CNY",
+      topup_enabled: true, topup_amounts_fen: [1000],
+      subscription_plans: [{ id: "plan-1", name: "Standard", price_fen: 9900, monthly_quota_fen: 12000, period_kind: "none", period_quota_fen: 0, active: true }],
+    });
+    const createSubscription = vi.spyOn(api.webAuth, "createBillingSubscription").mockResolvedValue({
+      order: { id: "subscription-order-1", amount_fen: 9900, status: "pending", product_kind: "subscription", plan_name: "Standard", qr_data: "data:image/png;base64,cXJjb2Rl", created_at: "2026-11-16T00:00:00Z" },
     });
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "设置" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "计费管理" }));
-    expect(await screen.findByRole("heading", { name: "订阅管理" })).toBeInTheDocument();
-    expect(await screen.findByLabelText("输入 Token 单价")).toHaveValue(1);
-    expect(await screen.findByLabelText("计费账号")).toHaveValue(account.id);
-    expect(adminPrice).toHaveBeenCalledExactlyOnceWith();
-    expect(adminAccounts).toHaveBeenCalledExactlyOnceWith();
-    expect(screen.getByRole("button", { name: "用量" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "计费管理" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "用量" }));
+    expect(await screen.findByRole("heading", { name: "用量与余额" })).toBeInTheDocument();
+    expect(billing).toHaveBeenCalledExactlyOnceWith();
+    fireEvent.click(await screen.findByRole("button", { name: "扫码订阅 / 续费" }));
+    await waitFor(() => expect(createSubscription).toHaveBeenCalledWith("plan-1"));
+    expect(await screen.findByAltText("微信支付收款二维码")).toHaveAttribute("src", "data:image/png;base64,cXJjb2Rl");
   });
 
   it("checks Android releases and opens the system installer for a verified update", async () => {

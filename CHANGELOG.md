@@ -6,6 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.82] - 2026-11-16（Android App）
+
+- 管理员在 App 中使用与普通用户相同的用量、余额和扫码订阅页面；移动 App 暂不提供计费管理入口。
+- Web 开发启动脚本增加 `-Client app|web`，可通过局域网浏览器检查 App 界面。
+
 ## [0.2.77] - 2026-11-15（Web）
 
 - 新增标准月度订阅套餐，支持管理员定义、下架和分配，用户扫码购买或续费；已购买的后续周期排队生效，并展示起止时间和额度。

@@ -6,6 +6,8 @@ param(
     [string]$BootstrapAdminDisplayName = "系统管理员",
     [string]$BootstrapAdminPassword = "",
     [bool]$Reload = $true,
+    [ValidateSet("web", "app")]
+    [string]$Client = "web",
     [switch]$ListenOnLan,
     [string]$LanAddress = ""
 )
@@ -72,6 +74,7 @@ $allowedHosts = "10.0.2.2:$backendPort"
 if ($ListenOnLan) { $allowedHosts += ",${LanAddress}:$backendPort" }
 Set-ProductEnvValue "ALLOWED_HOSTS" $allowedHosts
 $viteEnvPrefix = "VITE_$($Product.technicalPrefix)_"
+Set-Item -Path "Env:${viteEnvPrefix}MOBILE_APP" -Value $(if ($Client -eq "app") { "true" } else { "false" })
 Remove-Item -Path "Env:${viteEnvPrefix}API_URL" -ErrorAction SilentlyContinue
 Push-Location (Join-Path $root "frontend")
 try {
@@ -140,9 +143,11 @@ function Stop-LaunchedTree($launch) {
 }
 
 Write-Host "=== $($Product.productName) 实验 Web 启动 ===" -ForegroundColor Cyan
+Write-Host "客户端模式: $(if ($Client -eq 'app') { 'App' } else { 'Web' })" -ForegroundColor DarkGray
 Write-Host "Web API: http://127.0.0.1:$backendPort" -ForegroundColor DarkGray
 if ($ListenOnLan) { Write-Host "手机 API: http://${LanAddress}:$backendPort" -ForegroundColor Cyan }
 Write-Host "Web UI:  http://127.0.0.1:$vitePort" -ForegroundColor DarkGray
+if ($ListenOnLan) { Write-Host "手机界面: http://${LanAddress}:$backendPort" -ForegroundColor Cyan }
 Write-Host "数据目录: $dataRoot" -ForegroundColor DarkGray
 Write-Host "后端热重载: $(if ($Reload) { "已开启" } else { "已关闭" })" -ForegroundColor DarkGray
 Write-Host "项目根目录: $projectRoot" -ForegroundColor DarkGray

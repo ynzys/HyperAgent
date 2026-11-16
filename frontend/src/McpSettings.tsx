@@ -120,9 +120,9 @@ const MCP_IMPORT_TEMPLATES = [
   },
 ] as const;
 
-export function McpSettings({ project }: { project: Project | null }) {
+export function McpSettings({ project, canManageGlobal = true }: { project: Project | null; canManageGlobal?: boolean }) {
   const { t, formatDateTime } = useI18n();
-  const [scope, setScope] = useState<McpScope>("global");
+  const [scope, setScope] = useState<McpScope>(canManageGlobal ? "global" : "project");
   const [catalog, setCatalog] = useState<McpCatalog | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
   const [addMode, setAddMode] = useState<AddMode>("manual");
@@ -222,6 +222,10 @@ export function McpSettings({ project }: { project: Project | null }) {
     setAddMode(mode);
     setError(null);
   }
+
+  useEffect(() => {
+    if (!canManageGlobal) setScope("project");
+  }, [canManageGlobal]);
 
   useEffect(() => {
     setCatalog(null);
@@ -595,7 +599,7 @@ export function McpSettings({ project }: { project: Project | null }) {
     </header>
 
     <div className="mcp-scope-tabs" role="tablist" aria-label={t("mcp.scope")}>
-      <button type="button" role="tab" aria-selected={scope === "global"} className={scope === "global" ? "selected" : ""} onClick={() => chooseScope("global")}>{t("mcp.global")}</button>
+      {canManageGlobal && <button type="button" role="tab" aria-selected={scope === "global"} className={scope === "global" ? "selected" : ""} onClick={() => chooseScope("global")}>{t("mcp.global")}</button>}
       <button type="button" role="tab" aria-selected={scope === "project"} className={scope === "project" ? "selected" : ""} onClick={() => chooseScope("project")}>{t("mcp.project", { name: project?.display_name || t("mcp.currentProject") })}</button>
     </div>
 

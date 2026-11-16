@@ -174,6 +174,69 @@ def test_web_mcp_saved_credentials_are_masked_on_all_reads(settings_client):
     assert client.delete(root + "/global/test", headers=csrf(client)).status_code == 200
 
 
+def test_project_catalog_management_is_owner_scoped_for_ordinary_users(settings_client, tmp_path):
+    client, identity, runtime = settings_client
+    alice_id = login(client, identity, "alice")
+    identity.set_service_grant(alice_id, api_enabled=False, service_enabled=True, allowed_agents=[],
+                               allowed_models=[], monthly_quota=0, concurrency_limit=2, actor_account_id=alice_id)
+    projects = {}
+    for owner, name in ((alice_id, "alice"),):
+        root = tmp_path / name
+        root.mkdir()
+        project = runtime.open_project(str(root))
+        identity.set_project_owner(project.id, owner)
+        projects[name] = project
+
+    project_id = projects["alice"].id
+    state_root = Path(projects["alice"].canonical_path) / ".hydroagent"
+    skill_root = state_root / "skills" / "team-skill"
+    skill_root.mkdir(parents=True)
+    (skill_root / "SKILL.md").write_text(
+        "---\nname: team-skill\ndescription: Team skill\n---\nInstructions.\n", encoding="utf-8",
+    )
+    agent_root = state_root / "agents" / "team-agent"
+    agent_root.mkdir(parents=True)
+    (agent_root / "AGENT.md").write_text(
+        "---\nschema_version: 2\nname: team-agent\nversion: 1.0.0\ndescription: Team agent\ncapabilities:\n  inherit: parent\n---\nInstructions.\n",
+        encoding="utf-8",
+    )
+    headers = csrf(client)
+    skill_path = f"{PREFIX}/admin/catalog/skills/project/team-skill"
+    saved_skill = client.put(skill_path, headers=headers, json={
+        "content": "---\nname: team-skill\ndescription: Team skill\n---\nInstructions.\n",
+        "project_id": project_id,
+    })
+    assert saved_skill.status_code == 200, saved_skill.text
+    assert client.get(f"{PREFIX}/admin/catalog/skills", params={"project_id": project_id}).status_code == 200
+
+    agent_path = f"{PREFIX}/admin/catalog/agents/project/team-agent"
+    saved_agent = client.put(agent_path, headers=headers, json={
+        "content": "---\nschema_version: 2\nname: team-agent\nversion: 1.0.0\ndescription: Team agent\ncapabilities:\n  inherit: parent\n---\nInstructions.\n",
+        "project_id": project_id,
+    })
+    assert saved_agent.status_code == 200, saved_agent.text
+
+    mcp_path = f"{PREFIX}/admin/catalog/mcp/servers"
+    saved_mcp = client.post(mcp_path, headers=headers, json={
+        "scope": "project", "project_id": project_id, "server_id": "team-tools",
+        "transport": "stdio", "command": "node",
+    })
+    assert saved_mcp.status_code == 200, saved_mcp.text
+    listed_mcp = client.get(mcp_path, params={"project_id": project_id})
+    assert listed_mcp.status_code == 200, listed_mcp.text
+    assert [item["server_id"] for item in listed_mcp.json()["servers"]] == ["team-tools"]
+
+    bob_id = login(client, identity, "bob")
+    identity.set_service_grant(bob_id, api_enabled=False, service_enabled=True, allowed_agents=[],
+                               allowed_models=[], monthly_quota=0, concurrency_limit=2, actor_account_id=bob_id)
+    assert client.get(f"{PREFIX}/admin/catalog/skills", params={"project_id": project_id}).status_code == 404
+    assert client.get(f"{PREFIX}/admin/catalog/agents", params={"project_id": project_id}).status_code == 404
+    assert client.get(mcp_path, params={"project_id": project_id}).status_code == 404
+    assert client.put(skill_path, headers=csrf(client), json={"content": "changed", "project_id": project_id}).status_code == 404
+    assert client.delete(f"{PREFIX}/admin/catalog/agents/project/team-agent", headers=csrf(client), params={"project_id": project_id}).status_code == 404
+    assert client.delete(f"{mcp_path}/project/team-tools", headers=csrf(client), params={"project_id": project_id}).status_code == 404
+
+
 @pytest.mark.parametrize("document", ["settings", "config"])
 @pytest.mark.parametrize("scope", ["global", "project"])
 def test_web_mcp_credentials_reveal_requires_admin_and_owned_project(settings_client, tmp_path, document, scope):

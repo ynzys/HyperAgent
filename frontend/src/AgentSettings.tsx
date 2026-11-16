@@ -17,9 +17,9 @@ function scopeAgents(catalog: AgentCatalog | null, scope: AgentScope) {
   return scope === "distribution" ? catalog.distribution_agents : scope === "global" ? catalog.global_agents : catalog.project_agents;
 }
 
-export function AgentSettings({ project }: { project: Project | null }) {
+export function AgentSettings({ project, canManageGlobal = true }: { project: Project | null; canManageGlobal?: boolean }) {
   const { t } = useI18n();
-  const [scope, setScope] = useState<AgentScope>("global");
+  const [scope, setScope] = useState<AgentScope>(canManageGlobal ? "global" : "project");
   const [catalog, setCatalog] = useState<AgentCatalog | null>(null);
   const [selection, setSelection] = useState<AgentDescriptor | null>(null);
   const [installMode, setInstallMode] = useState(true);
@@ -61,10 +61,11 @@ export function AgentSettings({ project }: { project: Project | null }) {
   }, [projectId]);
 
   useEffect(() => {
+    if (!canManageGlobal) return;
     void api.applicationSettings()
       .then((settings) => setGeneralPurposeEnabled(Boolean(settings.enable_general_purpose_subagent)))
       .catch((reason) => setError((reason as Error).message));
-  }, []);
+  }, [canManageGlobal]);
 
   async function saveGeneralPurpose(enabled: boolean) {
     setGeneralPurposeEnabled(enabled);
@@ -172,7 +173,7 @@ export function AgentSettings({ project }: { project: Project | null }) {
       <div><span className="eyebrow">{t("agents.eyebrow")}</span><h1>{t("agents.title")}</h1><p>{t("agents.description")}</p></div>
       <button type="button" className="skill-icon-button" onClick={() => void load()} disabled={loading} title={t("agents.refresh")} aria-label={t("agents.refresh")}><RefreshCw size={16} /></button>
     </header>
-    <div className="agent-runtime-setting">
+    {canManageGlobal && <div className="agent-runtime-setting">
       <div>
         <h2>{t("agents.generalPurpose")}</h2>
         <p>{t("agents.generalPurposeHint")}</p>
@@ -180,9 +181,9 @@ export function AgentSettings({ project }: { project: Project | null }) {
       <button type="button" className={`settings-toggle${generalPurposeEnabled ? " enabled" : ""}`} role="switch" aria-checked={generalPurposeEnabled} aria-label={t("agents.generalPurposeToggle")} title={t("agents.generalPurposeToggle")} disabled={generalPurposeSaving} onClick={() => void saveGeneralPurpose(!generalPurposeEnabled)}>
         <span />
       </button>
-    </div>
+    </div>}
     <div className="skill-scope-tabs" role="tablist" aria-label={t("agents.scope")}>
-      {(["global", "project", "distribution"] as AgentScope[]).map((item) => <button type="button" role="tab" key={item} aria-selected={scope === item} className={scope === item ? "selected" : ""} disabled={item === "project" && !projectId} onClick={() => { setScope(item); setSelection(null); setContent(""); }}>{scopeTitle(item, project, t)}</button>)}
+      {([...(canManageGlobal ? ["global"] : []), "project", ...(canManageGlobal ? ["distribution"] : [])] as AgentScope[]).map((item) => <button type="button" role="tab" key={item} aria-selected={scope === item} className={scope === item ? "selected" : ""} disabled={item === "project" && !projectId} onClick={() => { setScope(item); setSelection(null); setContent(""); }}>{scopeTitle(item, project, t)}</button>)}
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="skill-settings-layout agent-settings-layout">

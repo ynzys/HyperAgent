@@ -61,9 +61,9 @@ function gitSourceWebUrl(gitUrl: string, gitRef?: string | null, gitSubdirectory
   }
 }
 
-export function SkillSettings({ project }: { project: Project | null }) {
+export function SkillSettings({ project, canManageGlobal = true }: { project: Project | null; canManageGlobal?: boolean }) {
   const { t } = useI18n();
-  const [scope, setScope] = useState<SkillScope>("global");
+  const [scope, setScope] = useState<SkillScope>(canManageGlobal ? "global" : "project");
   const [catalog, setCatalog] = useState<SkillCatalog | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
   const [installMode, setInstallMode] = useState(true);
@@ -111,6 +111,10 @@ export function SkillSettings({ project }: { project: Project | null }) {
       if (requestVersion === catalogRequestVersionRef.current) setLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (!canManageGlobal) setScope("project");
+  }, [canManageGlobal]);
 
   useEffect(() => {
     setCatalog(null);
@@ -291,7 +295,7 @@ export function SkillSettings({ project }: { project: Project | null }) {
     </header>
 
     <div className="skill-scope-tabs" role="tablist" aria-label={t("skills.scope")}>
-      <button type="button" role="tab" aria-selected={scope === "global"} className={scope === "global" ? "selected" : ""} onClick={() => chooseScope("global")}>{t("skills.global")}</button>
+      {canManageGlobal && <button type="button" role="tab" aria-selected={scope === "global"} className={scope === "global" ? "selected" : ""} onClick={() => chooseScope("global")}>{t("skills.global")}</button>}
       <button type="button" role="tab" aria-selected={scope === "project"} className={scope === "project" ? "selected" : ""} onClick={() => chooseScope("project")} disabled={!projectId}>{t("skills.project", { suffix: project ? `: ${project.display_name}` : "" })}</button>
     </div>
 

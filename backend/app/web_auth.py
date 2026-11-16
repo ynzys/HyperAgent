@@ -2046,9 +2046,7 @@ def create_web_auth_router(
             grant = await asyncio.to_thread(store.service_grant, account.id)
             if not grant.service_enabled:
                 raise HTTPException(403, "Service access is not enabled")
-            agent_scope = (await requested_agent_scopes(project_id, {body.agent_name}))[body.agent_name]
-            if agent_scope != "project" and not grant.all_agents and body.agent_name not in grant.allowed_agents:
-                raise HTTPException(403, "Agent is outside the authorized scope")
+            # This endpoint creates a project-scoped Agent; it cannot be resolved before install.
             account_allowed_models = await granted_model_scopes(grant)
             account_model_ids = {
                 model_id for profile_id, model_ids in models_by_profile.items() for model_id in model_ids
@@ -2661,25 +2659,46 @@ def create_web_auth_router(
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
 
-    async def admin_catalog_project(account: WebAccount, project_id: str | None, request: Request):
-        if project_id is None:
-            return None
-        return await require_owned_project(account, project_id, request)
+    async def catalog_access(
+        request: Request, scope: Literal["global", "project"] | None, project_id: str | None,
+    ) -> tuple[WebAccount, object | None]:
+        account = await _authenticated_account(request, store, session_cookie)
+        if account.role == "admin":
+            account = await _require_admin(request, store, session_cookie, admin_token)
+        elif scope != "project" or project_id is None:
+            raise HTTPException(403, "Administrator authentication required")
+        else:
+            grant = await asyncio.to_thread(store.service_grant, account.id)
+            if not grant.service_enabled:
+                raise HTTPException(403, "Service access is not enabled")
+
+        if scope == "global":
+            if account.role != "admin":
+                raise HTTPException(403, "Administrator authentication required")
+            if project_id is not None:
+                raise HTTPException(422, "Global scope does not accept a project_id")
+            return account, None
+        if scope == "project" and project_id is None:
+            raise HTTPException(422, "Project scope requires a project_id")
+        project = await require_owned_project(account, project_id, request) if project_id is not None else None
+        return account, project
 
     @catalog_router.get("/admin/catalog/skills")
     async def list_web_admin_skills(request: Request, project_id: str | None = None):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project = await catalog_access(request, "project" if project_id else None, project_id)
         if skill_manager is None:
             raise HTTPException(503, "Skill catalog is unavailable")
-        project = await admin_catalog_project(account, project_id, request)
-        return (await asyncio.to_thread(skill_manager.catalog, project)).model_dump(mode="json")
+        catalog = (await asyncio.to_thread(skill_manager.catalog, project)).model_dump(mode="json")
+        if account.role != "admin":
+            catalog["global_skills"] = []
+            catalog["effective_skills"] = [item for item in catalog["effective_skills"] if item.get("scope") == "project"]
+        return catalog
 
     @catalog_router.get("/admin/catalog/skills/{scope}/{name}")
     async def get_web_admin_skill(scope: Literal["global", "project"], name: str, request: Request, project_id: str | None = None):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project = await catalog_access(request, scope, project_id)
         if skill_manager is None:
             raise HTTPException(503, "Skill catalog is unavailable")
-        project = await admin_catalog_project(account, project_id, request)
         try:
             return {"content": await asyncio.to_thread(skill_manager.read_skill, scope, name, project)}
         except ValueError as exc:
@@ -2687,12 +2706,13 @@ def create_web_auth_router(
 
     @catalog_router.put("/admin/catalog/skills/{scope}/{name}")
     async def save_web_admin_skill(scope: Literal["global", "project"], name: str, body: WebCatalogContentBody, request: Request):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project = await catalog_access(request, scope, body.project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if skill_manager is None:
             raise HTTPException(503, "Skill catalog is unavailable")
-        project = await admin_catalog_project(account, body.project_id, request)
+        if account.role != "admin" and body.project_id is None:
+            raise HTTPException(422, "Project scope requires a project_id")
         try:
             return (await asyncio.to_thread(skill_manager.save_skill, scope, name, body.content, project)).model_dump(mode="json")
         except ValueError as exc:
@@ -2700,12 +2720,11 @@ def create_web_auth_router(
 
     @catalog_router.delete("/admin/catalog/skills/{scope}/{name}")
     async def delete_web_admin_skill(scope: Literal["global", "project"], name: str, request: Request, project_id: str | None = None):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project = await catalog_access(request, scope, project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if skill_manager is None:
             raise HTTPException(503, "Skill catalog is unavailable")
-        project = await admin_catalog_project(account, project_id, request)
         try:
             await asyncio.to_thread(skill_manager.delete_skill, scope, name, project)
             return {"ok": True}
@@ -2714,12 +2733,13 @@ def create_web_auth_router(
 
     @catalog_router.post("/admin/catalog/skills/install-git")
     async def install_web_admin_skill(body: WebCatalogInstallBody, request: Request):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project = await catalog_access(request, body.scope, body.project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if skill_manager is None:
             raise HTTPException(503, "Skill catalog is unavailable")
-        project = await admin_catalog_project(account, body.project_id, request)
+        if account.role != "admin" and body.project_id is None:
+            raise HTTPException(422, "Project scope requires a project_id")
         if body.scope == "project" and project is None:
             raise HTTPException(422, "Project scope requires a project_id")
         try:
@@ -2736,12 +2756,11 @@ def create_web_auth_router(
         project_id: str | None = Form(default=None),
         replace: bool = Form(default=False),
     ):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project = await catalog_access(request, scope, project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if skill_manager is None:
             raise HTTPException(503, "Skill catalog is unavailable")
-        project = await admin_catalog_project(account, project_id, request)
         if scope == "project" and project is None:
             raise HTTPException(422, "Project scope requires a project_id")
         if file.size is not None and file.size > _MAX_CATALOG_ARCHIVE_BYTES:
@@ -2763,12 +2782,11 @@ def create_web_auth_router(
 
     @catalog_router.post("/admin/catalog/skills/{scope}/{name}/refresh")
     async def refresh_web_admin_skill(scope: Literal["global", "project"], name: str, request: Request, project_id: str | None = None):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project = await catalog_access(request, scope, project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if skill_manager is None:
             raise HTTPException(503, "Skill catalog is unavailable")
-        project = await admin_catalog_project(account, project_id, request)
         try:
             return (await asyncio.to_thread(skill_manager.refresh_git, scope, name, project)).model_dump(mode="json")
         except ValueError as exc:
@@ -2776,18 +2794,25 @@ def create_web_auth_router(
 
     @catalog_router.get("/admin/catalog/agents")
     async def list_web_admin_agents(request: Request, project_id: str | None = None):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project = await catalog_access(request, "project" if project_id else None, project_id)
         if agent_manager is None:
             raise HTTPException(503, "Agent catalog is unavailable")
-        project = await admin_catalog_project(account, project_id, request)
-        return (await asyncio.to_thread(agent_manager.catalog, project)).model_dump(mode="json")
+        catalog = (await asyncio.to_thread(agent_manager.catalog, project)).model_dump(mode="json")
+        if account.role != "admin":
+            catalog["distribution_agents"] = []
+            catalog["global_agents"] = []
+            catalog["effective_agents"] = [item for item in catalog["effective_agents"] if item.get("scope") == "project"]
+        return catalog
 
     @catalog_router.get("/admin/catalog/agents/{scope}/{name}")
     async def get_web_admin_agent(scope: Literal["distribution", "global", "project"], name: str, request: Request, project_id: str | None = None):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        if scope == "distribution":
+            account = await _require_admin(request, store, session_cookie, admin_token)
+            project = None
+        else:
+            account, project = await catalog_access(request, scope, project_id)
         if agent_manager is None:
             raise HTTPException(503, "Agent catalog is unavailable")
-        project = await admin_catalog_project(account, project_id, request)
         try:
             return {"content": await asyncio.to_thread(agent_manager.read_agent, scope, name, project)}
         except ValueError as exc:
@@ -2795,12 +2820,13 @@ def create_web_auth_router(
 
     @catalog_router.put("/admin/catalog/agents/{scope}/{name}")
     async def save_web_admin_agent(scope: Literal["global", "project"], name: str, body: WebCatalogContentBody, request: Request):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project = await catalog_access(request, scope, body.project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if agent_manager is None:
             raise HTTPException(503, "Agent catalog is unavailable")
-        project = await admin_catalog_project(account, body.project_id, request)
+        if account.role != "admin" and body.project_id is None:
+            raise HTTPException(422, "Project scope requires a project_id")
         try:
             return (await asyncio.to_thread(agent_manager.save_agent, scope, name, body.content, project)).model_dump(mode="json")
         except ValueError as exc:
@@ -2808,12 +2834,11 @@ def create_web_auth_router(
 
     @catalog_router.delete("/admin/catalog/agents/{scope}/{name}")
     async def delete_web_admin_agent(scope: Literal["global", "project"], name: str, request: Request, project_id: str | None = None):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project = await catalog_access(request, scope, project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if agent_manager is None:
             raise HTTPException(503, "Agent catalog is unavailable")
-        project = await admin_catalog_project(account, project_id, request)
         try:
             await asyncio.to_thread(agent_manager.delete_agent, scope, name, project)
             return {"ok": True}
@@ -2822,12 +2847,13 @@ def create_web_auth_router(
 
     @catalog_router.post("/admin/catalog/agents/install-git")
     async def install_web_admin_agent(body: WebCatalogInstallBody, request: Request):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project = await catalog_access(request, body.scope, body.project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if agent_manager is None:
             raise HTTPException(503, "Agent catalog is unavailable")
-        project = await admin_catalog_project(account, body.project_id, request)
+        if account.role != "admin" and body.project_id is None:
+            raise HTTPException(422, "Project scope requires a project_id")
         if body.scope == "project" and project is None:
             raise HTTPException(422, "Project scope requires a project_id")
         try:
@@ -2844,12 +2870,11 @@ def create_web_auth_router(
         project_id: str | None = Form(default=None),
         replace: bool = Form(default=False),
     ):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project = await catalog_access(request, scope, project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if agent_manager is None:
             raise HTTPException(503, "Agent catalog is unavailable")
-        project = await admin_catalog_project(account, project_id, request)
         if scope == "project" and project is None:
             raise HTTPException(422, "Project scope requires a project_id")
         if file.size is not None and file.size > _MAX_CATALOG_ARCHIVE_BYTES:
@@ -2871,38 +2896,47 @@ def create_web_auth_router(
 
     @catalog_router.post("/admin/catalog/agents/{scope}/{name}/refresh")
     async def refresh_web_admin_agent(scope: Literal["global", "project"], name: str, request: Request, project_id: str | None = None):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project = await catalog_access(request, scope, project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if agent_manager is None:
             raise HTTPException(503, "Agent catalog is unavailable")
-        project = await admin_catalog_project(account, project_id, request)
         try:
             return (await asyncio.to_thread(agent_manager.refresh_git, scope, name, project)).model_dump(mode="json")
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
     async def mcp_project_for(account: WebAccount, scope: Literal["global", "project"], project_id: str | None, request: Request):
-        if scope == "global":
-            if project_id is not None:
-                raise HTTPException(422, "Global MCP scope does not accept a project_id")
-            return None
-        if project_id is None:
+        if scope == "project" and project_id is None:
             raise HTTPException(422, "Project MCP scope requires a project_id")
+        if scope == "global" and project_id is not None:
+            raise HTTPException(422, "Global MCP scope does not accept a project_id")
+        if project_id is None:
+            return None
         return await require_owned_project(account, project_id, request)
 
     async def mcp_project_path(account: WebAccount, scope: Literal["global", "project"], project_id: str | None, request: Request):
         project = await mcp_project_for(account, scope, project_id, request)
         return Path(project.canonical_path) if project is not None else None
 
+    async def mcp_catalog_access(request: Request, scope: Literal["global", "project"], project_id: str | None):
+        account, project = await catalog_access(request, scope, project_id)
+        return account, Path(project.canonical_path) if project is not None else None
+
     @catalog_router.get("/admin/catalog/mcp/servers")
     async def list_web_mcp_servers(request: Request, project_id: str | None = None, scope: Literal["global", "project"] | None = None):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        effective_scope = scope or ("project" if project_id else None)
+        if effective_scope is None:
+            account = await _require_admin(request, store, session_cookie, admin_token)
+            project_path = None
+        else:
+            account, project_path = await mcp_catalog_access(request, effective_scope, project_id)
+            if account.role != "admin":
+                scope = "project"
         if mcp_manager is None:
             raise HTTPException(503, "MCP catalog is unavailable")
         if scope == "global" and project_id is not None:
             raise HTTPException(422, "Global MCP scope does not accept a project_id")
-        project_path = await mcp_project_path(account, "project", project_id, request) if project_id else None
         if scope == "project" and project_id is None:
             raise HTTPException(422, "Project MCP scope requires a project_id")
         try:
@@ -2912,10 +2946,9 @@ def create_web_auth_router(
 
     @catalog_router.get("/admin/catalog/mcp/servers/{scope}/{server_id}/settings")
     async def get_web_mcp_server_settings(scope: Literal["global", "project"], server_id: str, request: Request, project_id: str | None = None, reveal_sensitive: bool = False):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project_path = await mcp_catalog_access(request, scope, project_id)
         if mcp_manager is None:
             raise HTTPException(503, "MCP catalog is unavailable")
-        project_path = await mcp_project_path(account, scope, project_id, request)
         try:
             values = await asyncio.to_thread(mcp_manager.settings_values, scope, server_id, project_path, reveal_sensitive=reveal_sensitive)
             return JSONResponse(values.model_dump(mode="json"), headers={"Cache-Control": "private, no-store"})
@@ -2924,10 +2957,9 @@ def create_web_auth_router(
 
     @catalog_router.get("/admin/catalog/mcp/servers/{scope}/{server_id}/config")
     async def get_web_mcp_server_config(scope: Literal["global", "project"], server_id: str, request: Request, project_id: str | None = None, reveal_sensitive: bool = False):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project_path = await mcp_catalog_access(request, scope, project_id)
         if mcp_manager is None:
             raise HTTPException(503, "MCP catalog is unavailable")
-        project_path = await mcp_project_path(account, scope, project_id, request)
         try:
             document = await asyncio.to_thread(mcp_manager.config_document, scope, server_id, project_path, reveal_sensitive=reveal_sensitive)
             return JSONResponse(document.model_dump(mode="json"), headers={"Cache-Control": "private, no-store"})
@@ -2936,12 +2968,11 @@ def create_web_auth_router(
 
     @catalog_router.post("/admin/catalog/mcp/servers")
     async def save_web_mcp_server(body: McpServerRequest, request: Request):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project_path = await mcp_catalog_access(request, body.scope, body.project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if mcp_manager is None:
             raise HTTPException(503, "MCP catalog is unavailable")
-        project_path = await mcp_project_path(account, body.scope, body.project_id, request)
         try:
             return (await asyncio.to_thread(mcp_manager.upsert, body, project_path)).model_dump(mode="json")
         except ValueError as exc:
@@ -2949,14 +2980,13 @@ def create_web_auth_router(
 
     @catalog_router.put("/admin/catalog/mcp/servers/{scope}/{server_id}")
     async def update_web_mcp_server(scope: Literal["global", "project"], server_id: str, body: McpServerRequest, request: Request):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project_path = await mcp_catalog_access(request, scope, body.project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if body.scope != scope:
             raise HTTPException(422, "Request scope does not match the URL")
         if mcp_manager is None:
             raise HTTPException(503, "MCP catalog is unavailable")
-        project_path = await mcp_project_path(account, scope, body.project_id, request)
         try:
             return (await asyncio.to_thread(mcp_manager.upsert, body, project_path, server_id=server_id)).model_dump(mode="json")
         except ValueError as exc:
@@ -2964,12 +2994,11 @@ def create_web_auth_router(
 
     @catalog_router.put("/admin/catalog/mcp/servers/{scope}/{server_id}/config")
     async def update_web_mcp_server_config(scope: Literal["global", "project"], server_id: str, body: McpServerConfigDocumentRequest, request: Request):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project_path = await mcp_catalog_access(request, scope, body.project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if mcp_manager is None:
             raise HTTPException(503, "MCP catalog is unavailable")
-        project_path = await mcp_project_path(account, scope, body.project_id, request)
         try:
             return (await asyncio.to_thread(mcp_manager.update_config_document, scope, server_id, body.config, project_path)).model_dump(mode="json")
         except ValueError as exc:
@@ -2977,12 +3006,11 @@ def create_web_auth_router(
 
     @catalog_router.delete("/admin/catalog/mcp/servers/{scope}/{server_id}")
     async def delete_web_mcp_server(scope: Literal["global", "project"], server_id: str, request: Request, project_id: str | None = None):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project_path = await mcp_catalog_access(request, scope, project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if mcp_manager is None:
             raise HTTPException(503, "MCP catalog is unavailable")
-        project_path = await mcp_project_path(account, scope, project_id, request)
         try:
             await asyncio.to_thread(mcp_manager.delete, scope, server_id, project_path)
             return {"ok": True}
@@ -2991,24 +3019,22 @@ def create_web_auth_router(
 
     @catalog_router.post("/admin/catalog/mcp/servers/import-document")
     async def import_web_mcp_document(body: WebMcpImportDocumentBody, request: Request):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project_path = await mcp_catalog_access(request, body.scope, body.project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if mcp_manager is None:
             raise HTTPException(503, "MCP catalog is unavailable")
-        project_path = await mcp_project_path(account, body.scope, body.project_id, request)
         try:
             return (await asyncio.to_thread(mcp_manager.import_document, body.scope, body.document, project_path, replace=body.replace)).model_dump(mode="json")
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
     async def discover_web_mcp(scope: Literal["global", "project"], server_id: str, request: Request, project_id: str | None, persist: bool):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project_path = await mcp_catalog_access(request, scope, project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if mcp_manager is None or mcp_adapter is None:
             raise HTTPException(503, "MCP discovery is unavailable")
-        project_path = await mcp_project_path(account, scope, project_id, request)
         try:
             result = await mcp_adapter.discover(scope, server_id, project_path)
             if persist:
@@ -3025,10 +3051,9 @@ def create_web_auth_router(
 
     @catalog_router.get("/admin/catalog/mcp/servers/{scope}/{server_id}/discovery")
     async def get_web_mcp_discovery(scope: Literal["global", "project"], server_id: str, request: Request, project_id: str | None = None):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project_path = await mcp_catalog_access(request, scope, project_id)
         if mcp_manager is None:
             raise HTTPException(503, "MCP discovery is unavailable")
-        project_path = await mcp_project_path(account, scope, project_id, request)
         try:
             return await asyncio.to_thread(mcp_manager.discovery, scope, server_id, project_path)
         except ValueError as exc:
@@ -3041,7 +3066,7 @@ def create_web_auth_router(
     async def web_mcp_connections(scope: Literal["global", "project"], server_id: str, account: WebAccount, request: Request, project_id: str | None):
         if runtime_service is None or not hasattr(runtime_service, "adapter"):
             raise HTTPException(503, "MCP connections are unavailable")
-        project_path = await mcp_project_path(account, scope, project_id, request)
+        account, project_path = await mcp_catalog_access(request, scope, project_id)
         rows = await asyncio.to_thread(runtime_service.adapter.list_mcp_connections, scope, server_id, project_path)
         projects_by_path = {
             str(Path(item.canonical_path).resolve()): item
@@ -3065,28 +3090,26 @@ def create_web_auth_router(
 
     @catalog_router.get("/admin/catalog/mcp/servers/{scope}/{server_id}/connections")
     async def list_web_mcp_connections(scope: Literal["global", "project"], server_id: str, request: Request, project_id: str | None = None):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account = await _authenticated_account(request, store, session_cookie)
         return await web_mcp_connections(scope, server_id, account, request, project_id)
 
     @catalog_router.post("/admin/catalog/mcp/servers/{scope}/{server_id}/connections/close-all")
     async def close_all_web_mcp_connections(scope: Literal["global", "project"], server_id: str, request: Request, project_id: str | None = None):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project_path = await mcp_catalog_access(request, scope, project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if runtime_service is None or not hasattr(runtime_service, "adapter"):
             raise HTTPException(503, "MCP connections are unavailable")
-        project_path = await mcp_project_path(account, scope, project_id, request)
         closed = await asyncio.to_thread(runtime_service.adapter.close_mcp_connections_for_server, scope, server_id, project_path)
         return {"closed": closed, "connections": await web_mcp_connections(scope, server_id, account, request, project_id)}
 
     @catalog_router.post("/admin/catalog/mcp/servers/{scope}/{server_id}/connections/{connection_id}/close")
     async def close_web_mcp_connection(scope: Literal["global", "project"], server_id: str, connection_id: str, request: Request, project_id: str | None = None):
-        account = await _require_admin(request, store, session_cookie, admin_token)
+        account, project_path = await mcp_catalog_access(request, scope, project_id)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         if runtime_service is None or not hasattr(runtime_service, "adapter"):
             raise HTTPException(503, "MCP connections are unavailable")
-        project_path = await mcp_project_path(account, scope, project_id, request)
         closed = await asyncio.to_thread(runtime_service.adapter.close_mcp_connection, connection_id, scope, server_id, project_path)
         if not closed:
             raise HTTPException(404, "MCP connection not found")

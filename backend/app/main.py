@@ -833,11 +833,19 @@ app = FastAPI(title=f"{PRODUCT_NAME} Runtime", lifespan=lifespan)
 
 @app.exception_handler(RequestValidationError)
 async def redact_integration_validation_error(request: Request, exc: RequestValidationError):
-    if request.url.path == "/agent/v1/integration":
+    is_legacy_integration = request.url.path == "/agent/v1/integration"
+    is_project_integration = (
+        request.method == "PUT"
+        and request.url.path.startswith("/api/web/v1/projects/")
+        and request.url.path.endswith("/agent-service/integration")
+    )
+    if is_legacy_integration or is_project_integration:
         # FastAPI normally includes invalid input values, which may contain MCP credentials.
-        return JSONResponse(status_code=422, content={"detail": [
-            {key: error[key] for key in ("loc", "msg", "type")} for error in exc.errors()
-        ]})
+        details = [{key: error[key] for key in ("loc", "msg", "type")} for error in exc.errors()]
+        if is_project_integration:
+            logger.warning("Agent Service integration request validation failed path=%s errors=%s",
+                           request.url.path, details)
+        return JSONResponse(status_code=422, content={"detail": details})
     return await request_validation_exception_handler(request, exc)
 
 

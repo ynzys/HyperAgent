@@ -175,11 +175,7 @@ def test_download_page_offers_install_help_above_the_installers(tmp_path: Path) 
     releases = page.index('<section class="release">')
     assert page.index('href="macos-install.html"') < releases
     assert page.index('href="windows-install.html"') < releases
-    # The heading still leads the page, so the help block sits between it and the cards.
-    assert page.index('<p class="sub">') < page.index('href="macos-install.html"')
-    # The block now separates itself from the cards below instead of the page above.
-    help_css = page.split(".help-links", 1)[1].split(".help {", 1)[0]
-    assert "margin:0 0 28px" in help_css
+    assert page.index("桌面版下载") < page.index('href="macos-install.html"')
 
 
 def test_download_page_keeps_long_badge_labels_on_one_line(tmp_path: Path) -> None:
@@ -214,7 +210,7 @@ def test_download_page_keeps_long_badge_labels_on_one_line(tmp_path: Path) -> No
         sys.argv = old
     html = out.read_text(encoding="utf-8")
     badge_css = html.split(".dl-badge", 1)[1].split(".dl-body", 1)[0]
-    assert "min-width:42px" in badge_css
+    assert "min-width:54px" in badge_css
     assert "white-space:nowrap" in badge_css
-    assert " width:42px" not in badge_css
+    assert " width:54px" not in badge_css
     assert ">UPDATER<" in html

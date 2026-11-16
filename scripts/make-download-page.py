@@ -5,7 +5,11 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_page import render_release_page
 
 ROOT = Path(__file__).resolve().parents[1]
 PRODUCT = json.loads((ROOT / "product.config.json").read_text(encoding="utf-8"))
@@ -130,7 +134,7 @@ def main() -> int:
         version = str(document["version"])
         platforms = document["platforms"]
         assert isinstance(platforms, dict)
-        latest = " <span class=\"latest\">Latest</span>" if index == 0 else ""
+        latest = " <span class=\"latest\">最新版本</span>" if index == 0 else ""
         sections.append(
             f'''    <section class="release">
       <h2>Version {html.escape(version)}{latest}</h2>
@@ -140,62 +144,27 @@ def main() -> int:
     </section>'''
         )
 
-    page = f'''<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{html.escape(PRODUCT_NAME)} - Download</title>
-  <style>
-    :root {{ --bg:#0f120f; --surface:#171b17; --border:#2a302a; --text:#e6ebe6; --muted:#94a394; --accent:#b6e85b; }}
-    @media (prefers-color-scheme: light) {{ :root {{ --bg:#f6f8f5; --surface:#fff; --border:#dbe3d8; --text:#1f2320; --muted:#667066; --accent:#466f25; }} }}
-    * {{ box-sizing:border-box; }}
-    body {{ margin:0; min-height:100vh; padding:40px 16px; background:var(--bg); color:var(--text); font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }}
-    .wrap {{ width:100%; max-width:560px; margin:0 auto; }}
-    .brand {{ display:flex; align-items:center; gap:12px; }}
-    .logo {{ width:40px; height:40px; display:grid; place-items:center; border-radius:12px; background:var(--accent); color:#131712; font-size:20px; font-weight:800; }}
-    h1 {{ margin:0; font-size:24px; letter-spacing:-.02em; }}
-    .sub {{ margin:8px 0 28px; color:var(--muted); font-size:14px; }}
-    .release {{ margin-top:24px; }}
-    h2 {{ margin:0 0 10px; font-size:16px; font-weight:650; }}
-    .latest {{ margin-left:8px; padding:2px 7px; border-radius:var(--radius-pill,999px); background:color-mix(in srgb,var(--accent) 18%,transparent); color:var(--accent); font-size:12px; font-weight:700; vertical-align:middle; }}
-    .cards {{ display:grid; gap:10px; }}
-    .dl-card {{ display:flex; align-items:center; gap:14px; padding:13px 15px; border:1px solid var(--border); border-radius:12px; background:var(--surface); color:inherit; text-decoration:none; }}
-    .dl-card:hover {{ border-color:var(--accent); }}
-    .dl-badge {{ flex:0 0 auto; box-sizing:border-box; min-width:42px; height:42px; padding:0 8px; display:grid; place-items:center; border-radius:10px; background:color-mix(in srgb,var(--accent) 14%,transparent); color:var(--accent); font-size:12px; font-weight:700; letter-spacing:.02em; line-height:1; white-space:nowrap; }}
-    .dl-body {{ min-width:0; display:grid; gap:2px; }}
-    .dl-title {{ font-size:15px; font-weight:600; }}
-    .dl-file {{ overflow:hidden; color:var(--muted); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }}
-    .dl-note {{ display:block; color:var(--muted); font-size:11px; }}
-    .dl-action {{ margin-left:auto; color:var(--accent); font-size:13px; font-weight:600; }}
-    .help-links {{ display:grid; gap:10px; margin:0 0 28px; }}
-    .help {{ padding:14px 16px; border:1px solid var(--border); border-radius:12px; background:var(--surface); color:inherit; text-decoration:none; display:block; }}
-    .help:hover {{ border-color:var(--accent); }}
-    .help-title {{ font-size:15px; font-weight:600; }}
-    .help-text {{ display:block; margin-top:3px; color:var(--muted); font-size:12px; }}
-    footer {{ margin-top:28px; color:var(--muted); font-size:12px; text-align:center; }}
-  </style>
-</head>
-<body>
-  <div class="wrap">
-    <div class="brand"><span class="logo">H</span><h1>{html.escape(PRODUCT_NAME)}</h1></div>
-    <p class="sub">Installers for the latest three retained releases.</p>
-    <div class="help-links">
-      <a class="help" href="macos-install.html">
-        <span class="help-title">macOS 安装帮助</span>
-        <span class="help-text">首次启动被拦截、架构选择和“已损坏”提示的处理方法</span>
-      </a>
-      <a class="help" href="windows-install.html">
-        <span class="help-title">Windows 安装帮助</span>
-        <span class="help-text">浏览器“保留/删除”、SmartScreen 和安装问题的处理方法</span>
-      </a>
-    </div>
-{chr(10).join(sections)}
-    <footer>{html.escape(PRODUCT_NAME)} - signed releases - updater-managed</footer>
-  </div>
-</body>
-</html>
-'''
+    content = f'''    <section class="section">
+      <div class="help-links">
+        <a class="help" href="macos-install.html">
+          <span class="help-title">macOS 安装帮助</span>
+          <span class="help-text">首次启动、架构选择和“已损坏”提示的处理方法</span>
+        </a>
+        <a class="help" href="windows-install.html">
+          <span class="help-title">Windows 安装帮助</span>
+          <span class="help-text">浏览器下载确认、SmartScreen 和安装问题的处理方法</span>
+        </a>
+      </div>
+    </section>
+{chr(10).join(sections)}'''
+    page = render_release_page(
+        title=f"{PRODUCT_NAME} 桌面版下载",
+        eyebrow="DESKTOP RELEASES",
+        heading="桌面版下载",
+        description="选择适合你设备的安装包。页面列出当前与保留版本，macOS 同时提供独立安装包与应用内更新包。",
+        content=content,
+        footer=f"{PRODUCT_NAME} · signed releases · updater-managed",
+    )
     args.out.write_text(page, encoding="utf-8")
     print(f"wrote {args.out} for {len(releases)} retained release(s)")
     return 0

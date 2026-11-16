@@ -41,10 +41,13 @@ def test_android_release_index_copies_apk_and_records_hash(tmp_path: Path) -> No
     assert (output / "HydroAgentApp.apk").read_bytes() == apk.read_bytes()
     page = (output / "download.html").read_text(encoding="utf-8")
     assert 'href="HydroAgentApp.apk"' in page
-    assert '"Roboto Mono"' in page
+    assert '"DM Mono"' in page
     assert "Noto Sans SC" in page
     assert "网页不能静默安装" in page
     assert "USB 调试版" in page
+    assert "#10191f" in page
+    assert "#43d4cb" in page
+    assert 'class="download-cta"' in page
 
 
 def test_android_release_index_rejects_mismatched_tag(tmp_path: Path) -> None:

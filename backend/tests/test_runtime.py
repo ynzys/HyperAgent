@@ -928,6 +928,76 @@ def test_tool_events_infer_child_role_from_distinct_agent_name():
     assert events[0].payload["agent_role"] == "child"
 
 
+def test_model_usage_callback_supports_provider_token_usage_fallback():
+    events = []
+    callback = runtime.ToolRunEventCallback(
+        lambda _topic, event: events.append(event),
+        publish_starts_immediately=True,
+    )
+    call_id = uuid4()
+    callback.on_chat_model_start(
+        {"kwargs": {"model": "fallback-model"}},
+        [[]],
+        run_id=call_id,
+        metadata={"ls_provider": "openai", "ls_agent_type": "subagent"},
+    )
+    callback.on_llm_end(
+        SimpleNamespace(
+            generations=[],
+            llm_output={"token_usage": {"prompt_tokens": 15, "completion_tokens": 6, "total_tokens": 21}},
+        ),
+        run_id=call_id,
+    )
+
+    assert len(events) == 1
+    assert events[0].kind == "model_usage"
+    assert events[0].payload["model_call_id"] == str(call_id)
+    assert events[0].payload["agent_role"] == "child"
+    assert events[0].payload["model_provider"] == "openai"
+    assert events[0].payload["model_name"] == "fallback-model"
+    assert events[0].payload["input_tokens"] == 15
+    assert events[0].payload["output_tokens"] == 6
+    assert events[0].payload["total_tokens"] == 21
+
+
+def test_model_usage_callback_persists_usage_even_when_stream_publish_is_cancelled():
+    persisted = []
+    published = []
+    cancelled = True
+
+    def publish(topic, event):
+        if not cancelled:
+            published.append((topic, event))
+
+    callback = runtime.ToolRunEventCallback(
+        publish,
+        publish_starts_immediately=True,
+        model_usage_sink=persisted.append,
+    )
+    call_id = uuid4()
+    callback.on_chat_model_start(
+        {"kwargs": {"model": "cancelled-run-model"}},
+        [[]],
+        run_id=call_id,
+        metadata={"ls_provider": "openai"},
+    )
+    callback.on_llm_end(
+        SimpleNamespace(
+            generations=[[SimpleNamespace(message=AIMessage(
+                content="done",
+                usage_metadata={"input_tokens": 12, "output_tokens": 5, "total_tokens": 17},
+            ))]],
+            llm_output=None,
+        ),
+        run_id=call_id,
+    )
+
+    assert len(persisted) == 1
+    assert persisted[0]["model_call_id"] == str(call_id)
+    assert persisted[0]["total_tokens"] == 17
+    assert published == []
+
+
 def test_agent_mcp_loaded_event_identifies_the_delegated_agent():
     payload = runtime._mcp_loaded_runtime_payload(
         ("mcp:global:industry-context",),
@@ -1573,6 +1643,70 @@ def test_openai_compatible_chat_model_uses_langchain_provider_boundary(tmp_path:
         "timeout": 120.0,
         "use_responses_api": True,
     }
+
+
+def test_custom_openai_compatible_chat_completions_does_not_force_stream_usage(tmp_path: Path, monkeypatch):
+    import httpx
+
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(
+        runtime,
+        "_init_langchain_chat_model",
+        lambda **kwargs: captured.update(kwargs) or SimpleNamespace(profile=None),
+    )
+    request = _openai_compatible_request(tmp_path)
+    http_client = httpx.Client(trust_env=False)
+    try:
+        runtime._build_chat_model(request, "test-key", http_client=http_client)
+    finally:
+        http_client.close()
+
+    assert "stream_usage" not in captured
+    assert captured["use_responses_api"] is False
+
+
+def test_official_openai_default_endpoint_requests_stream_usage(tmp_path: Path, monkeypatch):
+    import httpx
+
+    captured: dict[str, Any] = {}
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("OPENAI_API_BASE", raising=False)
+    monkeypatch.setattr(
+        runtime,
+        "_init_langchain_chat_model",
+        lambda **kwargs: captured.update(kwargs) or SimpleNamespace(profile=None),
+    )
+    request = _openai_compatible_request(tmp_path)
+    request.profile.base_url = "https://api.openai.com/v1"
+    http_client = httpx.Client(trust_env=False)
+    try:
+        runtime._build_chat_model(request, "test-key", http_client=http_client)
+    finally:
+        http_client.close()
+
+    assert captured["stream_usage"] is True
+
+
+def test_openai_environment_endpoint_override_does_not_force_stream_usage(tmp_path: Path, monkeypatch):
+    import httpx
+
+    captured: dict[str, Any] = {}
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+    monkeypatch.delenv("OPENAI_API_BASE", raising=False)
+    monkeypatch.setattr(
+        runtime,
+        "_init_langchain_chat_model",
+        lambda **kwargs: captured.update(kwargs) or SimpleNamespace(profile=None),
+    )
+    request = _openai_compatible_request(tmp_path)
+    request.profile.base_url = ""
+    http_client = httpx.Client(trust_env=False)
+    try:
+        runtime._build_chat_model(request, "test-key", http_client=http_client)
+    finally:
+        http_client.close()
+
+    assert "stream_usage" not in captured
 
 
 def test_anthropic_provider_reuses_scoped_direct_http_client(tmp_path: Path):
@@ -5163,11 +5297,35 @@ def test_deep_agents_adapter_emits_provider_usage_when_available(tmp_path: Path,
         def stream(self, _inputs, *, config, stream_mode):
             assert config["configurable"]["thread_id"] == "thread-1"
             assert stream_mode == "messages"
+            usage_callback = config["callbacks"][0]
+            for index, (role, input_tokens, output_tokens) in enumerate((
+                ("root", 1_200, 34),
+                ("subagent", 800, 19),
+            )):
+                call_id = uuid4()
+                usage_message = AIMessage(
+                    content="",
+                    usage_metadata={
+                        "input_tokens": input_tokens,
+                        "output_tokens": output_tokens,
+                        "total_tokens": input_tokens + output_tokens,
+                    },
+                    response_metadata={"model_provider": "openai", "model_name": f"test-model-{index}"},
+                )
+                usage_callback.on_chat_model_start(
+                    {"kwargs": {"model": f"test-model-{index}"}},
+                    [[]],
+                    run_id=call_id,
+                    metadata={"ls_provider": "openai", "ls_agent_type": role},
+                )
+                usage_callback.on_llm_end(
+                    SimpleNamespace(generations=[[SimpleNamespace(message=usage_message)]], llm_output=None),
+                    run_id=call_id,
+                )
             return iter([
                 (
                     AIMessage(
                         content="Measured answer",
-                        usage_metadata={"input_tokens": 1200, "output_tokens": 34, "total_tokens": 1234},
                         response_metadata={"model_provider": "openai", "model_name": "test-model"},
                     ),
                     {"ls_provider": "openai"},
@@ -5237,20 +5395,19 @@ def test_deep_agents_adapter_emits_provider_usage_when_available(tmp_path: Path,
     events = asyncio.run(_collect_runtime_events(adapter, request))
 
     assert events[0].kind == "runtime"
-    assert events[1].kind == "model_usage"
-    assert events[1].payload == {
-        "source": "provider_usage",
-        "total_tokens": 1234,
-        "input_tokens": 1200,
-        "output_tokens": 34,
-        "model_provider": "openai",
-        "model_name": "test-model",
-    }
+    usage_events = [event for event in events if event.kind == "model_usage"]
+    assert [event.payload["agent_role"] for event in usage_events] == ["parent", "child"]
+    assert [event.payload["input_tokens"] for event in usage_events] == [1_200, 800]
+    assert [event.payload["output_tokens"] for event in usage_events] == [34, 19]
+    assert all(isinstance(event.payload["model_call_id"], str) for event in usage_events)
+    assert len({event.payload["model_call_id"] for event in usage_events}) == 2
+    assert usage_events[0].payload["model_provider"] == "openai"
+    assert usage_events[0].payload["model_name"] == "test-model-0"
     if interrupts:
-        assert events[2].kind == "tool_interrupt"
+        assert any(event.kind == "tool_interrupt" for event in events)
     else:
-        assert [event.kind for event in events[2:]] == ["assistant_delta", "completed"]
-        assert events[2].payload["text"] == "Measured answer"
+        assert [event.kind for event in events[-2:]] == ["assistant_delta", "completed"]
+        assert events[-2].payload["text"] == "Measured answer"
 
 
 async def _collect_runtime_events(adapter: DeepAgentsAdapter, request: RunRequest):

@@ -432,16 +432,98 @@ class ToolRunEventCallback(BaseCallbackHandler):
         runtime_run_id: str | None = None,
         tool_sources: Mapping[str, str] | None = None,
         agent_name: str | None = None,
+        model_usage_sink: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self._publish = publish
         self._publish_starts_immediately = publish_starts_immediately
         self._runtime_run_id = runtime_run_id
         self._tool_sources = dict(tool_sources or {})
         self._agent_name = agent_name
+        self._model_usage_sink = model_usage_sink
         self._calls: dict[str, dict[str, Any]] = {}
         self._tool_call_ids: set[str] = set()
+        self._model_context: dict[str, dict[str, Any]] = {}
         self._index = 0
         self.has_tool_activity = False
+
+    def _record_model_start(
+        self,
+        serialized: dict[str, Any] | None,
+        *,
+        run_id: UUID,
+        metadata: dict[str, Any] | None,
+    ) -> None:
+        context = dict(metadata or {})
+        context["model_call_id"] = self._run_id(run_id)
+        if isinstance(serialized, dict):
+            kwargs = serialized.get("kwargs")
+            if isinstance(kwargs, dict):
+                for key in ("model", "model_name"):
+                    value = kwargs.get(key)
+                    if isinstance(value, str) and value:
+                        context.setdefault("ls_model_name", value)
+        self._model_context[self._run_id(run_id)] = context
+
+    def on_llm_start(
+        self,
+        serialized: dict[str, Any],
+        _prompts: list[str],
+        *,
+        run_id: UUID,
+        metadata: dict[str, Any] | None = None,
+        **_kwargs: Any,
+    ) -> None:
+        self._record_model_start(serialized, run_id=run_id, metadata=metadata)
+
+    def on_chat_model_start(
+        self,
+        serialized: dict[str, Any],
+        _messages: list[list[Any]],
+        *,
+        run_id: UUID,
+        metadata: dict[str, Any] | None = None,
+        **_kwargs: Any,
+    ) -> None:
+        self._record_model_start(serialized, run_id=run_id, metadata=metadata)
+
+    def on_llm_end(self, response: Any, *, run_id: UUID, **_kwargs: Any) -> None:
+        metadata = self._model_context.pop(self._run_id(run_id), {})
+        payload = None
+        generations = getattr(response, "generations", None)
+        if isinstance(generations, list):
+            for batch in generations:
+                if not isinstance(batch, list):
+                    continue
+                for generation in batch:
+                    message = getattr(generation, "message", None)
+                    payload = _model_usage_payload(message, metadata)
+                    if payload is not None:
+                        break
+                if payload is not None:
+                    break
+        if payload is None:
+            output = getattr(response, "llm_output", None)
+            usage = output.get("token_usage") if isinstance(output, dict) else None
+            if not isinstance(usage, dict) and isinstance(output, dict):
+                usage = output.get("usage")
+            if isinstance(usage, dict):
+                normalized_usage = dict(usage)
+                for source, target in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens")):
+                    if target not in normalized_usage and source in normalized_usage:
+                        normalized_usage[target] = normalized_usage[source]
+                payload = _model_usage_payload(
+                    SimpleNamespace(usage_metadata=normalized_usage, response_metadata={}), metadata,
+                )
+        if payload is None:
+            return
+        payload["model_call_id"] = self._run_id(run_id)
+        if self._model_usage_sink is not None:
+            self._model_usage_sink(payload)
+        else:
+            self._event("model_usage", payload)
+
+    def on_llm_error(self, _error: BaseException, *, run_id: UUID, **_kwargs: Any) -> None:
+        self._model_context.pop(self._run_id(run_id), None)
 
     @staticmethod
     def _skill_from_inputs(inputs: dict[str, Any] | None) -> tuple[str, str] | None:
@@ -697,6 +779,7 @@ class RunRequest:
     resume: dict[str, Any] | None = None
     auto_compact_threshold: float = DEFAULT_AUTO_COMPACT_THRESHOLD
     cancel_event: threading.Event | None = None
+    model_usage_sink: Callable[[dict[str, Any]], None] | None = None
     skill_sources: SkillSources | None = None
     mcp_capability_refs: tuple[str, ...] = ()
     mcp_tool_filters: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -2745,17 +2828,26 @@ def _model_usage_payload(message: Any, metadata: Any = None) -> dict[str, Any] |
     usage = getattr(message, "usage_metadata", None)
     if not isinstance(usage, dict):
         return None
+    input_tokens = usage.get("input_tokens")
+    output_tokens = usage.get("output_tokens")
+    if not isinstance(input_tokens, int) or isinstance(input_tokens, bool) or input_tokens < 0:
+        input_tokens = None
+    if not isinstance(output_tokens, int) or isinstance(output_tokens, bool) or output_tokens < 0:
+        output_tokens = None
     total_tokens = usage.get("total_tokens")
-    if not isinstance(total_tokens, int) or total_tokens < 0:
-        return None
+    if not isinstance(total_tokens, int) or isinstance(total_tokens, bool) or total_tokens < 0:
+        if input_tokens is None and output_tokens is None:
+            return None
+        total_tokens = (input_tokens or 0) + (output_tokens or 0)
     payload: dict[str, Any] = {
         "source": "provider_usage",
         "total_tokens": total_tokens,
+        "agent_role": "child" if isinstance(metadata, dict) and metadata.get("ls_agent_type") == "subagent" else "parent",
     }
-    for key in ("input_tokens", "output_tokens"):
-        value = usage.get(key)
-        if isinstance(value, int) and value >= 0:
-            payload[key] = value
+    if input_tokens is not None:
+        payload["input_tokens"] = input_tokens
+    if output_tokens is not None:
+        payload["output_tokens"] = output_tokens
     for key in ("input_token_details", "output_token_details"):
         value = usage.get(key)
         if isinstance(value, dict):
@@ -2772,6 +2864,9 @@ def _model_usage_payload(message: Any, metadata: Any = None) -> dict[str, Any] |
         provider = metadata.get("ls_provider")
         if isinstance(provider, str) and "model_provider" not in payload:
             payload["model_provider"] = provider
+        model_name = metadata.get("ls_model_name")
+        if isinstance(model_name, str) and "model_name" not in payload:
+            payload["model_name"] = model_name
     return payload
 
 
@@ -2781,6 +2876,22 @@ def _provider_chat_model_options(request: RunRequest, api_key: str, http_client:
             raise RuntimeDependencyError("OpenAI-compatible models require an HTTP client transport")
         options = dict(_chat_model_options(request, api_key, http_client))
         options["model_provider"] = "openai"
+        environment_base_url = os.environ.get("OPENAI_BASE_URL") or os.environ.get("OPENAI_API_BASE")
+        configured_base_url = request.profile.base_url.strip()
+        effective_base_url = configured_base_url or environment_base_url or "https://api.openai.com/v1"
+        parsed_base_url = urlsplit(effective_base_url)
+        is_openai_default_endpoint = (
+            not environment_base_url
+            and parsed_base_url.scheme == "https"
+            and parsed_base_url.hostname == "api.openai.com"
+            and parsed_base_url.port in (None, 443)
+            and parsed_base_url.path.rstrip("/") in {"", "/v1"}
+        )
+        if (
+            request.profile.request_protocol is RequestProtocol.CHAT_COMPLETIONS
+            and is_openai_default_endpoint
+        ):
+            options["stream_usage"] = True
         return options
 
     options: dict[str, Any] = {
@@ -5061,6 +5172,7 @@ class DeepAgentsAdapter:
                                             publish_starts_immediately=not interrupts or request.resume is not None,
                                             runtime_run_id=request.run_id,
                                             tool_sources=active_tool_bundle.tool_sources,
+                                            model_usage_sink=request.model_usage_sink,
                                             agent_name=(
                                                 str(request.agent_profile.get("name"))
                                                 if direct_agent and request.agent_profile.get("name")
@@ -5105,7 +5217,6 @@ class DeepAgentsAdapter:
                                         first_chunk_received = False
                                         response_parts: list[str] = []
                                         response_filter = AssistantResponseFilter()
-                                        latest_usage_payload: dict[str, Any] | None = None
 
                                         from langgraph.types import Command
                                         invocation = Command(resume=request.resume) if request.resume else {"messages": [{"role": "user", "content": agent_prompt}]}
@@ -5130,9 +5241,6 @@ class DeepAgentsAdapter:
                                                     # step. The checkpoint fingerprint below is the authoritative signal
                                                     # that a new compaction actually occurred in this Run.
                                                     continue
-                                                usage_payload = _model_usage_payload(message, metadata)
-                                                if usage_payload is not None:
-                                                    latest_usage_payload = usage_payload
                                                 parts = response_filter.feed(message)
                                                 for part in parts:
                                                     if part.kind == "reasoning":
@@ -5163,9 +5271,6 @@ class DeepAgentsAdapter:
                                                     publish("chunk", (part.text, {}))
                                             raise
                                         state = agent.get_state(config)
-                                        if latest_usage_payload is not None:
-                                            publish("runtime_event", RuntimeEvent(kind="model_usage", payload=latest_usage_payload))
-                                            latest_usage_payload = None
                                         if state.interrupts:
                                             value = state.interrupts[0].value
                                             publish("runtime_event", RuntimeEvent(

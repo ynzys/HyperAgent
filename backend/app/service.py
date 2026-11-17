@@ -1352,6 +1352,7 @@ class RuntimeService:
                     resume=resume,
                     auto_compact_threshold=auto_compact_threshold,
                     cancel_event=cancel_event,
+                    model_usage_sink=lambda payload: self.store.add_event(run_id, "model_usage", payload),
                     skill_sources=self.skill_manager.sources_for_runtime(project),
                     mcp_manager=self.mcp_manager,
                     mcp_capability_refs=mcp_capability_refs,

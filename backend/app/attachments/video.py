@@ -13,6 +13,8 @@ from typing import Any
 
 import httpx
 
+from .provider_usage import token_usage_from_payload
+
 
 VIDEO_TIMEOUT_SECONDS = 180.0
 MAX_VIDEO_FRAMES = 48
@@ -94,7 +96,7 @@ def understand_video(
         "stream": True,
     }
     try:
-        text = _request_video_completion(endpoint, api_key, payload)
+        text, token_usage = _request_video_completion(endpoint, api_key, payload)
     except httpx.TimeoutException as exc:
         raise RuntimeError("provider_timeout") from exc
     except httpx.HTTPError as exc:
@@ -103,7 +105,7 @@ def understand_video(
         raise RuntimeError("provider_empty_video_result")
     if len(text) > MAX_VIDEO_RESULT_CHARS:
         text = text[:MAX_VIDEO_RESULT_CHARS].rstrip() + "\n[视频理解结果已截断]"
-    return {
+    result = {
         "text": text,
         "visual_text": text,
         "audio_transcript": audio_transcript[:MAX_AUDIO_CONTEXT_CHARS] if audio_transcript else "",
@@ -112,6 +114,9 @@ def understand_video(
         "start_seconds": start_seconds,
         "end_seconds": end_seconds,
     }
+    if token_usage is not None:
+        result["input_tokens"], result["output_tokens"] = token_usage
+    return result
 
 
 def extract_video_audio(
@@ -273,8 +278,11 @@ def _response_text(payload: Any) -> str:
     return ""
 
 
-def _request_video_completion(endpoint: str, api_key: str, payload: dict[str, Any]) -> str:
+def _request_video_completion(
+    endpoint: str, api_key: str, payload: dict[str, Any],
+) -> tuple[str, tuple[int, int] | None]:
     text_parts: list[str] = []
+    token_usage = None
     try:
         with httpx.stream(
             "POST", endpoint,
@@ -286,7 +294,8 @@ def _request_video_completion(endpoint: str, api_key: str, payload: dict[str, An
                 raise RuntimeError(_provider_error_code(response))
             if "text/event-stream" not in response.headers.get("content-type", "").lower():
                 response.read()
-                return _response_text(response.json())
+                response_payload = response.json()
+                return _response_text(response_payload), token_usage_from_payload(response_payload)
             for line in response.iter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -297,6 +306,9 @@ def _request_video_completion(endpoint: str, api_key: str, payload: dict[str, An
                     event = json.loads(data)
                 except (ValueError, json.JSONDecodeError) as exc:
                     raise RuntimeError("provider_invalid_response") from exc
+                event_usage = token_usage_from_payload(event)
+                if event_usage is not None:
+                    token_usage = event_usage
                 try:
                     content = event["choices"][0]["delta"].get("content")
                 except (KeyError, IndexError, TypeError):
@@ -309,7 +321,7 @@ def _request_video_completion(endpoint: str, api_key: str, payload: dict[str, An
         raise RuntimeError("provider_timeout") from exc
     except httpx.HTTPError as exc:
         raise RuntimeError("provider_unavailable") from exc
-    return "".join(text_parts).strip()
+    return "".join(text_parts).strip(), token_usage
 
 
 def _provider_error_code(response: httpx.Response) -> str:

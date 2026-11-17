@@ -32,6 +32,7 @@ def test_desktop_voice_input_is_authenticated_temporary_and_does_not_send(tmp_pa
         return TranscriptionResult(text="Draft speech", segments=[], model="asr")
 
     monkeypatch.setattr(voice_input, "validate_audio_video", validate)
+    monkeypatch.setattr(voice_input, "media_duration_milliseconds", lambda path: 1000)
     monkeypatch.setattr(voice_input, "scan_file", lambda path: None)
     monkeypatch.setattr(voice_input, "transcribe_audio", transcribe)
     monkeypatch.setattr(main.store, "active_audio_transcription_profile", lambda: {"model": "asr"})

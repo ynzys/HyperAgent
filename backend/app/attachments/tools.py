@@ -88,6 +88,7 @@ def create_attachment_tool_bundle(
     *,
     attachment_service: "AttachmentService | None" = None,
     attachments: Iterable[StoredAttachment] = (),
+    billing_meter: object | None = None,
     **_kwargs: Any,
 ) -> ToolBundle:
     """Create read-only tools scoped to this Run's persisted conversation attachments."""
@@ -97,6 +98,11 @@ def create_attachment_tool_bundle(
         return ToolBundle.from_tools((), source=BUILTIN_TOOL_SOURCE, requires_approval=False)
     lock = threading.Lock()
     calls = 0
+
+    def extract_text(attachment: StoredAttachment) -> str | None:
+        if billing_meter is None:
+            return attachment_service.ensure_text_extraction(attachment)
+        return attachment_service.ensure_text_extraction(attachment, billing_meter=billing_meter)
 
     def check_call(attachment_id: str | None = None) -> StoredAttachment | None:
         nonlocal calls
@@ -132,7 +138,7 @@ def create_attachment_tool_bundle(
             return _limit_error()
         if attachment is None:
             return _not_found()
-        text = attachment_service.ensure_text_extraction(attachment)
+        text = extract_text(attachment)
         extraction = attachment_service.store.latest_attachment_extraction_attempt(attachment.id, "text", attachment.sha256)
         if text is None:
             return _not_readable(attachment, extraction)
@@ -157,7 +163,7 @@ def create_attachment_tool_bundle(
             return _limit_error()
         if attachment is None:
             return _not_found()
-        text = attachment_service.ensure_text_extraction(attachment)
+        text = extract_text(attachment)
         extraction = attachment_service.store.latest_attachment_extraction_attempt(attachment.id, "text", attachment.sha256)
         if text is None:
             return _not_readable(attachment, extraction)
@@ -185,7 +191,7 @@ def create_attachment_tool_bundle(
             return _limit_error()
         if attachment is None:
             return _not_found()
-        text = attachment_service.ensure_text_extraction(attachment)
+        text = extract_text(attachment)
         if text is None:
             return _not_readable(attachment)
         snippets = _search_snippets(text, query, max_results)
@@ -211,7 +217,7 @@ def create_attachment_tool_bundle(
             scanned_attachments += 1
             if not attachment_service.supports_text_extraction(attachment.original_name):
                 continue
-            text = attachment_service.ensure_text_extraction(attachment)
+            text = extract_text(attachment)
             if text is None:
                 continue
             remaining = MAX_SEARCH_TEXT_CHARS - scanned_characters
@@ -246,10 +252,10 @@ def create_attachment_tool_bundle(
         if media_kind_for_name(attachment.original_name) != "audio":
             return {"ok": False, "error": {"code": "unsupported_format", "message": "Only audio attachments can be transcribed."}}
         profile = attachment_service.store.active_audio_transcription_profile()
+        transcription_kwargs = {"billing_meter": billing_meter} if billing_meter is not None else {}
         result = attachment_service.ensure_audio_transcription(
-            attachment,
-            profile,
-            os.environ.get(str(profile["api_key_env"]), "") if profile else "",
+            attachment, profile, os.environ.get(str(profile["api_key_env"]), "") if profile else "",
+            **transcription_kwargs,
         )
         if result.get("ok"):
             result.update({"attachment_id": attachment.id, "name": attachment.original_name, "profile": profile["name"] if profile else None})
@@ -281,9 +287,10 @@ def create_attachment_tool_bundle(
             message = "end_seconds must be greater than or equal to start_seconds." if code == "invalid_time_range" else f"A video time range cannot exceed {int(MAX_VIDEO_TIME_RANGE_SECONDS // 60)} minutes."
             return {"ok": False, "error": {"code": code, "message": message}}
         profile = attachment_service.store.active_audio_transcription_profile()
+        transcription_kwargs = {"billing_meter": billing_meter} if billing_meter is not None else {}
         result = attachment_service.ensure_video_audio_transcription(
             attachment, profile, os.environ.get(str(profile["api_key_env"]), "") if profile else "",
-            start_seconds=start_seconds, end_seconds=end_seconds,
+            start_seconds=start_seconds, end_seconds=end_seconds, **transcription_kwargs,
         )
         if result.get("ok"):
             result.update({"attachment_id": attachment.id, "name": attachment.original_name, "profile": profile["name"] if profile else None})
@@ -317,9 +324,11 @@ def create_attachment_tool_bundle(
             message = "end_seconds must be greater than or equal to start_seconds." if code == "invalid_time_range" else f"A video time range cannot exceed {int(MAX_VIDEO_TIME_RANGE_SECONDS // 60)} minutes."
             return {"ok": False, "error": {"code": code, "message": message}}
         profile = attachment_service.store.active_video_understanding_profile()
+        understanding_kwargs = {"billing_meter": billing_meter} if billing_meter is not None else {}
         result = attachment_service.ensure_video_understanding(
             attachment, profile, os.environ.get(str(profile["api_key_env"]), "") if profile else "",
             prompt=prompt, start_seconds=start_seconds, end_seconds=end_seconds, max_frames=max_frames,
+            **understanding_kwargs,
         )
         if result.get("ok"):
             result.update({"attachment_id": attachment.id, "name": attachment.original_name, "profile": profile["name"] if profile else None})

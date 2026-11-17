@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .provider_usage import token_usage_from_payload
+
 
 TRANSCRIBER_ID = "remote-openai-compatible"
 TRANSCRIBER_VERSION = "1"
@@ -28,6 +30,7 @@ class TranscriptionResult:
     text: str
     segments: list[dict[str, Any]]
     model: str | None
+    token_usage: tuple[int, int] | None = None
 
 
 def transcribe_audio(
@@ -103,7 +106,11 @@ def transcribe_audio(
     if len(text) > MAX_TRANSCRIPT_CHARS:
         text = text[:MAX_TRANSCRIPT_CHARS].rstrip() + "\n[转写结果已截断]"
     segments = _bounded_segments(payload.get("segments"))
-    return TranscriptionResult(text=text, segments=segments, model=payload.get("model") if isinstance(payload.get("model"), str) else None)
+    return TranscriptionResult(
+        text=text, segments=segments,
+        model=payload.get("model") if isinstance(payload.get("model"), str) else None,
+        token_usage=token_usage_from_payload(payload),
+    )
 
 
 def _is_qianwen_filetrans(base_url: str, model: str) -> bool:
@@ -281,7 +288,10 @@ def _parse_qianwen_result(payload: Any, model: str) -> TranscriptionResult:
         raise RuntimeError("provider_empty_transcript")
     if len(text) > MAX_TRANSCRIPT_CHARS:
         text = text[:MAX_TRANSCRIPT_CHARS].rstrip() + "\n[转写结果已截断]"
-    return TranscriptionResult(text=text, segments=_bounded_segments(segments), model=model)
+    return TranscriptionResult(
+        text=text, segments=_bounded_segments(segments), model=model,
+        token_usage=token_usage_from_payload(payload),
+    )
 
 
 def _remaining_timeout(deadline: float) -> float:

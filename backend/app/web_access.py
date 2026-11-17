@@ -366,6 +366,7 @@ class WebProvider:
         max_search_calls_per_run: int = DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN,
         search_provider: WebSearchProvider | str = WebSearchProvider.DUCKDUCKGO,
         run_id: str | None = None,
+        billing_meter: Any = None,
     ) -> None:
         if (
             not isinstance(max_search_calls_per_run, int)
@@ -379,6 +380,7 @@ class WebProvider:
         self._search_calls = 0
         self._search_call_lock = threading.Lock()
         self._run_id = run_id
+        self._billing_meter = billing_meter
         try:
             self._search_provider = WebSearchProvider(search_provider)
         except ValueError as exc:
@@ -492,17 +494,25 @@ class WebProvider:
             payload["include_domains"] = domains
         if freshness:
             payload["time_range"] = freshness
-        endpoint = _validated_url(_TAVILY_SEARCH_ENDPOINT)
-        with self._client.stream(
-            "POST",
-            endpoint,
-            json=payload,
-            headers={"Accept": "application/json"},
-        ) as response:
-            if not self._trust_env:
-                _validate_response_peer(response)
-            response.raise_for_status()
-            content, truncated = self._read_limited_response(response)
+        reservation = self._billing_meter.reserve_native("web_search", 1, provider="tavily", model="search") if self._billing_meter else None
+        try:
+            endpoint = _validated_url(_TAVILY_SEARCH_ENDPOINT)
+            with self._client.stream(
+                "POST",
+                endpoint,
+                json=payload,
+                headers={"Accept": "application/json"},
+            ) as response:
+                if not self._trust_env:
+                    _validate_response_peer(response)
+                response.raise_for_status()
+                content, truncated = self._read_limited_response(response)
+            if reservation:
+                self._billing_meter.settle_native(reservation, 1, note="Tavily 网页搜索用量")
+        except Exception:
+            if reservation:
+                self._billing_meter.release(reservation)
+            raise
         if truncated:
             raise WebAccessError("Tavily search response exceeds the 2 MB limit")
         try:
@@ -540,16 +550,26 @@ class WebProvider:
             raise WebProviderConfigurationError(
                 "DeepSeek is selected but its API key is not configured; add it in Settings or select another provider"
             )
-        with self._client.stream(
-            "POST",
-            _validated_url(endpoint),
-            json=payload,
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "Accept": "application/json"},
-        ) as response:
-            if not self._trust_env:
-                _validate_response_peer(response)
-            response.raise_for_status()
-            content, truncated = self._read_limited_response(response)
+        category = "web_fetch" if endpoint == _DEEPSEEK_FETCH_ENDPOINT else "web_search"
+        operation = "网页抓取" if category == "web_fetch" else "DeepSeek 网页搜索"
+        reservation = self._billing_meter.reserve_native(category, 1, provider="deepseek", model=category) if self._billing_meter else None
+        try:
+            with self._client.stream(
+                "POST",
+                _validated_url(endpoint),
+                json=payload,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "Accept": "application/json"},
+            ) as response:
+                if not self._trust_env:
+                    _validate_response_peer(response)
+                response.raise_for_status()
+                content, truncated = self._read_limited_response(response)
+            if reservation:
+                self._billing_meter.settle_native(reservation, 1, note=f"{operation}用量")
+        except Exception:
+            if reservation:
+                self._billing_meter.release(reservation)
+            raise
         if truncated:
             raise WebAccessError("DeepSeek returned a response larger than the 2 MB limit")
         try:
@@ -808,6 +828,7 @@ def create_web_access_bundle(
     max_search_calls_per_run: int = DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN,
     search_provider: WebSearchProvider | str = WebSearchProvider.DUCKDUCKGO,
     run_id: str | None = None,
+    billing_meter: Any = None,
     **_kwargs: Any,
 ) -> ToolBundle:
     """Create a fresh, per-Run Web Access bundle with deterministic cleanup."""
@@ -816,6 +837,7 @@ def create_web_access_bundle(
         max_search_calls_per_run=max_search_calls_per_run,
         search_provider=search_provider,
         run_id=run_id,
+        billing_meter=billing_meter,
     )
     return ToolBundle.from_tools(
         provider.tools(),

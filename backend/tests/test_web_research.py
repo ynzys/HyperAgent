@@ -63,6 +63,45 @@ def test_research_creates_polls_and_hides_tavily_source_urls(monkeypatch):
     assert calls[1][2]["headers"]["Authorization"] == "Bearer managed-secret"
 
 
+def test_hosted_research_reserves_and_settles_one_native_call(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "managed-secret")
+
+    class Meter:
+        def __init__(self):
+            self.calls = []
+
+        def reserve_native(self, category, quantity, **metadata):
+            self.calls.append(("reserve", category, quantity, metadata))
+            return "reservation-1"
+
+        def settle_native(self, reservation, quantity, *, note):
+            self.calls.append(("settle", reservation, quantity, note))
+            return True
+
+        def release(self, reservation):
+            self.calls.append(("release", reservation))
+
+    meter = Meter()
+    provider = TavilyResearchProvider(poll_interval_seconds=0, billing_meter=meter)
+
+    def request(method, url, **kwargs):
+        if method == "POST":
+            return _response(method, url, 201, {"request_id": "request-1", "status": "pending"})
+        return _response(method, url, 200, {"request_id": "request-1", "status": "completed", "content": "Report", "sources": []})
+
+    monkeypatch.setattr(provider._client, "request", request)
+    try:
+        result = provider.research("Research this")
+    finally:
+        provider.close()
+
+    assert result["ok"] is True
+    assert meter.calls == [
+        ("reserve", "web_research", 1, {"provider": "tavily", "model": "mini"}),
+        ("settle", "reservation-1", 1, "Tavily 深度研究用量"),
+    ]
+
+
 def test_research_tool_coerces_json_encoded_domain_lists_without_advertising_strings(monkeypatch):
     monkeypatch.setenv("TAVILY_API_KEY", "managed-secret")
     provider = TavilyResearchProvider(poll_interval_seconds=0)

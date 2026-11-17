@@ -88,4 +88,34 @@ describe("Web attachment API key controls", () => {
     await waitFor(() => expect(clipboardWrite).toHaveBeenCalledWith("replacement-secret"));
     expect(secretRead).not.toHaveBeenCalled();
   });
+
+  it("shows and saves an existing supported audio profile with a legacy ID", async () => {
+    const legacyAudioProfile = {
+      ...audioProfile,
+      id: "52ec5133-f576-4a86-9ceb-03ce47b690cb",
+      name: "qwen-audio",
+      base_url: "https://maas.qianwenaiapi.com",
+      model: "qwen-audio-3.1-asr-flash-filetrans",
+      api_key_env: "HYDROAGENT_QIANWEN_ASR_API_KEY",
+      protocol: "qianwen_filetrans" as const,
+    };
+    vi.spyOn(api, "audioTranscriptionProfiles").mockResolvedValue([
+      legacyAudioProfile,
+      { ...legacyAudioProfile, id: "legacy-custom", name: "Unsupported model", model: "custom-model" },
+    ]);
+    const saveProfile = vi.spyOn(api, "saveAudioTranscriptionProfile").mockResolvedValue(legacyAudioProfile);
+
+    render(<AudioTranscriptionSettings />);
+    await screen.findByRole("button", { name: "Show API key" });
+    expect(screen.queryByText("Unsupported model")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("zh"), { target: { value: "en" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
+      id: legacyAudioProfile.id,
+      model: legacyAudioProfile.model,
+      protocol: legacyAudioProfile.protocol,
+      language: "en",
+    })));
+  });
 });

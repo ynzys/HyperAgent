@@ -6,11 +6,22 @@ import { IS_WEB_MODE } from "./product";
 
 const EMPTY_PROFILE: AudioTranscriptionProfileInput = { name: "", base_url: "", model: "", api_key_env: "HYDROAGENT_ASR_API_KEY", language: "", protocol: "auto", is_active: false };
 const PROVIDED_PROFILE_IDS = new Set(["audio-siliconflow", "audio-qianwen"]);
+const PROVIDED_PROFILE_IDENTITIES = [
+  { base_url: "https://api.siliconflow.cn/v1", model: "FunAudioLLM/SenseVoiceSmall", protocol: "openai_compatible" },
+  { base_url: "https://maas.qianwenaiapi.com", model: "qwen-audio-3.1-asr-flash-filetrans", protocol: "qianwen_filetrans" },
+] as const;
 const AUDIO_PROFILE_APPLY_URLS = {
   openai_compatible: "https://cloud.siliconflow.cn/account/ak",
   qianwen_filetrans: "https://platform.qianwenai.com/home/api-keys",
 } as const;
 function apiKeyMask(length?: number) { return "*".repeat(Math.max(length || 8, 1)); }
+function isProvidedAudioProfile(profile: Pick<AudioTranscriptionProfile, "id" | "base_url" | "model" | "protocol"> | AudioTranscriptionProfileInput) {
+  if (profile.id && PROVIDED_PROFILE_IDS.has(profile.id)) return true;
+  const baseUrl = profile.base_url.trim().replace(/\/+$/, "");
+  return PROVIDED_PROFILE_IDENTITIES.some((provided) =>
+    profile.protocol === provided.protocol && profile.model === provided.model && baseUrl === provided.base_url,
+  );
+}
 
 export function AudioTranscriptionSettings() {
   const { t } = useI18n();
@@ -37,13 +48,13 @@ export function AudioTranscriptionSettings() {
   }
   function loadProfiles() {
     setLoading(true);
-    void api.audioTranscriptionProfiles().then((items) => { const providedItems = items.filter((item) => PROVIDED_PROFILE_IDS.has(item.id)); setProfiles(providedItems); const next = providedItems.find((item) => item.id === selectedId) || providedItems[0]; if (next) applyProfile(next); else { setSelectedId(null); setDraft({ ...EMPTY_PROFILE }); } setError(null); }).catch((reason) => setError((reason as Error).message)).finally(() => setLoading(false));
+    void api.audioTranscriptionProfiles().then((items) => { const providedItems = items.filter(isProvidedAudioProfile); setProfiles(providedItems); const next = providedItems.find((item) => item.id === selectedId) || providedItems[0]; if (next) applyProfile(next); else { setSelectedId(null); setDraft({ ...EMPTY_PROFILE }); } setError(null); }).catch((reason) => setError((reason as Error).message)).finally(() => setLoading(false));
   }
   useEffect(() => { loadProfiles(); }, []);
   function updateDraft<K extends keyof AudioTranscriptionProfileInput>(key: K, value: AudioTranscriptionProfileInput[K]) { setDraft((current) => ({ ...current, [key]: value })); }
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!draft.id || !PROVIDED_PROFILE_IDS.has(draft.id)) return;
+    if (!draft.id || !isProvidedAudioProfile(draft)) return;
     setSaving(true); setError(null);
     try { const saved = await api.saveAudioTranscriptionProfile({ ...draft, api_key: apiKeyMasked ? undefined : apiKey || undefined }); setProfiles((items) => items.map((item) => item.id === saved.id || saved.is_active ? { ...item, ...(item.id === saved.id ? saved : {}), is_active: item.id === saved.id ? saved.is_active : false } : item)); applyProfile(saved); }
     catch (reason) { setError((reason as Error).message); } finally { setSaving(false); }

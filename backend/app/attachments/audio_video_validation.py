@@ -85,6 +85,43 @@ def _resolve_ffmpeg() -> str | None:
         return None
 
 
+def media_duration_milliseconds(path: Path) -> int:
+    """Return verified media duration using the bundled FFmpeg toolchain."""
+    ffmpeg = _resolve_ffmpeg()
+    if not ffmpeg:
+        raise InvalidFile("Media duration is unavailable because FFmpeg is missing")
+    ffprobe = str(Path(ffmpeg).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe"))
+    if not Path(ffprobe).is_file():
+        ffprobe = shutil.which("ffprobe") or ""
+    if ffprobe:
+        try:
+            result = subprocess.run(
+                [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+                capture_output=True, text=True, timeout=MEDIA_PROBE_TIMEOUT_SECONDS, check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
+            )
+            duration = float(result.stdout.strip())
+            if result.returncode == 0 and duration > 0:
+                return int(duration * 1000 + 0.999)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+    try:
+        result = subprocess.run(
+            [ffmpeg, "-hide_banner", "-i", str(path)], capture_output=True, text=True,
+            timeout=MEDIA_PROBE_TIMEOUT_SECONDS, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
+        )
+        match = _DURATION_PATTERN.search(result.stderr)
+        if match:
+            hours, minutes, seconds = match.groups()
+            duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+            if duration > 0:
+                return int(duration * 1000 + 0.999)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    raise InvalidFile("The media duration could not be determined")
+
+
 def _probe_media(path: Path, expected_kind: str) -> None:
     """Check container metadata and decode a bounded prefix of one stream."""
 

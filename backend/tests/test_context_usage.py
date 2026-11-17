@@ -300,7 +300,12 @@ def test_context_usage_api_prefers_the_latest_provider_usage(tmp_path: Path, mon
     main.store.add_event(
         run.id,
         "model_usage",
-        {"source": "provider_usage", "input_tokens": 54_000, "output_tokens": 321, "total_tokens": 54_321},
+        {"source": "provider_usage", "agent_role": "parent", "input_tokens": 54_000, "output_tokens": 321, "total_tokens": 54_321},
+    )
+    main.store.add_event(
+        run.id,
+        "model_usage",
+        {"source": "provider_usage", "agent_role": "child", "input_tokens": 99_000, "output_tokens": 2_000, "total_tokens": 101_000},
     )
     main.store.mark_run(run.id, RunStatus.SUCCEEDED)
 
@@ -310,9 +315,55 @@ def test_context_usage_api_prefers_the_latest_provider_usage(tmp_path: Path, mon
     usage = response.json()
     assert usage["is_estimate"] is False
     assert usage["usage_source"] == "provider_usage"
-    assert usage["estimated_prompt_tokens"] == 54_321
-    assert usage["history_tokens"] == 54_321
-    assert usage["remaining_tokens"] == 100_000 - 54_321
+    assert usage["estimated_prompt_tokens"] == 54_000
+    assert usage["history_tokens"] == 54_000
+    assert usage["remaining_tokens"] == 100_000 - 54_000
+
+    drafted = client.post(
+        f"/conversations/{conversation['id']}/context-usage",
+        json={"draft": "A new draft prompt"},
+    ).json()
+    assert drafted["is_estimate"] is True
+    assert drafted["usage_source"] == "provider_usage"
+    assert drafted["estimated_prompt_tokens"] > 54_000
+
+
+def test_context_usage_falls_back_when_only_child_usage_is_available(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    client = TestClient(main.app)
+    project = client.post("/projects/open", json={"path": str(workspace)}).json()["project"]
+    profile = client.post(
+        "/model-profiles",
+        json={"name": "Configured", "base_url": "https://models.example.test/v1", "model": "model-a"},
+    ).json()
+    client.put(
+        f"/model-profiles/{profile['id']}/model-capabilities",
+        json={"model_id": "model-a", "context_window": 100_000},
+    )
+    conversation = client.post(
+        f"/projects/{project['id']}/conversations",
+        json={"model_profile_id": profile["id"], "model_id": "model-a"},
+    ).json()
+    _message, run = main.store.begin_run(conversation["id"], "Prior user content", {"mode": "demo"})
+    main.store.add_event(
+        run.id,
+        "model_usage",
+        {"source": "provider_usage", "agent_role": "child", "input_tokens": 90_000, "output_tokens": 10_000, "total_tokens": 100_000},
+    )
+    main.store.mark_run(run.id, RunStatus.SUCCEEDED)
+
+    response = client.post(f"/conversations/{conversation['id']}/context-usage", json={})
+
+    assert response.status_code == 200
+    usage = response.json()
+    assert usage["is_estimate"] is True
+    assert usage["usage_source"] == "estimate"
+    assert usage["estimated_prompt_tokens"] < 90_000
 
 
 def test_context_usage_ignores_provider_usage_recorded_before_compaction(tmp_path: Path, monkeypatch):

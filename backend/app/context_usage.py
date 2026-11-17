@@ -71,7 +71,7 @@ def estimate_context_usage(
 
 def measured_context_usage(
     *,
-    measured_total_tokens: int,
+    measured_input_tokens: int,
     draft: str,
     context_window: int | None,
     auto_compact_threshold: float,
@@ -80,13 +80,13 @@ def measured_context_usage(
 ) -> ContextUsage:
     """Build context usage from the latest provider-reported model usage.
 
-    Provider usage is the best available baseline for the full prompt the
-    runtime actually sent, including system prompt, tool schemas, tool results,
-    media references, and the assistant output that is now part of history.
+    Provider-reported input tokens are the best available baseline for the
+    full prompt the runtime actually sent, including system prompt, tool
+    schemas, tool results, and media references. Output tokens are excluded.
     The current draft is still local, so only that increment is estimated.
     """
 
-    baseline_tokens = max(measured_total_tokens, 0)
+    baseline_tokens = max(measured_input_tokens, 0)
     draft_tokens = _count([HumanMessage(content=draft)]) if draft else 0
     estimated_prompt_tokens = baseline_tokens + draft_tokens
 
@@ -107,6 +107,6 @@ def measured_context_usage(
         usage_ratio=usage_ratio,
         auto_compact_threshold=auto_compact_threshold,
         is_compacted=is_compacted,
-        is_estimate=False,
+        is_estimate=bool(draft),
         usage_source=usage_source,
     )

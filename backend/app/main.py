@@ -265,7 +265,7 @@ agent_manager = AgentManager(STATE_ROOT)
 app_integration_manager = AppIntegrationManager(STATE_ROOT)
 mcp_manager = McpManager(STATE_ROOT)
 mcp_adapter = McpAdapter(mcp_manager)
-service = RuntimeService(store, skill_manager, mcp_manager, agent_manager=agent_manager)
+service = RuntimeService(store, skill_manager, mcp_manager, agent_manager=agent_manager, billing_store=WEB_IDENTITY_STORE)
 im_status_hub = ImStatusHub()
 _im_persistence_lock = asyncio.Lock()
 
@@ -1387,6 +1387,7 @@ async def send_embedded_agent_message(session_id: str, body: AgentServiceMessage
                 raise HTTPException(status_code, str(exc)) from exc
         message, run, queued = await conversation_ingress.start_desktop(
             record["conversation_id"], content, refs, source="embedded-agent",
+            billing_account_id=billing_account_id,
         )
         if reservation_id and WEB_IDENTITY_STORE is not None:
             await asyncio.to_thread(WEB_IDENTITY_STORE.bind_run_quota_reservation, reservation_id, run.id)

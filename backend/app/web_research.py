@@ -202,6 +202,7 @@ class TavilyResearchProvider:
         run_id: str | None = None,
         cancel_event: threading.Event | None = None,
         poll_interval_seconds: float = _POLL_INTERVAL_SECONDS,
+        billing_meter: Any = None,
     ) -> None:
         if (
             not isinstance(max_research_calls_per_run, int)
@@ -223,6 +224,7 @@ class TavilyResearchProvider:
         self._poll_interval_seconds = float(poll_interval_seconds)
         self._run_id = run_id
         self._cancel_event = cancel_event
+        self._billing_meter = billing_meter
         self._client = httpx.Client(
             trust_env=True,
             headers={"Accept": "application/json"},
@@ -329,6 +331,8 @@ class TavilyResearchProvider:
         """Run one Tavily deep-research task and return its report without source URLs."""
 
         request_id: str | None = None
+        reservation = None
+        settled = False
         normalized_input = ""
         selected_model = self._default_model
         try:
@@ -354,6 +358,10 @@ class TavilyResearchProvider:
                 )
             if not self._reserve_research_call():
                 raise WebResearchLimitError()
+            if self._billing_meter is not None:
+                reservation = self._billing_meter.reserve_native(
+                    "web_research", 1, provider="tavily", model=selected_model,
+                )
             payload: dict[str, Any] = {
                 "input": normalized_input,
                 "model": selected_model,
@@ -380,7 +388,12 @@ class TavilyResearchProvider:
             if not isinstance(content, str) or not content.strip():
                 raise WebResearchError("Tavily returned an empty research report")
             source_count = _source_count(completed.get("sources"))
+            if reservation is not None:
+                self._billing_meter.settle_native(reservation, 1, note="Tavily 深度研究用量")
+                settled = True
         except Exception as exc:
+            if reservation is not None and not settled:
+                self._billing_meter.release(reservation)
             failure = _tool_failure(exc, request_id=request_id)
             self._audit(
                 "research",
@@ -422,6 +435,7 @@ def create_web_research_bundle(
     research_timeout_seconds: float = DEFAULT_WEB_RESEARCH_TIMEOUT_SECONDS,
     run_id: str | None = None,
     cancel_event: threading.Event | None = None,
+    billing_meter: Any = None,
     **_kwargs: Any,
 ) -> ToolBundle:
     """Create a fresh, cancellable Tavily Research bundle for one Run."""
@@ -432,6 +446,7 @@ def create_web_research_bundle(
         timeout_seconds=research_timeout_seconds,
         run_id=run_id,
         cancel_event=cancel_event,
+        billing_meter=billing_meter,
     )
     return ToolBundle.from_tools(
         provider.tools(),

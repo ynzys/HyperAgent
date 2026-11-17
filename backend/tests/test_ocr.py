@@ -76,7 +76,7 @@ def test_qwen_ocr_posts_pdf_as_file_data_to_responses_and_parses_layouts(monkeyp
         captured.update(url=url, headers=headers, json=json, timeout=timeout)
         return SimpleNamespace(
             raise_for_status=lambda: None,
-            json=lambda: {"output": [{"content": [{"ocr_result": {"layouts": [
+            json=lambda: {"usage": {"input_tokens": 1200, "output_tokens": 300}, "output": [{"content": [{"ocr_result": {"layouts": [
                 {"pageNum": 1, "index": 0, "markdownContent": "扫描页一", "text": "扫描页一"},
                 {"pageNum": 1, "index": 1, "blocks": [{"text": "页一补充文字"}]},
                 {"pageNum": 2, "index": 0, "markdownContent": "扫描页二"},
@@ -85,7 +85,7 @@ def test_qwen_ocr_posts_pdf_as_file_data_to_responses_and_parses_layouts(monkeyp
 
     monkeypatch.setattr("app.attachments.ocr.httpx.post", post)
 
-    text, page_count = extract_pdf_with_qwen_ocr(
+    text, page_count, token_usage = extract_pdf_with_qwen_ocr(
         base_url="https://maas.qianwenaiapi.com/compatible-mode/v1/",
         model="qwen3.5-ocr",
         api_key="secret",
@@ -104,6 +104,7 @@ def test_qwen_ocr_posts_pdf_as_file_data_to_responses_and_parses_layouts(monkeyp
     assert file_input["file_data"].startswith(prefix)
     assert base64.b64decode(file_input["file_data"][len(prefix):]) == content
     assert page_count == 2
+    assert token_usage == (1200, 300)
     assert text == "[page 1]\n扫描页一\n页一补充文字\n\n[page 2]\n扫描页二"
 
 
@@ -142,7 +143,7 @@ def test_active_qwen_ocr_result_is_cached_and_scanned_pdf_is_readable(tmp_path, 
 
     def parse(**_kwargs):
         calls.append(True)
-        return "[page 1]\n识别出的扫描页", 1
+        return "[page 1]\n识别出的扫描页", 1, None
 
     monkeypatch.setattr("app.attachments.service.extract_pdf_with_qwen_ocr", parse)
 
@@ -170,7 +171,7 @@ def test_unavailable_qwen_ocr_falls_back_to_builtin_pdf_extractor(tmp_path, monk
         calls.append(True)
         if len(calls) == 1:
             raise RuntimeError("ocr_provider_unavailable")
-        return "[page 1]\nOCR recovered", 1
+        return "[page 1]\nOCR recovered", 1, None
 
     monkeypatch.setattr("app.attachments.service.extract_pdf_with_qwen_ocr", unavailable_then_recovered)
     monkeypatch.setattr("app.attachments.service.DEFAULT_EXTRACTOR_REGISTRY.extract", lambda *_args: ExtractionResult("builtin fallback", 1))

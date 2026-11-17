@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.web_identity import IdentityError, WebIdentityStore, digest_token, hash_password, verify_password
+from app.web_billing_meter import WebBillingMeter
 
 
 def test_payment_order_settlement_is_atomic_and_idempotent(tmp_path):
@@ -447,6 +448,189 @@ def test_web_billing_uses_separate_input_and_output_prices_and_settles_snapshott
             )
     finally:
         store.close()
+
+
+def test_service_usage_reserves_and_settles_native_units_idempotently(tmp_path):
+    store = WebIdentityStore(tmp_path / "service-billing.sqlite3")
+    try:
+        account, token = store.create_pending_account(
+            login="meter-user", email="meter@example.com", display_name="Meter User", password="meter-user-password-123"
+        )
+        account = store.verify_email(token)
+        store.adjust_account_balance(account.id, 100, actor_account_id=account.id, note="test credit")
+        store.reserve_service_quota(
+            account.id, reservation_id="search-reservation", service_category="web_search",
+            meter_unit="call", estimated_quantity=500, native_rate_fen=2, native_rate_denominator=1000,
+            provider="deepseek", model="deepseek-search", parent_run_id="parent-run",
+        )
+        assert store.settle_service_quota_reservation(
+            "search-reservation", quantity=1000, usage_note="网页搜索用量",
+        ) is True
+        assert store.settle_service_quota_reservation("search-reservation", quantity=1000) is False
+
+        billing = store.billing_account(account.id)
+        transaction = billing["transactions"][0]
+        assert billing["balance_units"] == 98_000_000
+        assert transaction["amount_units"] == -2_000_000
+        assert transaction["reservation_id"] == "search-reservation"
+        assert transaction["service_category"] == "web_search"
+        assert transaction["meter_unit"] == "call"
+        assert transaction["meter_quantity"] == 1000
+        assert transaction["provider"] == "deepseek"
+        assert transaction["model"] == "deepseek-search"
+        assert transaction["parent_run_id"] == "parent-run"
+        assert transaction["native_amount_units"] == 2_000_000
+    finally:
+        store.close()
+
+
+def test_service_token_usage_settles_with_token_snapshot_and_no_native_charge(tmp_path):
+    store = WebIdentityStore(tmp_path / "service-token-billing.sqlite3")
+    try:
+        account, token = store.create_pending_account(
+            login="meter-token-user", email="meter-token@example.com", display_name="Meter Token User",
+            password="meter-token-user-password-123",
+        )
+        account = store.verify_email(token)
+        store.adjust_account_balance(account.id, 1000, actor_account_id=account.id, note="test credit")
+        meter = WebBillingMeter(store, account.id)
+        reservation = meter.reserve_native(
+            "ocr", 2, provider="qianwen", model="qwen3.5-ocr",
+        )
+        assert meter.settle_tokens(
+            reservation, 2_000_000, 1_000_000, note="PDF OCR Token 用量",
+        ) is True
+
+        transaction = store.billing_account(account.id)["transactions"][0]
+        assert transaction["amount_units"] == -400_000_000
+        assert transaction["service_category"] == "ocr"
+        assert transaction["meter_unit"] == "token"
+        assert transaction["meter_quantity"] == 3_000_000
+        assert transaction["input_tokens"] == 2_000_000
+        assert transaction["output_tokens"] == 1_000_000
+        assert transaction["native_rate_fen"] == 0
+        assert transaction["native_amount_units"] is None
+    finally:
+        store.close()
+
+
+def test_reconcile_releases_stale_service_reservations(tmp_path):
+    store = WebIdentityStore(tmp_path / "service-stale-reservation.sqlite3")
+    try:
+        account, token = store.create_pending_account(
+            login="meter-stale-user", email="meter-stale@example.com", display_name="Meter Stale User",
+            password="meter-stale-user-password-123",
+        )
+        account = store.verify_email(token)
+        store.adjust_account_balance(account.id, 10, actor_account_id=account.id, note="test credit")
+        store.reserve_service_quota(
+            account.id, reservation_id="stale-service-reservation", service_category="ocr",
+            meter_unit="page", estimated_quantity=1, native_rate_fen=5,
+        )
+        store._conn.execute(
+            "UPDATE web_run_quota_reservations SET created_at='2000-01-01T00:00:00Z' "
+            "WHERE id='stale-service-reservation'"
+        )
+        store._conn.commit()
+
+        assert store.reconcile_run_quota_reservations(
+            account.id, active_run_ids=set(), active_conversation_ids=set(), run_usage={},
+        ) == (0, 1)
+        status = store._conn.execute(
+            "SELECT status FROM web_run_quota_reservations WHERE id='stale-service-reservation'"
+        ).fetchone()[0]
+        assert status == "released"
+    finally:
+        store.close()
+
+
+def test_service_reservations_do_not_consume_run_concurrency_slots(tmp_path):
+    store = WebIdentityStore(tmp_path / "service-concurrency.sqlite3")
+    try:
+        account, token = store.create_pending_account(
+            login="meter-concurrency", email="meter-concurrency@example.com", display_name="Meter User", password="meter-concurrency-password"
+        )
+        account = store.verify_email(token)
+        store.adjust_account_balance(account.id, 10, actor_account_id=account.id, note="test credit")
+        store.reserve_service_quota(
+            account.id, reservation_id="audio-reservation", service_category="audio",
+            meter_unit="second", estimated_quantity=60, native_rate_fen=1, native_rate_denominator=60,
+            provider="qianwen", model="asr-model",
+        )
+        store.reserve_run_quota(
+            account.id, reservation_id="run-reservation", conversation_id="conversation", month_key="2026-11",
+            concurrency_limit=1, used_tokens=0, active_run_ids=set(), active_conversation_ids=set(), run_usage={},
+            estimated_input_tokens=0, estimated_output_tokens=0,
+        )
+        row = store._conn.execute(
+            "SELECT reservation_type,status FROM web_run_quota_reservations WHERE id='audio-reservation'"
+        ).fetchone()
+        assert tuple(row) == ("service", "reserved")
+    finally:
+        store.close()
+
+
+def test_native_billing_defaults_fill_zero_rates_and_preserve_custom_prices(tmp_path):
+    path = tmp_path / "native-billing-defaults.sqlite3"
+    store = WebIdentityStore(path)
+    assert store.billing_price_config() == {
+        "input_price_fen_per_million": 100,
+        "output_price_fen_per_million": 200,
+        "web_search_price_fen_per_1000_calls": 6000,
+        "web_fetch_price_fen_per_1000_calls": 1000,
+        "audio_price_fen_per_minute": 2,
+        "video_price_fen_per_100_frames": 10,
+        "ocr_price_fen_per_page": 5,
+        "web_research_price_fen_per_call": 100,
+    }
+    store._conn.execute(
+        "UPDATE web_billing_settings SET web_search_price_fen_per_1000_calls=123,ocr_price_fen_per_page=0 WHERE id=1"
+    )
+    store._conn.execute(
+        "INSERT INTO web_audit_events(id,actor_account_id,action,result,created_at) VALUES('price-configured','account','billing.price.update','success','2026-11-16T00:00:00Z')"
+    )
+    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26)")
+    store._conn.commit()
+    store.close()
+
+    migrated = WebIdentityStore(path)
+    try:
+        prices = migrated.billing_price_config()
+        assert prices["web_search_price_fen_per_1000_calls"] == 123
+        assert prices["ocr_price_fen_per_page"] == 0
+        assert prices["web_fetch_price_fen_per_1000_calls"] == 1000
+    finally:
+        migrated.close()
+
+
+def test_native_billing_defaults_repair_legacy_all_zero_prices_after_audit(tmp_path):
+    path = tmp_path / "native-billing-legacy-zero.sqlite3"
+    store = WebIdentityStore(path)
+    store._conn.execute(
+        "UPDATE web_billing_settings SET "
+        "web_search_price_fen_per_1000_calls=0,web_fetch_price_fen_per_1000_calls=0,"
+        "web_research_price_fen_per_call=0,audio_price_fen_per_minute=0,"
+        "video_price_fen_per_100_frames=0,ocr_price_fen_per_page=0 WHERE id=1"
+    )
+    store._conn.execute(
+        "INSERT INTO web_audit_events(id,actor_account_id,action,result,created_at) "
+        "VALUES('legacy-price-configured','account','billing.price.update','success','2026-11-16T00:00:00Z')"
+    )
+    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26)")
+    store._conn.commit()
+    store.close()
+
+    migrated = WebIdentityStore(path)
+    try:
+        prices = migrated.billing_price_config()
+        assert prices["web_search_price_fen_per_1000_calls"] == 6000
+        assert prices["web_fetch_price_fen_per_1000_calls"] == 1000
+        assert prices["web_research_price_fen_per_call"] == 100
+        assert prices["audio_price_fen_per_minute"] == 2
+        assert prices["video_price_fen_per_100_frames"] == 10
+        assert prices["ocr_price_fen_per_page"] == 5
+    finally:
+        migrated.close()
 
 
 def test_usage_over_estimate_never_makes_balance_negative_and_records_debt(tmp_path):

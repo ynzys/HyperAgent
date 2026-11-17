@@ -58,6 +58,7 @@ def test_video_provider_accepts_multiple_sse_chunks(monkeypatch):
         lines=[
             'data: {"choices":[{"delta":{"content":"first "}}]}',
             'data: {"choices":[{"delta":{"content":"second"}}]}',
+            'data: {"choices":[],"usage":{"prompt_tokens":900,"completion_tokens":100}}',
             "data: [DONE]",
         ],
     )
@@ -65,7 +66,7 @@ def test_video_provider_accepts_multiple_sse_chunks(monkeypatch):
 
     result = video._request_video_completion("https://video.example/chat/completions", "secret", {"model": "m"})
 
-    assert result == "first second"
+    assert result == ("first second", (900, 100))
 
 
 def test_video_provider_accepts_regular_json_response(monkeypatch):
@@ -75,7 +76,7 @@ def test_video_provider_accepts_regular_json_response(monkeypatch):
     )
     monkeypatch.setattr(video.httpx, "stream", lambda *_args, **_kwargs: response)
 
-    assert video._request_video_completion("https://video.example/chat/completions", "secret", {}) == "json result"
+    assert video._request_video_completion("https://video.example/chat/completions", "secret", {}) == ("json result", None)
 
 
 def test_video_provider_reports_error_status_and_invalid_sse(monkeypatch):

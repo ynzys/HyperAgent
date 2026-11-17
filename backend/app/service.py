@@ -49,6 +49,8 @@ from .web_research import (
     WEB_RESEARCH_CAPABILITY,
     create_web_research_bundle,
 )
+from .web_identity import WebIdentityStore
+from .web_billing_meter import WebBillingMeter
 
 logger = logging.getLogger("hydroagent.service")
 
@@ -91,8 +93,9 @@ _TERMINAL_FROM_STATUSES = tuple(_ACTIVE_RUN_STATUSES)
 
 
 class RuntimeService:
-    def __init__(self, store: Store, skill_manager: SkillManager | None = None, mcp_manager: McpManager | None = None, attachment_service: AttachmentService | None = None, builtin_tool_catalog: BuiltinToolCatalog | None = None, agent_manager: AgentManager | None = None) -> None:
+    def __init__(self, store: Store, skill_manager: SkillManager | None = None, mcp_manager: McpManager | None = None, attachment_service: AttachmentService | None = None, builtin_tool_catalog: BuiltinToolCatalog | None = None, agent_manager: AgentManager | None = None, billing_store: WebIdentityStore | None = None) -> None:
         self.store = store
+        self.billing_store = billing_store
         self.skill_manager = skill_manager or SkillManager(store.path.parent)
         self.mcp_manager = mcp_manager or McpManager(store.path.parent)
         self.agent_manager = agent_manager or AgentManager(store.path.parent)
@@ -551,6 +554,7 @@ class RuntimeService:
         agent_mode: str | None = None,
         explicit_agent: str | None = None,
         im_source: dict[str, Any] | None = None,
+        billing_account_id: str | None = None,
     ):
         """Synchronous SQLite work for start(), run off the event loop."""
 
@@ -593,8 +597,10 @@ class RuntimeService:
                 existing_explicit_agent = existing_agent.get("explicit_agent") if isinstance(existing_agent, dict) else None
                 if explicit_agent != existing_explicit_agent:
                     raise ValueError("The explicit Agent cannot be changed after a Run is queued")
-            if mcp_refs or builtin_refs:
+            if mcp_refs or builtin_refs or billing_account_id:
                 capability_snapshot = dict(queued_run.capability_snapshot)
+                if billing_account_id:
+                    capability_snapshot["billing_context"] = {"account_id": billing_account_id}
                 if mcp_refs:
                     existing_mcp = capability_snapshot.get("mcp")
                     mcp_snapshot = dict(existing_mcp) if isinstance(existing_mcp, dict) else {}
@@ -657,6 +663,8 @@ class RuntimeService:
             capability_snapshot["web_access"] = self._web_access_snapshot()
         if WEB_RESEARCH_CAPABILITY in builtin_refs:
             capability_snapshot["web_research"] = self._web_research_snapshot()
+        if billing_account_id:
+            capability_snapshot["billing_context"] = {"account_id": billing_account_id}
         capability_snapshot["skills"] = skill_sources.audit_payload()
         user_message, run = self.store.begin_run(
             conversation_id,
@@ -679,6 +687,7 @@ class RuntimeService:
         agent_mode: str | None = None,
         explicit_agent: str | None = None,
         im_source: dict[str, Any] | None = None,
+        billing_account_id: str | None = None,
     ):
         """Persist a Run and start it when it reaches the front of the queue."""
         if self._closing:
@@ -694,6 +703,7 @@ class RuntimeService:
                 agent_mode=agent_mode,
                 explicit_agent=explicit_agent,
                 im_source=im_source,
+                billing_account_id=billing_account_id,
             )
             if kind == "queued_join":
                 return user_message, run, True
@@ -878,10 +888,10 @@ class RuntimeService:
         if not conversation.active_run_status:
             self._record_checkpoint_compaction(conversation_id, binding["thread_id"], source="recovered")
         latest_usage = self.store.latest_model_usage(conversation_id)
-        measured_total = latest_usage.get("total_tokens") if latest_usage else None
-        if isinstance(measured_total, int) and measured_total >= 0:
+        measured_input = latest_usage.get("input_tokens") if latest_usage else None
+        if isinstance(measured_input, int) and not isinstance(measured_input, bool) and measured_input >= 0:
             return measured_context_usage(
-                measured_total_tokens=measured_total,
+                measured_input_tokens=measured_input,
                 draft=draft,
                 context_window=capability.context_window if capability else None,
                 auto_compact_threshold=self.store.context_settings().auto_compact_threshold,
@@ -1341,6 +1351,19 @@ class RuntimeService:
                         else agent_mcp_capability_refs
                     )
                     mcp_tool_filters = agent_mcp_tool_filters if agent_mcp_tool_filters else {}
+                billing_context_snapshot = run.capability_snapshot.get("billing_context")
+                billing_account_id = (
+                    billing_context_snapshot.get("account_id")
+                    if isinstance(billing_context_snapshot, dict) else None
+                )
+                billing_meter = (
+                    WebBillingMeter(
+                        self.billing_store, billing_account_id,
+                        parent_run_id=run_id, conversation_id=run.conversation_id,
+                    )
+                    if self.billing_store is not None and isinstance(billing_account_id, str) and billing_account_id
+                    else None
+                )
                 request = RunRequest(
                     run_id=run_id,
                     thread_id=binding["thread_id"],
@@ -1374,6 +1397,7 @@ class RuntimeService:
                             cancel_event=cancel_event,
                             attachment_service=self.attachments,
                             attachments=attachments,
+                            billing_meter=billing_meter,
                         )
                         if builtin_capability_refs
                         else ToolBundle(),
@@ -1388,6 +1412,7 @@ class RuntimeService:
                             research_model=research_model,
                             research_timeout_seconds=research_timeout_seconds,
                             cancel_event=cancel_event,
+                            billing_meter=billing_meter,
                         )
                         if agent_mode == "delegate" and agent_builtin_capability_refs
                         else None

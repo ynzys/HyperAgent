@@ -1948,11 +1948,23 @@ def test_admin_can_configure_unified_token_price_and_adjust_account_balance(tmp_
 
         saved = client.put(
             "/api/web/v1/auth/admin/billing/price", headers=admin_headers,
-            json={"input_price_fen_per_million": 125, "output_price_fen_per_million": 375},
+            json={
+                "input_price_fen_per_million": 125, "output_price_fen_per_million": 375,
+                "web_search_price_fen_per_1000_calls": 25, "web_fetch_price_fen_per_1000_calls": 30,
+                "web_research_price_fen_per_call": 7,
+                "audio_price_fen_per_minute": 60, "video_price_fen_per_100_frames": 10,
+                "ocr_price_fen_per_page": 5,
+            },
         )
         assert saved.status_code == 200
         assert saved.json()["input_price_fen_per_million"] == 125
         assert saved.json()["output_price_fen_per_million"] == 375
+        assert saved.json()["web_search_price_fen_per_1000_calls"] == 25
+        assert saved.json()["web_fetch_price_fen_per_1000_calls"] == 30
+        assert saved.json()["web_research_price_fen_per_call"] == 7
+        assert saved.json()["audio_price_fen_per_minute"] == 60
+        assert saved.json()["video_price_fen_per_100_frames"] == 10
+        assert saved.json()["ocr_price_fen_per_page"] == 5
 
         adjusted = client.post(
             f"/api/web/v1/auth/admin/accounts/{admin_id}/billing/adjust", headers=admin_headers,
@@ -1965,6 +1977,12 @@ def test_admin_can_configure_unified_token_price_and_adjust_account_balance(tmp_
         assert mine.status_code == 200
         assert mine.json()["input_price_fen_per_million"] == 125
         assert mine.json()["output_price_fen_per_million"] == 375
+        assert mine.json()["web_search_price_fen_per_1000_calls"] == 25
+        assert mine.json()["web_fetch_price_fen_per_1000_calls"] == 30
+        assert mine.json()["web_research_price_fen_per_call"] == 7
+        assert mine.json()["audio_price_fen_per_minute"] == 60
+        assert mine.json()["video_price_fen_per_100_frames"] == 10
+        assert mine.json()["ocr_price_fen_per_page"] == 5
         assert mine.json()["transactions"][0]["kind"] == "adjustment"
     finally:
         client.close()
@@ -2897,6 +2915,7 @@ def test_mobile_voice_input_requires_ownership_csrf_and_cleans_temporary_audio(t
         calls.append(kwargs)
         return TranscriptionResult(text="转写文字", segments=[], model="asr")
     monkeypatch.setattr(voice_input, "validate_audio_video", validate)
+    monkeypatch.setattr(voice_input, "media_duration_milliseconds", lambda _path: 1000)
     monkeypatch.setattr(voice_input, "scan_file", lambda path: None)
     monkeypatch.setattr(voice_input, "transcribe_audio", transcribe)
     monkeypatch.setenv("TEST_VOICE_INPUT_KEY", "test-key")
@@ -2908,6 +2927,13 @@ def test_mobile_voice_input_requires_ownership_csrf_and_cleans_temporary_audio(t
         headers = _csrf(client)
         assert client.post(route, headers=headers, files=files).status_code == 404
         identity.set_project_owner(project.id, alice_id)
+        identity.set_billing_prices(
+            100, 200, web_search_price_fen_per_1000_calls=0, web_fetch_price_fen_per_1000_calls=0,
+            web_research_price_fen_per_call=0,
+            audio_price_fen_per_minute=60, video_price_fen_per_100_frames=0, ocr_price_fen_per_page=0,
+            actor_account_id=alice_id,
+        )
+        identity.adjust_account_balance(alice_id, 100, actor_account_id=alice_id, note="voice test")
         assert client.post(route, files=files).status_code == 403
         result = client.post(route, headers=headers, files=files)
         assert result.status_code == 200, result.text

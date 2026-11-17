@@ -18,7 +18,7 @@
 | `tool.started` | 工具调用开始 | 否 |
 | `tool.completed` | 工具调用完成 | 否 |
 | `tool.failed` | 工具调用失败 | 否 |
-| `model_usage` | 本步模型用量（输入/输出/合计） | 否 |
+| `model_usage` | 一次模型调用结束后记录的供应商用量；每个 Run 可有多条，也可能没有 | 否 |
 | `approval_required` | 需要用户审批 | 否 |
 | `approval_resolved` | 审批已批准或拒绝 | 否 |
 | `skill.loaded` | Skill 加载审计 | 否 |
@@ -28,6 +28,25 @@
 | `error` | Run 失败 | 否 |
 | `cancelled` | Run 被取消 | 否 |
 | `end` | SSE 回放结束帧，不入库 | 否 |
+
+### `model_usage` payload
+
+`model_usage` 描述单次模型调用，不代表整个 Run 的汇总。调用成功结束且适配器取得可识别的供应商 usage 时写入；多个主／子 Agent 调用分别记录，消费方可按 Run 汇总。事件直接持久化到 Run 事件日志，以便取消后仍能结算已完成调用的用量。
+
+```json
+{
+  "source": "provider_usage",
+  "model_call_id": "provider-model-call-id",
+  "agent_role": "parent",
+  "input_tokens": 1200,
+  "output_tokens": 340,
+  "total_tokens": 1540,
+  "model_provider": "openai",
+  "model_name": "example-model"
+}
+```
+
+当前 Runtime 新写入的事件包含 `source`、`model_call_id`、`agent_role` 和 `total_tokens`；输入／输出拆分、Provider／模型名称及 Token detail 字段按供应商返回情况提供。旧事件日志可能没有 `model_call_id` 或 `agent_role`。`agent_role` 为 `parent` 或 `child`；子 Agent 识别依赖运行时元数据。供应商未返回 usage、调用未正常结束或适配器无法识别字段时，不保证产生该事件；事件缺失不能解释为零 Token。该事件不进入助手正文，也不保证位于回复文本末尾。
 
 ## Run 状态事件
 

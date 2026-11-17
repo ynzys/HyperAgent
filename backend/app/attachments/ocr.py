@@ -6,6 +6,8 @@ from typing import Any
 
 import httpx
 
+from .provider_usage import token_usage_from_payload
+
 
 MAX_OCR_PDF_BYTES = 20 * 1024 * 1024
 OCR_TIMEOUT_SECONDS = 120.0
@@ -13,7 +15,7 @@ OCR_TIMEOUT_SECONDS = 120.0
 
 def extract_pdf_with_qwen_ocr(
     *, base_url: str, model: str, api_key: str, filename: str, content: bytes,
-) -> tuple[str, int]:
+) -> tuple[str, int, tuple[int, int] | None]:
     if len(content) > MAX_OCR_PDF_BYTES:
         raise ValueError("ocr_file_too_large")
     endpoint = base_url.rstrip("/")
@@ -53,7 +55,7 @@ def extract_pdf_with_qwen_ocr(
     text, page_count = _qwen_ocr_response_text(response_payload)
     if not text.strip():
         raise RuntimeError("ocr_empty_result")
-    return text, page_count
+    return text, page_count, token_usage_from_payload(response_payload)
 
 
 def _ocr_http_error_code(stage: str, response: httpx.Response) -> str:

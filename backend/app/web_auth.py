@@ -634,6 +634,12 @@ class BillingPriceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     input_price_fen_per_million: int = Field(ge=1, le=MAX_TOKEN_PRICE_FEN_PER_MILLION)
     output_price_fen_per_million: int = Field(ge=1, le=MAX_TOKEN_PRICE_FEN_PER_MILLION)
+    web_search_price_fen_per_1000_calls: int | None = Field(default=None, ge=0, le=MAX_TOKEN_PRICE_FEN_PER_MILLION)
+    web_fetch_price_fen_per_1000_calls: int | None = Field(default=None, ge=0, le=MAX_TOKEN_PRICE_FEN_PER_MILLION)
+    web_research_price_fen_per_call: int | None = Field(default=None, ge=0, le=MAX_TOKEN_PRICE_FEN_PER_MILLION)
+    audio_price_fen_per_minute: int | None = Field(default=None, ge=0, le=MAX_TOKEN_PRICE_FEN_PER_MILLION)
+    video_price_fen_per_100_frames: int | None = Field(default=None, ge=0, le=MAX_TOKEN_PRICE_FEN_PER_MILLION)
+    ocr_price_fen_per_page: int | None = Field(default=None, ge=0, le=MAX_TOKEN_PRICE_FEN_PER_MILLION)
 
 
 class AdminBalanceAdjustmentRequest(BaseModel):
@@ -1749,13 +1755,15 @@ def create_web_auth_router(
     @catalog_router.post("/conversations/{conversation_id}/voice-transcriptions")
     async def transcribe_owned_voice_input(conversation_id: str, request: Request, file: UploadFile = File(...)):
         from .attachments.voice_input import transcribe_voice_upload
+        from .web_billing_meter import WebBillingMeter
 
         try:
             account = await _authenticated_account(request, store, session_cookie)
             if not _csrf_valid(request, csrf_cookie):
                 raise HTTPException(403, "CSRF validation failed")
             await require_owned_conversation(account, conversation_id, request)
-            return await transcribe_voice_upload(runtime_store, file)
+            meter = WebBillingMeter(store, account.id, conversation_id=conversation_id)
+            return await transcribe_voice_upload(runtime_store, file, billing_meter=meter)
         finally:
             await file.close()
 
@@ -4021,6 +4029,7 @@ def create_web_auth_router(
                     tuple(body.attachment_ids),
                     agent_mode=body.agent_mode,
                     explicit_agent=body.explicit_agent,
+                    billing_account_id=account.id,
                 )
             except KeyError as exc:
                 if reservation_id:
@@ -4253,10 +4262,9 @@ def create_web_auth_router(
         background_tasks.add_task(reconcile_pending_payments, account.id)
         result = await asyncio.to_thread(store.billing_account, account.id, limit=10, page=page)
         pending_order = await asyncio.to_thread(store.latest_pending_payment_order, account.id)
-        input_price, output_price = await asyncio.to_thread(store.token_prices_fen_per_million)
+        prices = await asyncio.to_thread(store.billing_price_config)
         response.headers["Cache-Control"] = "no-store"
-        return {**result, "input_price_fen_per_million": input_price,
-                "output_price_fen_per_million": output_price,
+        return {**result, **prices,
                 "currency": "CNY", "balance_unit": "1e-8 CNY",
                 "topup_amounts_fen": payment_amount_options(),
                 "subscription_plans": await asyncio.to_thread(store.list_subscription_plans, active_only=True),
@@ -4547,8 +4555,7 @@ def create_web_auth_router(
     @router.get("/admin/billing/price")
     async def admin_get_billing_price(request: Request):
         await _require_admin(request, store, session_cookie, admin_token)
-        input_price, output_price = await asyncio.to_thread(store.token_prices_fen_per_million)
-        return {"input_price_fen_per_million": input_price, "output_price_fen_per_million": output_price,
+        return {**await asyncio.to_thread(store.billing_price_config),
                 "currency": "CNY", "unit": "per_million_tokens"}
 
     @router.get("/admin/billing/plans")
@@ -4653,16 +4660,22 @@ def create_web_auth_router(
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         try:
-            input_price, output_price = await asyncio.to_thread(
-                store.set_token_prices_fen_per_million,
+            current = await asyncio.to_thread(store.billing_price_config)
+            saved = await asyncio.to_thread(
+                store.set_billing_prices,
                 body.input_price_fen_per_million,
                 body.output_price_fen_per_million,
+                web_search_price_fen_per_1000_calls=(body.web_search_price_fen_per_1000_calls if body.web_search_price_fen_per_1000_calls is not None else current["web_search_price_fen_per_1000_calls"]),
+                web_fetch_price_fen_per_1000_calls=(body.web_fetch_price_fen_per_1000_calls if body.web_fetch_price_fen_per_1000_calls is not None else current["web_fetch_price_fen_per_1000_calls"]),
+                web_research_price_fen_per_call=(body.web_research_price_fen_per_call if body.web_research_price_fen_per_call is not None else current["web_research_price_fen_per_call"]),
+                audio_price_fen_per_minute=(body.audio_price_fen_per_minute if body.audio_price_fen_per_minute is not None else current["audio_price_fen_per_minute"]),
+                video_price_fen_per_100_frames=(body.video_price_fen_per_100_frames if body.video_price_fen_per_100_frames is not None else current["video_price_fen_per_100_frames"]),
+                ocr_price_fen_per_page=(body.ocr_price_fen_per_page if body.ocr_price_fen_per_page is not None else current["ocr_price_fen_per_page"]),
                 actor_account_id=actor.id,
             )
         except IdentityError as exc:
             raise HTTPException(422, str(exc)) from exc
-        return {"input_price_fen_per_million": input_price, "output_price_fen_per_million": output_price,
-                "currency": "CNY", "unit": "per_million_tokens", "message": "输入和输出 Token 单价已保存。"}
+        return {**saved, "currency": "CNY", "unit": "per_million_tokens", "message": "专业模型计价已保存。"}
 
     @router.get("/admin/accounts/{account_id}/billing")
     async def admin_get_account_billing(account_id: str, request: Request, page: int = Query(1, ge=1)):

@@ -431,6 +431,7 @@ def test_transcription_segments_are_bounded(monkeypatch):
         def json(self):
             return {
                 "text": "hello",
+                "usage": {"prompt_tokens": 14, "completion_tokens": 2},
                 "segments": [{"start": index, "end": index + 1, "text": "x" * 10_000, "ignored": "drop"} for index in range(20_000)],
                 "model": "whisper-1",
             }
@@ -444,6 +445,7 @@ def test_transcription_segments_are_bounded(monkeypatch):
     assert len(result.segments) <= transcription.MAX_TRANSCRIPT_SEGMENTS
     assert all(len(segment.get("text", "")) <= transcription.MAX_TRANSCRIPT_SEGMENT_TEXT_CHARS + 3 for segment in result.segments)
     assert all("ignored" not in segment for segment in result.segments)
+    assert result.token_usage == (14, 2)
 
 
 def test_qianwen_filetrans_uses_upload_submit_poll_and_result_download(monkeypatch):
@@ -503,6 +505,7 @@ def test_qianwen_filetrans_uses_upload_submit_poll_and_result_download(monkeypat
 
     assert result.text == "你好，HydroAgent。"
     assert result.segments[0]["text"] == "你好，HydroAgent。"
+    assert result.token_usage is None
     assert calls[0][0:2] == ("GET", "https://maas.qianwenaiapi.com/api/v1/uploads")
     upload = calls[1]
     assert upload[0:2] == ("POST", "https://oss.example/upload")

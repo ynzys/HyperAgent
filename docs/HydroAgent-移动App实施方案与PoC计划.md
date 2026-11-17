@@ -666,3 +666,11 @@ LAN Android debug APK 构建并安装到小米真机。通过真实 WebView 的�
 - 验收发现损坏 PNG 校验遗漏 Pillow 的 SyntaxError，现统一转为 InvalidImage；新增真实 PNG 校验和损坏回归，避免上传返回未处理 500。
 
 服务地址仍随 APK 构建，登录前修改地址未交付；地址变更须重建覆盖安装。APK 是开发签名，iOS、生产签名/MDM、客户专网 HTTPS 和设备矩阵未验收。当前目录同步实时通知为单进程总线，多 worker 部署需共享总线。实体输入法、系统返回手势、切后台及网络切换仍需用户手测。
+
+### 12.33 Android App 0.2.82 发布与个人订阅页面对齐（2026-11-16）
+
+管理员在移动 App 中沿用普通用户的“设置 → 用量”页面，可查看本人 Token 用量、长期余额、当前/待生效订阅，并按支付服务状态扫码充值或订阅/续费。移动 App 暂不提供套餐配置、价格管理、账号套餐分配等管理员计费操作；这些操作仍由 Web 管理端提供。管理员在 App 中的用量与订阅始终按本人账号隔离。
+
+正式 Android 发布版本为 `0.2.82`，标签 `android-v0.2.82`，发布提交 `7a4980da7d33c9ce84914dbee5d31a1e0565f63c`。Android Release 工作流运行 [43829232147](https://github.com/ynzys/HydroAgent/actions/runs/43829232147) 的签名 APK 构建、签名校验、GitHub Release 和 Aliyun OSS 上传均成功。构建 API 地址固定为 `https://ha.myseek.fun`，Capacitor WebView 来源为 `https://mobile.ha.myseek.fun`。
+
+公网 `latest.json` 已核对为版本 `0.2.82`、`versionCode=20082`，APK 大小 `5,340,630` 字节，SHA-256 `56e936a4ae7264a1acb008d3b3d5844d0c76ee77040948cb77d8aff92fa355f1`；正式下载页返回 HTTP 200。发布前移动端 56 项测试通过，Web 前端和 Android Debug APK 构建通过。Web 开发脚本新增 `-Client app|web`，允许在局域网浏览器预览 App 界面；使用方式见[本地网页发布说明](本地网页发布.md#app-界面本地预览)。

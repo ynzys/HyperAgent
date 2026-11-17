@@ -43,7 +43,16 @@ MAX_ACCESS_KEYS_PER_ACCOUNT = 10
 MAX_ACCESS_KEY_TTL_DAYS = 90
 MAX_TOKEN_PRICE_FEN_PER_MILLION = 10_000_000
 MAX_ACCOUNT_CREDIT_FEN = 10_000_000_000
+SERVICE_RESERVATION_STALE_AFTER = timedelta(minutes=15)
 _CURRENCY_UNITS_PER_FEN = 1_000_000
+_DEFAULT_NATIVE_BILLING_PRICES = {
+    "web_search_price_fen_per_1000_calls": 6_000,
+    "web_fetch_price_fen_per_1000_calls": 1_000,
+    "web_research_price_fen_per_call": 100,
+    "audio_price_fen_per_minute": 2,
+    "video_price_fen_per_100_frames": 10,
+    "ocr_price_fen_per_page": 5,
+}
 
 
 class IdentityError(ValueError):
@@ -207,7 +216,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 22
+    SCHEMA_VERSION = 26
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -862,6 +871,103 @@ class WebIdentityStore:
                     """
                 )
                 version = 22
+            if version < 23:
+                settings_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_billing_settings)")}
+                reservation_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_run_quota_reservations)")}
+                transaction_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_billing_transactions)")}
+                alters: list[str] = []
+                for name in (
+                    "web_search_price_fen_per_1000_calls", "web_fetch_price_fen_per_1000_calls",
+                    "web_research_price_fen_per_call", "audio_price_fen_per_minute",
+                    "video_price_fen_per_100_frames", "ocr_price_fen_per_page",
+                ):
+                    if name not in settings_columns:
+                        alters.append(f"ALTER TABLE web_billing_settings ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0 CHECK({name} >= 0);")
+                for name, declaration in (
+                    ("reservation_type", "TEXT NOT NULL DEFAULT 'run' CHECK(reservation_type IN ('run','service'))"),
+                    ("service_category", "TEXT"), ("meter_unit", "TEXT"), ("meter_quantity", "INTEGER"),
+                    ("provider", "TEXT"), ("model", "TEXT"), ("native_rate_fen", "INTEGER NOT NULL DEFAULT 0 CHECK(native_rate_fen >= 0)"),
+                    ("native_rate_denominator", "INTEGER NOT NULL DEFAULT 1 CHECK(native_rate_denominator > 0)"),
+                    ("parent_run_id", "TEXT"),
+                ):
+                    if name not in reservation_columns:
+                        alters.append(f"ALTER TABLE web_run_quota_reservations ADD COLUMN {name} {declaration};")
+                for name, declaration in (
+                    ("reservation_id", "TEXT"), ("service_category", "TEXT"), ("meter_unit", "TEXT"),
+                    ("meter_quantity", "INTEGER"), ("provider", "TEXT"), ("model", "TEXT"),
+                    ("native_rate_fen", "INTEGER NOT NULL DEFAULT 0 CHECK(native_rate_fen >= 0)"),
+                    ("native_rate_denominator", "INTEGER NOT NULL DEFAULT 1 CHECK(native_rate_denominator > 0)"),
+                    ("parent_run_id", "TEXT"),
+                ):
+                    if name not in transaction_columns:
+                        alters.append(f"ALTER TABLE web_billing_transactions ADD COLUMN {name} {declaration};")
+                self._conn.executescript(
+                    f"""
+                    BEGIN IMMEDIATE;
+                    {''.join(alters)}
+                    CREATE UNIQUE INDEX IF NOT EXISTS ux_web_billing_transactions_reservation
+                        ON web_billing_transactions(reservation_id) WHERE reservation_id IS NOT NULL;
+                    CREATE INDEX IF NOT EXISTS ix_web_quota_reservations_account_period
+                        ON web_run_quota_reservations(account_id,subscription_period_key,status);
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(23,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 23
+            if version < 24:
+                settings_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_billing_settings)")}
+                alter = (
+                    "ALTER TABLE web_billing_settings ADD COLUMN web_research_price_fen_per_call "
+                    "INTEGER NOT NULL DEFAULT 0 CHECK(web_research_price_fen_per_call >= 0);"
+                    if "web_research_price_fen_per_call" not in settings_columns else ""
+                )
+                self._conn.executescript(
+                    f"""
+                    BEGIN IMMEDIATE;
+                    {alter}
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(24,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 24
+            if version < 25:
+                assignments = ",".join(
+                    f"{name}=CASE WHEN {name}=0 THEN {price} ELSE {name} END"
+                    for name, price in _DEFAULT_NATIVE_BILLING_PRICES.items()
+                )
+                self._conn.executescript(
+                    f"""
+                    BEGIN IMMEDIATE;
+                    UPDATE web_billing_settings SET {assignments} WHERE id=1 AND NOT EXISTS (
+                        SELECT 1 FROM web_audit_events WHERE action='billing.price.update' AND result='success'
+                    );
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(25,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 25
+            if version < 26:
+                assignments = ",".join(
+                    f"{name}={price}"
+                    for name, price in _DEFAULT_NATIVE_BILLING_PRICES.items()
+                )
+                all_prices_zero = " AND ".join(
+                    f"{name}=0" for name in _DEFAULT_NATIVE_BILLING_PRICES
+                )
+                self._conn.executescript(
+                    f"""
+                    BEGIN IMMEDIATE;
+                    UPDATE web_billing_settings SET {assignments}
+                    WHERE id=1 AND {all_prices_zero};
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(26,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 26
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -2112,6 +2218,17 @@ class WebIdentityStore:
             ).fetchone()
             return (int(row[0]), int(row[1])) if row else (0, 0)
 
+    def billing_price_config(self) -> dict[str, int]:
+        columns = (
+            "input_price_fen_per_million", "output_price_fen_per_million",
+            "web_search_price_fen_per_1000_calls", "web_fetch_price_fen_per_1000_calls",
+            "web_research_price_fen_per_call", "audio_price_fen_per_minute",
+            "video_price_fen_per_100_frames", "ocr_price_fen_per_page",
+        )
+        with self._lock:
+            row = self._conn.execute("SELECT " + ",".join(columns) + " FROM web_billing_settings WHERE id=1").fetchone()
+        return {column: int(row[column]) for column in columns} if row else {column: 0 for column in columns}
+
     def token_price_fen_per_million(self) -> int:
         """Backward-compatible alias for installations that used one global rate."""
         return self.token_prices_fen_per_million()[0]
@@ -2121,17 +2238,54 @@ class WebIdentityStore:
     ) -> tuple[int, int]:
         if not 1 <= input_price <= MAX_TOKEN_PRICE_FEN_PER_MILLION or not 1 <= output_price <= MAX_TOKEN_PRICE_FEN_PER_MILLION:
             raise IdentityError("Input and output Token prices must be greater than zero and within the supported range")
+        current = self.billing_price_config()
+        self.set_billing_prices(
+            input_price, output_price,
+            web_search_price_fen_per_1000_calls=current["web_search_price_fen_per_1000_calls"],
+            web_fetch_price_fen_per_1000_calls=current["web_fetch_price_fen_per_1000_calls"],
+            web_research_price_fen_per_call=current["web_research_price_fen_per_call"],
+            audio_price_fen_per_minute=current["audio_price_fen_per_minute"],
+            video_price_fen_per_100_frames=current["video_price_fen_per_100_frames"],
+            ocr_price_fen_per_page=current["ocr_price_fen_per_page"],
+            actor_account_id=actor_account_id,
+        )
+        return input_price, output_price
+
+    def set_billing_prices(
+        self, input_price: int, output_price: int, *,
+        web_search_price_fen_per_1000_calls: int,
+        web_fetch_price_fen_per_1000_calls: int,
+        web_research_price_fen_per_call: int,
+        audio_price_fen_per_minute: int,
+        video_price_fen_per_100_frames: int,
+        ocr_price_fen_per_page: int,
+        actor_account_id: str,
+    ) -> dict[str, int]:
+        prices = {
+            "web_search_price_fen_per_1000_calls": web_search_price_fen_per_1000_calls,
+            "web_fetch_price_fen_per_1000_calls": web_fetch_price_fen_per_1000_calls,
+            "web_research_price_fen_per_call": web_research_price_fen_per_call,
+            "audio_price_fen_per_minute": audio_price_fen_per_minute,
+            "video_price_fen_per_100_frames": video_price_fen_per_100_frames,
+            "ocr_price_fen_per_page": ocr_price_fen_per_page,
+        }
+        if not 1 <= input_price <= MAX_TOKEN_PRICE_FEN_PER_MILLION or not 1 <= output_price <= MAX_TOKEN_PRICE_FEN_PER_MILLION:
+            raise IdentityError("Input and output Token prices must be greater than zero and within the supported range")
+        if any(not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= MAX_TOKEN_PRICE_FEN_PER_MILLION for value in prices.values()):
+            raise IdentityError("Native service prices must be non-negative integers within the supported range")
         now = _stamp(_utcnow())
         with self._lock:
             self._conn.execute(
-                "UPDATE web_billing_settings SET token_price_fen_per_million=?,input_price_fen_per_million=?,output_price_fen_per_million=?,updated_at=? WHERE id=1",
-                (input_price, input_price, output_price, now),
+                "UPDATE web_billing_settings SET token_price_fen_per_million=?,input_price_fen_per_million=?,output_price_fen_per_million=?,"
+                "web_search_price_fen_per_1000_calls=?,web_fetch_price_fen_per_1000_calls=?,web_research_price_fen_per_call=?,audio_price_fen_per_minute=?,"
+                "video_price_fen_per_100_frames=?,ocr_price_fen_per_page=?,updated_at=? WHERE id=1",
+                (input_price, input_price, output_price, *prices.values(), now),
             )
             self._conn.execute(
                 "INSERT INTO web_audit_events(id,actor_account_id,action,result,created_at) VALUES(?,?, 'billing.price.update','success',?)",
                 (uuid.uuid4().hex, actor_account_id, now),
             )
-            return input_price, output_price
+        return {"input_price_fen_per_million": input_price, "output_price_fen_per_million": output_price, **prices}
 
     def set_token_price_fen_per_million(self, price: int, *, actor_account_id: str) -> int:
         self.set_token_prices_fen_per_million(price, price, actor_account_id=actor_account_id)
@@ -2163,7 +2317,7 @@ class WebIdentityStore:
             page = max(1, min(page, pages))
             items = self._conn.execute(
                 "SELECT id,amount_units,kind,tokens,token_price_fen_per_million,input_tokens,output_tokens,subscription_amount_units,unpaid_amount_units,payment_order_id,"
-                "input_price_fen_per_million,output_price_fen_per_million,run_id,note,created_at "
+                "input_price_fen_per_million,output_price_fen_per_million,run_id,note,created_at,reservation_id,service_category,meter_unit,meter_quantity,provider,model,native_rate_fen,native_rate_denominator,parent_run_id "
                 "FROM web_billing_transactions WHERE account_id=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
                 (account_id, page_size, (page - 1) * page_size),
             ).fetchall()
@@ -2176,6 +2330,11 @@ class WebIdentityStore:
                 else:
                     item["input_amount_units"] = None
                     item["output_amount_units"] = None
+                item["native_amount_units"] = (
+                    (int(item["meter_quantity"]) * int(item["native_rate_fen"]) * _CURRENCY_UNITS_PER_FEN
+                     + int(item["native_rate_denominator"]) - 1) // int(item["native_rate_denominator"])
+                    if item["meter_quantity"] is not None and item["native_rate_fen"] > 0 else None
+                )
                 transactions.append(item)
             subscription_quota_fen = grant.monthly_quota_fen
             subscription_used = self._conn.execute(
@@ -2490,7 +2649,7 @@ class WebIdentityStore:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
                 rows = self._conn.execute(
-                    "SELECT * FROM web_run_quota_reservations WHERE account_id=? AND status='reserved'",
+                    "SELECT * FROM web_run_quota_reservations WHERE account_id=? AND reservation_type='run' AND status='reserved'",
                     (account_id,),
                 ).fetchall()
                 reserved_run_ids = {row["run_id"] for row in rows if row["run_id"]}
@@ -2587,7 +2746,7 @@ class WebIdentityStore:
     def bind_run_quota_reservation(self, reservation_id: str, run_id: str) -> None:
         with self._lock:
             cursor = self._conn.execute(
-                "UPDATE web_run_quota_reservations SET run_id=?,updated_at=? WHERE id=? AND status='reserved' AND run_id IS NULL",
+                "UPDATE web_run_quota_reservations SET run_id=?,updated_at=? WHERE id=? AND reservation_type='run' AND status='reserved' AND run_id IS NULL",
                 (run_id, _stamp(_utcnow()), reservation_id),
             )
             if cursor.rowcount != 1:
@@ -2600,13 +2759,141 @@ class WebIdentityStore:
                 (_stamp(_utcnow()), reservation_id),
             )
 
+    def reserve_service_quota(
+        self,
+        account_id: str,
+        *,
+        reservation_id: str,
+        conversation_id: str | None = None,
+        service_category: str,
+        meter_unit: str,
+        estimated_quantity: int,
+        native_rate_fen: int,
+        native_rate_denominator: int = 1,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+        input_price_fen_per_million: int = 0,
+        output_price_fen_per_million: int = 0,
+        provider: str | None = None,
+        model: str | None = None,
+        parent_run_id: str | None = None,
+    ) -> None:
+        """Reserve account allowance and balance for one metered service call."""
+        if (not service_category or not meter_unit or estimated_quantity < 0 or native_rate_fen < 0
+                or native_rate_denominator <= 0 or input_tokens < 0 or output_tokens < 0):
+            raise IdentityError("Invalid service usage reservation")
+        current = _utcnow()
+        now = _stamp(current)
+        grant = self.service_grant(account_id)
+        month_key = grant.subscription_cycle_key or f"{current.year:04d}-{current.month:02d}"
+        if grant.subscription_period_kind == "day":
+            period_key = f"day:{current.date().isoformat()}"
+        elif grant.subscription_period_kind == "week":
+            iso_year, iso_week, _ = current.isocalendar()
+            period_key = f"week:{iso_year:04d}-W{iso_week:02d}"
+        else:
+            period_key = None
+        estimated_amount = (
+            input_tokens * max(input_price_fen_per_million, 0)
+            + output_tokens * max(output_price_fen_per_million, 0)
+            + (estimated_quantity * native_rate_fen * _CURRENCY_UNITS_PER_FEN + native_rate_denominator - 1)
+            // native_rate_denominator
+        )
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                quota_units = max(grant.monthly_quota_fen, 0) * _CURRENCY_UNITS_PER_FEN
+                sub_used = self._conn.execute(
+                    "SELECT COALESCE(SUM(settled_subscription_amount_units),0) FROM web_run_quota_reservations "
+                    "WHERE account_id=? AND month_key=? AND status='settled'", (account_id, month_key),
+                ).fetchone()[0]
+                sub_held = self._conn.execute(
+                    "SELECT COALESCE(SUM(reserved_subscription_amount_units),0) FROM web_run_quota_reservations "
+                    "WHERE account_id=? AND month_key=? AND status='reserved'", (account_id, month_key),
+                ).fetchone()[0]
+                sub_remaining = max(quota_units - int(sub_used or 0) - int(sub_held or 0), 0)
+                period_quota_units = grant.subscription_period_quota_fen * _CURRENCY_UNITS_PER_FEN
+                if period_key:
+                    period_used = self._conn.execute(
+                        "SELECT COALESCE(SUM(settled_subscription_amount_units),0) FROM web_run_quota_reservations "
+                        "WHERE account_id=? AND subscription_period_key=? AND status='settled'", (account_id, period_key),
+                    ).fetchone()[0]
+                    period_held = self._conn.execute(
+                        "SELECT COALESCE(SUM(reserved_subscription_amount_units),0) FROM web_run_quota_reservations "
+                        "WHERE account_id=? AND subscription_period_key=? AND status='reserved'", (account_id, period_key),
+                    ).fetchone()[0]
+                    sub_remaining = min(sub_remaining, max(period_quota_units - int(period_used or 0) - int(period_held or 0), 0))
+                reserved_subscription = min(estimated_amount, sub_remaining)
+                reserved_balance = estimated_amount - reserved_subscription
+                balance = self._conn.execute(
+                    "SELECT balance_units,debt_units FROM web_account_balances WHERE account_id=?", (account_id,),
+                ).fetchone()
+                available_balance = int(balance["balance_units"]) if balance else 0
+                debt = int(balance["debt_units"]) if balance else 0
+                held_balance = self._conn.execute(
+                    "SELECT COALESCE(SUM(reserved_balance_amount_units),0) FROM web_run_quota_reservations "
+                    "WHERE account_id=? AND status='reserved'", (account_id,),
+                ).fetchone()[0]
+                if debt > 0:
+                    raise IdentityError("账户存在未结费用，请先充值或联系管理员处理。")
+                if available_balance - int(held_balance or 0) < reserved_balance:
+                    raise IdentityError("余额不足，请联系管理员调整余额。")
+                cursor = self._conn.execute(
+                    "INSERT INTO web_run_quota_reservations(id,account_id,conversation_id,month_key,reserved_tokens,status,created_at,updated_at,"
+                    "token_price_fen_per_million,reserved_amount_units,input_price_fen_per_million,output_price_fen_per_million,"
+                    "reserved_input_amount_units,reserved_output_amount_units,subscription_quota_units,reserved_subscription_amount_units,"
+                    "reserved_balance_amount_units,subscription_period_key,subscription_period_quota_units,reservation_type,service_category,"
+                    "meter_unit,meter_quantity,provider,model,native_rate_fen,native_rate_denominator,parent_run_id) "
+                    "VALUES(?,?,?,?,?,'reserved',?,?,?,?,?,?,?,?,?,?,?,?,?,'service',?,?,?,?,?,?,?,?)",
+                    (reservation_id, account_id, conversation_id or ("service:" + reservation_id), month_key, input_tokens + output_tokens, now, now,
+                     input_price_fen_per_million, estimated_amount, input_price_fen_per_million, output_price_fen_per_million,
+                     input_tokens * input_price_fen_per_million, output_tokens * output_price_fen_per_million,
+                     quota_units, reserved_subscription, reserved_balance, period_key, period_quota_units,
+                     service_category, meter_unit, estimated_quantity, provider, model, native_rate_fen,
+                     native_rate_denominator, parent_run_id),
+                )
+                if cursor.rowcount != 1:
+                    raise IdentityError("Could not reserve service usage")
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def settle_service_quota_reservation(
+        self, reservation_id: str, *, quantity: int, input_tokens: int = 0, output_tokens: int = 0,
+        usage_note: str = "专业模型用量", meter_unit: str | None = None,
+    ) -> bool:
+        if meter_unit not in {None, "token"}:
+            raise IdentityError("Invalid service settlement unit")
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._conn.execute(
+                    "SELECT * FROM web_run_quota_reservations WHERE id=? AND reservation_type='service' AND status='reserved'",
+                    (reservation_id,),
+                ).fetchone()
+                if row is None:
+                    self._conn.commit()
+                    return False
+                changed = self._settle_reservation_locked(
+                    row, max(input_tokens, 0), max(output_tokens, 0), now,
+                    usage_note=usage_note, native_quantity=max(quantity, 0),
+                    service_meter_unit=meter_unit,
+                )
+                self._conn.commit()
+                return changed
+            except Exception:
+                self._conn.rollback()
+                raise
+
     def settle_run_quota_reservation(self, run_id: str, input_tokens: int, output_tokens: int = 0) -> bool:
         now = _stamp(_utcnow())
         with self._lock:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
                 row = self._conn.execute(
-                    "SELECT * FROM web_run_quota_reservations WHERE run_id=? AND status='reserved'", (run_id,),
+                    "SELECT * FROM web_run_quota_reservations WHERE run_id=? AND reservation_type='run' AND status='reserved'", (run_id,),
                 ).fetchone()
                 if row is None:
                     self._conn.commit()
@@ -2626,7 +2913,7 @@ class WebIdentityStore:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
                 row = self._conn.execute(
-                    "SELECT * FROM web_run_quota_reservations WHERE id=? AND status='reserved' AND run_id IS NULL",
+                    "SELECT * FROM web_run_quota_reservations WHERE id=? AND reservation_type='run' AND status='reserved' AND run_id IS NULL",
                     (reservation_id,),
                 ).fetchone()
                 if row is None:
@@ -2642,7 +2929,9 @@ class WebIdentityStore:
                 raise
 
     def _settle_reservation_locked(
-        self, row: sqlite3.Row, input_tokens: int, output_tokens: int, now: str, *, usage_note: str = "模型 Token 用量",
+        self, row: sqlite3.Row, input_tokens: int, output_tokens: int, now: str, *,
+        usage_note: str = "模型 Token 用量", native_quantity: int | None = None,
+        service_meter_unit: str | None = None,
     ) -> bool:
         input_tokens = max(input_tokens, 0)
         output_tokens = max(output_tokens, 0)
@@ -2651,7 +2940,17 @@ class WebIdentityStore:
         total_tokens = input_tokens + output_tokens
         input_amount = input_tokens * input_price
         output_amount = output_tokens * output_price
-        amount = input_amount + output_amount
+        native_quantity = max(int(native_quantity or 0), 0)
+        native_rate = int(row["native_rate_fen"] or 0)
+        native_denominator = max(int(row["native_rate_denominator"] or 1), 1)
+        native_amount = (native_quantity * native_rate * _CURRENCY_UNITS_PER_FEN + native_denominator - 1) // native_denominator
+        amount = input_amount + output_amount + native_amount
+        settled_meter_unit = service_meter_unit or row["meter_unit"]
+        settled_meter_quantity = (
+            total_tokens if row["reservation_type"] == "service" and settled_meter_unit == "token"
+            else native_quantity if row["reservation_type"] == "service" else row["meter_quantity"]
+        )
+        settled_native_rate = 0 if row["reservation_type"] == "service" and settled_meter_unit == "token" else native_rate
         subscription_used = self._conn.execute(
             "SELECT COALESCE(SUM(settled_subscription_amount_units),0) FROM web_run_quota_reservations "
             "WHERE account_id=? AND month_key=? AND status='settled'",
@@ -2698,23 +2997,30 @@ class WebIdentityStore:
         balance_amount = min(requested_balance_amount, available_balance)
         unpaid_amount = requested_balance_amount - balance_amount
         cursor = self._conn.execute(
-            "UPDATE web_run_quota_reservations SET status='settled',settled_tokens=?,settled_amount_units=?,settled_at=?,updated_at=?,settled_input_tokens=?,settled_output_tokens=?,settled_input_amount_units=?,settled_output_amount_units=?,settled_subscription_amount_units=?,settled_balance_amount_units=?,settled_unpaid_amount_units=? WHERE id=? AND status='reserved'",
+            "UPDATE web_run_quota_reservations SET status='settled',settled_tokens=?,settled_amount_units=?,settled_at=?,updated_at=?,"
+            "settled_input_tokens=?,settled_output_tokens=?,settled_input_amount_units=?,settled_output_amount_units=?,"
+            "settled_subscription_amount_units=?,settled_balance_amount_units=?,settled_unpaid_amount_units=?,meter_quantity=?,"
+            "meter_unit=COALESCE(?,meter_unit),native_rate_fen=CASE WHEN ?='token' THEN 0 ELSE native_rate_fen END "
+            "WHERE id=? AND status='reserved'",
             (total_tokens, amount, now, now, input_tokens, output_tokens, input_amount, output_amount,
-             subscription_amount, balance_amount, unpaid_amount, row["id"]),
+             subscription_amount, balance_amount, unpaid_amount, settled_meter_quantity,
+             service_meter_unit, service_meter_unit, row["id"]),
         )
         if cursor.rowcount != 1:
             return False
-        if input_price > 0 or output_price > 0:
+        if amount > 0:
             self._conn.execute(
                 "INSERT INTO web_account_balances(account_id,balance_units,debt_units,updated_at) VALUES(?,?,?,?) "
                 "ON CONFLICT(account_id) DO UPDATE SET balance_units=balance_units-?,debt_units=debt_units+?,updated_at=excluded.updated_at",
                 (row["account_id"], -balance_amount, unpaid_amount, now, balance_amount, unpaid_amount),
             )
             self._conn.execute(
-                "INSERT OR IGNORE INTO web_billing_transactions(id,account_id,amount_units,kind,tokens,token_price_fen_per_million,run_id,note,created_at,input_tokens,output_tokens,input_price_fen_per_million,output_price_fen_per_million,subscription_amount_units,unpaid_amount_units) "
-                "VALUES(?,?,?,'usage',?,?,?, ?,?,?,?,?,?,?,?)",
+                "INSERT OR IGNORE INTO web_billing_transactions(id,account_id,amount_units,kind,tokens,token_price_fen_per_million,run_id,note,created_at,input_tokens,output_tokens,input_price_fen_per_million,output_price_fen_per_million,subscription_amount_units,unpaid_amount_units,reservation_id,service_category,meter_unit,meter_quantity,provider,model,native_rate_fen,native_rate_denominator,parent_run_id) "
+                "VALUES(?,?,?,'usage',?,?,?, ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (uuid.uuid4().hex, row["account_id"], -balance_amount, total_tokens, input_price, row["run_id"], usage_note, now,
-                 input_tokens, output_tokens, input_price, output_price, subscription_amount, unpaid_amount),
+                 input_tokens, output_tokens, input_price, output_price, subscription_amount, unpaid_amount,
+                 row["id"], row["service_category"], settled_meter_unit, settled_meter_quantity,
+                 row["provider"], row["model"], settled_native_rate, native_denominator, row["parent_run_id"]),
             )
         return True
 
@@ -2726,18 +3032,30 @@ class WebIdentityStore:
         active_conversation_ids: set[str],
         run_usage: dict[str, tuple[int, int] | int],
     ) -> tuple[int, int]:
-        """Close reservations whose Run or pre-Run request is no longer active."""
+        """Close abandoned Run reservations and stale service reservations."""
 
         now = _stamp(_utcnow())
+        stale_before = _stamp(_utcnow() - SERVICE_RESERVATION_STALE_AFTER)
         settled = released = 0
         with self._lock:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
                 rows = self._conn.execute(
                     "SELECT * FROM web_run_quota_reservations "
-                    "WHERE account_id=? AND status='reserved'",
+                    "WHERE account_id=? AND reservation_type='run' AND status='reserved'",
                     (account_id,),
                 ).fetchall()
+                stale_service_rows = self._conn.execute(
+                    "SELECT id FROM web_run_quota_reservations "
+                    "WHERE account_id=? AND reservation_type='service' AND status='reserved' AND created_at<?",
+                    (account_id, stale_before),
+                ).fetchall()
+                for row in stale_service_rows:
+                    released += self._conn.execute(
+                        "UPDATE web_run_quota_reservations SET status='released',updated_at=? "
+                        "WHERE id=? AND reservation_type='service' AND status='reserved'",
+                        (now, row["id"]),
+                    ).rowcount
                 for row in rows:
                     run_id = row["run_id"]
                     if run_id and run_id not in active_run_ids and run_id in run_usage:

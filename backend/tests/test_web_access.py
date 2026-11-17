@@ -340,6 +340,46 @@ def test_deepseek_open_uses_fetch_api_and_preserves_citation(monkeypatch):
     }
 
 
+def test_deepseek_search_and_fetch_meter_managed_provider_calls(monkeypatch):
+    class Meter:
+        def __init__(self):
+            self.reserved = []
+            self.settled = []
+            self.released = []
+
+        def reserve_native(self, category, quantity, *, provider, model):
+            reservation = (category, quantity, provider, model)
+            self.reserved.append(reservation)
+            return reservation
+
+        def settle_native(self, reservation, quantity, *, note):
+            self.settled.append((reservation, quantity, note))
+            return True
+
+        def release(self, reservation):
+            self.released.append(reservation)
+
+    meter = Meter()
+    provider = WebProvider(search_provider=WebSearchProvider.DEEPSEEK, billing_meter=meter)
+    response = _response(
+        "https://api.deepseek.com/v1/tools/search",
+        json.dumps({"results": []}).encode("utf-8"),
+        headers={"content-type": "application/json"},
+    )
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek-secret")
+    monkeypatch.setattr(provider._client, "stream", lambda *_args, **_kwargs: _StreamContext(response))
+    monkeypatch.setattr(web_access, "_validated_url", lambda value: value)
+    try:
+        provider._deepseek_api_request("https://api.deepseek.com/v1/tools/search", {"query": "x"})
+        provider._deepseek_api_request("https://api.deepseek.com/v1/tools/fetch", {"url": "https://example.com"})
+    finally:
+        provider.close()
+
+    assert [item[0] for item in meter.reserved] == ["web_search", "web_fetch"]
+    assert [item[1] for item in meter.settled] == [1, 1]
+    assert meter.released == []
+
+
 def test_deepseek_without_managed_key_returns_recoverable_configuration_error(monkeypatch):
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     provider = WebProvider(search_provider=WebSearchProvider.DEEPSEEK)

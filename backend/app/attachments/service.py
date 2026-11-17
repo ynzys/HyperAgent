@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import time
@@ -17,9 +18,10 @@ from .file_validation import (
     scan_file,
     validate_file,
 )
-from .audio_video_validation import validate_audio_video, media_kind_for_name
+from .audio_video_validation import validate_audio_video, media_kind_for_name, media_duration_milliseconds
 from .models import StoredAttachment
 from .extraction import DEFAULT_EXTRACTOR_REGISTRY, EXTRACTOR_ID, EXTRACTOR_VERSION, ExtractionResult
+from .extraction import PdfReader
 from .ocr import extract_pdf_with_qwen_ocr
 from .transcription import TRANSCRIBER_ID, TRANSCRIBER_VERSION, TranscriptionResult, transcribe_audio
 from .video import extract_video_audio, understand_video, validate_video_time_range
@@ -174,16 +176,19 @@ class AttachmentService:
     def supports_text_extraction(self, original_name: str) -> bool:
         return DEFAULT_EXTRACTOR_REGISTRY.supports(original_name)
 
-    def ensure_text_extraction(self, attachment: StoredAttachment) -> str | None:
+    def ensure_text_extraction(self, attachment: StoredAttachment, billing_meter: object | None = None) -> str | None:
         """Return one persisted extraction, deduplicating concurrent first reads."""
 
         profile = self.store.active_ocr_profile() if attachment.original_name.lower().endswith(".pdf") else None
         profile_key = f":{profile['id']}:{profile['model']}" if profile and os.environ.get(profile["api_key_env"]) else ""
         lock_key = f"{attachment.id}:{attachment.sha256}:{EXTRACTOR_VERSION}{profile_key}"
         with self._text_extraction_locks.hold(lock_key):
-            return self._ensure_text_extraction(attachment, profile)
+            return self._ensure_text_extraction(attachment, profile, billing_meter=billing_meter)
 
-    def _ensure_text_extraction(self, attachment: StoredAttachment, ocr_profile: dict[str, object] | None = None) -> str | None:
+    def _ensure_text_extraction(
+        self, attachment: StoredAttachment, ocr_profile: dict[str, object] | None = None,
+        *, billing_meter: object | None = None,
+    ) -> str | None:
         """Return a bounded deterministic extraction, reusing the persisted result."""
 
         if attachment.media_type.startswith(("image/", "audio/", "video/")):
@@ -240,17 +245,34 @@ class AttachmentService:
         try:
             content = self.read(attachment.storage_key)
             if attachment.original_name.lower().endswith(".pdf") and ocr_profile and api_key:
+                reservation = None
                 try:
-                    text, item_count = extract_pdf_with_qwen_ocr(
+                    page_count = len(PdfReader(io.BytesIO(content), strict=False).pages)
+                    if billing_meter is not None:
+                        reservation = billing_meter.reserve_native(
+                            "ocr", page_count, provider=str(ocr_profile.get("name") or "configured"),
+                            model=str(ocr_profile.get("model") or ""),
+                        )
+                    text, item_count, token_usage = extract_pdf_with_qwen_ocr(
                         base_url=str(ocr_profile["base_url"]),
                         model=str(ocr_profile["model"]),
                         api_key=api_key,
                         filename=attachment.original_name,
                         content=content,
                     )
+                    if reservation is not None:
+                        if token_usage is None or not reservation.token_pricing_enabled:
+                            billing_meter.settle_native(reservation, item_count or page_count, note="PDF OCR 用量")
+                        else:
+                            billing_meter.settle_tokens(
+                                reservation, *token_usage, note="PDF OCR Token 用量",
+                            )
+                        reservation = None
                     result = ExtractionResult(text=text, item_count=item_count)
                     extractor_id = "qwen3.5-ocr"
                 except Exception as exc:
+                    if reservation is not None:
+                        billing_meter.release(reservation)
                     ocr_error_code = str(exc) if str(exc).startswith("ocr_") else "ocr_provider_failed"
                     result = DEFAULT_EXTRACTOR_REGISTRY.extract(attachment.original_name, content)
                     extractor_id = EXTRACTOR_ID
@@ -290,6 +312,7 @@ class AttachmentService:
         attachment: StoredAttachment,
         profile: dict[str, object] | None = None,
         api_key: str = "",
+        billing_meter: object | None = None,
     ) -> dict[str, object]:
         """Serialize transcription attempts for the same attachment and profile."""
 
@@ -302,13 +325,14 @@ class AttachmentService:
         ).hexdigest()[:20]
         lock_key = f"{attachment.id}:{fingerprint}"
         with self._transcription_locks.hold(lock_key):
-            return self._ensure_audio_transcription(attachment, profile, api_key)
+            return self._ensure_audio_transcription(attachment, profile, api_key, billing_meter=billing_meter)
 
     def _ensure_audio_transcription(
         self,
         attachment: StoredAttachment,
         profile: dict[str, object] | None = None,
         api_key: str = "",
+        *, billing_meter: object | None = None,
     ) -> dict[str, object]:
         """Read or create a persisted transcript for one audio attachment."""
 
@@ -362,13 +386,27 @@ class AttachmentService:
             "updated_at": timestamp,
         }
         self.store.save_attachment_extraction(base)
+        reservation = None
         try:
+            if billing_meter is not None:
+                duration_ms = media_duration_milliseconds(self.storage.path_for(attachment.storage_key))
+                reservation = billing_meter.reserve_native(
+                    "audio", duration_ms, provider=str(profile.get("name") or "configured"), model=model,
+                )
+            else:
+                duration_ms = 0
             result: TranscriptionResult = transcribe_audio(
                 base_url=str(profile.get("base_url") or ""), model=model, api_key=api_key,
                 filename=attachment.original_name, media_type=attachment.media_type,
                 content=self.read(attachment.storage_key), language=str(profile.get("language") or ""),
                 protocol=str(profile.get("protocol") or "auto"),
             )
+            if reservation is not None:
+                if result.token_usage is None or not reservation.token_pricing_enabled:
+                    billing_meter.settle_native(reservation, duration_ms, note="语音识别用量")
+                else:
+                    billing_meter.settle_tokens(reservation, *result.token_usage, note="语音识别 Token 用量")
+                reservation = None
             payload = {"text": result.text, "segments": result.segments, "model": result.model or model, "source_sha256": attachment.sha256}
             storage_key = f"{attachment.id}/transcript/{version.replace(':', '_')}/result.json"
             encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -381,10 +419,14 @@ class AttachmentService:
             self.store.save_attachment_extraction(base)
             return {"ok": True, "cached": False, **payload}
         except RuntimeError as exc:
+            if reservation is not None:
+                billing_meter.release(reservation)
             base.update(status="failed", error_code=str(exc), error_message=str(exc), finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat())
             self.store.save_attachment_extraction(base)
             return {"ok": False, "error": {"code": str(exc), "message": "Remote transcription failed."}}
         except Exception as exc:
+            if reservation is not None:
+                billing_meter.release(reservation)
             base.update(status="failed", error_code="result_storage_failed", error_message=type(exc).__name__, finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat())
             self.store.save_attachment_extraction(base)
             return {"ok": False, "error": {"code": "result_storage_failed", "message": "Transcript could not be saved."}}
@@ -397,6 +439,7 @@ class AttachmentService:
         *,
         start_seconds: float = 0.0,
         end_seconds: float | None = None,
+        billing_meter: object | None = None,
     ) -> dict[str, object]:
         """Extract and persist a video's audio transcript for a bounded time range."""
 
@@ -418,7 +461,7 @@ class AttachmentService:
         with self._transcription_locks.hold(lock_key):
             return self._ensure_video_audio_transcription(
                 attachment, profile, api_key, start_seconds=start_seconds,
-                end_seconds=end_seconds, fingerprint=fingerprint,
+                end_seconds=end_seconds, fingerprint=fingerprint, billing_meter=billing_meter,
             )
 
     def _ensure_video_audio_transcription(
@@ -430,6 +473,7 @@ class AttachmentService:
         start_seconds: float,
         end_seconds: float | None,
         fingerprint: str,
+        billing_meter: object | None = None,
     ) -> dict[str, object]:
         version = f"{TRANSCRIBER_VERSION}:video:{fingerprint}"
         if profile is None:
@@ -477,6 +521,7 @@ class AttachmentService:
             "updated_at": timestamp,
         }
         self.store.save_attachment_extraction(base)
+        reservation = None
         try:
             audio = extract_video_audio(
                 self.read(attachment.storage_key), attachment.original_name,
@@ -484,12 +529,28 @@ class AttachmentService:
             )
             if audio is None:
                 raise RuntimeError("no_audio_track")
+            if billing_meter is not None:
+                import wave
+                with wave.open(io.BytesIO(audio), "rb") as audio_file:
+                    duration_ms = int(audio_file.getnframes() * 1000 / max(audio_file.getframerate(), 1) + 0.999)
+                reservation = billing_meter.reserve_native(
+                    "audio", duration_ms, provider=str(profile.get("name") or "configured"),
+                    model=str(profile.get("model") or ""),
+                )
             result = transcribe_audio(
                 base_url=str(profile.get("base_url") or ""), model=str(profile.get("model") or ""),
                 api_key=api_key, filename=f"{Path(attachment.original_name).stem}.wav",
                 media_type="audio/wav", content=audio,
                 language=str(profile.get("language") or ""), protocol=str(profile.get("protocol") or "auto"),
             )
+            if reservation is not None:
+                if result.token_usage is None or not reservation.token_pricing_enabled:
+                    billing_meter.settle_native(reservation, duration_ms, note="视频音轨转写用量")
+                else:
+                    billing_meter.settle_tokens(
+                        reservation, *result.token_usage, note="视频音轨转写 Token 用量",
+                    )
+                reservation = None
             payload = {
                 "text": result.text, "segments": result.segments,
                 "model": result.model or str(profile.get("model") or ""),
@@ -507,12 +568,16 @@ class AttachmentService:
             self.store.save_attachment_extraction(base)
             return {"ok": True, "cached": False, **payload}
         except RuntimeError as exc:
+            if reservation is not None:
+                billing_meter.release(reservation)
             base.update(status="failed", error_code=str(exc), error_message=str(exc),
                         finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat())
             self.store.save_attachment_extraction(base)
             message = "Video has no readable audio track." if str(exc) == "no_audio_track" else "Remote transcription failed."
             return {"ok": False, "error": {"code": str(exc), "message": message}}
         except Exception as exc:
+            if reservation is not None:
+                billing_meter.release(reservation)
             base.update(status="failed", error_code="result_storage_failed", error_message=type(exc).__name__,
                         finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat())
             self.store.save_attachment_extraction(base)
@@ -528,6 +593,7 @@ class AttachmentService:
         start_seconds: float = 0.0,
         end_seconds: float | None = None,
         max_frames: int = 24,
+        billing_meter: object | None = None,
     ) -> dict[str, object]:
         """Read or create a persisted, time-bounded video understanding result."""
 
@@ -590,14 +656,33 @@ class AttachmentService:
                 audio_result = self.ensure_video_audio_transcription(
                     attachment, audio_profile, audio_api_key,
                     start_seconds=start_seconds, end_seconds=end_seconds,
+                    billing_meter=billing_meter,
                 )
                 audio_transcript = str(audio_result.get("text") or "") if audio_result.get("ok") else ""
+                video_reservation = None
+                if billing_meter is not None:
+                    video_reservation = billing_meter.reserve_native(
+                        "video", max_frames, provider=str(profile.get("name") or "configured"), model=model,
+                    )
                 result = understand_video(
                     base_url=str(profile.get("base_url") or ""), model=model, api_key=api_key,
                     filename=attachment.original_name, content=self.read(attachment.storage_key), prompt=prompt,
                     start_seconds=start_seconds, end_seconds=end_seconds, max_frames=max_frames,
                     audio_transcript=audio_transcript,
                 )
+                if video_reservation is not None:
+                    input_tokens = result.get("input_tokens")
+                    output_tokens = result.get("output_tokens")
+                    if (isinstance(input_tokens, int) and isinstance(output_tokens, int)
+                            and video_reservation.token_pricing_enabled):
+                        billing_meter.settle_tokens(
+                            video_reservation, input_tokens, output_tokens, note="视频理解 Token 用量",
+                        )
+                    else:
+                        billing_meter.settle_native(
+                            video_reservation, int(result.get("frame_count") or 0), note="视频视觉理解用量",
+                        )
+                    video_reservation = None
                 payload = {
                     **result,
                     "source_sha256": attachment.sha256,
@@ -614,10 +699,14 @@ class AttachmentService:
                 self.store.save_attachment_extraction(base)
                 return {"ok": True, "cached": False, **payload}
             except RuntimeError as exc:
+                if "video_reservation" in locals() and video_reservation is not None:
+                    billing_meter.release(video_reservation)
                 base.update(status="failed", error_code=str(exc), error_message=str(exc), finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat())
                 self.store.save_attachment_extraction(base)
                 return {"ok": False, "error": {"code": str(exc), "message": "Remote video understanding failed."}}
             except Exception as exc:
+                if "video_reservation" in locals() and video_reservation is not None:
+                    billing_meter.release(video_reservation)
                 base.update(status="failed", error_code="result_storage_failed", error_message=type(exc).__name__, finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat())
                 self.store.save_attachment_extraction(base)
                 return {"ok": False, "error": {"code": "result_storage_failed", "message": "Video understanding result could not be saved."}}

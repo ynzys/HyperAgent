@@ -122,8 +122,20 @@ describe("Web Settings", () => {
 
   it("provides token pricing on a dedicated administrator page", async () => {
     const onSectionChange = vi.fn();
-    const getPrice = vi.spyOn(api.webAuth, "adminBillingPrice").mockResolvedValue({ input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", unit: "per_million_tokens" });
-    const savePrice = vi.spyOn(api.webAuth, "saveAdminBillingPrice").mockResolvedValue({ input_price_fen_per_million: 125, output_price_fen_per_million: 250, currency: "CNY", unit: "per_million_tokens", message: "saved" });
+    const getPrice = vi.spyOn(api.webAuth, "adminBillingPrice").mockResolvedValue({
+      input_price_fen_per_million: 100, output_price_fen_per_million: 200,
+      web_search_price_fen_per_1000_calls: 6000, web_fetch_price_fen_per_1000_calls: 1000,
+      web_research_price_fen_per_call: 100, audio_price_fen_per_minute: 2,
+      video_price_fen_per_100_frames: 10, ocr_price_fen_per_page: 5,
+      currency: "CNY", unit: "per_million_tokens",
+    });
+    const savePrice = vi.spyOn(api.webAuth, "saveAdminBillingPrice").mockResolvedValue({
+      input_price_fen_per_million: 125, output_price_fen_per_million: 250,
+      web_search_price_fen_per_1000_calls: 6000, web_fetch_price_fen_per_1000_calls: 1000,
+      web_research_price_fen_per_call: 100, audio_price_fen_per_minute: 2,
+      video_price_fen_per_100_frames: 10, ocr_price_fen_per_page: 5,
+      currency: "CNY", unit: "per_million_tokens", message: "saved",
+    });
     const getPayHydroSettings = vi.spyOn(api.webAuth, "adminPayHydroSettings").mockResolvedValue({ api_key: "configured-key", api_key_configured: true, base_url: "https://pay.hydrocoder.com/api/v1", managed_settings_available: true });
     const savePayHydroSettings = vi.spyOn(api.webAuth, "saveAdminPayHydroSettings")
       .mockResolvedValueOnce({ api_key: "new-secret", api_key_configured: true, base_url: "https://pay.example.test/api/v1", managed_settings_available: true, message: "PayHydro saved" })
@@ -152,6 +164,12 @@ describe("Web Settings", () => {
     expect(onSectionChange).toHaveBeenCalledWith("billing");
     expect(await screen.findByLabelText("Input Token price")).toHaveValue(1);
     expect(await screen.findByLabelText("Output Token price")).toHaveValue(2);
+    expect(await screen.findByLabelText("Web search / 1,000 calls")).toHaveValue(60);
+    expect(screen.getByLabelText("Web fetch / 1,000 calls")).toHaveValue(10);
+    expect(screen.getByLabelText("Deep research / call")).toHaveValue(1);
+    expect(screen.getByLabelText("Speech recognition / minute")).toHaveValue(0.02);
+    expect(screen.getByLabelText("Video understanding / 100 frames")).toHaveValue(0.1);
+    expect(screen.getByLabelText("PDF OCR / page")).toHaveValue(0.05);
     expect(await screen.findByLabelText("PayHydro payment service HTTPS address")).toHaveValue("https://pay.hydrocoder.com/api/v1");
     expect(screen.getByDisplayValue("configured-key")).toHaveAttribute("type", "password");
     fireEvent.click(screen.getByRole("button", { name: "Show key" }));
@@ -173,8 +191,12 @@ describe("Web Settings", () => {
     fireEvent.change(screen.getByLabelText("Input Token price"), { target: { value: "1.25" } });
     fireEvent.change(screen.getByLabelText("Output Token price"), { target: { value: "2.50" } });
     fireEvent.click(screen.getByRole("button", { name: "Save prices" }));
-    await waitFor(() => expect(savePrice).toHaveBeenCalledWith(125, 250));
-    expect(await screen.findByText("Input and output Token prices were saved.")).toBeInTheDocument();
+    await waitFor(() => expect(savePrice).toHaveBeenCalledWith(125, 250, {
+      web_search_price_fen_per_1000_calls: 6000, web_fetch_price_fen_per_1000_calls: 1000,
+      web_research_price_fen_per_call: 100,
+      audio_price_fen_per_minute: 2, video_price_fen_per_100_frames: 10, ocr_price_fen_per_page: 5,
+    }));
+    expect(await screen.findByText("Professional model prices were saved.")).toBeInTheDocument();
     expect(await screen.findByText(/Current plan: Standard/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Monthly subscription amount (CNY)")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Balance adjustment amount (CNY)")).toBeInTheDocument();
@@ -215,7 +237,8 @@ describe("Web Settings", () => {
   });
 
   it("shows usage and balance in a separate settings page for regular users", async () => {
-    vi.spyOn(api.webAuth, "billing").mockResolvedValue({ account_id: account.id, balance_units: 125_000_000, input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", balance_unit: "1e-8 CNY", topup_enabled: true, topup_amounts_fen: [1000, 2000], monthly_subscription: { month_key: "2026-11", quota_fen: 200, used_units: 75_000_000, reserved_units: 0, remaining_units: 125_000_000 }, transactions: [
+    vi.spyOn(api.webAuth, "billing").mockResolvedValue({ account_id: account.id, balance_units: 125_000_000, input_price_fen_per_million: 100, output_price_fen_per_million: 200, web_search_price_fen_per_1000_calls: 6000, web_fetch_price_fen_per_1000_calls: 1000, web_research_price_fen_per_call: 100, audio_price_fen_per_minute: 2, video_price_fen_per_100_frames: 10, ocr_price_fen_per_page: 5, currency: "CNY", balance_unit: "1e-8 CNY", topup_enabled: true, topup_amounts_fen: [1000, 2000], monthly_subscription: { month_key: "2026-11", quota_fen: 200, used_units: 75_000_000, reserved_units: 0, remaining_units: 125_000_000 }, transactions: [
+      { id: "tx-web-search", amount_units: 0, subscription_amount_units: 6_000_000, unpaid_amount_units: 0, kind: "usage", tokens: 0, token_price_fen_per_million: 100, input_tokens: null, output_tokens: null, input_price_fen_per_million: 100, output_price_fen_per_million: 200, input_amount_units: null, output_amount_units: null, native_amount_units: 6_000_000, reservation_id: "search-reservation", service_category: "web_search", meter_unit: "call", meter_quantity: 1, provider: "tavily", model: "search", native_rate_fen: 6000, native_rate_denominator: 1000, parent_run_id: "run-search", run_id: "run-search", note: "网页搜索用量", created_at: "2026-11-14T10:01:00Z" },
       { id: "tx-user", amount_units: -100_000_000, kind: "usage", tokens: 1000, token_price_fen_per_million: 100, input_tokens: 1000, output_tokens: 0, input_price_fen_per_million: 100, output_price_fen_per_million: 200, input_amount_units: 100_000, output_amount_units: 0, run_id: "run-1", note: "模型 Token 用量", created_at: "2026-11-14T10:00:00Z" },
       { id: "tx-recharge", amount_units: 500_000_000, kind: "adjustment", tokens: 0, token_price_fen_per_million: 0, input_tokens: null, output_tokens: null, input_price_fen_per_million: 0, output_price_fen_per_million: 0, input_amount_units: null, output_amount_units: null, run_id: null, note: "充值 5 元", created_at: "2026-11-13T10:00:00Z" },
     ] });
@@ -228,15 +251,22 @@ describe("Web Settings", () => {
     />);
     fireEvent.click(screen.getByRole("button", { name: "用量与余额" }));
     expect(await screen.findByRole("heading", { name: "Usage and balance", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText("Web search / 1,000 calls")).toBeInTheDocument();
+    expect(screen.getByText("¥60.00")).toBeInTheDocument();
+    expect(screen.getByText("PDF OCR / page")).toBeInTheDocument();
+    expect(screen.getByText("¥0.05")).toBeInTheDocument();
+    expect(screen.queryByRole("spinbutton", { name: "Web search / 1,000 calls" })).not.toBeInTheDocument();
     expect((await screen.findAllByText("¥1.25")).length).toBeGreaterThan(0);
     fireEvent.change(screen.getByRole("spinbutton", { name: /Top-up amount/ }), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: "Create payment QR code" }));
     await waitFor(() => expect(createTopUp).toHaveBeenCalledWith(1000));
     expect(await screen.findByAltText("WeChat Pay QR code")).toHaveAttribute("src", "data:image/png;base64,cXJjb2Rl");
-    expect(screen.getByRole("button", { name: "Balance history (2)" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Balance history (3)" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("模型 Token 用量")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Balance history (2)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Balance history (3)" }));
     expect(await screen.findByText(/input 1,000 Tokens/)).toBeInTheDocument();
+    expect(screen.getByText(/cost ¥0\.06; subscription credit ¥0\.06, balance charged ¥0\.00/)).toBeInTheDocument();
+    expect(screen.getByText("-¥0.06")).toBeInTheDocument();
     expect(screen.getByText("充值 5 元")).toBeInTheDocument();
     expect(screen.getByText("¥5.00")).toBeInTheDocument();
     expect(screen.queryByText(/0 Tokens \(historical total\)/)).not.toBeInTheDocument();
@@ -677,7 +707,7 @@ describe("Web Settings", () => {
     expect(screen.getByTestId("embedded-config-management-content")).toBeInTheDocument();
   });
 
-  it("lets ordinary users open scheduled task management while keeping service configuration hidden", () => {
+  it("lets ordinary users manage project resources while keeping global service configuration hidden", () => {
     render(<Settings
       profiles={[]}
       theme="dark"
@@ -699,8 +729,8 @@ describe("Web Settings", () => {
 
     expect(screen.getByTestId("schedule-settings-content")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Scheduled tasks" })).toHaveAttribute("aria-current", "page");
-    expect(screen.queryByRole("button", { name: "Agents" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "MCP servers" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Agents" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "MCP servers" })).toBeInTheDocument();
   });
 
   it("enables saved credential actions in the administrator settings page", async () => {

@@ -10,11 +10,28 @@ function amount(units: number): string {
   return `¥${(units / 100_000_000).toFixed(2)}`;
 }
 
+function transactionCost(item: WebBillingTransaction): number {
+  return item.native_amount_units ?? Math.max(-item.amount_units, 0)
+    + (item.subscription_amount_units ?? 0) + (item.unpaid_amount_units ?? 0);
+}
+
 function transactionDetails(item: WebBillingTransaction, t: ReturnType<typeof useI18n>["t"], formatNumber: ReturnType<typeof useI18n>["formatNumber"]): string {
   if (item.kind === "adjustment") return item.note;
   const subscription = item.subscription_amount_units ?? 0;
   const balanceCharge = Math.max(-item.amount_units, 0);
   const unpaid = item.unpaid_amount_units ?? 0;
+  if (item.service_category && item.meter_quantity !== null && item.meter_quantity !== undefined) {
+    const categoryKey = `settings.billingService.${item.service_category}` as Parameters<typeof t>[0];
+    const unitKey = `settings.billingUnit.${item.meter_unit || "unit"}` as Parameters<typeof t>[0];
+    const totalCost = transactionCost(item);
+    return t("settings.billingServiceTransactionDetail", {
+      note: item.note, category: t(categoryKey),
+      quantity: formatNumber(item.meter_quantity), unit: t(unitKey),
+      price: amount(totalCost),
+      subscription: amount(subscription), balance: amount(balanceCharge),
+      unpaid: unpaid ? t("settings.billingUnpaidSuffix", { amount: amount(unpaid) }) : "",
+    });
+  }
   if (item.input_tokens === null || item.output_tokens === null) {
     return t("settings.billingLegacyTransaction", {
       note: item.note, tokens: formatNumber(item.tokens), subscription: amount(subscription), balance: amount(balanceCharge),
@@ -30,6 +47,14 @@ function transactionDetails(item: WebBillingTransaction, t: ReturnType<typeof us
 }
 
 function BillingSummary({ billing, t, showPrices = true, balanceControls }: { billing: WebBillingAccount; t: ReturnType<typeof useI18n>["t"]; showPrices?: boolean; balanceControls?: ReactNode }) {
+  const nativePrices: [string, number | undefined][] = [
+    [t("settings.billingSearchPriceLabel"), billing.web_search_price_fen_per_1000_calls],
+    [t("settings.billingFetchPriceLabel"), billing.web_fetch_price_fen_per_1000_calls],
+    [t("settings.billingResearchPriceLabel"), billing.web_research_price_fen_per_call],
+    [t("settings.billingAudioPriceLabel"), billing.audio_price_fen_per_minute],
+    [t("settings.billingVideoPriceLabel"), billing.video_price_fen_per_100_frames],
+    [t("settings.billingOcrPriceLabel"), billing.ocr_price_fen_per_page],
+  ];
   return <div className="web-billing-summary-groups">
     {showPrices && <section className="web-billing-summary-group" aria-label={t("settings.billingPriceGroup")}>
       <h2>{t("settings.billingPriceGroup")}</h2>
@@ -37,6 +62,11 @@ function BillingSummary({ billing, t, showPrices = true, balanceControls }: { bi
         <div><span>{t("settings.billingInputPrice")}</span><strong>{billing.input_price_fen_per_million ? `¥${(billing.input_price_fen_per_million / 100).toFixed(2)}` : t("settings.billingNotEnabled")}</strong></div>
         <div><span>{t("settings.billingOutputPrice")}</span><strong>{billing.output_price_fen_per_million ? `¥${(billing.output_price_fen_per_million / 100).toFixed(2)}` : t("settings.billingNotEnabled")}</strong></div>
       </div>
+      <h3>{t("settings.billingNativePriceSection")}</h3>
+      <div className="web-auth-summary web-billing-native-summary">
+        {nativePrices.map(([label, price]) => <div key={label}><span>{label}</span><strong>{price ? `¥${(price / 100).toFixed(2)}` : t("settings.billingNotEnabled")}</strong></div>)}
+      </div>
+      <p className="web-auth-hint">{t("settings.billingUserPriceReadonlyNote")}</p>
       {(!billing.input_price_fen_per_million || !billing.output_price_fen_per_million) && <p className="web-auth-hint">{t("settings.billingPricesMissing")}</p>}
     </section>}
     <section className="web-billing-summary-group" aria-label={t("settings.billingBalanceGroup")}>
@@ -131,7 +161,8 @@ function BillingHistory({ billing, admin = false, t }: { billing: WebBillingAcco
 
 function BillingRow({ item, t }: { item: WebBillingTransaction; t: ReturnType<typeof useI18n>["t"] }) {
   const { formatDateTime, formatNumber } = useI18n();
-  return <div className="web-auth-billing-row"><div><strong>{item.kind === "usage" ? t("settings.billingModelUsage") : item.payment_order_id ? t("settings.billingTopUpTitle") : t("settings.billingBalanceAdjustment")}</strong><span>{transactionDetails(item, t, formatNumber)}</span></div><div><strong className={item.amount_units < 0 ? "web-auth-billing-debit" : "web-auth-billing-credit"}>{amount(item.amount_units)}</strong><span>{formatDateTime(item.created_at)}</span></div></div>;
+  const displayAmount = item.kind === "usage" ? -transactionCost(item) : item.amount_units;
+  return <div className="web-auth-billing-row"><div><strong>{item.kind === "usage" ? t("settings.billingModelUsage") : item.payment_order_id ? t("settings.billingTopUpTitle") : t("settings.billingBalanceAdjustment")}</strong><span>{transactionDetails(item, t, formatNumber)}</span></div><div><strong className={displayAmount < 0 ? "web-auth-billing-debit" : "web-auth-billing-credit"}>{displayAmount < 0 ? `-${amount(-displayAmount)}` : amount(displayAmount)}</strong><span>{formatDateTime(item.created_at)}</span></div></div>;
 }
 
 function BillingTopUp({ billing, amountYuan, onAmountChange, onCreate, selectedPlanId, onPlanChange, onSubscribe, busy, order, t }: {
@@ -170,6 +201,7 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
   const { t } = useI18n();
   const [inputPrice, setInputPrice] = useState("");
   const [outputPrice, setOutputPrice] = useState("");
+  const [nativePrices, setNativePrices] = useState({ web_search: "", web_fetch: "", web_research: "", audio: "", video: "", ocr: "" });
   const [payHydroApiKey, setPayHydroApiKey] = useState("");
   const [payHydroKeyConfigured, setPayHydroKeyConfigured] = useState(false);
   const [payHydroKeyVisible, setPayHydroKeyVisible] = useState(false);
@@ -230,6 +262,14 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
         if (active) {
           setInputPrice((price.input_price_fen_per_million / 100).toFixed(2));
           setOutputPrice((price.output_price_fen_per_million / 100).toFixed(2));
+          setNativePrices({
+            web_search: ((price.web_search_price_fen_per_1000_calls ?? 0) / 100).toFixed(2),
+            web_fetch: ((price.web_fetch_price_fen_per_1000_calls ?? 0) / 100).toFixed(2),
+            web_research: ((price.web_research_price_fen_per_call ?? 0) / 100).toFixed(2),
+            audio: ((price.audio_price_fen_per_minute ?? 0) / 100).toFixed(2),
+            video: ((price.video_price_fen_per_100_frames ?? 0) / 100).toFixed(2),
+            ocr: ((price.ocr_price_fen_per_page ?? 0) / 100).toFixed(2),
+          });
         }
       }));
       tasks.push(api.webAuth.adminSubscriptionPlans().then(({ items }) => {
@@ -418,16 +458,34 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
   async function savePrices() {
     const input = Number(inputPrice);
     const output = Number(outputPrice);
-    if (!Number.isFinite(input) || input <= 0 || !Number.isFinite(output) || output <= 0 || Math.abs(input * 100 - Math.round(input * 100)) > 0.000001 || Math.abs(output * 100 - Math.round(output * 100)) > 0.000001) {
+    const nativeValues = Object.values(nativePrices).map((value) => value.trim() ? Number(value) : 0);
+    if (!Number.isFinite(input) || input <= 0 || !Number.isFinite(output) || output <= 0 ||
+        Math.abs(input * 100 - Math.round(input * 100)) > 0.000001 || Math.abs(output * 100 - Math.round(output * 100)) > 0.000001 ||
+        nativeValues.some((value) => !Number.isFinite(value) || value < 0 || Math.abs(value * 100 - Math.round(value * 100)) > 0.000001)) {
       setFeedback({ kind: "error", text: t("settings.billingPriceValidation") });
       return;
     }
     setBusy(true);
     setFeedback(null);
     try {
-      const result = await api.webAuth.saveAdminBillingPrice(Math.round(input * 100), Math.round(output * 100));
+      const result = await api.webAuth.saveAdminBillingPrice(Math.round(input * 100), Math.round(output * 100), {
+        web_search_price_fen_per_1000_calls: Math.round(nativeValues[0] * 100),
+        web_fetch_price_fen_per_1000_calls: Math.round(nativeValues[1] * 100),
+        web_research_price_fen_per_call: Math.round(nativeValues[2] * 100),
+        audio_price_fen_per_minute: Math.round(nativeValues[3] * 100),
+        video_price_fen_per_100_frames: Math.round(nativeValues[4] * 100),
+        ocr_price_fen_per_page: Math.round(nativeValues[5] * 100),
+      });
       setInputPrice((result.input_price_fen_per_million / 100).toFixed(2));
       setOutputPrice((result.output_price_fen_per_million / 100).toFixed(2));
+      setNativePrices({
+        web_search: ((result.web_search_price_fen_per_1000_calls ?? 0) / 100).toFixed(2),
+        web_fetch: ((result.web_fetch_price_fen_per_1000_calls ?? 0) / 100).toFixed(2),
+        web_research: ((result.web_research_price_fen_per_call ?? 0) / 100).toFixed(2),
+        audio: ((result.audio_price_fen_per_minute ?? 0) / 100).toFixed(2),
+        video: ((result.video_price_fen_per_100_frames ?? 0) / 100).toFixed(2),
+        ocr: ((result.ocr_price_fen_per_page ?? 0) / 100).toFixed(2),
+      });
       setFeedback({ kind: "success", text: t("settings.billingPriceSaved") });
     } catch (error) {
       setFeedback({ kind: "error", text: error instanceof Error ? error.message : t("settings.billingPriceSaveFailed") });
@@ -495,6 +553,15 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
       <div className="context-settings-form web-billing-price-form">
         <label>{t("settings.billingInputPriceLabel")}<input aria-label={t("settings.billingInputPriceAccessible")} type="number" min="0.01" step="0.01" value={inputPrice} onChange={(event) => setInputPrice(event.target.value)} disabled={loading || busy} /></label>
         <label>{t("settings.billingOutputPriceLabel")}<input aria-label={t("settings.billingOutputPriceAccessible")} type="number" min="0.01" step="0.01" value={outputPrice} onChange={(event) => setOutputPrice(event.target.value)} disabled={loading || busy} /></label>
+      </div>
+      <h3>{t("settings.billingNativePriceSection")}</h3>
+      <div className="context-settings-form web-billing-native-price-form">
+        <label>{t("settings.billingSearchPriceLabel")}<input aria-label={t("settings.billingSearchPriceLabel")} type="number" min="0" step="0.01" value={nativePrices.web_search} onChange={(event) => setNativePrices((prices) => ({ ...prices, web_search: event.target.value }))} disabled={loading || busy} /></label>
+        <label>{t("settings.billingFetchPriceLabel")}<input aria-label={t("settings.billingFetchPriceLabel")} type="number" min="0" step="0.01" value={nativePrices.web_fetch} onChange={(event) => setNativePrices((prices) => ({ ...prices, web_fetch: event.target.value }))} disabled={loading || busy} /></label>
+        <label>{t("settings.billingResearchPriceLabel")}<input aria-label={t("settings.billingResearchPriceLabel")} type="number" min="0" step="0.01" value={nativePrices.web_research} onChange={(event) => setNativePrices((prices) => ({ ...prices, web_research: event.target.value }))} disabled={loading || busy} /></label>
+        <label>{t("settings.billingAudioPriceLabel")}<input aria-label={t("settings.billingAudioPriceLabel")} type="number" min="0" step="0.01" value={nativePrices.audio} onChange={(event) => setNativePrices((prices) => ({ ...prices, audio: event.target.value }))} disabled={loading || busy} /></label>
+        <label>{t("settings.billingVideoPriceLabel")}<input aria-label={t("settings.billingVideoPriceLabel")} type="number" min="0" step="0.01" value={nativePrices.video} onChange={(event) => setNativePrices((prices) => ({ ...prices, video: event.target.value }))} disabled={loading || busy} /></label>
+        <label>{t("settings.billingOcrPriceLabel")}<input aria-label={t("settings.billingOcrPriceLabel")} type="number" min="0" step="0.01" value={nativePrices.ocr} onChange={(event) => setNativePrices((prices) => ({ ...prices, ocr: event.target.value }))} disabled={loading || busy} /></label>
         <button className="primary" type="button" onClick={() => void savePrices()} disabled={loading || busy}>{t("settings.billingSavePrice")}</button>
       </div>
     </section>}

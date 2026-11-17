@@ -2935,6 +2935,7 @@ class Store:
                CROSS JOIN latest_compaction
                WHERE runs.conversation_id = ?
                  AND events.kind = 'model_usage'
+                 AND json_extract(events.payload_json, '$.agent_role') = 'parent'
                  AND (
                    latest_compaction.created_at IS NULL
                    OR events.occurred_at > latest_compaction.created_at

@@ -69,31 +69,35 @@ describe("mobile execution feedback", () => {
     expect(screen.getByText(/此格式暂不支持应用内预览/)).toBeInTheDocument();
   });
 
-  it.each([["queued", "等待执行"], ["resolving", "正在准备回复"], ["resuming", "审批后继续"]])("describes the %s phase without an empty answer", (status, label) => {
+  it.each(["queued", "resolving", "resuming"])("uses the shared active headline for %s without an empty answer", (status) => {
     vi.spyOn(api, "events").mockReturnValue({ close: vi.fn() });
     const { container } = render(<I18nProvider><MobileChatTranscript {...props} detail={{ ...detail, runs: [{ ...detail.runs[0], status }] }} /></I18nProvider>);
-    expect(screen.getByRole("status")).toHaveTextContent(label);
+    expect(screen.getByText("运行中")).toBeInTheDocument();
     expect(container.querySelector(".is-assistant")).toBeNull();
   });
 
-  it("replaces the blank answer with thinking, live tool activity and a collapsed shared process", () => {
+  it("keeps tool details below the process toggle like Web while the run is active", () => {
     let emit!: (event: RunEvent) => void;
     vi.spyOn(api, "events").mockImplementation((_id, callback) => { emit = callback; return { close: vi.fn() }; });
     const { container } = render(<I18nProvider><MobileChatTranscript {...props} detail={detail} /></I18nProvider>);
-    expect(screen.getByRole("status")).toHaveTextContent("思考中");
+    expect(screen.getByText("运行中")).toBeInTheDocument();
     expect(container.querySelector(".is-assistant")).toBeNull();
     expect(screen.queryByText("Test model")).not.toBeInTheDocument();
+    expect(screen.getByText("基础聊天")).toBeInTheDocument();
     const toggle = screen.getByRole("button", { name: "显示过程" });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     act(() => emit({ kind: "tool.started", sequence: 1, payload: { tool_call_id: "t1", tool: { name: "read_file" } } }));
-    expect(screen.getByRole("status")).toHaveTextContent("正在执行 read_file");
+    expect(screen.getByText("运行中")).toBeInTheDocument();
+    expect(screen.queryByText("正在执行 read_file")).not.toBeInTheDocument();
     act(() => emit({ kind: "tool.completed", sequence: 2, payload: { tool_call_id: "t1", tool: { name: "read_file" } } }));
-    expect(screen.getByRole("status")).toHaveTextContent("思考中");
-    expect(screen.getByText("已完成 1 项工具调用")).toBeInTheDocument();
+    expect(screen.queryByText("已完成 1 项工具调用")).not.toBeInTheDocument();
+    expect(container.querySelector(".run-tool-rows")).toBeNull();
     act(() => emit({ kind: "assistant_reasoning", sequence: 3, payload: { text: "Private reasoning text" } }));
     fireEvent.click(toggle);
     expect(screen.getByText("read_file")).toBeInTheDocument();
     expect(screen.queryByText("Private reasoning text")).not.toBeInTheDocument();
+    const process = container.querySelector(".run-timeline-process")!;
+    expect(toggle.compareDocumentPosition(process) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("keeps the streamed answer visible and removes active feedback on completion", () => {
@@ -102,7 +106,7 @@ describe("mobile execution feedback", () => {
     const { rerender, container } = render(<I18nProvider><MobileChatTranscript {...props} detail={answer} /></I18nProvider>);
     expect(screen.getByText("Visible reply")).toBeInTheDocument();
     expect(screen.getByText("Test model")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("模型正在响应");
+    expect(screen.getByText("运行中")).toBeInTheDocument();
     rerender(<I18nProvider><MobileChatTranscript {...props} detail={{ ...answer, runs: [{ ...detail.runs[0], status: "succeeded" }] }} /></I18nProvider>);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(container.querySelectorAll(".is-assistant")).toHaveLength(1);
@@ -115,7 +119,8 @@ describe("mobile execution feedback", () => {
     const waiting = { ...detail, runs: [{ ...detail.runs[0], status: "waiting_approval" }], approvals: [approval] };
     const decide = vi.fn();
     const { rerender } = render(<I18nProvider><MobileChatTranscript {...props} detail={waiting} onDecideApproval={decide} /></I18nProvider>);
-    expect(screen.getByRole("status")).toHaveTextContent("等待审批");
+    expect(screen.getByText("运行中")).toBeInTheDocument();
+    expect(screen.getByText("需要审批")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "批准" }));
     expect(decide).toHaveBeenCalledWith("approval1", "approve");
     rerender(<I18nProvider><MobileChatTranscript {...props} detail={waiting} decidingApprovalId="approval1" onDecideApproval={decide} /></I18nProvider>);

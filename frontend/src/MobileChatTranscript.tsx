@@ -30,9 +30,8 @@ export function MobileChatTranscript({ detail, modelLabel, sending, formatTime, 
   const showRun = (run: Run) => ACTIVE.has(run.status) || run.side_effect_event_count > 0 || ["failed", "cancelled", "interrupted"].includes(run.status) || Boolean(run.error_message);
   const renderRun = (run: Run) => {
     if (!showRun(run)) return null;
-    const hasReply = detail.messages.some((message) => message.run_id === run.id && message.role === "assistant" && message.content.trim());
     return <Fragment key={run.id}>
-      <RunTimeline run={run} approvals={detail.approvals} density="compact" showCapabilitySummary={false} showReasoning={false} activity={hasReply ? "responding" : "thinking"} />
+      <RunTimeline run={run} approvals={detail.approvals} density="compact" showReasoning={false} />
       {run.status === "waiting_approval" && detail.approvals.filter((approval) => approval.run_id === run.id && approval.status === "pending").map((approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={onDecideApproval} />)}
     </Fragment>;
   };

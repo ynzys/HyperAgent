@@ -1835,6 +1835,9 @@ def test_registration_verification_login_and_logout_cookie_lifecycle(tmp_path):
         assert verify.json()["account"]["email_verified"] is True
         assert verify.json()["account"]["api_enabled"] is True
         assert "权限已开通" in verify.json()["message"]
+        billing = store.billing_account(verify.json()["account"]["id"])
+        assert billing["balance_units"] == 500_000_000
+        assert billing["transactions"][0]["note"] == "新用户注册赠送余额"
         grant = store.service_grant(verify.json()["account"]["id"])
         assert grant.api_enabled is True
         assert grant.service_enabled is True
@@ -2363,8 +2366,11 @@ def test_registration_duplicate_is_generic_and_verification_token_is_one_use(tmp
         assert len(delivered) == 1
         verify = client.post("/api/web/v1/auth/verify-email", headers=headers, json={"token": delivered[0]})
         assert verify.status_code == 200
+        account_id = verify.json()["account"]["id"]
+        assert store.billing_account(account_id)["balance_units"] == 500_000_000
         replay = client.post("/api/web/v1/auth/verify-email", headers=headers, json={"token": delivered[0]})
         assert replay.status_code == 400
+        assert store.billing_account(account_id)["balance_units"] == 500_000_000
     finally:
         client.close()
         store.close()

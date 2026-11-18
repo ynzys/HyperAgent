@@ -4,6 +4,7 @@ export const common = {
   "auth.emailVerified": "Email verified. API and service access are ready. Sign in to get started.",
   "auth.registrationSubmitted": "Registration submitted. Check your email and follow the verification link to activate your account.",
   "auth.registrationEmailNotice": "After submitting, check your email and follow the verification link to activate your account.",
+  "auth.invitationCodeHelp": "Need an invitation code? Contact the administrator:",
   "common.loading": "Loading...",
   "common.saving": "Saving...",
   "common.save": "Save",

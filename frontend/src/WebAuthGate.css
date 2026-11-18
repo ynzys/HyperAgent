@@ -16,6 +16,7 @@
 .web-auth-notice { margin: 0 0 16px; padding: 12px 14px; border-left: 4px solid var(--success-color, #28744a); border-radius: 4px 6px 6px 4px; background: var(--surface-rail-alt, #edf5f1); color: var(--text-strong, #1f2a30); font-size: 15px; font-weight: 600; line-height: 1.5; }
 .web-auth-error-notice { border-left-color: var(--danger-color, #a33a2b); background: var(--surface-rail-alt, #f6f3f3); }
 .web-auth-hint { margin-top: 18px; color: var(--muted-text, #63727a); }
+.web-auth-invite-hint { margin: 0; }
 .web-auth-smtp { display: grid; gap: 12px; margin: 24px 0; padding-top: 20px; border-top: 1px solid var(--border-color, #d7dfe2); }
 .web-auth-smtp h2 { margin: 0; font-size: 18px; }
 .web-auth-smtp .web-auth-hint { margin: 0; }

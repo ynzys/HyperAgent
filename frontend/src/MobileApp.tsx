@@ -758,6 +758,7 @@ export function MobileApp() {
         <label>{t("mobile.email")}<input type="email" autoComplete="email" value={registrationEmail} onChange={(event) => setRegistrationEmail(event.target.value)} required maxLength={254} /></label>
         <label>{t("mobile.displayName")}<input autoComplete="name" value={registrationName} onChange={(event) => setRegistrationName(event.target.value)} required maxLength={120} /></label>
         <label>{t("mobile.invitationCode")}<input autoComplete="off" value={inviteCode} onChange={(event) => setInviteCode(event.target.value)} required maxLength={32} /></label>
+        <p className="mobile-auth-invite-hint">{t("mobile.invitationCodeHelp")} <a href="mailto:zhangyuesheng@hydrocoder.com">zhangyuesheng@hydrocoder.com</a></p>
         <label>{t("mobile.password")}<input type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={12} maxLength={128} /></label>
         <label>{t("mobile.confirmPassword")}<input type="password" autoComplete="new-password" value={passwordConfirm} onChange={(event) => setPasswordConfirm(event.target.value)} required minLength={12} maxLength={128} /></label>
         {error && <div className="mobile-error" role="alert">{error}</div>}

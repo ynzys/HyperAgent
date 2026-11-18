@@ -1327,6 +1327,7 @@ def create_web_auth_router(
                     "concurrency_limit": 3,
                 },
                 default_model=default_model,
+                initial_balance_fen=500,
             )
         except IdentityError as exc:
             raise HTTPException(400, "Verification token is invalid or expired") from exc

@@ -1157,7 +1157,10 @@ class WebIdentityStore:
         *,
         initial_grant: dict[str, object] | None = None,
         default_model: tuple[str, str] | None = None,
+        initial_balance_fen: int = 0,
     ) -> WebAccount:
+        if not 0 <= initial_balance_fen <= MAX_ACCOUNT_CREDIT_FEN:
+            raise IdentityError("Initial account balance is outside the supported range")
         now = _utcnow()
         now_text = _stamp(now)
         with self._lock:
@@ -1180,6 +1183,18 @@ class WebIdentityStore:
                     "UPDATE web_accounts SET status='active',email_verified_at=?,updated_at=? WHERE id=? AND status='pending_email'",
                     (now_text, now_text, row["id"]),
                 )
+                if initial_balance_fen:
+                    bonus_units = initial_balance_fen * _CURRENCY_UNITS_PER_FEN
+                    self._conn.execute(
+                        "INSERT INTO web_account_balances(account_id,balance_units,debt_units,updated_at) VALUES(?,?,0,?) "
+                        "ON CONFLICT(account_id) DO UPDATE SET balance_units=balance_units+excluded.balance_units,updated_at=excluded.updated_at",
+                        (row["id"], bonus_units, now_text),
+                    )
+                    self._conn.execute(
+                        "INSERT INTO web_billing_transactions(id,account_id,amount_units,kind,note,created_at) "
+                        "VALUES(?,?,?,'adjustment','新用户注册赠送余额',?)",
+                        (uuid.uuid4().hex, row["id"], bonus_units, now_text),
+                    )
                 if initial_grant is not None:
                     api_enabled = bool(initial_grant.get("api_enabled"))
                     service_enabled = bool(initial_grant.get("service_enabled"))

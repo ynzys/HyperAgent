@@ -25,6 +25,7 @@ export const mobile = {
   "mobile.email": "Email",
   "mobile.displayName": "Display name",
   "mobile.invitationCode": "Invitation code",
+  "mobile.invitationCodeHelp": "Need an invitation code? Contact the administrator:",
   "mobile.confirmPassword": "Confirm password",
   "mobile.passwordsDoNotMatch": "The passwords do not match.",
   "mobile.invalidInvitationOrRegistration": "The invitation code is invalid or expired, or the registration details are invalid.",

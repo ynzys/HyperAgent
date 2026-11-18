@@ -25,6 +25,7 @@ export const mobile = {
   "mobile.email": "邮箱",
   "mobile.displayName": "显示名称",
   "mobile.invitationCode": "邀请码",
+  "mobile.invitationCodeHelp": "没有邀请码？请联系管理员获取：",
   "mobile.confirmPassword": "确认密码",
   "mobile.passwordsDoNotMatch": "两次输入的密码不一致。",
   "mobile.invalidInvitationOrRegistration": "邀请码无效、已过期或注册信息有误，请检查后重试。",

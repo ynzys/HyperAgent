@@ -501,6 +501,7 @@ describe("Web registration messages", () => {
     render(<WebAuthGate />);
 
     fireEvent.click(await screen.findByRole("button", { name: "注册" }));
+    expect(screen.getByText("zhangyuesheng@hydrocoder.com")).toHaveAttribute("href", "mailto:zhangyuesheng@hydrocoder.com");
     fireEvent.change(screen.getByLabelText("登录名"), { target: { value: "new-user" } });
     fireEvent.change(screen.getByLabelText("邮箱"), { target: { value: "new-user@example.com" } });
     fireEvent.change(screen.getByLabelText("显示名称"), { target: { value: "New User" } });

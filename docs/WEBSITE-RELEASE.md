@@ -14,6 +14,8 @@
 
 首发 `0.1.0` 已完成：tag `website-v0.1.0` 指向提交 `17c33e5ed6db7af331d2e5a400bfdd0aa7509020`，CI run `44289036105` 成功。官网包 URL 为 `https://hdupdate.myseek.fun/hydroagent/website/releases/website-v0.1.0/HydroAgent-website-0.1.0.zip`，SHA-256 为 `5ac86237eb9c05fc3ff2a9024a1f53faa0e4fca6d173e0dc3be68e4914cb985a`；OSS `latest.json` 和下载 URL 已核对。
 
+官网 `0.1.1` 增加在线演示入口和公开演示账号；待 tag `website-v0.1.1` 发布后补记发布提交、CI 与 OSS 产物核验信息。
+
 ## 发布步骤
 
 1. 检查工作区、目标标签和待发布差异；官网发布只包含官网与官网发布流程所需文件。

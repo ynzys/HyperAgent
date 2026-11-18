@@ -6,6 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-18（官网）
+
+- 首页与下载页增加 HydroAgent 在线演示入口，并展示公开演示账号。
+- 演示账号区适配窄屏布局，提供公开测试账号使用提示。
+
 ## [0.2.83] - 2026-11-17（Android App）
 
 - 同步共享运行时的逐次 Token 用量采集与结算修正，以及独立模型用量的账单记录。

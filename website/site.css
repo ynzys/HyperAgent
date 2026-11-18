@@ -143,6 +143,18 @@ a:focus-visible { outline: 3px solid var(--blue); outline-offset: 4px; }
 .strip-facts span { color: #188c9d; font: 9px var(--mono); }
 .strip-facts b { color: #38463d; font-size: 14px; }
 .strip-facts small { color: #819087; font-size: 12px; }
+.demo-entry { padding: 72px 9vw; border-bottom: 1px solid #dbe4e8; background: #f4f7f8; }
+.demo-inner { max-width: 1210px; display: grid; grid-template-columns: .9fr 1.1fr; align-items: center; gap: 10vw; margin: 0 auto; }
+.demo-copy { max-width: 440px; }
+.demo-copy h2 { margin: 0; color: #1d2b35; font-size: 36px; line-height: 1.3; }
+.demo-copy > p:last-child { margin: 14px 0 0; color: #687883; font-size: 15px; line-height: 1.8; }
+.demo-credentials { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); border-top: 1px solid #d3e0e5; border-bottom: 1px solid #d3e0e5; }
+.demo-credentials > div { min-width: 0; display: grid; gap: 5px; padding: 14px 0; }
+.demo-credentials > div + div { padding-left: 20px; border-left: 1px solid #d3e0e5; }
+.demo-credentials span { color: #718089; font-size: 13px; }
+.demo-credentials code { color: #24343d; font-size: 15px; overflow-wrap: anywhere; }
+.demo-notice { margin: 12px 0 15px; color: #718089; font-size: 13px; }
+.demo-button { width: fit-content; min-height: 42px; }
 .section-wrap { padding-right: 9vw; padding-left: 9vw; }
 .capabilities { padding-top: 103px; padding-bottom: 112px; }
 .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 40px; margin-bottom: 40px; }
@@ -349,6 +361,8 @@ a:focus-visible { outline: 3px solid var(--blue); outline-offset: 4px; }
   .hero-description { font-size: 14px; }
   .workbench-scene { margin-right: -5vw; }
   .intro-strip { padding-right: 6vw; padding-left: 6vw; gap: 5vw; }
+  .demo-entry { padding-right: 6vw; padding-left: 6vw; }
+  .demo-inner { gap: 6vw; }
   .section-wrap { padding-right: 6vw; padding-left: 6vw; }
   .capability-grid { gap: 10px; }
   .cap-card { min-height: 330px; padding: 15px; }
@@ -427,6 +441,13 @@ a:focus-visible { outline: 3px solid var(--blue); outline-offset: 4px; }
   .strip-facts span { font-size: 7px; }
   .strip-facts b { font-size: 12px; }
   .strip-facts small { font-size: 11px; line-height: 1.5; }
+  .demo-entry { padding: 54px 21px; }
+  .demo-inner { grid-template-columns: 1fr; gap: 23px; }
+  .demo-copy h2 { font-size: 29px; }
+  .demo-copy > p:last-child { font-size: 14px; }
+  .demo-credentials > div + div { padding-left: 13px; }
+  .demo-credentials code { font-size: 14px; }
+  .demo-button { width: 100%; }
   .section-wrap { padding-right: 21px; padding-left: 21px; }
   .capabilities { padding-top: 65px; padding-bottom: 66px; }
   .section-heading { display: block; margin-bottom: 25px; }

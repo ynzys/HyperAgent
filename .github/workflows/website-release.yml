@@ -1,0 +1,160 @@
+name: Website Release
+
+on:
+  push:
+    tags:
+      - "website-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: website-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      OSS_ENDPOINT: ${{ vars.OSS_ENDPOINT }}
+      OSS_REGION: ${{ vars.OSS_REGION }}
+      OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+      OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+      OSS_BUCKET: ${{ vars.OSS_BUCKET }}
+      UPDATE_BASE_URL: ${{ vars.UPDATE_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Validate release tag and prepare package
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if [[ ! "$tag" =~ ^website-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Expected tag website-vX.Y.Z, received: $tag" >&2
+            exit 1
+          fi
+          version="${tag#website-v}"
+          package="HydroAgent-website-${version}.zip"
+          mkdir -p release-artifacts
+          zip -qr "release-artifacts/${package}" website
+          printf 'WEBSITE_TAG=%s\nWEBSITE_VERSION=%s\nWEBSITE_PACKAGE=%s\n' \
+            "$tag" "$version" "$package" >> "$GITHUB_ENV"
+          echo "Building ${package} from ${GITHUB_SHA}"
+
+      - name: Build and smoke-test Docker image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="hydroagent-site:${WEBSITE_TAG}"
+          docker build --pull --tag "$image" website
+          container="hydroagent-site-smoke-${GITHUB_RUN_ID}"
+          cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          docker run --detach --name "$container" --publish 127.0.0.1:18080:8080 "$image"
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:18080/ >/tmp/website-index.html; then
+              break
+            fi
+            sleep 1
+          done
+          test -s /tmp/website-index.html
+          curl --fail --silent http://127.0.0.1:18080/download.html >/dev/null
+          curl --fail --silent http://127.0.0.1:18080/site.css >/dev/null
+          curl --fail --silent http://127.0.0.1:18080/assets/hydroagent-app-icon.svg >/dev/null
+
+      - name: Prepare OSS release manifest
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in OSS_ENDPOINT OSS_REGION OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET OSS_BUCKET UPDATE_BASE_URL; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "Missing GitHub repository variable/secret: $name" >&2
+              exit 1
+            fi
+          done
+          update_base="${UPDATE_BASE_URL%/}"
+          if [[ "$update_base" != */releases ]]; then
+            echo "UPDATE_BASE_URL must end with /releases to derive the OSS website URL" >&2
+            exit 1
+          fi
+          public_base="${update_base%/releases}/website/releases"
+          oss_prefix="$(python scripts/product-config.py update.ossPrefix)"
+          package_url="${public_base}/${WEBSITE_TAG}/${WEBSITE_PACKAGE}"
+          digest="$(sha256sum "release-artifacts/${WEBSITE_PACKAGE}" | cut -d ' ' -f 1)"
+          size="$(stat -c '%s' "release-artifacts/${WEBSITE_PACKAGE}")"
+          jq -n \
+            --arg version "$WEBSITE_VERSION" \
+            --arg tag "$WEBSITE_TAG" \
+            --arg artifact "$WEBSITE_PACKAGE" \
+            --arg url "$package_url" \
+            --arg sha256 "$digest" \
+            --argjson size "$size" \
+            '{channel:"website",version:$version,tag:$tag,artifact:$artifact,url:$url,sha256:$sha256,size:$size}' \
+            > release-artifacts/latest.json
+          printf 'oss_prefix=%s\npackage_url=%s\n' "$oss_prefix" "$package_url" >> "$GITHUB_OUTPUT"
+
+      - name: Install ossutil
+        shell: bash
+        run: |
+          set -euo pipefail
+          wget -q https://gosspublic.alicdn.com/ossutil/v2/2.2.1/ossutil-2.2.1-linux-amd64.zip -O /tmp/ossutil.zip
+          unzip -q /tmp/ossutil.zip -d /tmp/ossutil2
+          mv /tmp/ossutil2/ossutil-2.2.1-linux-amd64/ossutil /tmp/ossutil
+          chmod +x /tmp/ossutil
+
+      - name: Upload website release to Aliyun OSS
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="oss://${OSS_BUCKET}/${{ steps.release.outputs.oss_prefix }}/website"
+          release="${base}/releases/${WEBSITE_TAG}"
+          /tmp/ossutil cp -f "release-artifacts/${WEBSITE_PACKAGE}" "${release}/${WEBSITE_PACKAGE}" \
+            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+            --sign-version v4 --region "$OSS_REGION" --bigfile-threshold 8M --part-size 8M --parallel 8
+          /tmp/ossutil cp -f release-artifacts/latest.json "${base}/latest.json" \
+            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+            --sign-version v4 --region "$OSS_REGION" --cache-control no-cache
+          /tmp/ossutil cp "${release}/${WEBSITE_PACKAGE}" /tmp/website-release-verified.zip \
+            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+            --sign-version v4 --region "$OSS_REGION"
+          /tmp/ossutil cp "${base}/latest.json" /tmp/website-latest-verified.json \
+            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+            --sign-version v4 --region "$OSS_REGION"
+          expected="$(sha256sum "release-artifacts/${WEBSITE_PACKAGE}" | cut -d ' ' -f 1)"
+          actual="$(sha256sum /tmp/website-release-verified.zip | cut -d ' ' -f 1)"
+          test "$expected" = "$actual"
+          cmp release-artifacts/latest.json /tmp/website-latest-verified.json
+          /tmp/ossutil ls "${release}/" \
+            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+            --sign-version v4 --region "$OSS_REGION"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          files: |
+            release-artifacts/HydroAgent-website-*.zip
+            release-artifacts/latest.json
+          generate_release_notes: true
+          draft: false
+
+      - name: Prune old OSS website releases (keep newest 3)
+        run: python scripts/prune-oss-website-releases.py --keep 3
+
+      - name: Prune old GitHub website releases (keep newest 20)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("website-v"))] | sort_by(.createdAt) | reverse | .[20:][] | .tagName' \
+            > /tmp/old-website-tags.txt
+          while IFS= read -r tag; do
+            [[ -n "$tag" ]] || continue
+            echo "Deleting old website release: $tag"
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          done < /tmp/old-website-tags.txt

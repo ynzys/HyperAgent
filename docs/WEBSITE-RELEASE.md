@@ -1,0 +1,43 @@
+# HydroAgent 官网发布
+
+官网是独立静态站点，采用独立版本通道。官网页面、Docker 配置、发布工作流和打包脚本随同一个发布提交进入 `master`，正式发布由 annotated tag push 触发。
+
+## 版本与产物
+
+- 标签格式：`website-vX.Y.Z`，首个版本为 `website-v0.1.0`。
+- 官网版本独立于桌面/Web/Android 产品版本，不改动应用版本字段。
+- CI 构建并启动 Docker 镜像，检查首页、下载页、样式和图标都可访问。
+- CI 生成 `HydroAgent-website-X.Y.Z.zip`，其中包含 `website/` 页面、图标、Dockerfile、Nginx 配置和 Compose 文件。
+- ZIP 和 `latest.json` 发布到 GitHub Release；ZIP 上传至 `oss://<bucket>/hydroagent/website/releases/website-vX.Y.Z/`。
+- OSS 固定索引 `oss://<bucket>/hydroagent/website/latest.json` 指向最新包，并设置为不缓存。
+- OSS 仅保留最新 3 个官网版本；GitHub 官网 Release 保留最新 20 个。
+
+## 发布步骤
+
+1. 检查工作区、目标标签和待发布差异；官网发布只包含官网与官网发布流程所需文件。
+2. 运行 `backend\.venv\Scripts\python.exe -m pytest backend\tests\test_prune_oss_website_releases.py`、`docker compose -f website/compose.yaml config` 和 `git diff --check`。
+3. 更新本文档和 `docs/VERSIONING.md` 中官网当前版本与状态，提交发布流程及页面改动。
+4. 将发布提交推送到 `origin/master`，在该提交上创建并推送 annotated tag：
+
+   ```powershell
+   git tag -a website-vX.Y.Z RELEASE_COMMIT -m "HydroAgent Website X.Y.Z"
+   git push origin website-vX.Y.Z
+   ```
+
+5. 核对远端 tag 指向发布提交，跟踪 `Website Release` workflow 到结束。
+6. CI 成功后核对 GitHub Release 的 ZIP 和索引文件，核对 OSS 版本目录、`latest.json` 与 ZIP SHA-256，再确认 OSS 仅保留最新 3 个版本。
+
+工作流使用仓库变量 `OSS_ENDPOINT`、`OSS_REGION`、`OSS_BUCKET`、`UPDATE_BASE_URL`，以及密钥 `OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET`。`UPDATE_BASE_URL` 必须以 `/releases` 结尾，官网包公开前缀由工作流据此推导。
+
+## Linux Docker 部署与升级
+
+从 `latest.json` 读取最新版本包 URL，下载并解压：
+
+```sh
+curl -fsS https://hdupdate.myseek.fun/hydroagent/website/latest.json
+unzip HydroAgent-website-X.Y.Z.zip
+cd website
+docker compose up -d --build
+```
+
+默认监听 TCP `8080`。域名对外提供服务时，在云防火墙开放端口，并通过 Nginx、Caddy 或云负载均衡器配置 HTTPS。后续版本替换官网目录后再次执行 `docker compose up -d --build`。运行状态与日志可用 `docker compose ps` 和 `docker compose logs -f` 检查。

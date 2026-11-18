@@ -6,6 +6,7 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.
 
 - 当前桌面/Web 源码版本：`0.2.78`
 - 当前 Android App 版本：`0.2.83`
+- 当前官网版本：`0.1.0`（首发发布流程已配置，CI 待核验）。
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
 - 本次桌面发布 tag：`v0.2.78`（等待发布 CI、Release 与产物核验）。
 - 本次 Web 发布 tag：`web-v0.2.78`（等待发布 CI、Release 与产物核验）。
@@ -117,11 +118,12 @@ MAJOR.MINOR.PATCH
 | `发布桌面版 X.Y.Z` | 创建 annotated tag `vX.Y.Z`，通过 tag push 触发 `release.yml`，构建 Windows x86_64、macOS Apple Silicon（aarch64）与 Intel（x86_64），执行正式发布 |
 | `发布 Web 版 X.Y.Z` | 创建 annotated tag `web-vX.Y.Z`，通过 tag push 触发 `web-release.yml`，构建 Linux x86_64 与 aarch64，执行正式发布 |
 | `发布 Android App X.Y.Z` | 创建 annotated tag `android-vX.Y.Z`，通过 tag push 触发 `android-app-release.yml`，构建正式签名 APK 并发布到 GitHub Release 与 OSS 下载页 |
+| `发布官网版 X.Y.Z` | 创建 annotated tag `website-vX.Y.Z`，通过 tag push 触发 `website-release.yml`，构建并冒烟测试 Docker 镜像，发布官网 Docker 部署包到 GitHub Release 与 OSS |
 | `全端发布 X.Y.Z` | 在同一发布提交上创建上述两个标签，触发两套正式发布流程 |
 | `验证桌面构建` | 手动触发 `release.yml`，指定 `mode=validate`；不升版、不创建标签、不发布 |
 | `验证 Web 构建` | 手动触发 `web-linux-package.yml`；不升版、不创建标签、不发布 |
 
-正式发布省略 `X.Y.Z` 时，将仓库当前统一版本的 PATCH 加一，例如 `0.2.65` → `0.2.66`。指定版本时使用指定版本；若版本字段不一致，先定位差异，不能自行取其中一个。未指定发布目标且会话中没有明确目标时，先询问桌面、Web、Android App 或全端，不根据本机系统或最近操作猜测。
+正式发布省略 `X.Y.Z` 时，桌面/Web 使用仓库当前统一版本的 PATCH 加一；Android App 使用其独立版本 PATCH 加一；官网使用官网发布通道当前版本的 PATCH 加一，尚无成功发布版本时从 `0.1.0` 开始。指定版本时使用指定版本；若版本字段不一致，先定位差异，不能自行取其中一个。未指定发布目标且会话中没有明确目标时，先询问桌面、Web、Android App、官网或全端，不根据本机系统或最近操作猜测。
 
 发布口令授权执行完整流程，包括版本更新、必要检查、提交、推送、创建标签及正式发布，无需逐步重复确认。讨论方案、修改规范或仅要求修改版本字段，不自动触发发布。
 
@@ -153,6 +155,8 @@ git tag -a web-vX.Y.Z RELEASE_COMMIT -m "HydroAgent Web X.Y.Z"
 10. 交付版本号、标签、提交 SHA、CI 链接、发布页链接及最终结果。修复工作流后直接重跑旧标签的 CI 仍使用旧提交配置；要包含修复，必须创建新版本标签。
 
 Android App 使用独立版本标签 `android-vX.Y.Z`，发布包版本从 tag 读取，不修改桌面/Web manifest 版本字段。Android release 必须由固定的 Actions signing secrets 签名；正式 keystore 丢失后无法原地升级已分发 App。下载页与稳定 APK 位于 `https://hdupdate.myseek.fun/hydroagent/app/android/`。详细签名配置和安装说明见 [`docs/ANDROID-DISTRIBUTION.md`](ANDROID-DISTRIBUTION.md)。
+
+官网使用独立版本标签 `website-vX.Y.Z`，不修改桌面/Web/Android 的应用版本字段。tag push 会构建并冒烟测试官网 Docker 镜像，将包含页面、Nginx 配置和 Compose 文件的 `HydroAgent-website-X.Y.Z.zip` 上传到 GitHub Release 与 `oss://<bucket>/hydroagent/website/releases/website-vX.Y.Z/`；OSS 同时维护 `website/latest.json` 版本索引，并仅保留最新 3 个官网版本。OSS 官网包的公开前缀为 `https://hdupdate.myseek.fun/hydroagent/website/`。服务器下载解压后运行 `docker compose up -d --build` 完成安装或升级。具体流程见 [`docs/WEBSITE-RELEASE.md`](WEBSITE-RELEASE.md)。
 
 ## 验证构建
 

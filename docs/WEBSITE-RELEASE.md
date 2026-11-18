@@ -12,6 +12,8 @@
 - OSS 固定索引 `oss://<bucket>/hydroagent/website/latest.json` 指向最新包，并设置为不缓存。
 - OSS 仅保留最新 3 个官网版本；GitHub 官网 Release 保留最新 20 个。
 
+首发 `0.1.0` 已完成：tag `website-v0.1.0` 指向提交 `17c33e5ed6db7af331d2e5a400bfdd0aa7509020`，CI run `44289036105` 成功。官网包 URL 为 `https://hdupdate.myseek.fun/hydroagent/website/releases/website-v0.1.0/HydroAgent-website-0.1.0.zip`，SHA-256 为 `5ac86237eb9c05fc3ff2a9024a1f53faa0e4fca6d173e0dc3be68e4914cb985a`；OSS `latest.json` 和下载 URL 已核对。
+
 ## 发布步骤
 
 1. 检查工作区、目标标签和待发布差异；官网发布只包含官网与官网发布流程所需文件。

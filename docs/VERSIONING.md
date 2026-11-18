@@ -6,7 +6,7 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.
 
 - 当前桌面/Web 源码版本：`0.2.79`
 - 当前 Android App 版本：`0.2.84`
-- 当前官网版本：`0.1.3`（首页和下载页布局、联系信息与回到顶部交互更新；等待发布 CI 与 OSS 产物核验）。
+- 当前官网版本：`0.1.3`（首页和下载页布局、联系信息与回到顶部交互更新；已完成 GitHub Release 与 OSS 产物核验）。
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
 - 本次 Web 发布 tag：`web-v0.2.79`（等待发布 CI、Release 与产物核验）。
 - 本次 Android App 发布 tag：`android-v0.2.84`（等待发布 CI、签名校验、GitHub Release 和 OSS 下载产物核验）。

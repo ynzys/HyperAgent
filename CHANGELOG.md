@@ -6,6 +6,14 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.79] - 2026-11-18（Web）
+
+- 新用户通过邀请码注册后自动获得 5 元长期余额；注册页说明邀请码可向管理员邮箱 zhangyuesheng@hydrocoder.com 申请。
+
+## [0.2.84] - 2026-11-18（Android App）
+
+- 同步邀请码注册体验：注册成功后赠送 5 元长期余额，并在注册页说明邀请码申请邮箱。
+
 ## [0.1.1] - 2026-11-18（官网）
 
 - 首页与下载页增加 HydroAgent 在线演示入口，并展示公开演示账号。

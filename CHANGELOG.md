@@ -14,6 +14,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 - 同步邀请码注册体验：注册成功后赠送 5 元长期余额，并在注册页说明邀请码申请邮箱。
 
+## [0.1.2] - 2026-11-18（官网）
+
+- 为首页与下载页的样式表地址增加官网版本参数，避免浏览器复用旧版 CSS 缓存。
+
 ## [0.1.1] - 2026-11-18（官网）
 
 - 首页与下载页增加 HydroAgent 在线演示入口，并展示公开演示账号。

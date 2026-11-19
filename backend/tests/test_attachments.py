@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 from PIL import Image
@@ -93,6 +94,32 @@ def test_file_attachment_is_stored_and_reported_as_unreadable_to_model(tmp_path:
     assert isinstance(hydrated, str)
     assert "readable through the built-in attachment tools" in hydrated
     assert "private note" not in hydrated
+
+
+def test_zip_file_attachment_is_accepted_with_catalog_limits(tmp_path: Path):
+    from app.attachments.file_validation import MAX_FILE_BYTES, InvalidFile, max_file_bytes_for_name, validate_file
+
+    source = tmp_path / "skill.zip"
+    with ZipFile(source, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("package/SKILL.md", "manifest")
+    assert validate_file(source, source.name) == ("application/zip", source.stat().st_size)
+    assert max_file_bytes_for_name(source.name) < MAX_FILE_BYTES
+    assert max_file_bytes_for_name(source.name) == 20 * 1024 * 1024
+
+    invalid = tmp_path / "invalid.zip"
+    invalid.write_bytes(b"not a zip")
+    with pytest.raises(InvalidFile, match="readable ZIP"):
+        validate_file(invalid, invalid.name)
+
+
+def test_zip_file_attachment_rejects_archives_that_expand_past_catalog_limit(tmp_path: Path):
+    from app.attachments.file_validation import InvalidFile, validate_file
+
+    source = tmp_path / "large.zip"
+    with ZipFile(source, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("large.bin", "x" * (20 * 1024 * 1024 + 1))
+    with pytest.raises(InvalidFile, match="Expanded ZIP archive exceeds 20 MiB"):
+        validate_file(source, source.name)
 
 
 def test_pdf_only_upload_requests_document_parsing_without_guessing_from_filename():

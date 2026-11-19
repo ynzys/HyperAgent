@@ -44,16 +44,18 @@ type ComposerProps = {
 };
 
 const MAX_IMAGE_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+const MAX_ZIP_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const MAX_FILE_ATTACHMENT_BYTES = 100 * 1024 * 1024;
 const MAX_VIDEO_ATTACHMENT_BYTES = 500 * 1024 * 1024;
 const MAX_MESSAGE_ATTACHMENT_BYTES = 500 * 1024 * 1024;
 const SUPPORTED_IMAGE_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
-const SUPPORTED_FILE_EXTENSIONS = new Set([".txt", ".md", ".csv", ".json", ".html", ".htm", ".pdf", ".docx", ".xlsx", ".pptx"]);
+const SUPPORTED_FILE_EXTENSIONS = new Set([".txt", ".md", ".csv", ".json", ".html", ".htm", ".pdf", ".docx", ".xlsx", ".pptx", ".zip"]);
 const SUPPORTED_MEDIA_EXTENSIONS = new Set([".aac", ".flac", ".m4a", ".mp3", ".oga", ".ogg", ".opus", ".wav", ".weba", ".avi", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".webm"]);
 const VIDEO_MEDIA_EXTENSIONS = new Set([".avi", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".webm"]);
 
 function attachmentLimit(file: File) {
   const extension = `.${file.name.split(".").pop()?.toLowerCase() || ""}`;
+  if (extension === ".zip") return MAX_ZIP_ATTACHMENT_BYTES;
   return VIDEO_MEDIA_EXTENSIONS.has(extension) ? MAX_VIDEO_ATTACHMENT_BYTES : MAX_FILE_ATTACHMENT_BYTES;
 }
 

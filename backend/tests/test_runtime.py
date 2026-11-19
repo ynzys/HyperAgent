@@ -4947,6 +4947,41 @@ def test_sqlite_checkpointer_supports_sync_context(tmp_path: Path):
         assert checkpointer is not None
 
 
+def test_cancelled_run_checkpoint_restore_preserves_existing_thread_history(tmp_path: Path):
+    from langgraph.checkpoint.base import empty_checkpoint
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    thread_id = "cancelled-thread"
+    config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
+    with SqliteSaver.from_conn_string(str(tmp_path / "langgraph.sqlite3")) as checkpointer:
+        first = empty_checkpoint()
+        first["id"] = "checkpoint-before-cancel"
+        first["channel_values"] = {"marker": "previous successful run"}
+        first_config = checkpointer.put(config, first, {}, {})
+        checkpointer.put_writes(first_config, [("previous", "kept")], "previous-task")
+
+        snapshot = runtime._snapshot_checkpoint_thread(checkpointer, thread_id)
+
+        cancelled = empty_checkpoint()
+        cancelled["id"] = "checkpoint-from-cancelled-run"
+        cancelled["channel_values"] = {"marker": "partial cancelled response"}
+        cancelled_config = checkpointer.put(first_config, cancelled, {}, {})
+        checkpointer.put_writes(cancelled_config, [("partial", "discarded")], "cancelled-task")
+
+        runtime._restore_checkpoint_thread(checkpointer, thread_id, snapshot)
+
+        latest = checkpointer.get_tuple(config)
+        assert latest is not None
+        assert latest.checkpoint["id"] == "checkpoint-before-cancel"
+        assert latest.checkpoint["channel_values"]["marker"] == "previous successful run"
+        assert [(channel, value) for _task, channel, value in latest.pending_writes] == [
+            ("previous", "kept"),
+        ]
+        assert [item.checkpoint["id"] for item in checkpointer.list(config)] == [
+            "checkpoint-before-cancel",
+        ]
+
+
 def test_effective_context_uses_the_incremental_cache_without_replaying_messages(tmp_path: Path, monkeypatch):
     from langgraph.checkpoint.sqlite import SqliteSaver
 
@@ -5866,6 +5901,106 @@ def test_deep_agents_adapter_error_event_carries_the_exception_type(tmp_path: Pa
     assert error_events[-1].payload["code"] == "runtime_error"
     assert error_events[-1].payload["exception_type"] == "TimeoutError"
     assert error_events[-1].payload["message"] == "provider timed out mid-stream"
+
+
+def test_failed_run_restores_checkpoint_state_before_the_next_run(tmp_path: Path, monkeypatch):
+    from langgraph.checkpoint.base import empty_checkpoint
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    captured: dict[str, Any] = {}
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeStateBackend:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs: Any):
+            pass
+
+    class FakeAgent:
+        def stream(self, _inputs, *, config, stream_mode):
+            checkpointer = captured["checkpointer"]
+            checkpoint = empty_checkpoint()
+            checkpoint["id"] = "checkpoint-from-failed-run"
+            checkpoint["channel_values"] = {"marker": "partial failed response"}
+            checkpointer.put(
+                {"configurable": {**config["configurable"], "checkpoint_ns": ""}},
+                checkpoint,
+                {},
+                {},
+            )
+            raise ValueError("tool failed after writing checkpoint state")
+
+    def fake_create_deep_agent(**kwargs: Any):
+        captured["checkpointer"] = kwargs["checkpointer"]
+        return _fake_compiled_agent(FakeAgent())
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    thread_id = "failed-run-thread"
+    checkpoint_path = adapter.runtime_dir / "langgraph.sqlite3"
+    with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
+        previous = empty_checkpoint()
+        previous["id"] = "checkpoint-before-failed-run"
+        previous["channel_values"] = {"marker": "previous successful response"}
+        checkpointer.put(
+            {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}},
+            previous,
+            {},
+            {},
+        )
+
+    request = RunRequest(
+        run_id="failed-run",
+        thread_id=thread_id,
+        project_path=tmp_path,
+        prompt="install the skill",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        cancel_event=threading.Event(),
+    )
+    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            object,
+            object,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose"},
+            SqliteSaver,
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    assert events[-1].kind == "error"
+    assert events[-1].payload["exception_type"] == "ValueError"
+    with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
+        latest = checkpointer.get_tuple({"configurable": {"thread_id": thread_id}})
+        assert latest is not None
+        assert latest.checkpoint["id"] == "checkpoint-before-failed-run"
+        assert latest.checkpoint["channel_values"]["marker"] == "previous successful response"
+        assert [item.checkpoint["id"] for item in checkpointer.list({"configurable": {"thread_id": thread_id}})] == [
+            "checkpoint-before-failed-run",
+        ]
 
 
 def test_base_chat_error_flushes_trailing_guard_text(tmp_path: Path, monkeypatch):

@@ -434,10 +434,14 @@ export function MobileApp() {
       setError(t("mobile.passwordsDoNotMatch")); setBusy(false); return;
     }
     try {
-      await api.webAuth.register({
+      const result = await api.webAuth.register({
         login: login.trim(), email: registrationEmail.trim(), display_name: registrationName.trim(),
         password, password_confirm: passwordConfirm, invite_code: inviteCode.trim(),
       });
+      if (result.code === "username_exists") {
+        setError(t("mobile.usernameExists"));
+        return;
+      }
       setRegistrationSubmitted(true);
       setInviteCode(""); setPassword(""); setPasswordConfirm("");
       setAuthMode("login");

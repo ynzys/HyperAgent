@@ -59,6 +59,10 @@ class IdentityError(ValueError):
     """Invalid identity input or an unavailable identity transition."""
 
 
+class DuplicateLoginError(IdentityError):
+    """The requested login name is already reserved."""
+
+
 def _utcnow() -> datetime:
     return datetime.now(UTC)
 
@@ -1017,8 +1021,18 @@ class WebIdentityStore:
                     if invitation is None:
                         raise IdentityError("Invitation code is invalid or expired")
                 if self._conn.execute(
-                    "SELECT 1 FROM web_account_tombstones WHERE login_key=? OR email=? LIMIT 1",
-                    (login_key, normalized_email),
+                    "SELECT 1 FROM web_accounts WHERE login_key=? LIMIT 1",
+                    (login_key,),
+                ).fetchone() is not None:
+                    raise DuplicateLoginError("Account identity is unavailable")
+                if self._conn.execute(
+                    "SELECT 1 FROM web_account_tombstones WHERE login_key=? LIMIT 1",
+                    (login_key,),
+                ).fetchone() is not None:
+                    raise DuplicateLoginError("Account identity is unavailable")
+                if self._conn.execute(
+                    "SELECT 1 FROM web_account_tombstones WHERE email=? LIMIT 1",
+                    (normalized_email,),
                 ).fetchone() is not None:
                     raise IdentityError("Account identity is unavailable")
                 self._conn.execute(

@@ -30,6 +30,7 @@ export const mobile = {
   "mobile.passwordsDoNotMatch": "两次输入的密码不一致。",
   "mobile.invalidInvitationOrRegistration": "邀请码无效、已过期或注册信息有误，请检查后重试。",
   "mobile.registrationSubmitted": "注册信息已提交，请查收邮箱并点击验证链接激活账号。",
+  "mobile.usernameExists": "该用户名已被使用，请修改用户名后重新注册。",
   "mobile.useAccount": "使用{productName}账号继续。",
   "mobile.verificationCode": "验证码",
   "mobile.checking": "正在验证...",

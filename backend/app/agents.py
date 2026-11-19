@@ -243,6 +243,7 @@ class AgentManager:
         *,
         project: Project | None = None,
         replace: bool = False,
+        require_existing: bool = False,
     ) -> AgentDescriptor:
         source = Path(source_path).expanduser().resolve()
         if not source.is_dir():
@@ -256,6 +257,7 @@ class AgentManager:
                 project=project,
                 replace=replace,
                 provenance={"source": "local", "path": str(source)},
+                require_existing=require_existing,
             )
 
     def install_git(
@@ -339,16 +341,19 @@ class AgentManager:
         project: Project | None,
         replace: bool,
         provenance: dict[str, object],
+        require_existing: bool = False,
     ) -> AgentDescriptor:
         root = self._checked_root_for(scope, project)
-        root.mkdir(parents=True, exist_ok=True)
         destination = root / profile.name
+        if require_existing and not destination.is_dir():
+            raise ValueError(f"Agent '{profile.name}' was not found in the {scope} directory; install it first")
         if destination.exists() and not replace:
             raise ValueError(f"Agent '{profile.name}' already exists in the {scope} directory")
         if destination.exists():
             _assert_tree_is_safe(destination)
         if source.resolve() == destination.resolve():
             raise ValueError("An Agent cannot be installed from its destination directory")
+        root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=f"{PRODUCT_NAME.lower()}-agent-install-", dir=root.parent) as temporary:
             staged = Path(temporary) / profile.name
             _copy_skill_tree(source, staged)

@@ -16,6 +16,7 @@ import stat
 import subprocess
 import tempfile
 import threading
+import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .models import Project
 from .product import PRODUCT_NAME, provenance_path, project_state_dir
+from .project_scripts import _terminate_process_tree
 
 SkillScope = Literal["global", "project"]
 SkillSource = Literal["external", "local", "git"]
@@ -167,6 +169,26 @@ class SkillManager:
             os.replace(temporary, target)
             return self._parse_directory(directory, scope, self._load_provenance(self._root_for(scope, project)).get(name))
 
+    def create_skill(self, scope: SkillScope, name: str, content: str, project: Project | None = None) -> SkillDescriptor:
+        if not _SKILL_NAME.fullmatch(name):
+            raise ValueError("Skill name must be lowercase kebab-case")
+        with self._mutation_lock(scope, project):
+            root = self._checked_root_for(scope, project)
+            root.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=f"{PRODUCT_NAME.lower()}-skill-create-", dir=root.parent) as temporary:
+                source = Path(temporary) / name
+                source.mkdir()
+                (source / "SKILL.md").write_text(content, encoding="utf-8", newline="\n")
+                descriptor = self._parse_directory(source, scope)
+                return self._install_directory(
+                    scope,
+                    source,
+                    descriptor,
+                    project=project,
+                    replace=False,
+                    provenance={"source": "local", "path": str(root / name)},
+                )
+
     def delete_skill(self, scope: SkillScope, name: str, project: Project | None = None) -> None:
         with self._mutation_lock(scope, project):
             directory = self._skill_directory(scope, name, project)
@@ -214,19 +236,44 @@ class SkillManager:
             normalized_url = _validated_git_repository_url(url)
             with tempfile.TemporaryDirectory(prefix=f"{PRODUCT_NAME.lower()}-skill-git-") as temporary:
                 checkout = Path(temporary) / "repository"
-                command = ["git", "clone", "--depth", "1"]
+                git_environment = os.environ.copy()
+                system_proxies = urllib.request.getproxies()
+                proxy_variables = {"http": "http_proxy", "https": "https_proxy", "all": "all_proxy"}
+                if not any(git_environment.get(name) or git_environment.get(name.upper()) for name in proxy_variables.values()):
+                    for scheme, environment_name in proxy_variables.items():
+                        proxy = system_proxies.get(scheme)
+                        if proxy:
+                            git_environment[environment_name] = proxy
+                system_no_proxy = system_proxies.get("no", "")
+                if system_no_proxy and not (git_environment.get("no_proxy") or git_environment.get("NO_PROXY")):
+                    git_environment["no_proxy"] = system_no_proxy
+                git_environment["GIT_TERMINAL_PROMPT"] = "0"
+                git_environment["GCM_INTERACTIVE"] = "never"
+                command = ["git", "-c", "http.lowSpeedLimit=1024", "-c", "http.lowSpeedTime=30", "clone", "--depth", "1"]
                 if ref and ref.strip():
                     command.extend(["--branch", ref.strip()])
                 command.extend([normalized_url, str(checkout)])
+                retry_checkout = Path(temporary) / "repository-retry"
+                retry_command = ["git", "-c", "http.version=HTTP/1.1", *command[1:-1], str(retry_checkout)]
+                clone_result = None
                 try:
-                    result = subprocess.run(command, capture_output=True, text=True, timeout=90, check=False)
+                    for attempt, clone_command in enumerate((command, retry_command)):
+                        # Git pack files are read-only on Windows. Let TemporaryDirectory
+                        # handle cleanup of both attempts instead of deleting with rmtree.
+                        checkout = Path(clone_command[-1])
+                        try:
+                            clone_result = _run_git_clone(clone_command, env=git_environment, timeout=120)
+                        except subprocess.TimeoutExpired:
+                            if attempt:
+                                raise ValueError("Git clone timed out after retrying with HTTP/1.1")
+                            continue
+                        if clone_result.returncode == 0:
+                            break
+                        if attempt:
+                            message = (clone_result.stderr or clone_result.stdout or "git clone failed").strip()
+                            raise ValueError(f"Unable to clone Skill repository after retrying with HTTP/1.1: {message}")
                 except FileNotFoundError as exc:
                     raise ValueError("Git is required to install a Skill from a repository") from exc
-                except subprocess.TimeoutExpired as exc:
-                    raise ValueError("Git clone timed out") from exc
-                if result.returncode != 0:
-                    message = (result.stderr or result.stdout or "git clone failed").strip()
-                    raise ValueError(f"Unable to clone Skill repository: {message}")
                 source = _safe_subdirectory(checkout, subdirectory)
                 descriptor = self._parse_directory(
                     source,
@@ -639,6 +686,28 @@ def _copy_skill_tree(source: Path, destination: Path) -> None:
         copy_function=shutil.copy2,
         ignore=shutil.ignore_patterns(*_IGNORED_SKILL_ENTRY_NAMES),
     )
+
+
+def _run_git_clone(command: list[str], *, env: Mapping[str, str], timeout: float) -> subprocess.CompletedProcess[str]:
+    process = subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        start_new_session=os.name != "nt",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        # subprocess.run kills only the parent on Windows and then waits without
+        # a deadline for pipes still held by git-remote-https/index-pack children.
+        _terminate_process_tree(process)
+        process.communicate(timeout=5)
+        raise
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def _safe_subdirectory(repository: Path, value: str | None) -> Path:

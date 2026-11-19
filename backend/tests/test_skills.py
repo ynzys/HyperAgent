@@ -1,17 +1,21 @@
 import asyncio
 import importlib
 import json
+import stat
 import subprocess
+import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+import psutil
 from fastapi.testclient import TestClient
 
 import app.runtime as runtime
-from app.skills import SkillManager
+from app.skills import SkillManager, _run_git_clone
 from app.product import env_name
 
 
@@ -72,6 +76,22 @@ def test_local_install_edit_and_delete_preserves_directory_resources(tmp_path: P
     assert updated.description == "Updated workflow"
     manager.delete_skill("global", "release-notes")
     assert not (manager.global_root / "release-notes").exists()
+
+
+def test_create_skill_registers_valid_content_in_the_requested_scope(tmp_path: Path):
+    manager = SkillManager(tmp_path / "data")
+    project_path = tmp_path / "project"
+    project_path.mkdir()
+    project = SimpleNamespace(canonical_path=str(project_path))
+    content = "---\nname: meeting-brief\ndescription: Summarize meetings\n---\n\nExtract decisions and owners.\n"
+
+    created = manager.create_skill("project", "meeting-brief", content, project)
+
+    assert created.scope == "project"
+    assert created.name == "meeting-brief"
+    assert manager.read_skill("project", "meeting-brief", project) == content
+    with pytest.raises(ValueError, match="already exists"):
+        manager.create_skill("project", "meeting-brief", content, project)
 
 
 def test_skill_mutations_serialize_replacements_within_one_scope(tmp_path: Path, monkeypatch):
@@ -176,6 +196,135 @@ def test_git_install_from_repository_root_excludes_git_metadata(tmp_path: Path):
     assert installed.resource_count == 1
     assert (destination / "scripts" / "render.py").is_file()
     assert not (destination / ".git").exists()
+
+
+def test_git_install_retries_with_http_1_1_after_clone_failure(tmp_path: Path, monkeypatch):
+    manager = SkillManager(tmp_path / "data")
+    calls = []
+    monkeypatch.setattr("app.skills.urllib.request.getproxies", lambda: {"https": "http://proxy.example.test:8080"})
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs))
+        if len(calls) == 1:
+            return subprocess.CompletedProcess(command, 128, "", "RPC failed; curl 28 connection reset")
+        if "http.version=HTTP/1.1" in command:
+            checkout = Path(command[-1])
+            checkout.mkdir(parents=True)
+            (checkout / "SKILL.md").write_text(
+                "---\nname: remote-skill\ndescription: Remote test Skill\n---\n\nUse it.\n",
+                encoding="utf-8",
+            )
+            return subprocess.CompletedProcess(command, 0, "", "")
+        return subprocess.CompletedProcess(command, 0, "abc123\n", "")
+
+    monkeypatch.setattr("app.skills.subprocess.run", run)
+    monkeypatch.setattr("app.skills._run_git_clone", run)
+
+    installed = manager.install_git("global", "https://github.com/example/remote-skill.git")
+
+    assert installed.name == "remote-skill"
+    assert len(calls) == 3
+    assert calls[1][0][1:3] == ["-c", "http.version=HTTP/1.1"]
+    assert "clone" in calls[1][0]
+    assert calls[0][1]["env"]["https_proxy"] == "http://proxy.example.test:8080"
+    assert calls[1][1]["env"]["https_proxy"] == "http://proxy.example.test:8080"
+    assert "http.lowSpeedTime=30" in calls[0][0]
+    assert calls[0][1]["env"]["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_git_install_retries_after_timeout_and_removes_partial_checkout(tmp_path: Path, monkeypatch):
+    manager = SkillManager(tmp_path / "data")
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        checkout = Path(command[-1]) if "clone" in command else None
+        if len(calls) == 1:
+            checkout.mkdir(parents=True)
+            (checkout / ".git-partial").write_text("partial", encoding="utf-8")
+            raise subprocess.TimeoutExpired(command, timeout=120)
+        if "clone" in command:
+            assert checkout is not None and not checkout.exists()
+            checkout.mkdir()
+            (checkout / "SKILL.md").write_text(
+                "---\nname: retry-skill\ndescription: Retry test Skill\n---\n\nUse it.\n",
+                encoding="utf-8",
+            )
+            return subprocess.CompletedProcess(command, 0, "", "")
+        return subprocess.CompletedProcess(command, 0, "def456\n", "")
+
+    monkeypatch.setattr("app.skills.subprocess.run", run)
+    monkeypatch.setattr("app.skills._run_git_clone", run)
+
+    installed = manager.install_git("global", "https://github.com/example/retry-skill.git")
+
+    assert installed.name == "retry-skill"
+    assert len(calls) == 3
+    assert calls[1][1:3] == ["-c", "http.version=HTTP/1.1"]
+    assert "clone" in calls[1]
+
+
+@pytest.mark.parametrize("first_failure", ["error", "timeout"])
+def test_git_install_retries_with_readonly_partial_checkout(tmp_path: Path, monkeypatch, first_failure):
+    manager = SkillManager(tmp_path / "data")
+    checkouts = []
+
+    def run(command, **kwargs):
+        if "clone" not in command:
+            return subprocess.CompletedProcess(command, 0, "abc123\n", "")
+        checkout = Path(command[-1])
+        checkouts.append(checkout)
+        assert not checkout.exists()
+        checkout.mkdir(parents=True)
+        if len(checkouts) == 1:
+            pack = checkout / ".git" / "objects" / "pack" / "pack-partial.idx"
+            pack.parent.mkdir(parents=True)
+            pack.write_bytes(b"partial pack index")
+            pack.chmod(stat.S_IREAD)
+            if first_failure == "timeout":
+                raise subprocess.TimeoutExpired(command, timeout=120)
+            return subprocess.CompletedProcess(command, 128, "", "RPC failed")
+        (checkout / "SKILL.md").write_text(
+            "---\nname: remote-skill\ndescription: Remote test Skill\n---\n\nUse it.\n",
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr("app.skills.subprocess.run", run)
+    monkeypatch.setattr("app.skills._run_git_clone", run)
+
+    installed = manager.install_git("global", "https://github.com/example/remote-skill.git")
+
+    assert installed.name == "remote-skill"
+    assert len(checkouts) == 2
+    assert all(not checkout.exists() for checkout in checkouts)
+    assert (manager.global_root / "remote-skill" / "SKILL.md").is_file()
+
+
+def test_git_clone_timeout_terminates_children_holding_output_pipes(tmp_path: Path):
+    import os
+
+    child_pid_file = tmp_path / "child.pid"
+    script = (
+        "import subprocess, sys, time; from pathlib import Path; "
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+        "Path(sys.argv[1]).write_text(str(child.pid)); "
+        "print('download stalled', flush=True); time.sleep(60)"
+    )
+    started = time.monotonic()
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            _run_git_clone([sys.executable, "-c", script, str(child_pid_file)], env=os.environ.copy(), timeout=2)
+        assert time.monotonic() - started < 12
+        assert child_pid_file.is_file()
+        child_pid = int(child_pid_file.read_text())
+        assert not psutil.pid_exists(child_pid)
+    finally:
+        if child_pid_file.exists():
+            try:
+                psutil.Process(int(child_pid_file.read_text())).kill()
+            except psutil.NoSuchProcess:
+                pass
 
 
 def test_git_install_rejects_http_credentials_and_redacts_legacy_provenance(tmp_path: Path):

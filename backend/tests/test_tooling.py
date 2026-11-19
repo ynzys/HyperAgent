@@ -7,6 +7,11 @@ from app.service import RuntimeService
 from app.store import Store
 from app.web_access import WEB_ACCESS_CAPABILITY
 from app.web_research import WEB_RESEARCH_CAPABILITY
+from app.resource_management import (
+    AGENT_MANAGEMENT_CAPABILITY,
+    MCP_MANAGEMENT_CAPABILITY,
+    SKILL_MANAGEMENT_CAPABILITY,
+)
 
 
 def _tool(name: str):
@@ -145,3 +150,16 @@ def test_runtime_service_keeps_core_web_capability_when_catalog_is_injected(tmp_
 
     assert WEB_ACCESS_CAPABILITY in catalog.capabilities
     assert WEB_RESEARCH_CAPABILITY in catalog.capabilities
+    assert {SKILL_MANAGEMENT_CAPABILITY, MCP_MANAGEMENT_CAPABILITY, AGENT_MANAGEMENT_CAPABILITY} <= set(catalog.capabilities)
+
+    project_path = tmp_path / "project"
+    project_path.mkdir()
+    resolved = catalog.resolve(
+        (SKILL_MANAGEMENT_CAPABILITY, MCP_MANAGEMENT_CAPABILITY, AGENT_MANAGEMENT_CAPABILITY),
+        project=SimpleNamespace(canonical_path=str(project_path)),
+    )
+    assert {tool.name for tool in resolved.tools} == {
+        "list_skills", "read_skill", "create_skill", "install_skill", "update_skill", "delete_skill",
+        "list_mcp_servers", "read_mcp_server", "register_mcp_server", "delete_mcp_server",
+        "list_agents", "read_agent", "install_agent", "update_agent", "delete_agent",
+    }

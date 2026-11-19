@@ -30,6 +30,7 @@ export const mobile = {
   "mobile.passwordsDoNotMatch": "The passwords do not match.",
   "mobile.invalidInvitationOrRegistration": "The invitation code is invalid or expired, or the registration details are invalid.",
   "mobile.registrationSubmitted": "Registration submitted. Check your email and follow the verification link to activate your account.",
+  "mobile.usernameExists": "That username is already in use. Change it and submit again.",
   "mobile.useAccount": "Use your {productName} account to continue.",
   "mobile.verificationCode": "Verification code",
   "mobile.checking": "Checking...",

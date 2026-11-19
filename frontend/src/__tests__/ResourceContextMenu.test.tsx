@@ -6,6 +6,7 @@ const actions = () => ({
   onClose: vi.fn(),
   onRename: vi.fn(),
   onCopyPath: vi.fn(),
+  onCopyRelativePath: vi.fn(),
   onDelete: vi.fn(),
   onOpenExternally: vi.fn(),
   onRecognizeImage: vi.fn(),
@@ -34,5 +35,17 @@ describe("ResourceContextMenu image recognition", () => {
     />);
 
     expect(screen.getByRole("menuitem", { name: "Recognize image" })).toBeDisabled();
+  });
+
+  it("offers relative path copying and invokes the callback", () => {
+    const callbacks = actions();
+    render(<ResourceContextMenu
+      item={{ name: "diagram.webp", path: "assets/diagram.webp", kind: "file" }}
+      position={{ x: 20, y: 20 }}
+      {...callbacks}
+    />);
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy relative path" }));
+    expect(callbacks.onCopyRelativePath).toHaveBeenCalledOnce();
   });
 });

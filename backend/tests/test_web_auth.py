@@ -1529,7 +1529,10 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
         project_allowed = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
                                       json={"content": "project agent", "capability_refs": ["agent:writer"]})
         assert project_allowed.status_code == 200
-        assert calls[-1][2] == ("agent:writer",)
+        assert calls[-1][2] == (
+            "agent:writer", "builtin:skill-management", "builtin:mcp-management", "builtin:agent-management",
+        )
+        assert calls[-1][3]["web_catalog_admin_id"] is None
         project_override[0] = False
         denied = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
                              json={"content": "hello", "capability_refs": ["agent:analyst"]})
@@ -1554,7 +1557,9 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
         assert allowed.json()["run"]["sequence"] == 3
         assert allowed.json()["run"]["capability_summary"]["model_id"] == "model-a"
         assert "capability_snapshot" not in allowed.json()["run"]
-        assert calls[1][2] == ("agent:writer",)
+        assert calls[1][2] == (
+            "agent:writer", "builtin:skill-management", "builtin:mcp-management", "builtin:agent-management",
+        )
         reservation = store._conn.execute(
             "SELECT status,run_id FROM web_run_quota_reservations WHERE account_id=? AND run_id='run-2'",
             (account_id,),
@@ -1587,6 +1592,48 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
         assert foreign.status_code == 404
     finally:
         client.close()
+        store.close()
+
+
+@pytest.mark.parametrize("provide_token", [False, True])
+def test_web_admin_message_can_authorize_global_catalog_tools(tmp_path, provide_token):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    catalog = _ProjectCatalog()
+    calls = []
+
+    class _Service(_RunService):
+        async def start(self, conversation_id, content, *_args, **kwargs):
+            calls.append(kwargs["web_catalog_admin_id"])
+            return (
+                SimpleNamespace(id="message", conversation_id=conversation_id, run_id="run",
+                                role="user", content=content, state="complete", created_at=None, completed_at=None),
+                Run(id="run", conversation_id=conversation_id, trigger_message_id="message",
+                    sequence=1, status=RunStatus.RUNNING),
+                False,
+            )
+
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        store, public_origin=ORIGIN, secure_cookies=False, admin_token="catalog-test-token",
+        runtime_store=catalog, runtime_service=_Service(),
+    ))
+    try:
+        with TestClient(app) as client:
+            admin_id = _active_account(store, client, login="admin", role="admin")
+            store.set_project_owner("project-a", admin_id)
+            store.adjust_account_balance(admin_id, 100, actor_account_id=admin_id, note="test balance")
+            headers = _csrf(client)
+            if provide_token:
+                headers["x-hydroagent-runtime-token"] = "catalog-test-token"
+            response = client.post(
+                "/api/web/v1/conversations/chat-a/messages",
+                headers=headers,
+                json={"content": "List global Skills"},
+            )
+            assert response.status_code == 200, response.text
+            assert calls == [admin_id if provide_token else None]
+    finally:
         store.close()
 
 
@@ -2318,7 +2365,7 @@ def test_admin_smtp_save_ignores_readonly_password_configured_field(tmp_path):
         client.close()
         store.close()
 
-def test_registration_smtp_failure_is_safe_and_rolls_back_pending_account(tmp_path):
+def test_registration_smtp_failure_is_safe_and_does_not_return_an_error(tmp_path):
     class FailingMailer:
         def __call__(self, _email, _token, _origin):
             raise SmtpDeliveryError("authentication")
@@ -2329,8 +2376,8 @@ def test_registration_smtp_failure_is_safe_and_rolls_back_pending_account(tmp_pa
             "login": "alice", "email": "alice@example.com", "display_name": "Alice",
             "password": "a-long-test-password", "password_confirm": "a-long-test-password",
         })
-        assert response.status_code == 503
-        assert "authorization code" in response.json()["detail"]
+        assert response.status_code == 200
+        assert response.json() == {"message": "If registration can proceed, check the supplied address for next steps."}
         assert "alice@example.com" not in response.text
         assert store._conn.execute("SELECT COUNT(*) FROM web_accounts WHERE status='pending_email'").fetchone()[0] == 0
     finally:
@@ -2353,7 +2400,7 @@ def test_registration_requires_matching_password_confirmation(tmp_path):
         client.close()
         store.close()
 
-def test_registration_duplicate_is_generic_and_verification_token_is_one_use(tmp_path):
+def test_registration_duplicate_username_is_explicit_and_verification_token_is_one_use(tmp_path):
     delivered = []
     store, client = _client(tmp_path, mailer=lambda email, token, origin: delivered.append(token))
     try:
@@ -2362,7 +2409,8 @@ def test_registration_duplicate_is_generic_and_verification_token_is_one_use(tmp
         first = _register(client, store, headers, body)
         second = _register(client, store, headers, body)
         assert first.status_code == second.status_code == 200
-        assert first.json() == second.json()
+        assert first.json() == {"message": "If registration can proceed, check the supplied address for next steps."}
+        assert second.json() == {"code": "username_exists", "message": "Login name is already in use."}
         assert len(delivered) == 1
         verify = client.post("/api/web/v1/auth/verify-email", headers=headers, json={"token": delivered[0]})
         assert verify.status_code == 200

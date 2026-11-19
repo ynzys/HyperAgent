@@ -177,6 +177,7 @@
   .skill-catalog { max-height: 220px; overflow: auto; border-right: 0; border-bottom: 1px solid var(--border); }
   .skill-detail,
   .skill-install-form { padding: 18px; }
+  .skill-source-tabs { flex-wrap: wrap; overflow: visible; }
   .skill-detail-heading { flex-wrap: wrap; }
   .skill-detail-heading > div:first-child { flex-basis: 100%; }
   .skill-detail-actions { margin-left: auto; }

@@ -635,7 +635,11 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
     setBusy(true);
     try {
       if (mode === "register") {
-        await api.webAuth.register({ login, email, display_name: displayName, password, password_confirm: passwordConfirm, invite_code: inviteCode.trim() });
+        const result = await api.webAuth.register({ login, email, display_name: displayName, password, password_confirm: passwordConfirm, invite_code: inviteCode.trim() });
+        if (result.code === "username_exists") {
+          setError(t("auth.usernameExists"));
+          return;
+        }
         setMessage(t("auth.registrationSubmitted"));
         setMode("login");
         setPassword("");

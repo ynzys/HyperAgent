@@ -7,26 +7,21 @@ import hashlib
 import hmac
 import html
 import inspect
-import io
 import json
 import logging
 import mimetypes
 import os
 import ipaddress
 import secrets
-import shutil
 import sqlite3
 import smtplib
 import tempfile
 import threading
 import time
 import uuid
-import zipfile
-import stat
 import psutil
 import socket
 import httpx
-from pathlib import PurePosixPath
 from collections import defaultdict, deque
 from functools import lru_cache
 from datetime import UTC, datetime, timedelta
@@ -49,6 +44,7 @@ from .web_identity import (
     MAX_ACCOUNT_CREDIT_FEN,
     MAX_SERVICE_GRANT_ITEMS,
     AccountServiceGrant,
+    DuplicateLoginError,
     IdentityError,
     WebAccount,
     WebIdentityStore,
@@ -72,6 +68,12 @@ from .agents import AgentManager
 from .mcp import McpManager, McpServerConfigDocumentRequest, McpServerRequest, McpNpmInstallRequest
 from .mcp_adapter import McpAdapter, McpConnectionError
 from .service import CheckpointCleanupError
+from .catalog_archive import MAX_CATALOG_ARCHIVE_BYTES, extract_catalog_archive as _extract_catalog_archive, install_catalog_archive
+from .resource_management import (
+    AGENT_MANAGEMENT_CAPABILITY,
+    MCP_MANAGEMENT_CAPABILITY,
+    SKILL_MANAGEMENT_CAPABILITY,
+)
 from .schedules import CronExpression, parse_cron
 from .run_event_payloads import approval_tool_review_summaries, tool_action_summaries
 from .attachments.audio_video_validation import media_kind_for_name
@@ -409,95 +411,6 @@ class WebCatalogInstallBody(BaseModel):
     subdirectory: str | None = Field(default=None, max_length=1_000)
     project_id: str | None = None
     replace: bool = False
-
-
-_MAX_CATALOG_ARCHIVE_BYTES = 20 * 1024 * 1024
-_MAX_CATALOG_ARCHIVE_FILES = 1_000
-_WINDOWS_RESERVED_PATH_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{index}" for index in range(1, 10)), *(f"LPT{index}" for index in range(1, 10))}
-
-
-def _extract_catalog_archive(data: bytes, root: Path, manifest_name: str) -> Path:
-    if len(data) > _MAX_CATALOG_ARCHIVE_BYTES:
-        raise ValueError("Archive exceeds the 20 MiB upload limit")
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-    except (zipfile.BadZipFile, OSError) as exc:
-        raise ValueError("Upload must be a valid ZIP archive") from exc
-    with archive:
-        entries = archive.infolist()
-        if len(entries) > _MAX_CATALOG_ARCHIVE_FILES:
-            raise ValueError("Archive contains too many files")
-        total_size = 0
-        seen_paths: set[tuple[str, ...]] = set()
-        file_paths: set[tuple[str, ...]] = set()
-        manifest_paths: list[PurePosixPath] = []
-        safe_entries: list[tuple[zipfile.ZipInfo, PurePosixPath]] = []
-        root_resolved = root.resolve()
-        for entry in entries:
-            raw_name = entry.filename
-            if not raw_name or "\\" in raw_name:
-                raise ValueError("Archive contains an invalid path")
-            relative = PurePosixPath(raw_name)
-            if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts) or (relative.parts and ":" in relative.parts[0]):
-                raise ValueError("Archive contains an unsafe path")
-            if any(
-                ":" in part
-                or part.endswith((".", " "))
-                or part.split(".", 1)[0].upper() in _WINDOWS_RESERVED_PATH_NAMES
-                for part in relative.parts
-            ):
-                raise ValueError("Archive contains a path that is not portable to Windows")
-            normalized_parts = tuple(part.casefold() for part in relative.parts)
-            if normalized_parts in seen_paths:
-                raise ValueError("Archive contains duplicate paths")
-            seen_paths.add(normalized_parts)
-            mode = entry.external_attr >> 16
-            file_type = stat.S_IFMT(mode)
-            if stat.S_ISLNK(mode) or (file_type and file_type not in {stat.S_IFREG, stat.S_IFDIR}):
-                raise ValueError("Archive cannot contain links or special files")
-            if entry.is_dir():
-                if entry.file_size:
-                    raise ValueError("Archive directory entries cannot contain data")
-            else:
-                if entry.file_size > 256 * 1024:
-                    raise ValueError("Archive contains a file larger than 256 KiB")
-                total_size += entry.file_size
-                if total_size > _MAX_CATALOG_ARCHIVE_BYTES:
-                    raise ValueError("Archive expands beyond the 20 MiB limit")
-                file_paths.add(normalized_parts)
-            if not entry.is_dir() and relative.name == manifest_name:
-                manifest_paths.append(relative)
-            destination = root.joinpath(*relative.parts)
-            resolved = destination.resolve()
-            if resolved != root_resolved and root_resolved not in resolved.parents:
-                raise ValueError("Archive contains an unsafe path")
-            safe_entries.append((entry, relative))
-
-        for file_path in file_paths:
-            if any(file_path[:depth] in file_paths for depth in range(1, len(file_path))):
-                raise ValueError("Archive contains a file-directory path conflict")
-        if len(manifest_paths) != 1:
-            raise ValueError(f"Archive must contain exactly one {manifest_name}")
-
-        for entry, relative in safe_entries:
-            if entry.is_dir():
-                continue
-            destination = root.joinpath(*relative.parts)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                with archive.open(entry) as source, destination.open("xb") as target:
-                    remaining = entry.file_size
-                    while remaining:
-                        chunk = source.read(min(64 * 1024, remaining))
-                        if not chunk:
-                            raise ValueError("Archive entry ended unexpectedly")
-                        target.write(chunk)
-                        remaining -= len(chunk)
-                    if source.read(1):
-                        raise ValueError("Archive entry exceeds its declared size")
-            except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
-                raise ValueError("Archive contains an unreadable or encrypted entry") from exc
-        return root.joinpath(*manifest_paths[0].parts[:-1])
 
 
 class WebMcpImportDocumentBody(BaseModel):
@@ -1269,27 +1182,24 @@ def create_web_auth_router(
                 password=body.password,
                 invite_code=body.invite_code,
             )
-        except sqlite3.IntegrityError:
+        except sqlite3.IntegrityError as exc:
+            if "web_accounts.login_key" in str(exc):
+                return {"code": "username_exists", "message": "Login name is already in use."}
             return {"message": _GENERIC_REGISTER_MESSAGE}
+        except DuplicateLoginError:
+            return {"code": "username_exists", "message": "Login name is already in use."}
         except IdentityError as exc:
             raise HTTPException(422, str(exc)) from exc
         try:
             await asyncio.to_thread(deliver, account.email, token, public_origin)
         except SmtpDeliveryError as exc:
-            # Roll back the pending account and its action token so a later
-            # attempt can safely retry; never return the raw token to a client.
             await asyncio.to_thread(_rollback_unverified_account, store, account.id)
             logger.warning("Registration email delivery failed category=%s", exc.category, exc_info=True)
-            detail = {
-                "authentication": "Registration email authentication failed; check the SMTP authorization code",
-                "connection": "Registration email connection failed; check the SMTP host, port, and TLS mode",
-                "server": "Registration email was rejected by the SMTP server; check sender and account limits",
-            }.get(exc.category, "Registration email could not be sent; retry later")
-            raise HTTPException(503, detail) from exc
+            return {"message": _GENERIC_REGISTER_MESSAGE}
         except Exception as exc:
             await asyncio.to_thread(_rollback_unverified_account, store, account.id)
             logger.warning("Registration email delivery failed", exc_info=True)
-            raise HTTPException(503, "Registration email could not be sent; retry later") from exc
+            return {"message": _GENERIC_REGISTER_MESSAGE}
         return {"message": _GENERIC_REGISTER_MESSAGE}
 
     @router.post("/verify-email")
@@ -2772,17 +2682,13 @@ def create_web_auth_router(
             raise HTTPException(503, "Skill catalog is unavailable")
         if scope == "project" and project is None:
             raise HTTPException(422, "Project scope requires a project_id")
-        if file.size is not None and file.size > _MAX_CATALOG_ARCHIVE_BYTES:
+        if file.size is not None and file.size > MAX_CATALOG_ARCHIVE_BYTES:
             raise HTTPException(413, "Archive exceeds the 20 MiB upload limit")
-        data = await file.read(_MAX_CATALOG_ARCHIVE_BYTES + 1)
+        data = await file.read(MAX_CATALOG_ARCHIVE_BYTES + 1)
         try:
-            with tempfile.TemporaryDirectory(prefix="hydroagent-skill-upload-") as temporary:
-                source = await asyncio.to_thread(_extract_catalog_archive, data, Path(temporary), "SKILL.md")
-                descriptor = await asyncio.to_thread(skill_manager._parse_directory, source, scope, require_directory_name_match=False)
-                normalized_source = Path(temporary) / "normalized" / descriptor.name
-                normalized_source.parent.mkdir()
-                await asyncio.to_thread(shutil.copytree, source, normalized_source)
-                result = await asyncio.to_thread(skill_manager.install_local, scope, str(normalized_source), project=project, replace=replace)
+            result = await asyncio.to_thread(
+                install_catalog_archive, skill_manager, scope, data, "SKILL.md", project, replace,
+            )
             return result.model_dump(mode="json")
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -2886,17 +2792,13 @@ def create_web_auth_router(
             raise HTTPException(503, "Agent catalog is unavailable")
         if scope == "project" and project is None:
             raise HTTPException(422, "Project scope requires a project_id")
-        if file.size is not None and file.size > _MAX_CATALOG_ARCHIVE_BYTES:
+        if file.size is not None and file.size > MAX_CATALOG_ARCHIVE_BYTES:
             raise HTTPException(413, "Archive exceeds the 20 MiB upload limit")
-        data = await file.read(_MAX_CATALOG_ARCHIVE_BYTES + 1)
+        data = await file.read(MAX_CATALOG_ARCHIVE_BYTES + 1)
         try:
-            with tempfile.TemporaryDirectory(prefix="hydroagent-agent-upload-") as temporary:
-                source = await asyncio.to_thread(_extract_catalog_archive, data, Path(temporary), "AGENT.md")
-                descriptor = await asyncio.to_thread(agent_manager._parse_directory, source, scope, require_directory_name_match=False)
-                normalized_source = Path(temporary) / "normalized" / descriptor.name
-                normalized_source.parent.mkdir()
-                await asyncio.to_thread(shutil.copytree, source, normalized_source)
-                result = await asyncio.to_thread(agent_manager.install_local, scope, str(normalized_source), project=project, replace=replace)
+            result = await asyncio.to_thread(
+                install_catalog_archive, agent_manager, scope, data, "AGENT.md", project, replace,
+            )
             return result.model_dump(mode="json")
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -4023,14 +3925,35 @@ def create_web_auth_router(
                     status_code = 402 if "余额不足" in str(exc) else 429
                     raise HTTPException(status_code, str(exc)) from exc
             try:
+                capability_refs = tuple(body.capability_refs)
+                if not internal_schedule:
+                    capability_refs = tuple(dict.fromkeys((
+                        *capability_refs,
+                        SKILL_MANAGEMENT_CAPABILITY,
+                        MCP_MANAGEMENT_CAPABILITY,
+                        AGENT_MANAGEMENT_CAPABILITY,
+                    )))
+                web_catalog_admin_id = None
+                if (
+                    request is not None
+                    and not internal_schedule
+                    and key_identity is None
+                    and account.role == "admin"
+                    and account.status == "active"
+                    and (admin_token is None or hmac.compare_digest(
+                        request.headers.get("x-hydroagent-runtime-token", ""), admin_token,
+                    ))
+                ):
+                    web_catalog_admin_id = account.id
                 message, run, queued = await runtime_service.start(
                     conversation_id,
                     submitted_content,
-                    tuple(body.capability_refs),
+                    capability_refs,
                     tuple(body.attachment_ids),
                     agent_mode=body.agent_mode,
                     explicit_agent=body.explicit_agent,
                     billing_account_id=account.id,
+                    web_catalog_admin_id=web_catalog_admin_id,
                 )
             except KeyError as exc:
                 if reservation_id:

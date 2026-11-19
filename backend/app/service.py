@@ -41,6 +41,12 @@ from .store import Store
 from .product import PRODUCT_NAME
 from .tooling import BuiltinToolCatalog, ToolBundle
 from .publishing import create_publishing_bundle, get_local_publisher
+from .resource_management import (
+    AGENT_MANAGEMENT_CAPABILITY,
+    MCP_MANAGEMENT_CAPABILITY,
+    SKILL_MANAGEMENT_CAPABILITY,
+    create_resource_management_bundle,
+)
 from .web_access import WEB_ACCESS_CAPABILITY, create_web_access_bundle
 from .web_research import (
     DEFAULT_WEB_RESEARCH_MAX_CALLS_PER_RUN,
@@ -104,6 +110,22 @@ class RuntimeService:
             self.builtin_tool_catalog.register(WEB_ACCESS_CAPABILITY, create_web_access_bundle)
         if WEB_RESEARCH_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(WEB_RESEARCH_CAPABILITY, create_web_research_bundle)
+        for capability, kind in (
+            (SKILL_MANAGEMENT_CAPABILITY, "skill"),
+            (MCP_MANAGEMENT_CAPABILITY, "mcp"),
+            (AGENT_MANAGEMENT_CAPABILITY, "agent"),
+        ):
+            if capability not in self.builtin_tool_catalog.capabilities:
+                self.builtin_tool_catalog.register(
+                    capability,
+                    lambda _kind=kind, **kwargs: create_resource_management_bundle(
+                        **kwargs,
+                        kind=_kind,
+                        skill_manager=self.skill_manager,
+                        agent_manager=self.agent_manager,
+                        mcp_manager=self.mcp_manager,
+                    ),
+                )
         if ATTACHMENT_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(ATTACHMENT_CAPABILITY, create_attachment_tool_bundle)
         self.store.sanitize_model_profile_env_names()
@@ -555,6 +577,7 @@ class RuntimeService:
         explicit_agent: str | None = None,
         im_source: dict[str, Any] | None = None,
         billing_account_id: str | None = None,
+        web_catalog_admin_id: str | None = None,
     ):
         """Synchronous SQLite work for start(), run off the event loop."""
 
@@ -597,8 +620,11 @@ class RuntimeService:
                 existing_explicit_agent = existing_agent.get("explicit_agent") if isinstance(existing_agent, dict) else None
                 if explicit_agent != existing_explicit_agent:
                     raise ValueError("The explicit Agent cannot be changed after a Run is queued")
-            if mcp_refs or builtin_refs or billing_account_id:
+            if mcp_refs or builtin_refs or billing_account_id or "web_catalog_admin_id" in queued_run.capability_snapshot:
                 capability_snapshot = dict(queued_run.capability_snapshot)
+                # Joined inputs must share the original administrator identity to retain global access.
+                if capability_snapshot.get("web_catalog_admin_id") != web_catalog_admin_id:
+                    capability_snapshot.pop("web_catalog_admin_id", None)
                 if billing_account_id:
                     capability_snapshot["billing_context"] = {"account_id": billing_account_id}
                 if mcp_refs:
@@ -665,6 +691,8 @@ class RuntimeService:
             capability_snapshot["web_research"] = self._web_research_snapshot()
         if billing_account_id:
             capability_snapshot["billing_context"] = {"account_id": billing_account_id}
+        if web_catalog_admin_id is not None:
+            capability_snapshot["web_catalog_admin_id"] = web_catalog_admin_id
         capability_snapshot["skills"] = skill_sources.audit_payload()
         user_message, run = self.store.begin_run(
             conversation_id,
@@ -688,6 +716,7 @@ class RuntimeService:
         explicit_agent: str | None = None,
         im_source: dict[str, Any] | None = None,
         billing_account_id: str | None = None,
+        web_catalog_admin_id: str | None = None,
     ):
         """Persist a Run and start it when it reaches the front of the queue."""
         if self._closing:
@@ -704,6 +733,7 @@ class RuntimeService:
                 explicit_agent=explicit_agent,
                 im_source=im_source,
                 billing_account_id=billing_account_id,
+                web_catalog_admin_id=web_catalog_admin_id,
             )
             if kind == "queued_join":
                 return user_message, run, True
@@ -1364,6 +1394,14 @@ class RuntimeService:
                     if self.billing_store is not None and isinstance(billing_account_id, str) and billing_account_id
                     else None
                 )
+                web_catalog_admin_id = run.capability_snapshot.get("web_catalog_admin_id")
+
+                def authorize_web_global_catalog() -> bool:
+                    if self.billing_store is None or not isinstance(web_catalog_admin_id, str):
+                        return False
+                    account = self.billing_store.account(web_catalog_admin_id)
+                    return account is not None and account.role == "admin" and account.status == "active"
+
                 request = RunRequest(
                     run_id=run_id,
                     thread_id=binding["thread_id"],
@@ -1388,6 +1426,9 @@ class RuntimeService:
                         ) if agent_mode != "direct" or inherits_parent else ToolBundle(),
                         self.builtin_tool_catalog.resolve(
                             builtin_capability_refs,
+                            project=project,
+                            web_runtime=self.billing_store is not None,
+                            authorize_web_global_catalog=authorize_web_global_catalog,
                             run_id=run_id,
                             max_search_calls_per_run=web_search_limit,
                             search_provider=web_search_provider,
@@ -1405,6 +1446,9 @@ class RuntimeService:
                     agent_builtin_tool_bundle=(
                         self.builtin_tool_catalog.resolve(
                             agent_builtin_capability_refs,
+                            project=project,
+                            web_runtime=self.billing_store is not None,
+                            authorize_web_global_catalog=authorize_web_global_catalog,
                             run_id=run_id,
                             max_search_calls_per_run=web_search_limit,
                             search_provider=web_search_provider,
@@ -1413,6 +1457,8 @@ class RuntimeService:
                             research_timeout_seconds=research_timeout_seconds,
                             cancel_event=cancel_event,
                             billing_meter=billing_meter,
+                            attachment_service=self.attachments,
+                            attachments=attachments,
                         )
                         if agent_mode == "delegate" and agent_builtin_capability_refs
                         else None

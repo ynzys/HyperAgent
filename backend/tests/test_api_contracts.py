@@ -594,9 +594,12 @@ def test_send_message_returns_public_run_summary(main_app, tmp_path, monkeypatch
     conversation, run = _project_conversation_run(main_app, tmp_path)
     message = main_app.store.create_completed_assistant_message(run.id, "queued")
 
-    async def fake_start(conversation_id, content):
+    async def fake_start(conversation_id, content, capability_refs=(), attachment_ids=(), **_kwargs):
         assert conversation_id == conversation.id
         assert content == "hello"
+        assert set(capability_refs) == {
+            "builtin:skill-management", "builtin:mcp-management", "builtin:agent-management",
+        }
         return message, run, False
 
     monkeypatch.setattr(main_app.service, "start", fake_start)

@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -55,6 +55,7 @@ from .attachments.file_validation import (
     update_clamav_database,
 )
 from .attachments.audio_video_validation import media_kind_for_name
+from .catalog_archive import MAX_CATALOG_ARCHIVE_BYTES, install_catalog_archive
 from .im import BindingRegistry, BindingWizardRegistry, FakeImTransport, ImBinding, ImEndpoint, ImStatusHub
 from .im.binding_wizard import ImBindingWizard
 from .im.approval_interactions import parse_feishu_card_callback
@@ -107,8 +108,17 @@ from .web_mode import WebConfigurationError, WebModeConfig, create_web_project_d
 from .web_process import WebProcessLock, WebProcessLockError
 from .web_static import mount_web_static
 from .web_identity import IdentityError, WebIdentityStore
-from .web_auth import CSRF_COOKIE, SESSION_COOKIE, create_web_auth_router
+from .web_auth import (
+    CSRF_COOKIE,
+    SESSION_COOKIE,
+    create_web_auth_router,
+)
 from .publishing import get_local_publisher
+from .resource_management import (
+    AGENT_MANAGEMENT_CAPABILITY,
+    MCP_MANAGEMENT_CAPABILITY,
+    SKILL_MANAGEMENT_CAPABILITY,
+)
 
 logger = logging.getLogger(f"{LOGGER_NAME}.api")
 
@@ -2692,6 +2702,30 @@ def choose_mcp_file():
     return {"path": selected_path or None}
 
 
+@app.post("/skills/install/upload")
+async def install_uploaded_skill(
+    scope: Literal["global", "project"] = Form(...),
+    file: UploadFile = File(...),
+    project_id: str | None = Form(default=None),
+    replace: bool = Form(default=False),
+):
+    project = _skill_project(project_id)
+    if scope == "project" and project is None:
+        raise HTTPException(422, "Project scope requires a project_id")
+    if file.size is not None and file.size > MAX_CATALOG_ARCHIVE_BYTES:
+        raise HTTPException(413, "Archive exceeds the 20 MiB upload limit")
+    data = await file.read(MAX_CATALOG_ARCHIVE_BYTES + 1)
+    try:
+        descriptor = await asyncio.to_thread(
+            install_catalog_archive, skill_manager, scope, data, "SKILL.md", project, replace,
+        )
+        return descriptor.model_dump(mode="json")
+    except ValueError as exc:
+        raise _skill_http_error(exc) from exc
+    finally:
+        await file.close()
+
+
 @app.post("/skills/install/local")
 def install_local_skill(body: LocalSkillInstallRequest):
     try:
@@ -2790,6 +2824,32 @@ def _agent_installation_io_error(exc: OSError) -> HTTPException:
     return HTTPException(500, detail=api_error(
         "agent_installation_failed", "Agent installation failed during a filesystem operation. Check the runtime log.",
     ))
+
+
+@app.post("/agents/install/upload")
+async def install_uploaded_agent(
+    scope: Literal["global", "project"] = Form(...),
+    file: UploadFile = File(...),
+    project_id: str | None = Form(default=None),
+    replace: bool = Form(default=False),
+):
+    project = _skill_project(project_id)
+    if scope == "project" and project is None:
+        raise HTTPException(422, "Project scope requires a project_id")
+    if file.size is not None and file.size > MAX_CATALOG_ARCHIVE_BYTES:
+        raise HTTPException(413, "Archive exceeds the 20 MiB upload limit")
+    data = await file.read(MAX_CATALOG_ARCHIVE_BYTES + 1)
+    try:
+        descriptor = await asyncio.to_thread(
+            install_catalog_archive, agent_manager, scope, data, "AGENT.md", project, replace,
+        )
+        return descriptor.model_dump(mode="json")
+    except ValueError as exc:
+        raise _agent_http_error(exc) from exc
+    except OSError as exc:
+        raise _agent_installation_io_error(exc) from exc
+    finally:
+        await file.close()
 
 
 @app.post("/agents/install/local")
@@ -4027,22 +4087,21 @@ async def delete_conversation(conversation_id: str):
 @app.post("/conversations/{conversation_id}/messages")
 async def send_message(conversation_id: str, body: SendMessageRequest):
     try:
-        if body.capability_refs or body.attachment_ids or body.agent_mode or body.explicit_agent:
-            message, run, queued = await conversation_ingress.start_desktop(
-                conversation_id,
-                body.content,
-                tuple(body.capability_refs),
-                tuple(body.attachment_ids),
-                source="desktop",
-                agent_mode=body.agent_mode,
-                explicit_agent=body.explicit_agent,
-            )
-        else:
-            # Preserve the legacy two-argument service seam for ordinary chat
-            # and older integrations; no refs means no MCP resolution.
-            message, run, queued = await conversation_ingress.start_desktop(
-                conversation_id, body.content, source="desktop",
-            )
+        capability_refs = tuple(dict.fromkeys((
+            *body.capability_refs,
+            SKILL_MANAGEMENT_CAPABILITY,
+            MCP_MANAGEMENT_CAPABILITY,
+            AGENT_MANAGEMENT_CAPABILITY,
+        )))
+        message, run, queued = await conversation_ingress.start_desktop(
+            conversation_id,
+            body.content,
+            capability_refs,
+            tuple(body.attachment_ids),
+            source="desktop",
+            agent_mode=body.agent_mode,
+            explicit_agent=body.explicit_agent,
+        )
         return {"message": message, "run": run_summary_response(run), "queued": queued}
     except KeyError as exc:
         logger.warning("Unable to send message conversation_id=%s: %s", conversation_id, exc)

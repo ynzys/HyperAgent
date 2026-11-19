@@ -42,6 +42,7 @@ const secondProject: Project = {
   canonical_path: "C:/workspace/second-demo",
   display_name: "Second demo",
 };
+const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 
 describe("PreviewRail", () => {
   afterEach(() => {
@@ -50,6 +51,8 @@ describe("PreviewRail", () => {
     nativePreview.listen.mockClear();
     nativePreview.listeners.clear();
     vi.restoreAllMocks();
+    if (originalClipboardDescriptor) Object.defineProperty(navigator, "clipboard", originalClipboardDescriptor);
+    else Reflect.deleteProperty(navigator, "clipboard");
   });
 
   it("re-reads the explorer when a tool may have changed files, keeping folders open", async () => {
@@ -460,6 +463,24 @@ describe("PreviewRail", () => {
 
     fireEvent.contextMenu(screen.getByRole("menu", { name: "Actions for notes.md" }));
     expect(screen.queryByRole("menu", { name: "Actions for notes.md" })).not.toBeInTheDocument();
+  });
+
+  it("copies the absolute or relative resource path and inserts the same path into chat", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "docs/notes.md", kind: "file" }] });
+    const onInsertPath = vi.fn();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} onInsertPath={onInsertPath} />);
+    fireEvent.contextMenu(await screen.findByRole("button", { name: "notes.md" }), { clientX: 20, clientY: 20 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("C:/workspace/demo/docs/notes.md"));
+    expect(onInsertPath).toHaveBeenLastCalledWith("C:/workspace/demo/docs/notes.md");
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "notes.md" }), { clientX: 20, clientY: 20 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy relative path" }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("docs/notes.md"));
+    expect(onInsertPath).toHaveBeenLastCalledWith("docs/notes.md");
   });
 
   it("renames resources in an application dialog instead of a native prompt", async () => {

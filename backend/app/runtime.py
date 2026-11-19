@@ -3758,6 +3758,70 @@ class _McpRunToolSetGroup:
                 logger.warning("Unable to release MCP Run session", exc_info=True)
 
 
+def _snapshot_checkpoint_thread(checkpointer: Any, thread_id: str) -> tuple[dict[tuple[str, str], tuple[Any, ...]], dict[tuple[str, str, str, int], tuple[Any, ...]]]:
+    """Capture the checkpoint rows that belong to a thread before a Run."""
+
+    with checkpointer.cursor(transaction=False) as cursor:
+        checkpoints = {
+            (row[0], row[1]): tuple(row)
+            for row in cursor.execute(
+                "SELECT checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata "
+                "FROM checkpoints WHERE thread_id = ?",
+                (thread_id,),
+            )
+        }
+        writes = {
+            (row[0], row[1], row[2], row[3]): tuple(row)
+            for row in cursor.execute(
+                "SELECT checkpoint_ns, checkpoint_id, task_id, idx, channel, type, value "
+                "FROM writes WHERE thread_id = ?",
+                (thread_id,),
+            )
+        }
+    return checkpoints, writes
+
+
+def _restore_checkpoint_thread(
+    checkpointer: Any,
+    thread_id: str,
+    snapshot: tuple[dict[tuple[str, str], tuple[Any, ...]], dict[tuple[str, str, str, int], tuple[Any, ...]]],
+) -> None:
+    """Discard checkpoint mutations made by an unsuccessful Run, preserving prior history."""
+
+    checkpoints, writes = snapshot
+    with checkpointer.cursor() as cursor:
+        current_checkpoints = cursor.execute(
+            "SELECT checkpoint_ns, checkpoint_id FROM checkpoints WHERE thread_id = ?",
+            (thread_id,),
+        ).fetchall()
+        for checkpoint_ns, checkpoint_id in current_checkpoints:
+            if (checkpoint_ns, checkpoint_id) not in checkpoints:
+                cursor.execute(
+                    "DELETE FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?",
+                    (thread_id, checkpoint_ns, checkpoint_id),
+                )
+
+        current_writes = cursor.execute(
+            "SELECT checkpoint_ns, checkpoint_id, task_id, idx, channel, type, value "
+            "FROM writes WHERE thread_id = ?",
+            (thread_id,),
+        ).fetchall()
+        for row in current_writes:
+            key = (row[0], row[1], row[2], row[3])
+            original = writes.get(key)
+            if original is None:
+                cursor.execute(
+                    "DELETE FROM writes WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ? AND task_id = ? AND idx = ?",
+                    (thread_id, *key),
+                )
+            elif tuple(row) != original:
+                cursor.execute(
+                    "UPDATE writes SET channel = ?, type = ?, value = ? "
+                    "WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ? AND task_id = ? AND idx = ?",
+                    (*original[4:], thread_id, *key),
+                )
+
+
 class DeepAgentsAdapter:
     """Maps a HydroAgent Run to Deep Agents while retaining SDK-owned state."""
 
@@ -5224,52 +5288,70 @@ class DeepAgentsAdapter:
                                             "configurable": {"thread_id": request.thread_id},
                                             "callbacks": [tool_event_callback],
                                         }
+                                        checkpoint_snapshot = (
+                                            _snapshot_checkpoint_thread(checkpointer, request.thread_id)
+                                            if request.cancel_event is not None
+                                            else None
+                                        )
+                                        restore_checkpoint = False
                                         try:
-                                            for chunk in agent.stream(
-                                                invocation,
-                                                config=config,
-                                                stream_mode="messages",
-                                            ):
-                                                if request.cancel_event and request.cancel_event.is_set():
-                                                    return
-                                                if not first_chunk_received:
-                                                    first_chunk_received = True
-                                                    log_timing("model_first_stream_chunk")
-                                                message, metadata = chunk
-                                                if isinstance(metadata, dict) and metadata.get("lc_source") == "summarization":
-                                                    # The stream can replay an existing synthetic summary before a tool
-                                                    # step. The checkpoint fingerprint below is the authoritative signal
-                                                    # that a new compaction actually occurred in this Run.
-                                                    continue
-                                                parts = response_filter.feed(message)
-                                                for part in parts:
+                                            try:
+                                                for chunk in agent.stream(
+                                                    invocation,
+                                                    config=config,
+                                                    stream_mode="messages",
+                                                ):
+                                                    if request.cancel_event and request.cancel_event.is_set():
+                                                        return
+                                                    if not first_chunk_received:
+                                                        first_chunk_received = True
+                                                        log_timing("model_first_stream_chunk")
+                                                    message, metadata = chunk
+                                                    if isinstance(metadata, dict) and metadata.get("lc_source") == "summarization":
+                                                        # The stream can replay an existing synthetic summary before a tool
+                                                        # step. The checkpoint fingerprint below is the authoritative signal
+                                                        # that a new compaction actually occurred in this Run.
+                                                        continue
+                                                    parts = response_filter.feed(message)
+                                                    for part in parts:
+                                                        if part.kind == "reasoning":
+                                                            if not reasoning_tap.captured:
+                                                                publish("reasoning", part.text)
+                                                        else:
+                                                            response_parts.append(part.text)
+                                                            publish("chunk", (part.text, {}))
+                                                for part in response_filter.finish():
                                                     if part.kind == "reasoning":
-                                                        # The wire tap already published what this
-                                                        # stream carries; the parsed message would
-                                                        # only duplicate it.
                                                         if not reasoning_tap.captured:
                                                             publish("reasoning", part.text)
                                                     else:
                                                         response_parts.append(part.text)
                                                         publish("chunk", (part.text, {}))
-                                            for part in response_filter.finish():
-                                                if part.kind == "reasoning":
-                                                    if not reasoning_tap.captured:
-                                                        publish("reasoning", part.text)
-                                                else:
-                                                    response_parts.append(part.text)
-                                                    publish("chunk", (part.text, {}))
-                                        except Exception as exc:
-                                            # Flush any assistant text the filter still holds before
-                                            # reporting the worker error so the tail is not lost (R-8).
-                                            for part in response_filter.finish():
-                                                if part.kind == "reasoning":
-                                                    if not reasoning_tap.captured:
-                                                        publish("reasoning", part.text)
-                                                else:
-                                                    response_parts.append(part.text)
-                                                    publish("chunk", (part.text, {}))
-                                            raise
+                                            except Exception:
+                                                restore_checkpoint = True
+                                                # Flush any assistant text the filter still holds before
+                                                # reporting the worker error so the tail is not lost (R-8).
+                                                for part in response_filter.finish():
+                                                    if part.kind == "reasoning":
+                                                        if not reasoning_tap.captured:
+                                                            publish("reasoning", part.text)
+                                                    else:
+                                                        response_parts.append(part.text)
+                                                        publish("chunk", (part.text, {}))
+                                                raise
+                                        finally:
+                                            if (
+                                                checkpoint_snapshot is not None
+                                                and (
+                                                    restore_checkpoint
+                                                    or (request.cancel_event is not None and request.cancel_event.is_set())
+                                                )
+                                            ):
+                                                _restore_checkpoint_thread(
+                                                    checkpointer,
+                                                    request.thread_id,
+                                                    checkpoint_snapshot,
+                                                )
                                         state = agent.get_state(config)
                                         if state.interrupts:
                                             value = state.interrupts[0].value

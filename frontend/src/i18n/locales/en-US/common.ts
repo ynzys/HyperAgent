@@ -3,6 +3,7 @@ import type { MessageCatalog } from "../../types";
 export const common = {
   "auth.emailVerified": "Email verified. API and service access are ready. Sign in to get started.",
   "auth.registrationSubmitted": "Registration submitted. Check your email and follow the verification link to activate your account.",
+  "auth.usernameExists": "That username is already in use. Change it and submit again.",
   "auth.registrationEmailNotice": "After submitting, check your email and follow the verification link to activate your account.",
   "auth.invitationCodeHelp": "Need an invitation code? Contact the administrator:",
   "common.loading": "Loading...",

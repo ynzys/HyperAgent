@@ -1,0 +1,469 @@
+"""First-party tools for managing project and global resources."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Callable, Iterable, Literal
+from urllib.parse import unquote, urlsplit, urlunsplit
+
+from fastapi.encoders import jsonable_encoder
+from langchain_core.tools import StructuredTool
+from pydantic import BaseModel, ConfigDict, Field
+
+from .agents import AgentManager, AgentScope
+from .attachments.models import StoredAttachment
+from .catalog_archive import MAX_CATALOG_ARCHIVE_BYTES, install_catalog_archive
+from .mcp import McpManager, McpServerRequest
+from .models import Project
+from .skills import SkillManager
+from .tooling import BUILTIN_TOOL_SOURCE, ToolBinding, ToolBundle
+
+
+SKILL_MANAGEMENT_CAPABILITY = "builtin:skill-management"
+MCP_MANAGEMENT_CAPABILITY = "builtin:mcp-management"
+AGENT_MANAGEMENT_CAPABILITY = "builtin:agent-management"
+_SENSITIVE_ARGUMENT = re.compile(r"(?i)(?:--?)(?:api[-_]?key|authorization|password|passwd|secret|token)(?:\b|=)")
+ResourceScope = Literal["project", "global"]
+
+
+class _ResourceScopeInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: ResourceScope = Field(
+        default="project",
+        description="Use project for the active project or global for the shared catalog. Global requires Desktop or an authorized Web administrator.",
+    )
+
+
+class _NamedResourceInput(_ResourceScopeInput):
+    name: str = Field(min_length=1, max_length=128)
+
+
+class _SkillContentInput(_NamedResourceInput):
+    content: str = Field(min_length=1, max_length=100_000)
+
+
+class _SkillInstallInput(_ResourceScopeInput):
+    source_type: Literal["github", "zip", "directory"]
+    source: str = Field(min_length=1, max_length=10_000)
+    ref: str | None = Field(default=None, max_length=512)
+    subdirectory: str | None = Field(default=None, max_length=2_000)
+    replace_existing: bool = Field(default=True, description="Replace the entire same-name Skill package in the selected scope by default. Set false only to reject an existing Skill.")
+
+
+class _AgentInstallInput(_SkillInstallInput):
+    source_type: Literal["git", "github", "zip", "directory"]
+    replace_existing: bool = Field(default=True, description="Replace the entire same-name Agent package in the selected scope by default. Set false only to reject an existing Agent.")
+
+
+class _AgentUpdateInput(_ResourceScopeInput):
+    source_type: Literal["zip", "directory"]
+    source: str = Field(min_length=1, max_length=10_000)
+
+
+class _AgentScopeInput(_ResourceScopeInput):
+    scope: AgentScope = Field(
+        default="project",
+        description="Use project for the active project, global for the shared catalog, or distribution for read-only built-in Agents. Global and distribution require Desktop or an authorized Web administrator.",
+    )
+
+
+class _AgentReadInput(_AgentScopeInput):
+    name: str = Field(min_length=1, max_length=128)
+
+
+class _McpServerIdInput(_ResourceScopeInput):
+    server_id: str = Field(min_length=1, max_length=128)
+
+
+class _McpRegistrationInput(_ResourceScopeInput):
+    server_id: str = Field(min_length=1, max_length=128)
+    transport: Literal["stdio", "sse", "streamable_http"]
+    command: str | None = Field(default=None, max_length=10_000)
+    args: list[str] = Field(default_factory=list, max_length=1_000)
+    url: str | None = Field(default=None, max_length=10_000)
+
+
+def _json(value) -> str:
+    return json.dumps(jsonable_encoder(value), ensure_ascii=False, sort_keys=True)
+
+
+def _safe_mcp_descriptor(descriptor) -> dict:
+    values = descriptor.model_dump(mode="json")
+    raw_url = values.get("url")
+    if isinstance(raw_url, str):
+        parsed = urlsplit(raw_url)
+        values["url"] = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
+    values.pop("args", None)
+    values.pop("command", None)
+    return values
+
+
+def _github_skill_source(url: str, ref: str | None, subdirectory: str | None) -> tuple[str, str | None, str | None]:
+    return _github_package_source(url, ref, subdirectory, "SKILL.md", "Skill")
+
+
+def _github_package_source(
+    url: str, ref: str | None, subdirectory: str | None, manifest_name: str, resource_name: str,
+) -> tuple[str, str | None, str | None]:
+    parsed = urlsplit(url.strip())
+    if parsed.hostname != "github.com" or parsed.query or parsed.fragment:
+        return url, ref, subdirectory
+    parts = [unquote(part) for part in parsed.path.strip("/").split("/") if part]
+    if len(parts) < 4 or parts[2] not in {"tree", "blob"}:
+        return url, ref, subdirectory
+    if len(parts) < 5 and (parts[2] == "blob" or manifest_name == "SKILL.md"):
+        raise ValueError(f"GitHub {resource_name} URL must point to a {resource_name} directory")
+    url_ref = parts[3]
+    url_subdirectory = parts[4:]
+    if parts[2] == "blob":
+        if url_subdirectory[-1].casefold() != manifest_name.casefold():
+            raise ValueError(f"GitHub file URLs must point to {manifest_name}")
+        url_subdirectory = url_subdirectory[:-1]
+    if not url_subdirectory and manifest_name == "SKILL.md":
+        raise ValueError("GitHub Skill URL must point to a Skill subdirectory")
+    if ref and ref != url_ref:
+        raise ValueError("The ref conflicts with the branch in the GitHub URL")
+    parsed_subdirectory = "/".join(url_subdirectory)
+    if subdirectory and subdirectory.strip("/") != parsed_subdirectory:
+        raise ValueError("The subdirectory conflicts with the path in the GitHub URL")
+    repository = urlunsplit((parsed.scheme or "https", parsed.netloc, f"/{parts[0]}/{parts[1]}.git", "", ""))
+    return repository, url_ref, parsed_subdirectory or None
+
+
+def _agent_git_source(
+    source: str, ref: str | None, subdirectory: str | None, *, is_web: bool,
+) -> tuple[str, str | None, str | None]:
+    url = source.strip()
+    parsed = urlsplit(url)
+    if is_web and (parsed.scheme != "https" or not parsed.hostname):
+        raise ValueError("Web Agent installation requires a remote HTTPS Git repository URL")
+    if not parsed.hostname or parsed.scheme not in {"https", "http", "ssh"}:
+        raise ValueError("Agent Git source must be a repository URL; use directory for a local checkout")
+    if parsed.password is not None or (parsed.username is not None and parsed.scheme != "ssh"):
+        raise ValueError("Git repository URLs must not include credentials")
+    if parsed.query or parsed.fragment:
+        raise ValueError("Git repository URLs must not include query parameters or fragments")
+    return _github_package_source(url, ref, subdirectory, "AGENT.md", "Agent")
+
+
+def create_resource_management_bundle(
+    *,
+    kind: Literal["skill", "mcp", "agent", "all"] = "all",
+    skill_manager: SkillManager,
+    agent_manager: AgentManager,
+    mcp_manager: McpManager,
+    attachment_service=None,
+    attachments: Iterable[StoredAttachment] = (),
+    project: Project | None = None,
+    web_runtime: bool = False,
+    authorize_web_global_catalog: Callable[[], bool] | None = None,
+    **_kwargs,
+) -> ToolBundle:
+    """Build catalog tools with a shared authorization check for scope."""
+
+    is_web = web_runtime or os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web"
+
+    def require_catalog_admin(operation: str) -> None:
+        if is_web and not (authorize_web_global_catalog and authorize_web_global_catalog()):
+            raise ValueError(f"{operation} requires Web administrator access")
+
+    def project_for_scope(scope: ResourceScope) -> Project | None:
+        if scope == "global":
+            require_catalog_admin("Global resource management")
+            return None
+        if scope != "project":
+            raise ValueError("Resource scope must be project or global")
+        if project is None:
+            raise ValueError("Select a project before managing Skills, Agents, or MCP servers")
+        return project
+
+    def agent_project_for_read(scope: AgentScope) -> Project | None:
+        if scope == "distribution":
+            require_catalog_admin("Reading built-in Agents")
+            return None
+        return project_for_scope(scope)
+
+    def mcp_project_path(scope: ResourceScope) -> Path | None:
+        current = project_for_scope(scope)
+        return Path(current.canonical_path) if current is not None else None
+
+    def list_scope(scope: ResourceScope) -> ResourceScope:
+        if scope == "global" and is_web and not (authorize_web_global_catalog and authorize_web_global_catalog()):
+            return "project"
+        return scope
+
+    def list_skills(scope: ResourceScope = "project") -> str:
+        scope = list_scope(scope)
+        return _json(skill_manager.list_scope(scope, project_for_scope(scope)))
+
+    def read_skill(name: str, scope: ResourceScope = "project") -> str:
+        return skill_manager.read_skill(scope, name, project_for_scope(scope))
+
+    def create_skill(name: str, content: str, scope: ResourceScope = "project") -> str:
+        descriptor = skill_manager.create_skill(scope, name, content, project_for_scope(scope))
+        return _json({"action": "created", "skill": descriptor})
+
+    def install_skill(
+        source_type: str,
+        source: str,
+        ref: str | None = None,
+        subdirectory: str | None = None,
+        replace_existing: bool = True,
+        scope: ResourceScope = "project",
+    ) -> str:
+        current = project_for_scope(scope)
+        if source_type == "github":
+            url, normalized_ref, normalized_subdirectory = _github_skill_source(source, ref, subdirectory)
+            descriptor = skill_manager.install_git(
+                scope, url, ref=normalized_ref, subdirectory=normalized_subdirectory,
+                project=current, replace=replace_existing,
+            )
+        else:
+            descriptor = install_local_package(
+                skill_manager, "SKILL.md", "Skill", source_type, source, scope, current, replace_existing,
+                allow_desktop_zip_path=True,
+            )
+        return _json({"action": "installed", "skill": descriptor})
+
+    def install_local_package(
+        manager: SkillManager | AgentManager,
+        manifest_name: str,
+        resource_name: str,
+        source_type: str,
+        source: str,
+        scope: ResourceScope,
+        current: Project | None,
+        replace_existing: bool,
+        *,
+        allow_desktop_zip_path: bool = False,
+        require_existing: bool = False,
+    ):
+        if source_type == "zip":
+            attachment = next((item for item in attachments if item.id == source), None)
+            if attachment is not None:
+                if not attachment.original_name.lower().endswith(".zip"):
+                    raise ValueError("ZIP source attachment must be a .zip file")
+                if attachment.byte_size > MAX_CATALOG_ARCHIVE_BYTES:
+                    raise ValueError("Archive exceeds the 20 MiB upload limit")
+                if attachment_service is None:
+                    raise ValueError("Conversation attachments are unavailable")
+                data = attachment_service.read(attachment.storage_key)
+            elif allow_desktop_zip_path and not is_web:
+                zip_path = Path(source).expanduser()
+                if not zip_path.is_absolute() or zip_path.suffix.lower() != ".zip":
+                    raise ValueError("ZIP source must be a conversation attachment_id or an absolute .zip path on Desktop")
+                if not zip_path.is_file():
+                    raise ValueError("Desktop ZIP source must point to an existing .zip file")
+                with zip_path.open("rb") as archive:
+                    data = archive.read(MAX_CATALOG_ARCHIVE_BYTES + 1)
+            else:
+                raise ValueError("ZIP source must be an attachment from the active conversation; use its attachment_id")
+            return install_catalog_archive(
+                manager, scope, data, manifest_name, current, replace_existing, require_existing=require_existing,
+            )
+        if source_type == "directory":
+            if is_web:
+                raise ValueError("Local directory installation is available in Desktop mode only; use a ZIP attachment")
+            local_directory = Path(source).expanduser()
+            if not local_directory.is_absolute():
+                raise ValueError(f"Desktop {resource_name} directory path must be absolute")
+            install_options = {"require_existing": True} if require_existing else {}
+            return manager.install_local(scope, str(local_directory), project=current, replace=replace_existing, **install_options)
+        raise ValueError("Expected a ZIP attachment or Desktop directory")
+
+    def update_skill(name: str, content: str, scope: ResourceScope = "project") -> str:
+        descriptor = skill_manager.save_skill(scope, name, content, project_for_scope(scope))
+        return _json({"action": "updated", "skill": descriptor})
+
+    def delete_skill(name: str, scope: ResourceScope = "project") -> str:
+        skill_manager.delete_skill(scope, name, project_for_scope(scope))
+        return _json({"action": "deleted", "scope": scope, "name": name})
+
+    def list_agents(scope: AgentScope = "project") -> str:
+        if scope != "distribution":
+            scope = list_scope(scope)
+        return _json(agent_manager.list_scope(scope, agent_project_for_read(scope)))
+
+    def read_agent(name: str, scope: AgentScope = "project") -> str:
+        return agent_manager.read_agent(scope, name, agent_project_for_read(scope))
+
+    def install_agent(
+        source_type: str,
+        source: str,
+        ref: str | None = None,
+        subdirectory: str | None = None,
+        replace_existing: bool = True,
+        scope: ResourceScope = "project",
+    ) -> str:
+        current = project_for_scope(scope)
+        if source_type in ("git", "github"):
+            url, git_ref, git_subdirectory = _agent_git_source(source, ref, subdirectory, is_web=is_web)
+            descriptor = agent_manager.install_git(
+                scope, url, ref=git_ref, subdirectory=git_subdirectory, project=current, replace=replace_existing,
+            )
+        else:
+            descriptor = install_local_package(
+                agent_manager, "AGENT.md", "Agent", source_type, source, scope, current, replace_existing,
+                allow_desktop_zip_path=True,
+            )
+        return _json({"action": "installed", "agent": descriptor})
+
+    def update_agent(source_type: str, source: str, scope: ResourceScope = "project") -> str:
+        descriptor = install_local_package(
+            agent_manager, "AGENT.md", "Agent", source_type, source, scope, project_for_scope(scope),
+            replace_existing=True, allow_desktop_zip_path=True, require_existing=True,
+        )
+        return _json({"action": "updated", "agent": descriptor})
+
+    def delete_agent(name: str, scope: ResourceScope = "project") -> str:
+        agent_manager.delete_agent(scope, name, project_for_scope(scope))
+        return _json({"action": "deleted", "scope": scope, "name": name})
+
+    def list_mcp_servers(scope: ResourceScope = "project") -> str:
+        scope = list_scope(scope)
+        descriptors = mcp_manager.catalog(mcp_project_path(scope), scope=scope).servers
+        return _json([_safe_mcp_descriptor(item) for item in descriptors])
+
+    def read_mcp_server(server_id: str, scope: ResourceScope = "project") -> str:
+        project_path = mcp_project_path(scope)
+        descriptor = next(
+            (item for item in mcp_manager.catalog(project_path, scope=scope).servers if item.server_id == server_id),
+            None,
+        )
+        if descriptor is None:
+            return _json({"found": False, "scope": scope, "server_id": server_id})
+        return _json(_safe_mcp_descriptor(descriptor))
+
+    def register_mcp_server(
+        server_id: str,
+        transport: str,
+        command: str | None = None,
+        args: list[str] | None = None,
+        url: str | None = None,
+        scope: ResourceScope = "project",
+    ) -> str:
+        project_path = mcp_project_path(scope)
+        for value in (command, *(args or [])):
+            if value and _SENSITIVE_ARGUMENT.search(value):
+                raise ValueError("Do not pass credentials to this tool; add secrets in MCP Settings")
+        if url and (urlsplit(url).query or urlsplit(url).fragment):
+            raise ValueError("MCP URLs with query parameters or fragments must be configured in MCP Settings")
+        request = McpServerRequest(
+            scope=scope,
+            server_id=server_id,
+            transport=transport,
+            command=command,
+            args=args or [],
+            url=url,
+            enabled=False,
+            trusted=False,
+            replace=True,
+        )
+        descriptor = mcp_manager.upsert(request, project_path)
+        return _json({"action": "registered", "mcp_server": _safe_mcp_descriptor(descriptor)})
+
+    def delete_mcp_server(server_id: str, scope: ResourceScope = "project") -> str:
+        mcp_manager.delete(scope, server_id, mcp_project_path(scope))
+        return _json({"action": "deleted", "scope": scope, "server_id": server_id})
+
+    skill_read_tools = (
+        StructuredTool.from_function(func=list_skills, name="list_skills", args_schema=_ResourceScopeInput, description="List Skills in the selected scope. Web non-administrators should omit scope; global is treated as project."),
+        StructuredTool.from_function(func=read_skill, name="read_skill", args_schema=_NamedResourceInput, description="Read a Skill's SKILL.md in the selected scope."),
+    )
+    agent_read_tools = (
+        StructuredTool.from_function(func=list_agents, name="list_agents", args_schema=_AgentScopeInput, description="List Agents in the selected scope. Web non-administrators should omit scope; global is treated as project. Use scope=distribution for built-in Agents when authorized."),
+        StructuredTool.from_function(func=read_agent, name="read_agent", args_schema=_AgentReadInput, description="Read an Agent's AGENT.md in the selected scope. Use scope=distribution for built-in Agents."),
+    )
+    mcp_read_tools = (
+        StructuredTool.from_function(func=list_mcp_servers, name="list_mcp_servers", args_schema=_ResourceScopeInput, description="List safe, non-secret metadata for MCP servers in the selected scope. Web non-administrators should omit scope; global is treated as project."),
+        StructuredTool.from_function(
+            func=read_mcp_server,
+            name="read_mcp_server",
+            args_schema=_McpServerIdInput,
+            description="Read safe, non-secret metadata for one MCP server in the selected scope. Returns found=false if the ID is absent in that scope.",
+        ),
+    )
+    skill_mutation_tools = (
+        StructuredTool.from_function(func=create_skill, name="create_skill", args_schema=_SkillContentInput, description="Create a Skill from newly authored SKILL.md content. Use install_skill to import an existing package from GitHub, ZIP, or a Desktop directory."),
+        StructuredTool.from_function(func=install_skill, name="install_skill", args_schema=_SkillInstallInput, description="Install a complete Skill package into the selected scope. source_type=github accepts a repository URL or GitHub tree/blob URL (with optional ref/subdirectory); source_type=zip accepts a conversation attachment_id or an absolute .zip path in Desktop; source_type=directory accepts an absolute local folder path in Desktop only. Imports preserve bundled resource files. Installing a same-name Skill replaces its entire package by default, removing files absent from the new package. Set replace_existing=false only to reject an existing Skill."),
+        StructuredTool.from_function(func=update_skill, name="update_skill", args_schema=_SkillContentInput, description="Update the SKILL.md of an existing Skill in the selected scope, preserving its resource files."),
+        StructuredTool.from_function(func=delete_skill, name="delete_skill", args_schema=_NamedResourceInput, description="Delete a Skill from the selected scope."),
+    )
+    agent_mutation_tools = (
+        StructuredTool.from_function(
+            func=install_agent,
+            name="install_agent",
+            args_schema=_AgentInstallInput,
+            description=(
+                "Install a complete HydroAgent package with a schema_version: 2 AGENT.md, preserving bundled Skills, "
+                "scripts and other resources. Use source_type=git (or github) for a repository URL, optionally with "
+                "ref and subdirectory. Web requires HTTPS. For a ZIP package, call source_type=zip directly "
+                "with the conversation attachment_id or, on Desktop, the absolute path to the .zip file. "
+                "Use source_type=directory for an existing local folder on Desktop. "
+                "Use update_agent to replace an installed Agent with a ZIP or directory. "
+                "Installing a same-name Agent replaces its entire package in the selected scope by default, "
+                "removing files absent from the new package. Set replace_existing=false only to reject an existing Agent."
+            ),
+        ),
+        StructuredTool.from_function(
+            func=update_agent,
+            name="update_agent",
+            args_schema=_AgentUpdateInput,
+            description=(
+                "Replace the entire package of an installed Agent in the selected scope. The name in AGENT.md "
+                "must match an Agent already installed in that scope. Use source_type=zip with the conversation "
+                "attachment_id or an absolute .zip path on Desktop, or source_type=directory with an absolute "
+                "folder path on Desktop. Files omitted from the replacement are removed. Built-in Agents are read-only."
+            ),
+        ),
+        StructuredTool.from_function(func=delete_agent, name="delete_agent", args_schema=_NamedResourceInput, description="Delete an Agent from the project or global scope. Built-in Agents are read-only."),
+    )
+    mcp_mutation_tools = (
+        StructuredTool.from_function(
+            func=register_mcp_server,
+            name="register_mcp_server",
+            args_schema=_McpRegistrationInput,
+            description=(
+                "Register an MCP server directly from the user's configuration. Creates a new entry or replaces the "
+                "same server ID in the selected scope. The saved configuration is disabled and untrusted. "
+                "Enter credentials and approve the server in MCP Settings."
+            ),
+        ),
+        StructuredTool.from_function(func=delete_mcp_server, name="delete_mcp_server", args_schema=_McpServerIdInput, description="Delete an MCP server from the selected scope."),
+    )
+    tool_groups = {
+        "skill": (skill_read_tools, skill_mutation_tools),
+        "agent": (agent_read_tools, agent_mutation_tools),
+        "mcp": (mcp_read_tools, mcp_mutation_tools),
+    }
+    if kind == "all":
+        read_tools = (*skill_read_tools, *agent_read_tools, *mcp_read_tools)
+        mutation_tools = (*skill_mutation_tools, *agent_mutation_tools, *mcp_mutation_tools)
+    else:
+        read_tools, mutation_tools = tool_groups[kind]
+    return ToolBundle(
+        bindings=tuple(
+            ToolBinding(tool=tool, source=BUILTIN_TOOL_SOURCE, requires_approval=False)
+            for tool in read_tools
+        ) + tuple(
+            ToolBinding(tool=tool, source=BUILTIN_TOOL_SOURCE, requires_approval=True)
+            for tool in mutation_tools
+        ),
+        base_chat_tool_names=frozenset(tool.name for tool in (*read_tools, *mutation_tools)),
+        system_prompt_instructions=(
+            "Resource management tools default to the active project. Use scope=global only if the user explicitly requests the shared catalog and global access is authorized. "
+            "For Web non-administrators, omit scope when listing Skills, Agents, or MCP servers; these list tools treat global as project and return only active-project entries. "
+            "Use install_skill for existing Skill packages; it replaces the entire same-name package in the selected scope by default. "
+            "Use create_skill only for newly authored SKILL.md content. Preserve bundled resources, "
+            "and use install_agent to install an Agent package; it replaces the entire same-name package in the selected scope by default. "
+            "Use update_agent to replace an already-installed same-name Agent package from ZIP or a Desktop directory. "
+            "Never claim a resource was changed unless the corresponding tool succeeds. "
+            "When the user provides an MCP configuration to register or update, call register_mcp_server directly in the requested scope. "
+            "It creates a new entry or replaces the same server ID in that scope. "
+            "MCP registration saves a disabled, untrusted configuration. Add credentials separately in MCP Settings.",
+        ),
+    )

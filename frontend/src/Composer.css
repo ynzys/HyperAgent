@@ -279,8 +279,7 @@
 .composer-agent-clear:hover { background: var(--surface-hover); color: var(--text-strong); }
 
 .composer-network-menu {
-  right: 0;
-  left: auto;
+  left: 0;
   width: min(360px, calc(100vw - 32px));
 }
 .composer-network-option { grid-template-columns: 18px minmax(0, 1fr) 18px; padding: 11px 12px; }

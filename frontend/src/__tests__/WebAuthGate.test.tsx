@@ -514,6 +514,25 @@ describe("Web registration messages", () => {
     expect(api.webAuth.register).toHaveBeenCalledWith(expect.objectContaining({ invite_code: "AB12CD34EF56" }));
   });
 
+  it("keeps the registration form open and asks for a different username when it is taken", async () => {
+    vi.mocked(api.webAuth.me).mockRejectedValue(new Error("not logged in"));
+    vi.mocked(api.webAuth.register).mockResolvedValue({ code: "username_exists", message: "Login name is already in use." });
+    render(<WebAuthGate />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "注册" }));
+    fireEvent.change(screen.getByLabelText("登录名"), { target: { value: "existing-user" } });
+    fireEvent.change(screen.getByLabelText("邮箱"), { target: { value: "new@example.com" } });
+    fireEvent.change(screen.getByLabelText("显示名称"), { target: { value: "New User" } });
+    fireEvent.change(screen.getByLabelText("邀请码"), { target: { value: "AB12CD34EF56" } });
+    fireEvent.change(document.querySelector('input[autocomplete="new-password"]')!, { target: { value: "a-long-registration-password" } });
+    fireEvent.change(screen.getByLabelText("确认密码"), { target: { value: "a-long-registration-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "提交注册" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("That username is already in use. Change it and submit again.");
+    expect(screen.getByLabelText("登录名")).toHaveValue("existing-user");
+    expect(screen.getByRole("button", { name: "提交注册" })).toBeInTheDocument();
+  });
+
   it("verifies an email only once when StrictMode replays the effect", async () => {
     window.history.replaceState({}, "", "/#/verify-email?token=one-time-token");
     vi.mocked(api.webAuth.verifyEmail).mockResolvedValue({ account: account("user"), message: "verified" });

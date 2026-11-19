@@ -12,6 +12,8 @@ from pathlib import Path
 from threading import RLock
 from xml.etree import ElementTree
 
+from ..catalog_archive import MAX_CATALOG_ARCHIVE_BYTES, MAX_CATALOG_ARCHIVE_FILES
+
 
 MAX_FILE_BYTES = 100 * 1024 * 1024
 MAX_VIDEO_FILE_BYTES = 500 * 1024 * 1024
@@ -42,6 +44,7 @@ SUPPORTED_FILE_TYPES: dict[str, tuple[str, str]] = {
     ".docx": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Word"),
     ".xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel"),
     ".pptx": ("application/vnd.openxmlformats-officedocument.presentationml.presentation", "PowerPoint"),
+    ".zip": ("application/zip", "ZIP archive"),
 }
 VIDEO_EXTENSIONS = {".avi", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".webm"}
 _OFFICE_MAIN_PARTS = {
@@ -64,14 +67,17 @@ def validate_file(path: Path, original_name: str) -> tuple[str, int]:
     suffix = Path(original_name.replace("\\", "/")).suffix.lower()
     media_type = SUPPORTED_FILE_TYPES.get(suffix, (None, ""))[0]
     if media_type is None:
-        raise InvalidFile("Supported files: TXT, Markdown, CSV, JSON, HTML, PDF, DOCX, XLSX, PPTX")
+        raise InvalidFile("Supported files: TXT, Markdown, CSV, JSON, HTML, PDF, DOCX, XLSX, PPTX, ZIP")
     size = path.stat().st_size
     if size <= 0:
         raise InvalidFile("Select a non-empty file")
-    if size > MAX_FILE_BYTES:
-        raise InvalidFile("Files must be 100 MiB or smaller")
+    maximum_size = MAX_CATALOG_ARCHIVE_BYTES if suffix == ".zip" else MAX_FILE_BYTES
+    if size > maximum_size:
+        raise InvalidFile("ZIP archives must be 20 MiB or smaller" if suffix == ".zip" else "Files must be 100 MiB or smaller")
     if suffix in _OFFICE_MAIN_PARTS:
         _validate_office_package(path, suffix)
+    elif suffix == ".zip":
+        _validate_zip_archive(path)
     elif suffix == ".pdf":
         with path.open("rb") as handle:
             if handle.read(5) != b"%PDF-":
@@ -86,7 +92,26 @@ def validate_file(path: Path, original_name: str) -> tuple[str, int]:
 
 def max_file_bytes_for_name(original_name: str) -> int:
     suffix = Path(original_name.replace("\\", "/")).suffix.casefold()
+    if suffix == ".zip":
+        return MAX_CATALOG_ARCHIVE_BYTES
     return MAX_VIDEO_FILE_BYTES if suffix in VIDEO_EXTENSIONS else MAX_FILE_BYTES
+
+
+def _validate_zip_archive(path: Path) -> None:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            entries = archive.infolist()
+            if len(entries) > MAX_CATALOG_ARCHIVE_FILES:
+                raise InvalidFile("ZIP archive contains too many entries")
+            total_size = 0
+            for entry in entries:
+                if entry.flag_bits & 0x1:
+                    raise InvalidFile("Encrypted ZIP archives are not supported")
+                total_size += entry.file_size
+                if total_size > MAX_CATALOG_ARCHIVE_BYTES:
+                    raise InvalidFile("Expanded ZIP archive exceeds 20 MiB")
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise InvalidFile("The file is not a readable ZIP archive") from exc
 
 
 def _validate_text(path: Path) -> None:

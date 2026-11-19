@@ -443,6 +443,22 @@ describe("Composer image attachments", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("", [], [audioAttachment]));
   });
 
+  it("sends a ZIP as a chat attachment alongside the installation request", async () => {
+    const zipAttachment = { ...attachment, id: "zip-1", original_name: "field-notes.zip", media_type: "application/zip", kind: "file" as const, width: null, height: null };
+    const upload = vi.spyOn(api, "uploadFileAttachment").mockResolvedValue(zipAttachment);
+    const onSend = renderComposer();
+    const file = new File(["zip"], "field-notes.zip", { type: "application/zip" });
+    const input = document.querySelector(".composer-image-input") as HTMLInputElement;
+    expect(input.accept.split(",")).toContain(".zip");
+
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(await screen.findByText("field-notes.zip")).toBeInTheDocument();
+    expect(upload).toHaveBeenCalledWith("conversation-1", file);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Install this Skill into the current project." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Install this Skill into the current project.", [], [zipAttachment]));
+  });
+
   it("shows a video icon for a selected video attachment", async () => {
     const videoAttachment = { ...attachment, id: "video-1", original_name: "clip.mp4", media_type: "video/mp4", kind: "video" as const, width: null, height: null };
     vi.spyOn(api, "uploadFileAttachment").mockResolvedValue(videoAttachment);

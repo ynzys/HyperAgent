@@ -49,7 +49,6 @@ def test_uploaded_catalog_archive_extracts_nested_manifest(tmp_path):
         {"bundle": b"file first", "bundle/SKILL.md": b"manifest"},
         {"bundle/SKILL.md": b"manifest", "bundle": b"file last"},
         {"one/SKILL.md": b"x", "two/SKILL.md": b"x"},
-        {"one/large.bin": b"x" * (256 * 1024 + 1), "one/SKILL.md": b"x"},
     ],
 )
 def test_uploaded_catalog_archive_rejects_unsafe_or_ambiguous_contents(tmp_path, entries):

@@ -1192,7 +1192,7 @@ async function webAuthRequest<T>(path: string, init?: RequestInit): Promise<T> {
   } catch (requestError) {
     if (requestError instanceof DOMException && requestError.name === "AbortError") {
       throw new Error(method === "POST" && path === "/register"
-        ? "注册请求超时，请检查 SMTP 配置后重试；已发送的部分不会创建可登录账号。"
+        ? "注册请求超时，请稍后重试。"
         : "Web 请求超时，请确认 Runtime 正常运行后重试。");
     }
     throw requestError;
@@ -1291,7 +1291,7 @@ const webAuth = {
     if (result.csrf_token) webCsrfToken = result.csrf_token;
     return result;
   },
-  register: (input: { login: string; email: string; display_name: string; password: string; password_confirm: string; invite_code: string }) => webAuthRequest<{ message: string }>("/register", { method: "POST", body: JSON.stringify(input) }),
+  register: (input: { login: string; email: string; display_name: string; password: string; password_confirm: string; invite_code: string }) => webAuthRequest<{ message: string; code?: "username_exists" }>("/register", { method: "POST", body: JSON.stringify(input) }),
   requestPasswordReset: (email: string) => webAuthRequest<{ message: string }>("/password-reset/request", { method: "POST", body: JSON.stringify({ email }) }),
   confirmPasswordReset: (token: string, new_password: string) => webAuthRequest<{ message: string }>("/password-reset/confirm", { method: "POST", body: JSON.stringify({ token, new_password }) }),
   setAccountStatus: (id: string, status: WebAccount["status"], password?: string) => webAuthRequest<{ account: WebAccount; cleanup?: string }>(`/admin/accounts/${encodeURIComponent(id)}/status`, { method: "PUT", body: JSON.stringify({ status, ...(password ? { password } : {}) }) }),
@@ -1854,11 +1854,12 @@ export const api = {
     ? webCatalogRequest<SkillDescriptor>("/admin/catalog/skills/install-git", { method: "POST", body: JSON.stringify(input) })
     : request<SkillDescriptor>("/skills/install/git", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
   uploadSkillArchive: (input: { scope: SkillScope; file: File; project_id?: string; replace?: boolean }) => {
-    if (!IS_WEB_MODE) return Promise.reject(new Error("Archive installation is available in Web mode only"));
     const body = new FormData(); body.set("scope", input.scope); body.set("file", input.file);
     if (input.project_id) body.set("project_id", input.project_id);
     if (input.replace) body.set("replace", "true");
-    return webCatalogRequest<SkillDescriptor>("/admin/catalog/skills/install-upload", { method: "POST", body });
+    return IS_WEB_MODE
+      ? webCatalogRequest<SkillDescriptor>("/admin/catalog/skills/install-upload", { method: "POST", body })
+      : request<SkillDescriptor>("/skills/install/upload", { method: "POST", body });
   },
   refreshGitSkill: (scope: SkillScope, name: string, projectId?: string) => IS_WEB_MODE
     ? webCatalogRequest<SkillDescriptor>(`/admin/catalog/skills/${scope}/${encodeURIComponent(name)}/refresh${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" })
@@ -1888,11 +1889,12 @@ export const api = {
     ? webCatalogRequest<AgentDescriptor>("/admin/catalog/agents/install-git", { method: "POST", body: JSON.stringify(input) })
     : request<AgentDescriptor>("/agents/install/git", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
   uploadAgentArchive: (input: { scope: MutableAgentScope; file: File; project_id?: string; replace?: boolean }) => {
-    if (!IS_WEB_MODE) return Promise.reject(new Error("Archive installation is available in Web mode only"));
     const body = new FormData(); body.set("scope", input.scope); body.set("file", input.file);
     if (input.project_id) body.set("project_id", input.project_id);
     if (input.replace) body.set("replace", "true");
-    return webCatalogRequest<AgentDescriptor>("/admin/catalog/agents/install-upload", { method: "POST", body });
+    return IS_WEB_MODE
+      ? webCatalogRequest<AgentDescriptor>("/admin/catalog/agents/install-upload", { method: "POST", body })
+      : request<AgentDescriptor>("/agents/install/upload", { method: "POST", body });
   },
   refreshGitAgent: (scope: MutableAgentScope, name: string, projectId?: string) => IS_WEB_MODE
     ? webCatalogRequest<AgentDescriptor>(`/admin/catalog/agents/${scope}/${encodeURIComponent(name)}/refresh${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" })

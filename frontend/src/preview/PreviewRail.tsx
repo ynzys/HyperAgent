@@ -12,7 +12,7 @@ import "./PreviewRail.css";
 
 type CachedContent = { content: string; revision: string | null; loading: boolean; error: string | null; dirty: boolean; encoding?: string | null };
 export type MessageImagePreview = { id: string; name: string; url: string; requestId: string };
-type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; occluded?: boolean; workspaceRevision?: number; onClose?: () => void; onNotice: (message: string) => void; onRecognizeImage?: (path: string) => Promise<void>; canRecognizeImages?: boolean; messageImagePreview?: MessageImagePreview | null; previewOpenRequest?: PreviewOpenRequest | null };
+type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; occluded?: boolean; workspaceRevision?: number; onClose?: () => void; onNotice: (message: string) => void; onInsertPath?: (path: string) => void; onRecognizeImage?: (path: string) => Promise<void>; canRecognizeImages?: boolean; messageImagePreview?: MessageImagePreview | null; previewOpenRequest?: PreviewOpenRequest | null };
 type ResourceMenuState = { item: TreeItem; position: { x: number; y: number } };
 type ProjectPreviewWorkspace = {
   projectId: string;
@@ -135,7 +135,7 @@ function resourceTabIcon(tab: ResourceTab) {
   }
 }
 
-export function PreviewRail({ project, workspaceKey, open, occluded = false, workspaceRevision = 0, onClose, onNotice, onRecognizeImage, canRecognizeImages = false, messageImagePreview = null, previewOpenRequest = null }: PreviewRailProps) {
+export function PreviewRail({ project, workspaceKey, open, occluded = false, workspaceRevision = 0, onClose, onNotice, onInsertPath, onRecognizeImage, canRecognizeImages = false, messageImagePreview = null, previewOpenRequest = null }: PreviewRailProps) {
   const { t } = useI18n();
   const [workspaces, setWorkspaces] = useState<Record<string, ProjectPreviewWorkspace>>({});
   const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
@@ -624,6 +624,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
 
   async function copyActivePath() {
     if (!activeTab || activeTab.kind !== "file") return;
+    onInsertPath?.(activeTab.path);
     try {
       await navigator.clipboard.writeText(activeTab.path);
     } catch {
@@ -632,6 +633,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
   }
 
   async function copyLocalPath(path: string) {
+    onInsertPath?.(path);
     try {
       await navigator.clipboard.writeText(path);
     } catch {
@@ -643,11 +645,22 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
     if (!project) return;
     const separator = project.canonical_path.includes("\\") ? "\\" : "/";
     const absolutePath = `${project.canonical_path.replace(/[\\/]+$/, "")}${separator}${path.replaceAll("/", separator)}`;
+    onInsertPath?.(absolutePath);
     try {
       await navigator.clipboard.writeText(absolutePath);
       setResourceMenu(null);
     } catch {
       onNotice(t("preview.unableCopyPath"));
+    }
+  }
+
+  async function copyResourceRelativePath(path: string) {
+    onInsertPath?.(path);
+    try {
+      await navigator.clipboard.writeText(path);
+      setResourceMenu(null);
+    } catch {
+      onNotice(t("preview.unableCopyRelative"));
     }
   }
 
@@ -935,7 +948,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
         </section>
       </>}
     </div>
-    {resourceMenu && <ResourceContextMenu item={resourceMenu.item} position={resourceMenu.position} onClose={() => setResourceMenu(null)} onRename={() => beginResourceRename(resourceMenu.item)} onCopyPath={() => void copyResourcePath(resourceMenu.item.path)} onRecognizeImage={() => { const path = resourceMenu.item.path; setResourceMenu(null); if (onRecognizeImage) void onRecognizeImage(path); else onNotice(t("preview.recognizeChat")); }} imageRecognitionDisabled={!canRecognizeImages} onDelete={() => void deleteResource(resourceMenu.item)} showExternalAction={!IS_WEB_MODE} onOpenExternally={() => { setResourceMenu(null); if (project) void openResourceExternally(project.id, resourceMenu.item.path, resourceMenu.item.kind === "directory"); }} />}
+    {resourceMenu && <ResourceContextMenu item={resourceMenu.item} position={resourceMenu.position} onClose={() => setResourceMenu(null)} onRename={() => beginResourceRename(resourceMenu.item)} onCopyPath={() => void copyResourcePath(resourceMenu.item.path)} onCopyRelativePath={() => void copyResourceRelativePath(resourceMenu.item.path)} onRecognizeImage={() => { const path = resourceMenu.item.path; setResourceMenu(null); if (onRecognizeImage) void onRecognizeImage(path); else onNotice(t("preview.recognizeChat")); }} imageRecognitionDisabled={!canRecognizeImages} onDelete={() => void deleteResource(resourceMenu.item)} showExternalAction={!IS_WEB_MODE} onOpenExternally={() => { setResourceMenu(null); if (project) void openResourceExternally(project.id, resourceMenu.item.path, resourceMenu.item.kind === "directory"); }} />}
     {renameTarget && <div className="resource-rename-backdrop" role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget) cancelResourceRename(); }}>
       <form className="resource-rename-dialog" role="dialog" aria-modal="true" aria-labelledby="resource-rename-title" onSubmit={(event) => void submitResourceRename(event)} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); cancelResourceRename(); } }}>
         <h2 id="resource-rename-title">{t("preview.renameResource", { name: renameTarget.name })}</h2>

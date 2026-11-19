@@ -113,6 +113,7 @@ function Harness({ hooksRef }: { hooksRef: { current: ReturnType<typeof useRunLi
     null,
     createElement("span", { "data-testid": "transcript" }, state.conversation?.messages.map((message) => message.content).join("|") || ""),
     createElement("span", { "data-testid": "active" }, String(Boolean(state.activeRunIdsByConversation[conversationId]))),
+    createElement("span", { "data-testid": "active-run-status" }, state.conversation?.conversation.active_run_status || ""),
     createElement("span", { "data-testid": "workspace-revision" }, String(state.workspaceRevision)),
     state.notice && createElement("span", { role: "alert" }, state.notice),
   );
@@ -184,6 +185,69 @@ describe("run recovery", () => {
     await act(async () => { eventHandler!({ kind: "end", sequence: null, payload: {} }); });
     await waitFor(() => expect(screen.getByTestId("active")).toHaveTextContent("false"));
     expect(screen.getByRole("alert")).toHaveTextContent("could not be refreshed");
+  });
+
+  it("clears the active status when a failed run cannot refresh its final detail", async () => {
+    let eventHandler: ((event: RunEvent) => void) | null = null;
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      eventHandler = handler;
+      return { close: vi.fn() };
+    });
+    vi.spyOn(api, "conversation").mockRejectedValue(new Error("offline"));
+
+    const hooksRef: { current: ReturnType<typeof useRunLifecycle> | null } = { current: null };
+    render(createElement(Harness, { hooksRef }));
+    await act(async () => { hooksRef.current!.ensureRunWatched(conversationId, [runningRun]); });
+
+    await act(async () => {
+      eventHandler!({ kind: "error", sequence: 1, payload: { code: "service_error", message: "missing executable" } });
+    });
+
+    await waitFor(() => expect(screen.getByTestId("active")).toHaveTextContent("false"));
+    expect(screen.getByTestId("active-run-status")).toBeEmptyDOMElement();
+    expect(screen.getByRole("alert")).toHaveTextContent("could not be refreshed");
+  });
+
+  it("keeps a completed reply and retries when the final conversation request times out", async () => {
+    vi.restoreAllMocks();
+    vi.useFakeTimers();
+    try {
+      let eventHandler: ((event: RunEvent) => void) | undefined;
+      vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+        eventHandler = handler;
+        return { close: vi.fn() };
+      });
+      const persisted = detail([{ ...runningRun, status: "succeeded" }]);
+      persisted.messages.push({
+        ...userMessage, id: "assistant-1", role: "assistant", content: "Complete Skill list",
+      });
+      const read = vi.spyOn(api, "conversation")
+        .mockImplementationOnce((_id, signal) => new Promise((_resolve, reject) => {
+          signal!.addEventListener("abort", () => reject(signal!.reason), { once: true });
+        }))
+        .mockResolvedValueOnce(persisted);
+
+      const hooksRef: { current: ReturnType<typeof useRunLifecycle> | null } = { current: null };
+      render(createElement(Harness, { hooksRef }));
+      await act(async () => { hooksRef.current!.ensureRunWatched(conversationId, [runningRun]); });
+      await act(async () => {
+        eventHandler!({ kind: "assistant_delta", sequence: 1, payload: { text: "Complete Skill" } });
+        eventHandler!({ kind: "completed", sequence: 2, payload: {} });
+      });
+
+      expect(screen.getByTestId("active")).toHaveTextContent("false");
+      expect(screen.getByTestId("active-run-status")).toBeEmptyDOMElement();
+      expect(screen.getByTestId("transcript")).toHaveTextContent("Continue|Complete Skill");
+      expect(read).toHaveBeenCalledTimes(1);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId("transcript")).toHaveTextContent("Continue|Complete Skill list");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
   });
 });
 

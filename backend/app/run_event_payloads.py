@@ -272,6 +272,8 @@ def tool_action_details(action: Any, *, truncate: bool = True) -> list[dict[str,
     if not isinstance(args, dict):
         return []
     details: list[dict[str, str]] = []
+    if args.get("scope") in ("global", "project"):
+        details.append({"label": "scope", "value": args["scope"]})
     seen_labels: set[str] = set()
     for key, label in _SAFE_TOOL_ARG_LABELS.items():
         if key not in args:

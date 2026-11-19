@@ -262,10 +262,18 @@ export function useRunLifecycle({
       const runs = runStatus
         ? current.runs.map((run) => run.id === runId && ACTIVE_RUN_STATUSES.has(run.status) ? { ...run, status: runStatus } : run)
         : current.runs;
-      const conversation = runStatus ? { ...current.conversation, active_run_status: runStatus } : current.conversation;
+      const conversation = runStatus
+        ? { ...current.conversation, active_run_status: ACTIVE_RUN_STATUSES.has(runStatus) ? runStatus : null }
+        : current.conversation;
       return { ...current, messages, runs, conversation };
     }});
-    if (runStatus) dispatch({ type: "SET_CONVERSATION_RUN_STATUS", conversationId, status: runStatus });
+    if (runStatus) {
+      dispatch({
+        type: "SET_CONVERSATION_RUN_STATUS",
+        conversationId,
+        status: ACTIVE_RUN_STATUSES.has(runStatus) ? runStatus : null,
+      });
+    }
   }
 
   function applyApprovalEvent(conversationId: string, runId: string, kind: "approval_required" | "approval_resolved", payload: unknown) {
@@ -355,7 +363,13 @@ export function useRunLifecycle({
       // A Run is the last chance to notice files we could not attribute to one tool call.
       dispatch({ type: "INCREMENT_WORKSPACE_REVISION" });
       try {
-        const refreshed = snapshot || await readConversationForRecovery(conversationId);
+        const refreshed = snapshot || await readConversationForRecovery(conversationId).catch((error: unknown) => {
+          // The terminal event has already released the composer. Retry a transient read failure once.
+          if (terminalEventReceived && isCurrent() && navigator.onLine !== false && error instanceof TypeError) {
+            return readConversationForRecovery(conversationId);
+          }
+          throw error;
+        });
         if (!isCurrent()) return;
         if (selectedConversationIdRef.current === conversationId) {
           dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {

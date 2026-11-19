@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 from pathlib import Path
 
 import pytest
@@ -11,9 +12,11 @@ from app.models import ApprovalDecision, PermissionDecision, RunStatus, RuntimeE
 from app.run_event_payloads import approval_tool_review_summaries, tool_action_summaries
 from app.service import RuntimeService
 from app.store import Store
+from app.resource_management import SKILL_MANAGEMENT_CAPABILITY
 from app.web_access import WEB_ACCESS_CAPABILITY
 from app.web_research import WEB_RESEARCH_CAPABILITY
 from app.product import env_name
+from app.web_identity import WebIdentityStore
 
 
 def test_approval_review_summaries_keep_full_redacted_commands():
@@ -31,6 +34,11 @@ def test_approval_review_summaries_keep_full_redacted_commands():
         "index": 1,
         "details": [{"label": "command", "value": "set API_KEY=[REDACTED] && " + ("echo detailed-step && " * 20) + "echo done"}],
     }]
+
+
+def test_approval_review_shows_explicit_catalog_scope():
+    review = approval_tool_review_summaries([{"name": "delete_skill", "args": {"scope": "global"}}])
+    assert review == [{"index": 1, "details": [{"label": "scope", "value": "global"}]}]
 
 
 def test_approval_review_summaries_redact_header_credentials():
@@ -281,6 +289,95 @@ def tool_runtime(tmp_path: Path, pre_interrupt_text: str | None = None, repeat_i
     adapter = InterruptingAdapter(pre_interrupt_text, repeat_interrupt_after_resume=repeat_interrupt_after_resume)
     service.adapter = adapter
     return service, store, project, conversation, adapter
+
+
+def test_project_resource_tools_receive_the_active_conversation_project(tmp_path: Path):
+    async def scenario() -> None:
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        store = Store(tmp_path / "state" / "foundation.sqlite3")
+        project = store.open_project(str(workspace))
+        conversation = store.create_conversation(project.id)
+        service = RuntimeService(store)
+        results: list[str] = []
+
+        class ResourceToolAdapter:
+            def effective_context(self, _thread_id: str):
+                return None
+
+            async def start(self, request):
+                list_skills = next(
+                    tool for tool in request.builtin_tool_bundle.tools if tool.name == "list_skills"
+                )
+                results.append(list_skills.invoke({}))
+                yield RuntimeEvent(kind="completed")
+
+        service.adapter = ResourceToolAdapter()
+        _message, run, queued = await service.start(
+            conversation.id,
+            "List project Skills",
+            (SKILL_MANAGEMENT_CAPABILITY,),
+        )
+
+        assert queued is False
+        await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
+        assert results == ["[]"]
+
+    asyncio.run(scenario())
+
+
+def test_run_checks_current_admin_role_for_global_catalog_tools(tmp_path: Path):
+    async def scenario() -> None:
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        store = Store(tmp_path / "runtime.sqlite3")
+        identity = WebIdentityStore(tmp_path / "identity.sqlite3")
+        admin, token = identity.create_pending_account(
+            login="admin", email="admin@example.test", display_name="Admin", password="long-test-password",
+        )
+        identity.verify_email(token)
+        with identity._lock:
+            identity._conn.execute("UPDATE web_accounts SET role='admin' WHERE id=?", (admin.id,))
+        project = store.open_project(str(workspace))
+        conversation = store.create_conversation(project.id)
+        service = RuntimeService(store, billing_store=identity)
+        service.skill_manager.create_skill(
+            "global", "global-only", "---\nname: global-only\ndescription: Global Skill\n---\n\nGlobal.\n",
+        )
+        service.skill_manager.create_skill(
+            "project", "project-only", "---\nname: project-only\ndescription: Project Skill\n---\n\nProject.\n", project,
+        )
+        results: list[list[str]] = []
+
+        class ResourceToolAdapter:
+            def effective_context(self, _thread_id: str):
+                return None
+
+            async def start(self, request):
+                tool = next(tool for tool in request.builtin_tool_bundle.tools if tool.name == "list_skills")
+                results.append([item["name"] for item in json.loads(tool.invoke({"scope": "global"}))])
+                yield RuntimeEvent(kind="completed")
+
+        async def run(**kwargs):
+            _message, result, _queued = await service.start(
+                conversation.id, "List Skills", (SKILL_MANAGEMENT_CAPABILITY,), **kwargs,
+            )
+            await wait_for(lambda: store.run(result.id).status is RunStatus.SUCCEEDED)
+
+        service.adapter = ResourceToolAdapter()
+        try:
+            await run(billing_account_id=admin.id)
+            await run(web_catalog_admin_id=admin.id)
+            with identity._lock:
+                identity._conn.execute("UPDATE web_accounts SET role='user' WHERE id=?", (admin.id,))
+            await run(web_catalog_admin_id=admin.id)
+            assert results == [["project-only"], ["global-only"], ["project-only"]]
+        finally:
+            await service.shutdown()
+            identity.close()
+            store.close()
+
+    asyncio.run(scenario())
 
 
 def test_approval_decision_is_idempotent_after_conversation_permission_changes(tmp_path: Path):

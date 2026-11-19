@@ -1286,6 +1286,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         if (activePreviewWorkspaceKey) dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: false });
       }}
       onNotice={(message) => dispatch({ type: "SET", key: "notice", value: message })}
+      onInsertPath={(path) => updateComposerSessionState((current) => ({ ...current, draft: path }))}
       onRecognizeImage={recognizePreviewImage}
       canRecognizeImages={Boolean(state.conversation && state.conversation.conversation.lifecycle_state === "active" && canRecognize)}
       messageImagePreview={messageImagePreview?.conversationId === state.conversation?.conversation.id ? messageImagePreview : null}

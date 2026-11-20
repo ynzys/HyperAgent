@@ -1079,47 +1079,141 @@ class RuntimeService:
             return bool(snapshot["enable_general_purpose_subagent"])
         return self.store.application_settings().enable_general_purpose_subagent
 
-    def _launch_run(self, run) -> None:
-        if self._closing:
-            raise RuntimeError("Runtime is shutting down")
-        cancel_event = threading.Event()
-        inputs = self.store.run_input_messages(run.id)
-        if not inputs:
-            raise RuntimeError(f"Run {run.id} has no user input messages")
-        prompt = _run_input_prompt(inputs[0]) if len(inputs) == 1 else (
-            "The following messages were sent consecutively as additions to one request. "
-            "Treat later messages as clarifications and answer them together.\n\n"
-            + "\n\n".join(f"Message {index}:\n{_run_input_prompt(message)}" for index, message in enumerate(inputs, start=1))
-        )
-        # Publish the real lifecycle state before scheduling the worker so the
-        # message response cannot briefly report a Run as queued after launch.
-        run = self.store.mark_run(run.id, RunStatus.RESOLVING)
-        self._cancel_events[run.id] = cancel_event
-        attachments = tuple(self.store.attachments_for_conversation(run.conversation_id))
-        resume = run.capability_snapshot.get("native_resume")
-        task = asyncio.create_task(
-            self._execute(run.id, prompt, self._profile_for_run(run), self._capability_for_run(run), run.permission_policy, resume if isinstance(resume, dict) else None, cancel_event, attachments)
-        )
-        self._tasks[run.id] = task
-        task.add_done_callback(lambda completed: self._on_execute_done(run.id, completed))
-        self._publish_run_event("run.started", run.conversation_id, run.id, RunStatus.RESOLVING.value)
+    def _fail_run(self, run_id: str, code: str, message: str) -> bool:
+        """Persist a Run failure and close its transcript without touching prior replies."""
+
+        run = self.store.run(run_id)
+        if run.status not in _ACTIVE_RUN_STATUSES and run.status is not RunStatus.FAILED:
+            return False
+        was_active = run.status in _ACTIVE_RUN_STATUSES
+        if was_active:
+            run = self.store.mark_run(
+                run_id,
+                RunStatus.FAILED,
+                error=(code, message),
+                from_statuses=_TERMINAL_FROM_STATUSES,
+            )
+            if run.status is not RunStatus.FAILED:
+                return False
+
+        assistants = [
+            item for item in self.store.conversation_detail(run.conversation_id).messages
+            if item.run_id == run_id and item.role == "assistant"
+        ]
+        if assistants:
+            assistant = assistants[-1]
+            if assistant.state == "streaming":
+                suffix = f"Unable to continue: {message}"
+                self.store.append_message(
+                    assistant.id,
+                    f"\n\n{suffix}" if assistant.content else suffix,
+                    complete=True,
+                )
+        else:
+            self.store.create_completed_assistant_message(run_id, f"Unable to continue: {message}")
+
+        # Publish the terminal marker last so an SSE client that sees it can
+        # immediately refresh a fully finalized transcript.
+        events = self.store.events_for_run(run_id)
+        if not any(kind == "error" for kind, _payload in events):
+            self.store.add_event(run_id, "error", {"code": code, "message": message})
+        return was_active
+
+    def _launch_run(self, run) -> bool:
+        """Prepare and schedule one Run; return False after a fully recorded failure."""
+
+        try:
+            if self._closing:
+                raise RuntimeError("Runtime is shutting down")
+            cancel_event = threading.Event()
+            inputs = self.store.run_input_messages(run.id)
+            if not inputs:
+                raise RuntimeError(f"Run {run.id} has no user input messages")
+            prompt = _run_input_prompt(inputs[0]) if len(inputs) == 1 else (
+                "The following messages were sent consecutively as additions to one request. "
+                "Treat later messages as clarifications and answer them together.\n\n"
+                + "\n\n".join(f"Message {index}:\n{_run_input_prompt(message)}" for index, message in enumerate(inputs, start=1))
+            )
+            profile = self._profile_for_run(run)
+            capability = self._capability_for_run(run)
+            attachments = tuple(self.store.attachments_for_conversation(run.conversation_id))
+            resume = run.capability_snapshot.get("native_resume")
+
+            run = self.store.mark_run(run.id, RunStatus.RESOLVING)
+            task = asyncio.create_task(
+                self._execute(
+                    run.id, prompt, profile, capability, run.permission_policy,
+                    resume if isinstance(resume, dict) else None, cancel_event, attachments,
+                )
+            )
+            self._cancel_events[run.id] = cancel_event
+            self._tasks[run.id] = task
+            task.add_done_callback(
+                lambda completed, conversation_id=run.conversation_id:
+                    self._on_execute_done(run.id, conversation_id, completed)
+            )
+        except Exception as exc:
+            logger.exception("Unable to launch Run conversation_id=%s run_id=%s", run.conversation_id, run.id)
+            try:
+                self._fail_run(run.id, "run_start_failed", str(exc))
+            except Exception:
+                logger.exception("Unable to persist Run startup failure run_id=%s", run.id)
+            return False
+
+        try:
+            self._publish_run_event("run.started", run.conversation_id, run.id, RunStatus.RESOLVING.value)
+        except Exception:
+            logger.exception("Unable to publish Run start event run_id=%s", run.id)
+        return True
 
     def _start_next_queued_run_locked(self, conversation_id: str):
-        if self._closing:
-            return None
-        if self.store.has_executing_run(conversation_id) or any(
-            not task.done() and self.store.run(run_id).conversation_id == conversation_id
-            for run_id, task in self._tasks.items()
-        ):
-            return None
-        run = self.store.next_queued_run(conversation_id)
-        if run:
-            self._launch_run(run)
-        return run
+        first_attempt = None
+        while not self._closing:
+            if self.store.has_executing_run(conversation_id) or any(
+                not task.done() and self.store.run(run_id).conversation_id == conversation_id
+                for run_id, task in self._tasks.items()
+            ):
+                return first_attempt
+            run = self.store.next_queued_run(conversation_id)
+            if run is None:
+                return first_attempt
+            if first_attempt is None:
+                first_attempt = run
+            if self._launch_run(run):
+                return first_attempt
+            try:
+                if self.store.run(run.id).status in _ACTIVE_RUN_STATUSES:
+                    logger.error(
+                        "Run startup failure could not be persisted; pausing queue advancement "
+                        "conversation_id=%s run_id=%s",
+                        conversation_id,
+                        run.id,
+                    )
+                    return first_attempt
+            except Exception:
+                logger.exception("Unable to inspect failed Run startup run_id=%s", run.id)
+                return first_attempt
+        return first_attempt
 
     async def _start_next_queued_run(self, conversation_id: str) -> None:
         async with self._lifecycle_lock(conversation_id):
             self._start_next_queued_run_locked(conversation_id)
+
+    async def _advance_queue_after_completion(self, conversation_id: str) -> None:
+        """Retry one transient queue-advancement failure without creating a retry loop."""
+
+        for attempt in range(2):
+            try:
+                await self._start_next_queued_run(conversation_id)
+                return
+            except Exception:
+                logger.exception(
+                    "Queued Run advancement failed conversation_id=%s attempt=%s",
+                    conversation_id,
+                    attempt + 1,
+                )
+                if attempt == 0:
+                    await asyncio.sleep(0.1)
 
     async def rename_conversation(self, conversation_id: str, title: str):
         async with self._lifecycle_lock(conversation_id):
@@ -1204,21 +1298,83 @@ class RuntimeService:
         self.store.add_event(run_id, event.kind, event.payload)
         return True
 
-    def _on_execute_done(self, run_id: str, task: asyncio.Task[None]) -> None:
+    def _on_execute_done(self, run_id: str, conversation_id: str, task: asyncio.Task[None]) -> None:
         self._tasks.pop(run_id, None)
         self._cancel_events.pop(run_id, None)
+        try:
+            if task.cancelled():
+                self._record_cancellation(run_id)
+            else:
+                failure = task.exception()
+                if failure is not None:
+                    logger.error(
+                        "Run worker exited unexpectedly conversation_id=%s run_id=%s",
+                        conversation_id,
+                        run_id,
+                        exc_info=(type(failure), failure, failure.__traceback__),
+                    )
+                    self._fail_run(run_id, "service_error", str(failure))
+        except Exception:
+            logger.exception("Unable to reconcile completed Run run_id=%s", run_id)
+
+        try:
+            run = self.store.run(run_id)
+            try:
+                self._publish_run_event("run.finished", conversation_id, run_id, run.status.value)
+            except Exception:
+                logger.exception("Unable to publish Run completion event run_id=%s", run_id)
+        except Exception:
+            logger.exception("Unable to read completed Run status run_id=%s", run_id)
+        finally:
+            if not self._closing:
+                try:
+                    queued = asyncio.create_task(self._advance_queue_after_completion(conversation_id))
+                    self._queue_tasks.add(queued)
+                    queued.add_done_callback(self._on_queue_task_done)
+                except Exception:
+                    logger.exception("Unable to schedule queued Run advancement conversation_id=%s", conversation_id)
+
+    def _on_queue_task_done(self, task: asyncio.Task[None]) -> None:
+        self._queue_tasks.discard(task)
         if task.cancelled():
-            self._record_cancellation(run_id)
-        run = self.store.run(run_id)
-        # One place to close the loop for every terminal path: success, failure,
-        # cancellation or an approval wait all leave `_execute` through here.
-        self._publish_run_event("run.finished", run.conversation_id, run_id, run.status.value)
-        if not self._closing:
-            queued = asyncio.create_task(self._start_next_queued_run(run.conversation_id))
-            self._queue_tasks.add(queued)
-            queued.add_done_callback(self._queue_tasks.discard)
+            return
+        try:
+            failure = task.exception()
+        except asyncio.CancelledError:
+            return
+        if failure is not None:
+            logger.error("Queued Run advancement failed", exc_info=(type(failure), failure, failure.__traceback__))
 
     async def _execute(
+        self,
+        run_id: str,
+        content: str,
+        profile,
+        capability: ModelCapability | None,
+        permission_policy,
+        resume: dict[str, object] | None,
+        cancel_event: threading.Event,
+        attachments,
+    ) -> None:
+        try:
+            await self._execute_inner(
+                run_id, content, profile, capability, permission_policy,
+                resume, cancel_event, attachments,
+            )
+        except asyncio.CancelledError:
+            try:
+                self._record_cancellation(run_id)
+            except Exception:
+                logger.exception("Unable to persist cancelled Run run_id=%s", run_id)
+            raise
+        except Exception as exc:
+            logger.exception("Run failed before normal execution handling run_id=%s", run_id)
+            try:
+                self._fail_run(run_id, "service_error", str(exc))
+            except Exception:
+                logger.exception("Unable to persist unexpected Run failure run_id=%s", run_id)
+
+    async def _execute_inner(
         self,
         run_id: str,
         content: str,
@@ -1541,12 +1697,7 @@ class RuntimeService:
                                 run_id,
                                 interrupt_id,
                             )
-                            error_event = RuntimeEvent(kind="error", payload={"code": "tool_approval_loop", "message": message})
-                            self.store.add_event(run_id, error_event.kind, error_event.payload)
-                            self.store.mark_run(run_id, RunStatus.FAILED, error=(error_event.payload["code"], error_event.payload["message"]), from_statuses=_TERMINAL_FROM_STATUSES)
-                            if assistant is None:
-                                assistant = self.store.create_assistant_message(run_id)
-                            self.store.append_message(assistant.id, f"Unable to continue: {message}", complete=True)
+                            self._fail_run(run_id, "tool_approval_loop", message)
                             return
                         if assistant is not None:
                             self.store.append_message(assistant.id, "", complete=True)
@@ -1582,11 +1733,12 @@ class RuntimeService:
                         )
                         return
                     elif event.kind == "error":
-                        self.store.add_event(run_id, event.kind, event.payload)
-                        self.store.mark_run(run_id, RunStatus.FAILED, error=(event.payload["code"], event.payload["message"]), from_statuses=_TERMINAL_FROM_STATUSES)
-                        if assistant is None:
-                            assistant = self.store.create_assistant_message(run_id)
-                        self.store.append_message(assistant.id, f"Unable to continue: {event.payload['message']}", complete=True)
+                        self._fail_run(
+                            run_id,
+                            str(event.payload.get("code") or "runtime_error"),
+                            str(event.payload.get("message") or "The Run failed."),
+                        )
+                        return
                     elif event.kind == "completed":
                         self.store.add_event(run_id, event.kind, event.payload)
                         if compaction_detected or pending_compaction_summary:
@@ -1612,12 +1764,7 @@ class RuntimeService:
                 raise
             except Exception as exc:
                 logger.exception("Run failed conversation_id=%s run_id=%s", run.conversation_id, run_id)
-                self.store.mark_run(run_id, RunStatus.FAILED, error=("service_error", str(exc)), from_statuses=_TERMINAL_FROM_STATUSES)
-                event = RuntimeEvent(kind="error", payload={"code": "service_error", "message": str(exc)})
-                self.store.add_event(run_id, event.kind, event.payload)
-                if assistant is None:
-                    assistant = self.store.create_assistant_message(run_id)
-                self.store.append_message(assistant.id, f"Unable to continue: {event.payload['message']}", complete=True)
+                self._fail_run(run_id, "service_error", str(exc))
             finally:
                 self.store.clear_manual_compaction_notices(run.conversation_id)
 

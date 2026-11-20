@@ -74,6 +74,14 @@ class SequencedAdapter:
         yield RuntimeEvent(kind="completed")
 
 
+class ErrorThenCompletedAdapter:
+    async def start(self, _request):
+        yield RuntimeEvent(kind="assistant_delta", payload={"text": "partial reply"})
+        yield RuntimeEvent(kind="error", payload={"code": "provider_error", "message": "provider failed"})
+        yield RuntimeEvent(kind="assistant_delta", payload={"text": "must not be appended"})
+        yield RuntimeEvent(kind="completed")
+
+
 class CompactingAdapter:
     async def start(self, _request):
         yield RuntimeEvent(kind="context_compacted", payload={"message": "Context compacted automatically. Full chat history is retained."})
@@ -350,6 +358,119 @@ def test_second_message_is_persisted_and_runs_after_the_active_run(tmp_path: Pat
         assert [message.content for message in detail.messages] == ["first", "reply: first", "second", "third", f"reply: {merged_prompt}"]
         assert [event.kind async for event in service.events(first_run.id)] == ["run.status", "assistant_delta", "completed"]
         assert [event.kind async for event in service.events(second_run.id)] == ["run.status", "assistant_delta", "completed"]
+
+    asyncio.run(scenario())
+
+
+def test_failed_queued_run_start_does_not_block_the_following_run(tmp_path: Path, monkeypatch):
+    async def scenario() -> None:
+        service, store, conversation_id = runtime_service(tmp_path)
+        adapter = SequencedAdapter()
+        service.adapter = adapter
+        _message, first, _queued = await service.start(conversation_id, "first")
+        await adapter.first_started.wait()
+        second = store.begin_run(conversation_id, "second", service._snapshot(None))[1]
+        third = store.begin_run(conversation_id, "third", service._snapshot(None))[1]
+
+        resolve_profile = service._profile_for_run
+
+        def fail_second(run):
+            if run.id == second.id:
+                raise RuntimeError("profile snapshot is invalid")
+            return resolve_profile(run)
+
+        monkeypatch.setattr(service, "_profile_for_run", fail_second)
+        adapter.release_first.set()
+
+        await wait_for(lambda: store.run(third.id).status is RunStatus.SUCCEEDED)
+        assert store.run(first.id).status is RunStatus.SUCCEEDED
+        assert store.run(second.id).status is RunStatus.FAILED
+        assert store.run(second.id).error_code == "run_start_failed"
+        assert store.run(third.id).status is RunStatus.SUCCEEDED
+
+    asyncio.run(scenario())
+
+
+def test_worker_initialization_failure_is_terminal_and_next_run_can_start(tmp_path: Path, monkeypatch):
+    async def scenario() -> None:
+        service, store, conversation_id = runtime_service(tmp_path)
+        adapter = SequencedAdapter()
+        service.adapter = adapter
+        original_threshold = service._auto_compact_threshold_for_run
+        failed_run_id: str | None = None
+
+        def fail_first_threshold(run):
+            if run.id == failed_run_id:
+                raise RuntimeError("failed while preparing worker state")
+            return original_threshold(run)
+
+        monkeypatch.setattr(service, "_auto_compact_threshold_for_run", fail_first_threshold)
+        _message, failed, _queued = await service.start(conversation_id, "will fail before adapter")
+        failed_run_id = failed.id
+        await wait_for(lambda: store.run(failed.id).status is RunStatus.FAILED)
+
+        _message, next_run, queued = await service.start(conversation_id, "next run")
+        assert not queued
+        await wait_for(lambda: store.run(next_run.id).status is RunStatus.SUCCEEDED)
+        assert store.run(failed.id).error_code == "service_error"
+
+    asyncio.run(scenario())
+
+
+def test_error_event_stops_consuming_later_run_events(tmp_path: Path):
+    async def scenario() -> None:
+        service, store, conversation_id = runtime_service(tmp_path)
+        service.adapter = ErrorThenCompletedAdapter()
+
+        _message, run, _queued = await service.start(conversation_id, "fail mid-stream")
+        await wait_for(lambda: store.run(run.id).status is RunStatus.FAILED)
+
+        detail = store.conversation_detail(conversation_id)
+        assistant = next(message for message in detail.messages if message.run_id == run.id and message.role == "assistant")
+        assert assistant.state == "complete"
+        assert assistant.content == "partial reply\n\nUnable to continue: provider failed"
+        assert "must not be appended" not in assistant.content
+        assert [kind for kind, _payload in store.events_for_run(run.id)] == [
+            "run.status", "assistant_delta", "error",
+        ]
+
+    asyncio.run(scenario())
+
+
+def test_run_finished_publish_failure_does_not_block_queued_run(tmp_path: Path, monkeypatch):
+    async def scenario() -> None:
+        service, store, conversation_id = runtime_service(tmp_path)
+        adapter = SequencedAdapter()
+        service.adapter = adapter
+        original_publish = service._publish_run_event
+        original_advance = service._start_next_queued_run
+        first_run_id: str | None = None
+        advance_failures = 0
+
+        def fail_first_finished(kind, event_conversation_id, run_id, status=None):
+            if kind == "run.finished" and run_id == first_run_id:
+                raise RuntimeError("event subscriber unavailable")
+            return original_publish(kind, event_conversation_id, run_id, status)
+
+        async def fail_first_queue_advance(conversation_id):
+            nonlocal advance_failures
+            if advance_failures == 0:
+                advance_failures += 1
+                raise RuntimeError("temporary lifecycle lock failure")
+            await original_advance(conversation_id)
+
+        monkeypatch.setattr(service, "_publish_run_event", fail_first_finished)
+        monkeypatch.setattr(service, "_start_next_queued_run", fail_first_queue_advance)
+        _message, first, _queued = await service.start(conversation_id, "first")
+        first_run_id = first.id
+        await adapter.first_started.wait()
+        _message, second, queued = await service.start(conversation_id, "second")
+        assert queued
+
+        adapter.release_first.set()
+        await asyncio.sleep(0.15)
+        await wait_for(lambda: store.run(second.id).status is RunStatus.SUCCEEDED)
+        assert store.run(first.id).status is RunStatus.SUCCEEDED
 
     asyncio.run(scenario())
 

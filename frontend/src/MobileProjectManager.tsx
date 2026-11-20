@@ -106,9 +106,9 @@ export function MobileProjectManager({ selectedId, onChanged, onClose, sessionKe
       {busy && <p role="status">{t("common.saving")}</p>}
     </ModalShell>
     {action?.kind === "create" && <CreateProjectDialog creating={busy} onCancel={closeAction} onCreate={(value) => void create(value)} />}
-    {action?.kind === "rename" && <ModalShell className="mobile-rename-dialog" labelledBy="mobile-project-rename-title" onClose={closeAction}>
+    {action?.kind === "rename" && <ModalShell className="mobile-rename-dialog" labelledBy="mobile-project-rename-title" focusInput onClose={closeAction}>
       <div className="mobile-rename-heading"><h2 id="mobile-project-rename-title">{t("mobile.renameProject")}</h2></div>
-      <form onSubmit={rename}><label>{t("workspace.projectName")}<input autoFocus value={name} onChange={(event) => setName(event.target.value)} disabled={busy} required maxLength={200} /></label><footer><button type="button" disabled={busy} onClick={closeAction}>{t("common.cancel")}</button><button type="submit" className="primary" disabled={busy || !name.trim()}>{t("common.save")}</button></footer></form>
+      <form onSubmit={rename}><label>{t("workspace.projectName")}<input autoFocus value={name} onFocus={(event) => event.currentTarget.select()} onChange={(event) => setName(event.target.value)} disabled={busy} required maxLength={200} /></label><footer><button type="button" disabled={busy} onClick={closeAction}>{t("common.cancel")}</button><button type="submit" className="primary" disabled={busy || !name.trim()}>{t("common.save")}</button></footer></form>
     </ModalShell>}
     {action?.kind === "archive" && <ArchiveProjectDialog project={action.project} archiving={busy} onCancel={closeAction} onConfirm={async () => { await mutate(() => api.archiveProject(action.project.id)); }} />}
     {action?.kind === "delete" && <DeleteProjectDialog project={action.project} deleting={busy} onCancel={closeAction} onConfirm={async () => { await mutate(() => api.deleteProject(action.project.id)); }} />}

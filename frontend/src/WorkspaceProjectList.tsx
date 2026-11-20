@@ -218,7 +218,7 @@ export function WorkspaceProjectList({
       {projects.length ? <SortableContext items={projects.map((item) => item.id)} strategy={verticalListSortingStrategy}>{projects.map((item) => {
         if (renamingProjectId === item.id) {
           return <form key={item.id} className="project-rename" onSubmit={(event) => void onRenameProject(event, item.id)}>
-            <input value={projectRenameValue} onChange={(event) => onProjectRenameValueChange(event.target.value)} autoFocus aria-label={t("workspace.projectName")} />
+            <input value={projectRenameValue} onFocus={(event) => event.currentTarget.select()} onChange={(event) => onProjectRenameValueChange(event.target.value)} autoFocus aria-label={t("workspace.projectName")} />
             <button type="submit" disabled={projectActionId === item.id} title={t("workspace.saveProjectName")} aria-label={t("workspace.saveProjectName")}><Check size={14} /></button>
             <button type="button" onClick={onCancelProjectRename} title={t("workspace.cancelRename")} aria-label={t("workspace.cancelRename")}><X size={14} /></button>
           </form>;

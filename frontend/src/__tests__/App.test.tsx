@@ -1081,6 +1081,21 @@ describe("App transcript scrolling", () => {
     expect(screen.queryByRole("menu", { name: "Actions for Demo" })).not.toBeInTheDocument();
   });
 
+  it("focuses and selects the current project name when renaming from the sidebar", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Project actions for Demo" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+
+    const input = screen.getByRole("textbox", { name: "Project name" });
+    expect(input).toHaveFocus();
+    expect((input as HTMLInputElement).selectionStart).toBe(0);
+    expect((input as HTMLInputElement).selectionEnd).toBe("Demo".length);
+  });
+
   it("confirms project deletion in a controlled dialog", async () => {
     const projects = vi.spyOn(api, "projects").mockResolvedValueOnce([project]).mockResolvedValueOnce([]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);

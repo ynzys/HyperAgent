@@ -15,7 +15,7 @@ const FOCUSABLE = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(",");
 
-export function useModalFocus(ref: RefObject<HTMLElement | null>, onClose: () => void) {
+export function useModalFocus(ref: RefObject<HTMLElement | null>, onClose: () => void, focusInput = false) {
   // Kept in a ref so a caller passing an inline arrow does not re-run the effect (and
   // steal focus back) on every render.
   const closeRef = useRef(onClose);
@@ -28,7 +28,8 @@ export function useModalFocus(ref: RefObject<HTMLElement | null>, onClose: () =>
     // The panel takes focus rather than its first control: a screen reader announces the
     // dialog and its title, and Enter (which a focused button would accept, closing the
     // dialog) cannot be pressed by accident before the user has read anything.
-    container?.focus();
+    if (focusInput) (container?.querySelector<HTMLInputElement>("input:not([disabled])") ?? container)?.focus();
+    else container?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -68,14 +69,16 @@ export type ModalShellProps = {
   labelledBy: string;
   /** A plain dialog, or a confirmation the user must answer. */
   role?: "dialog" | "alertdialog";
+  /** Focus the first enabled input on open instead of the dialog panel. */
+  focusInput?: boolean;
   onClose: () => void;
   children: ReactNode;
 };
 
 /** The backdrop, the panel and the keyboard contract every modal in the app shares. */
-export function ModalShell({ className, labelledBy, role = "dialog", onClose, children }: ModalShellProps) {
+export function ModalShell({ className, labelledBy, role = "dialog", focusInput = false, onClose, children }: ModalShellProps) {
   const ref = useRef<HTMLElement>(null);
-  useModalFocus(ref, onClose);
+  useModalFocus(ref, onClose, focusInput);
   return <div className="modal-backdrop" role="presentation">
     <section ref={ref} className={className} role={role} aria-modal="true" aria-labelledby={labelledBy} tabIndex={-1}>
       {children}

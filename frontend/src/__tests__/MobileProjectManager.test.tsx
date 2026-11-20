@@ -54,4 +54,18 @@ it("closes only the nested form on Escape and keeps project management open", as
   expect(close).not.toHaveBeenCalled();
 });
 
+it("selects the current project name when the rename form opens", async () => {
+  vi.spyOn(api, "projects").mockResolvedValue([project]);
+  render(<I18nProvider><MobileProjectManager selectedId="p1" onChanged={vi.fn()} onClose={vi.fn()} /></I18nProvider>);
+  await screen.findByText("Demo");
+
+  fireEvent.click(screen.getByRole("button", { name: "项目操作：Demo" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "重命名" }));
+
+  const input = screen.getByRole("textbox", { name: "项目名称" });
+  expect(input).toHaveFocus();
+  expect((input as HTMLInputElement).selectionStart).toBe(0);
+  expect((input as HTMLInputElement).selectionEnd).toBe("Demo".length);
+});
+
 beforeEach(() => localStorage.setItem(LOCALE_STORAGE_KEY, 'zh-CN'));

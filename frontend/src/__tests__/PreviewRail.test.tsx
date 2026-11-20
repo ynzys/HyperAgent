@@ -494,6 +494,9 @@ describe("PreviewRail", () => {
     const dialog = screen.getByRole("dialog", { name: "Rename notes.md" });
     const input = screen.getByRole("textbox", { name: "Name" });
     expect(input).toHaveValue("notes.md");
+    expect(input).toHaveFocus();
+    expect((input as HTMLInputElement).selectionStart).toBe(0);
+    expect((input as HTMLInputElement).selectionEnd).toBe("notes.md".length);
 
     fireEvent.change(input, { target: { value: "renamed.md" } });
     fireEvent.submit(dialog);

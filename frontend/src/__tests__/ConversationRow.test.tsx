@@ -116,6 +116,17 @@ describe("ConversationRow default title localization", () => {
   });
 });
 
+describe("ConversationRow rename input", () => {
+  it("focuses and selects the current conversation name", () => {
+    renderRow({ renaming: true, renameValue: conversation.title });
+
+    const input = screen.getByRole("textbox", { name: "Chat name" });
+    expect(input).toHaveFocus();
+    expect((input as HTMLInputElement).selectionStart).toBe(0);
+    expect((input as HTMLInputElement).selectionEnd).toBe(conversation.title.length);
+  });
+});
+
 describe("ConversationRow scheduled task marker", () => {
   it("leaves an ordinary chat unmarked", () => {
     renderRow();

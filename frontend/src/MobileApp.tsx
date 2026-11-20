@@ -953,10 +953,10 @@ export function MobileApp() {
       {modelChangeError && <p className="mobile-error" role="alert">{modelChangeError}</p>}
       <div className="mobile-model-picker-list">{profiles.map((profile) => <section className="mobile-provider-section" key={profile.id}><header><div><span>{providerLabel(profile)}</span><h3>{profile.name}</h3></div></header>{(catalogs[profile.id]?.models?.length ? catalogs[profile.id].models : [profile.model]).filter(Boolean).map((modelId) => { const selected = profile.id === activeProfileId && modelId === activeModelId; return <button type="button" className={`mobile-model-row${selected ? " selected" : ""}`} key={`${profile.id}:${modelId}`} disabled={running || changingConversationModel} onClick={() => void chooseModel({ profileId: profile.id, modelId })}><span><strong>{modelId}</strong><small>{profile.name}</small></span>{selected ? <Check size={19} /> : <ChevronRight size={17} />}</button>; })}</section>)}</div>
     </ModalShell>}
-    {renameDialogOpen && detail && <ModalShell className="mobile-rename-dialog" labelledBy="mobile-rename-title" onClose={() => setRenameDialogOpen(false)}>
+    {renameDialogOpen && detail && <ModalShell className="mobile-rename-dialog" labelledBy="mobile-rename-title" focusInput onClose={() => setRenameDialogOpen(false)}>
       <div className="mobile-rename-heading"><h2 id="mobile-rename-title">{t("mobile.renameConversation")}</h2><button className="mobile-icon-button" type="button" aria-label={t("mobile.dismiss")} onClick={() => setRenameDialogOpen(false)}><X size={18} /></button></div>
       <form onSubmit={(event) => void renameConversation(event)}>
-        <label>{t("mobile.conversationName")}<input autoFocus value={renameValue} onChange={(event) => setRenameValue(event.target.value)} maxLength={200} required /></label>
+        <label>{t("mobile.conversationName")}<input autoFocus value={renameValue} onFocus={(event) => event.currentTarget.select()} onChange={(event) => setRenameValue(event.target.value)} maxLength={200} required /></label>
         <footer><button type="button" onClick={() => setRenameDialogOpen(false)} disabled={renameBusy}>{t("common.cancel")}</button><button className="primary" type="submit" disabled={renameBusy || !renameValue.trim()}>{renameBusy ? t("common.saving") : t("common.save")}</button></footer>
       </form>
     </ModalShell>}

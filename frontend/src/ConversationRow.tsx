@@ -106,7 +106,7 @@ export function ConversationRow({
     <div className={`conversation-row ${selected ? "selected" : ""} ${renaming ? "renaming" : ""}`}>
       {renaming
         ? <form className="conversation-rename" onSubmit={(event) => void onRename(event, item.id)}>
-            <input aria-label={t("workspace.chatName")} autoFocus value={renameValue} onChange={(event) => onRenameValueChange(event.target.value)} disabled={busy} />
+            <input aria-label={t("workspace.chatName")} autoFocus value={renameValue} onFocus={(event) => event.currentTarget.select()} onChange={(event) => onRenameValueChange(event.target.value)} disabled={busy} />
             <div className="conversation-rename-actions">
               <button type="submit" disabled={busy}>{t("common.save")}</button>
               <button type="button" onClick={onCancelRename} disabled={busy}>{t("common.cancel")}</button>

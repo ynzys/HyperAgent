@@ -609,7 +609,11 @@ describe("MobileApp", () => {
     fireEvent.click(screen.getByRole("button", { name: "项目管理" }));
     fireEvent.click(await screen.findByRole("button", { name: "项目操作：Demo" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "重命名" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "项目名称" }), { target: { value: "Renamed" } });
+    const renameInput = screen.getByRole("textbox", { name: "项目名称" });
+    expect(renameInput).toHaveFocus();
+    expect((renameInput as HTMLInputElement).selectionStart).toBe(0);
+    expect((renameInput as HTMLInputElement).selectionEnd).toBe("Demo".length);
+    fireEvent.change(renameInput, { target: { value: "Renamed" } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(rename).toHaveBeenCalledWith(project.id, "Renamed"));
     fireEvent.click(await screen.findByRole("button", { name: "项目操作：Renamed" }));
@@ -1079,7 +1083,11 @@ describe("MobileApp", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
     fireEvent.click(await screen.findByRole("button", { name: "会话操作" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "修改会话名称" }));
-    fireEvent.change(screen.getByLabelText("会话名称"), { target: { value: "Renamed chat" } });
+    const renameInput = screen.getByLabelText("会话名称");
+    expect(renameInput).toHaveFocus();
+    expect((renameInput as HTMLInputElement).selectionStart).toBe(0);
+    expect((renameInput as HTMLInputElement).selectionEnd).toBe(secondConversation.title.length);
+    fireEvent.change(renameInput, { target: { value: "Renamed chat" } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(rename).toHaveBeenCalledWith(secondConversation.id, "Renamed chat"));

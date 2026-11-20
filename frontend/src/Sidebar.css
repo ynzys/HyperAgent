@@ -198,9 +198,8 @@
 }
 
 .project-chat-group {
-  margin: 1px 5px 5px 29px;
+  margin: 1px 5px 5px 14px;
   padding: 2px 0 2px 4px;
-  border-left: 1px solid var(--border-subtle);
 }
 
 .chat-sortable {
@@ -341,7 +340,7 @@
 .conversation-state-filter.active .conversation-state-switch { background: var(--accent); border-color: var(--accent); }
 .conversation-state-filter.active .conversation-state-switch > span { transform: translateX(var(--toggle-thumb-size)); }
 .conversation-list { flex: 1 1 auto; min-height: 0; padding: 7px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.rail-footer { flex: 0 0 auto; margin-top: auto; padding: 12px 13px; display: grid; gap: 6px; border-top: 1px solid var(--border-subtle); color: var(--text-subtle); font-size: var(--font-size-meta); }
+.rail-footer { flex: 0 0 auto; margin-top: auto; padding: 12px 13px; display: grid; gap: 6px; color: var(--text-subtle); font-size: var(--font-size-meta); }
 .rail-footer-actions { width: 100%; display: flex; align-items: center; gap: 7px; }
 .rail-footer-actions > button:first-child { padding-left: 0; text-align: left; }
 .settings-button { display: inline-flex; align-items: center; gap: 6px; }

@@ -155,6 +155,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const [systemTheme, setSystemTheme] = useState<"dark" | "light">(() => typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
   const [viewportWidth, setViewportWidth] = useState(() => typeof window === "undefined" ? DESKTOP_LAYOUT_FALLBACK_WIDTH : window.innerWidth);
   const [layoutPrefs, setLayoutPrefs] = useState<ShellLayoutPrefs>(readLayoutPrefs);
+  const [filePreviewAutoExpanded, setFilePreviewAutoExpanded] = useState(false);
   const [previewMaximized, setPreviewMaximized] = useState(false);
   const [decidingApprovalId, setDecidingApprovalId] = useState<string | null>(null);
   const [pendingProjectDeletion, setPendingProjectDeletion] = useState<Project | null>(null);
@@ -386,7 +387,12 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     }));
   }
 
-  const shellLayout = useMemo(() => clampLayoutPrefs(layoutPrefs, viewportWidth, previewOpen), [layoutPrefs, previewOpen, viewportWidth]);
+  const shellLayout = useMemo(() => {
+    const layout = clampLayoutPrefs(layoutPrefs, viewportWidth, previewOpen);
+    if (!filePreviewAutoExpanded || previewMaximized || viewportWidth <= 860) return layout;
+    const previewWidth = Math.max(layout.previewWidth, Math.round(viewportWidth * 0.45));
+    return clampLayoutPrefs({ ...layout, previewWidth }, viewportWidth, previewOpen);
+  }, [filePreviewAutoExpanded, layoutPrefs, previewMaximized, previewOpen, viewportWidth]);
 
   function toggleSidebarCollapse() {
     setLayoutPrefs((current) => ({ ...current, sidebarCollapsed: !current.sidebarCollapsed }));
@@ -396,6 +402,19 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     if (!previewOpen) return;
     setPreviewMaximized((current) => !current);
   }
+
+  function expandPreviewForFile() {
+    if (previewMaximized || viewportWidth <= 860) return;
+    setFilePreviewAutoExpanded(true);
+  }
+
+  const clearFilePreviewAutoExpansion = useCallback((hasOtherTabs: boolean) => {
+    setFilePreviewAutoExpanded(false);
+    if (hasOtherTabs) return;
+    setLayoutPrefs((current) => current.previewWidth === DEFAULT_PREVIEW_WIDTH
+      ? current
+      : { ...current, previewWidth: DEFAULT_PREVIEW_WIDTH });
+  }, []);
 
   function previewMessageImage(attachment: MessageAttachment) {
     if (attachment.kind === "file") {
@@ -472,7 +491,10 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       if (event.button !== 0) return;
       event.preventDefault();
       const startX = event.clientX;
-      const startLayout = shellLayout;
+      const persistedLayout = clampLayoutPrefs(layoutPrefs, viewportWidth, previewOpen);
+      const startLayout = target === "sidebar" && filePreviewAutoExpanded
+        ? { ...shellLayout, previewWidth: persistedLayout.previewWidth }
+        : shellLayout;
       const separator = event.currentTarget;
       try {
         separator.setPointerCapture(event.pointerId);
@@ -490,6 +512,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         }
       };
       const move = (moveEvent: PointerEvent) => {
+        if (target === "preview") setFilePreviewAutoExpanded(false);
         const delta = moveEvent.clientX - startX;
         const nextLayout = target === "sidebar"
           ? { ...startLayout, sidebarWidth: startLayout.sidebarWidth + delta }
@@ -507,9 +530,14 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
       const delta = event.shiftKey ? 40 : 16;
+      const persistedLayout = clampLayoutPrefs(layoutPrefs, viewportWidth, previewOpen);
+      const currentLayout = target === "sidebar" && filePreviewAutoExpanded
+        ? { ...shellLayout, previewWidth: persistedLayout.previewWidth }
+        : shellLayout;
       const nextLayout = target === "sidebar"
-        ? { ...shellLayout, sidebarWidth: shellLayout.sidebarWidth + (event.key === "ArrowLeft" ? -delta : delta) }
-        : { ...shellLayout, previewWidth: shellLayout.previewWidth + (event.key === "ArrowLeft" ? delta : -delta) };
+        ? { ...currentLayout, sidebarWidth: currentLayout.sidebarWidth + (event.key === "ArrowLeft" ? -delta : delta) }
+        : { ...currentLayout, previewWidth: currentLayout.previewWidth + (event.key === "ArrowLeft" ? delta : -delta) };
+      if (target === "preview") setFilePreviewAutoExpanded(false);
       setLayoutPrefs(clampLayoutPrefs(nextLayout, viewportWidth, previewOpen));
     };
   }
@@ -1291,6 +1319,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       canRecognizeImages={Boolean(state.conversation && state.conversation.conversation.lifecycle_state === "active" && canRecognize)}
       messageImagePreview={messageImagePreview?.conversationId === state.conversation?.conversation.id ? messageImagePreview : null}
       previewOpenRequest={previewOpenRequest?.conversationId === state.conversation?.conversation.id ? previewOpenRequest : null}
+      onFileOpened={expandPreviewForFile}
+      onFileTabsCleared={clearFilePreviewAutoExpansion}
       workspaceRevision={state.workspaceRevision}
     />
     {previewOpen && !previewMaximized && <div className="pane-resizer preview-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizePreview")} tabIndex={0} onPointerDown={beginPaneResize("preview")} onKeyDown={handlePaneResizeKey("preview")} />}

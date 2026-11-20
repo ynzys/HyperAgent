@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { closestCenter, DndContext, DragEndEvent, DragOverlay, DragStartEvent, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, ArchiveRestore, Check, ChevronDown, ChevronRight, Clock, FolderOpen, GripVertical, ListMinus, MoreHorizontal, Pencil, Pin, Plus, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, Check, ChevronDown, ChevronRight, Clock, EllipsisVertical, FolderOpen, ListMinus, MoreHorizontal, Pencil, Pin, Plus, Trash2, X } from "lucide-react";
 import type { Conversation, ConversationState, ImBinding, Project, ProjectListState, Schedule } from "./api";
 import { ConversationRow } from "./ConversationRow";
 import { focusFirstMenuItem, handleMenuKeyDown } from "./menu-focus";
@@ -26,7 +26,7 @@ function ProjectSortableRow({ item, selected, disabled, children, details }: Pro
 
   return <div ref={setNodeRef} style={style} className={`project-sortable${isDragging ? " dragging" : ""}`}>
     <div className={`project-row${selected ? " selected" : ""}`}>
-      <button type="button" ref={setActivatorNodeRef} className="project-drag-handle" disabled={disabled} {...attributes} {...listeners} title={t("workspace.dragToReorder")} aria-label={t("workspace.dragProjectToReorder", { name: item.display_name })}><GripVertical size={14} /></button>
+      <button type="button" ref={setActivatorNodeRef} className="project-drag-handle" disabled={disabled} {...attributes} {...listeners} title={t("workspace.dragToReorder")} aria-label={t("workspace.dragProjectToReorder", { name: item.display_name })}><EllipsisVertical size={14} /></button>
       {children}
     </div>
     {details}
@@ -34,7 +34,7 @@ function ProjectSortableRow({ item, selected, disabled, children, details }: Pro
 }
 
 function ProjectDragOverlay({ item }: { item: Project }) {
-  return <div className="project-drag-overlay"><GripVertical size={14} /><strong>{item.display_name}</strong></div>;
+  return <div className="project-drag-overlay"><EllipsisVertical size={14} /><strong>{item.display_name}</strong></div>;
 }
 
 type ConversationSortableRowProps = {
@@ -49,13 +49,13 @@ function ConversationSortableRow({ item, disabled, children }: ConversationSorta
   const style = { transform: CSS.Transform.toString(transform), transition };
 
   return <div ref={setNodeRef} style={style} className={`chat-sortable${isDragging ? " dragging" : ""}`}>
-    <button type="button" ref={setActivatorNodeRef} className="chat-drag-handle" disabled={disabled} {...attributes} {...listeners} title={t("workspace.dragToReorder")} aria-label={t("workspace.dragChatToReorder", { name: item.title })}><GripVertical size={13} /></button>
+    <button type="button" ref={setActivatorNodeRef} className="chat-drag-handle" disabled={disabled} {...attributes} {...listeners} title={t("workspace.dragToReorder")} aria-label={t("workspace.dragChatToReorder", { name: item.title })}><EllipsisVertical size={13} /></button>
     {children}
   </div>;
 }
 
 function ConversationDragOverlay({ item }: { item: Conversation }) {
-  return <div className="conversation-drag-overlay"><GripVertical size={13} /><strong>{item.title}</strong></div>;
+  return <div className="conversation-drag-overlay"><EllipsisVertical size={13} /><strong>{item.title}</strong></div>;
 }
 
 type ProjectActionMenuProps = {

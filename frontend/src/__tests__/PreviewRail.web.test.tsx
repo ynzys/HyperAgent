@@ -6,7 +6,7 @@ vi.mock("../product", async () => {
   return { ...actual, IS_DESKTOP_MODE: false, IS_WEB_MODE: true };
 });
 
-import { api, type Project } from "../api";
+import { ApiError, api, type Project } from "../api";
 import { PreviewRail } from "../preview/PreviewRail";
 
 const project: Project = {
@@ -20,6 +20,19 @@ const project: Project = {
 
 describe("PreviewRail Web mode", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it("opens the fallback homepage without a notice when admin settings return 403", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "applicationSettings").mockRejectedValue(new ApiError("Administrator authentication required", null, 403));
+    const onNotice = vi.fn();
+
+    const { container } = render(<PreviewRail project={project} open onNotice={onNotice} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+
+    expect(await screen.findByRole("tab", { name: "www.baidu.com" })).toHaveAttribute("aria-selected", "true");
+    expect(container.querySelector("iframe")).toHaveAttribute("src", "https://www.baidu.com/");
+    expect(onNotice).not.toHaveBeenCalled();
+  });
 
   it("does not show the server-side project folder button", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });

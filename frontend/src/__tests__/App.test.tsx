@@ -706,6 +706,8 @@ describe("App transcript scrolling", () => {
   });
 
   it("routes chat folders to the file manager and files to the preview rail", async () => {
+    vi.stubGlobal("innerWidth", 1280);
+    window.localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify({ sidebarWidth: 280, previewWidth: 760, sidebarCollapsed: false }));
     const linkedDetail: Detail = {
       ...detail,
       messages: [{ ...detail.messages[0], content: "Open `docs/guides` or docs/readme.md" }],
@@ -725,13 +727,24 @@ describe("App transcript scrolling", () => {
     const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
     if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
     fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByRole("button", { name: "Open docs/guides" });
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(LAYOUT_STORAGE_KEY) || "{}").previewWidth).toBe(420));
 
     fireEvent.click(await screen.findByRole("button", { name: "Open docs/guides" }));
     await waitFor(() => expect(openResourceExternally).toHaveBeenCalledWith(project.id, "docs/guides"));
+    expect(JSON.parse(window.localStorage.getItem(LAYOUT_STORAGE_KEY) || "{}")).toMatchObject({ previewWidth: 420 });
 
     fireEvent.click(screen.getByRole("button", { name: "Open docs/readme.md" }));
     expect(await screen.findByRole("tab", { name: "readme.md" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByRole("heading", { name: "Readme" })).toBeInTheDocument();
+    const shell = document.querySelector<HTMLElement>(".shell")!;
+    await waitFor(() => expect(Number.parseInt(shell.style.getPropertyValue("--preview-width"), 10)).toBeGreaterThan(420));
+    expect(JSON.parse(window.localStorage.getItem(LAYOUT_STORAGE_KEY) || "{}")).toMatchObject({ previewWidth: 420 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Close readme.md" }));
+    await waitFor(() => expect(document.querySelector(".preview-rail")?.className).not.toContain("open"));
+    fireEvent.click(screen.getByRole("button", { name: "Open preview" }));
+    await waitFor(() => expect(shell.style.getPropertyValue("--preview-width")).toBe("420px"));
   });
 
   it("hides pending approvals whose runs are no longer waiting for approval", async () => {

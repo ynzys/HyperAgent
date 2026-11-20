@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileImage, FileText, FileVideo, FolderOpen, Globe, Pencil, Plus, RefreshCw, RotateCcw, Save, X, ZoomIn, ZoomOut } from "lucide-react";
-import { api, type Project, type TreeItem } from "../api";
+import { ApiError, api, type Project, type TreeItem } from "../api";
 import { ResourceContentView, WebContentView } from "./ResourceContentView";
 import { ResourceContextMenu } from "./ResourceContextMenu";
 import { ResourceTree } from "./ResourceTree";
@@ -12,7 +12,7 @@ import "./PreviewRail.css";
 
 type CachedContent = { content: string; revision: string | null; loading: boolean; error: string | null; dirty: boolean; encoding?: string | null };
 export type MessageImagePreview = { id: string; name: string; url: string; requestId: string };
-type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; occluded?: boolean; workspaceRevision?: number; onClose?: () => void; onNotice: (message: string) => void; onInsertPath?: (path: string) => void; onRecognizeImage?: (path: string) => Promise<void>; canRecognizeImages?: boolean; messageImagePreview?: MessageImagePreview | null; previewOpenRequest?: PreviewOpenRequest | null };
+type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; occluded?: boolean; workspaceRevision?: number; onClose?: () => void; onNotice: (message: string) => void; onFileOpened?: () => void; onFileTabsCleared?: (hasOtherTabs: boolean) => void; onInsertPath?: (path: string) => void; onRecognizeImage?: (path: string) => Promise<void>; canRecognizeImages?: boolean; messageImagePreview?: MessageImagePreview | null; previewOpenRequest?: PreviewOpenRequest | null };
 type ResourceMenuState = { item: TreeItem; position: { x: number; y: number } };
 type ProjectPreviewWorkspace = {
   projectId: string;
@@ -135,7 +135,7 @@ function resourceTabIcon(tab: ResourceTab) {
   }
 }
 
-export function PreviewRail({ project, workspaceKey, open, occluded = false, workspaceRevision = 0, onClose, onNotice, onInsertPath, onRecognizeImage, canRecognizeImages = false, messageImagePreview = null, previewOpenRequest = null }: PreviewRailProps) {
+export function PreviewRail({ project, workspaceKey, open, occluded = false, workspaceRevision = 0, onClose, onNotice, onFileOpened, onFileTabsCleared, onInsertPath, onRecognizeImage, canRecognizeImages = false, messageImagePreview = null, previewOpenRequest = null }: PreviewRailProps) {
   const { t } = useI18n();
   const [workspaces, setWorkspaces] = useState<Record<string, ProjectPreviewWorkspace>>({});
   const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
@@ -199,6 +199,11 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
   }
 
   const activeTab = tabs.find((tab) => tab.id === activeId) || null;
+  const hasFileTabs = tabs.some((tab) => tab.kind === "file");
+  const hasTabs = tabs.length > 0;
+  useEffect(() => {
+    if (!hasFileTabs) onFileTabsCleared?.(hasTabs);
+  }, [activeWorkspaceKey, hasFileTabs, hasTabs, onFileTabsCleared]);
   const explorerVisible = activeTab?.kind === "web" ? workspace.webExplorerVisible : workspace.explorerVisible;
   const activeKind = activeTab?.kind === "file" ? resourceKind(activeTab.path) : null;
   const activePage = Boolean(activeTab && (activeTab.kind === "web" || (activeKind === "html" && !editing)));
@@ -455,6 +460,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
       void openResourceExternally(project.id, item.path);
       return;
     }
+    onFileOpened?.();
     const id = tabId(item.path);
     updateCurrentWorkspace((current) => ({
       ...current,
@@ -471,6 +477,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
       void openLocalPathExternally(path);
       return;
     }
+    onFileOpened?.();
     const id = tabId(path, "local");
     updateCurrentWorkspace((current) => ({
       ...current,
@@ -565,7 +572,10 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
     try {
       url = (await api.applicationSettings()).default_web_url;
     } catch (error) {
-      onNotice((error as Error).message);
+      // Web users without admin access can still open the fallback homepage.
+      if (!(IS_WEB_MODE && error instanceof ApiError && error.status === 403)) {
+        onNotice((error as Error).message);
+      }
     }
     openWebAtUrl(url, true);
   }
@@ -575,6 +585,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
     if (tab?.kind === "file" && contents[tab.path]?.dirty && !window.confirm(t("preview.discardChanges", { name: tab.name }))) return;
     if (!project) return;
     const closesLastTab = tabs.length === 1 && tabs[0]?.id === id;
+    const nextTabs = tabs.filter((item) => item.id !== id);
     updateCurrentWorkspace((current) => {
       const index = current.tabs.findIndex((item) => item.id === id);
       const next = current.tabs.filter((item) => item.id !== id);
@@ -587,6 +598,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
       if (tab?.kind === "file" && !next.some((item) => item.kind === "file" && item.path === tab.path)) delete nextContents[tab.path];
       return { ...current, contents: nextContents, tabs: next, activeId: current.activeId === id ? next[index]?.id || next[index - 1]?.id || null : current.activeId, editing: current.activeId === id ? false : current.editing, webDrafts, webFrameKeys, webZooms, imageFits, imageZooms };
     });
+    if (!nextTabs.some((item) => item.kind === "file")) onFileTabsCleared?.(nextTabs.length > 0);
     if (closesLastTab) onClose?.();
   }
 

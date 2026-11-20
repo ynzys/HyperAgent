@@ -3,8 +3,8 @@
 .transcript {
   flex: 1 1 auto;
   min-height: 0;
-  width: min(790px, calc(100% - 48px));
-  margin: 0 auto;
+  width: 100%;
+  margin: 0;
   padding: 35px 0 24px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -13,6 +13,11 @@
   /* The transcript keeps the reader's place itself (see transcript-anchor.ts), so the
      browser's own scroll anchoring must not correct on top of it. */
   overflow-anchor: none;
+}
+
+.transcript-content {
+  width: min(790px, calc(100% - 48px));
+  margin-inline: auto;
 }
 
 /* A single floating affordance for "take me back to the newest answer". */
@@ -45,6 +50,6 @@
 .run-strip, .run-activity-indicator, .archived-conversation-notice { font-size: var(--font-size-help); }
 
 @media (max-width: 860px) {
-  .transcript,
+  .transcript-content,
   .archived-conversation-notice { width: min(100% - 32px, 790px); }
 }

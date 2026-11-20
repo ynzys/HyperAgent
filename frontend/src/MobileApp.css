@@ -20,7 +20,7 @@
   --text-muted: var(--text-secondary);
   --text-control: var(--text-primary);
   --border: #dce1e8;
-  --border-subtle: var(--border);
+  --border-subtle: #e7eaee;
   --border-input: #cbd2dc;
   --border-control: var(--border-input);
   --border-hover: var(--primary);

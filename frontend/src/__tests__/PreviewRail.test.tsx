@@ -168,10 +168,13 @@ describe("PreviewRail", () => {
     const body = document.querySelector<HTMLElement>(".resource-body")!;
     expect(body).toHaveClass("resource-body-explorer-only");
     expect(document.querySelector(".resource-canvas")).toHaveClass("resource-canvas-hidden");
+    expect(document.querySelector(".resource-context-bar .resource-breadcrumb")).toBeNull();
+    expect(document.querySelector(".resource-explorer header strong")).toHaveTextContent("Files");
     expect(screen.queryByRole("separator", { name: "Resize file explorer" })).not.toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole("button", { name: "notes.md" }));
     await screen.findByRole("tab", { name: "notes.md" });
+    expect(document.querySelector(".resource-context-bar .resource-breadcrumb")).toBeInTheDocument();
     expect(body).not.toHaveClass("resource-body-explorer-only");
     expect(document.querySelector(".resource-canvas")).not.toHaveClass("resource-canvas-hidden");
     expect(screen.getByRole("separator", { name: "Resize file explorer" })).toBeInTheDocument();

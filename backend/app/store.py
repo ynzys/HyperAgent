@@ -1577,7 +1577,13 @@ class Store:
         )
         return [self._conversation(r) for r in rows]
 
-    def create_conversation(self, project_id: str, model_profile_id: str | None = None, model_id: str | None = None) -> ConversationSummary:
+    def create_conversation(
+        self,
+        project_id: str,
+        model_profile_id: str | None = None,
+        model_id: str | None = None,
+        title: str = "New chat",
+    ) -> ConversationSummary:
         project = self.project(project_id)
         if project.archived:
             raise RuntimeError("Archived projects cannot create conversations")
@@ -1587,6 +1593,11 @@ class Store:
             self._profile_or_raise(model_profile_id)
         if model_id is not None and model_profile_id is None:
             raise ValueError("A model ID requires a model profile")
+        normalized_title = title.strip()
+        if not normalized_title:
+            raise ValueError("Conversation title must not be empty")
+        if len(normalized_title) > 120:
+            raise ValueError("Conversation title must be at most 120 characters")
         timestamp, conversation_id = now(), uid()
         permission_policy = self.project_permission_policy(project_id)
         with self.transaction() as conn:
@@ -1594,7 +1605,7 @@ class Store:
                 """INSERT INTO conversations
                    (id, project_id, title, lifecycle_state, model_profile_id, model_id, created_at, updated_at, archived_at, list_order, permission_policy_json)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)""",
-                (conversation_id, project_id, "New chat", ConversationState.ACTIVE, model_profile_id, model_id, timestamp, timestamp, self._next_conversation_order(conn, project_id), permission_policy.model_dump_json()),
+                (conversation_id, project_id, normalized_title, ConversationState.ACTIVE, model_profile_id, model_id, timestamp, timestamp, self._next_conversation_order(conn, project_id), permission_policy.model_dump_json()),
             )
             conn.execute(
                 "INSERT INTO runtime_bindings VALUES (?, 'deepagents', ?, '0.1', '', ?)",

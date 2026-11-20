@@ -29,6 +29,17 @@ def test_project_conversation_and_run_are_persistent(tmp_path: Path):
     assert reopened.runs[0].id == run.id
 
 
+def test_new_conversation_stores_the_requested_title(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "titles.sqlite3")
+    project = store.open_project(str(workspace))
+
+    conversation = store.create_conversation(project.id, title="新对话")
+
+    assert conversation.title == "新对话"
+
+
 def test_run_capability_snapshot_revision_is_persisted_and_updated(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

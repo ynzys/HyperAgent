@@ -1,4 +1,6 @@
 .message { padding: 0 0 28px; }
+.message:focus:not(:focus-visible) { outline: none; }
+.message:focus-visible { outline: 1px solid var(--border-subtle); outline-offset: 2px; border-radius: var(--radius-xs); }
 
 .message-role {
   padding-bottom: 7px;

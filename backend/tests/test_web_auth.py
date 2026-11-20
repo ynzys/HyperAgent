@@ -472,9 +472,10 @@ def test_default_model_controls_new_chats_and_new_schedule_chats_but_attached_ta
             "model_profile_id": profile_a.id, "model_id": "model-a2",
         }
 
-        new_chat = client.post(f"/api/web/v1/projects/{project.id}/conversations", headers=_csrf(client), json={})
+        new_chat = client.post(f"/api/web/v1/projects/{project.id}/conversations", headers=_csrf(client), json={"title": "新对话"})
         assert new_chat.status_code == 200, new_chat.text
         assert (new_chat.json()["conversation"]["model_profile_id"], new_chat.json()["conversation"]["model_id"]) == (profile_a.id, "model-a2")
+        assert new_chat.json()["conversation"]["title"] == "新对话"
 
         chat_with_override = client.post(
             f"/api/web/v1/projects/{project.id}/conversations", headers=_csrf(client),

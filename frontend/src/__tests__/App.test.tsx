@@ -397,6 +397,7 @@ describe("App transcript scrolling", () => {
     if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
     fireEvent.click(await screen.findByRole("button", { name: /New chat in Demo/ }));
 
+    expect(api.createConversation).toHaveBeenCalledWith(project.id, { title: "New Chat" });
     await waitFor(() => expect(reorder).toHaveBeenCalledWith(project.id, "active", [createdConversation.id, conversation.id]));
     expect(await screen.findAllByText("Newest chat")).toHaveLength(2);
   });

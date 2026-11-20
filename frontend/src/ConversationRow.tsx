@@ -47,7 +47,7 @@ export function ConversationRow({
   onCancelRename, onArchive, onRestore, onDelete, onPinToTop,
 }: ConversationRowProps) {
   const { t, formatDateTime } = useI18n();
-  const displayTitle = item.title === "New chat" ? t("workspace.defaultChatTitle") : item.title;
+  const displayTitle = item.title;
   const archived = item.lifecycle_state === "archived";
   const runIsActive = runActive;
   const waitingForToolApproval = runStatus === "waiting_approval";

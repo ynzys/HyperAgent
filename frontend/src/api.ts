@@ -1653,9 +1653,27 @@ export const api = {
   revealResource: (projectId: string, path: string) => IS_WEB_MODE
     ? Promise.reject(new Error("Revealing project resources in a local file manager is unavailable in Web mode"))
     : request<{ ok: boolean }>(`/projects/${projectId}/resources/reveal`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
-  createConversation: async (projectId: string, model?: { model_profile_id: string; model_id?: string | null }) => IS_WEB_MODE
-    ? webConversationAsDesktopConversation((await webCatalogRequest<{ conversation: WebConversationSummary }>(`/projects/${encodeURIComponent(projectId)}/conversations`, { method: "POST", body: JSON.stringify(model || {}) })).conversation)
-    : request<Conversation>(`/projects/${projectId}/conversations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model || {}) }, false, false, validateConversation),
+  createConversation: async (projectId: string, options?: { title?: string; model_profile_id?: string | null; model_id?: string | null }) => {
+    if (!IS_WEB_MODE) {
+      return request<Conversation>(`/projects/${projectId}/conversations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(options || {}) }, false, false, validateConversation);
+    }
+
+    try {
+      const result = await webCatalogRequest<{ conversation: WebConversationSummary }>(`/projects/${encodeURIComponent(projectId)}/conversations`, { method: "POST", body: JSON.stringify(options || {}) });
+      return webConversationAsDesktopConversation(result.conversation);
+    } catch (error) {
+      const legacyTitleError = error instanceof ApiError
+        && error.status === 422
+        && options?.title
+        && /body\.title: (?:extra inputs|extra fields) are not permitted/i.test(error.message);
+      if (!legacyTitleError) throw error;
+
+      const { title, ...legacyOptions } = options;
+      const created = await webCatalogRequest<{ conversation: WebConversationSummary }>(`/projects/${encodeURIComponent(projectId)}/conversations`, { method: "POST", body: JSON.stringify(legacyOptions) });
+      const renamed = await webCatalogRequest<WebConversationSummary>(`/conversations/${encodeURIComponent(created.conversation.id)}`, { method: "PATCH", body: JSON.stringify({ title }) });
+      return webConversationAsDesktopConversation(renamed);
+    }
+  },
   conversation: (id: string, signal?: AbortSignal) => IS_WEB_MODE
     ? webCatalogRequest<unknown>(`/conversations/${encodeURIComponent(id)}`, signal ? { signal } : undefined).then(webDetailAsDesktopDetail)
     : request<Detail>(`/conversations/${id}`, signal ? { signal } : undefined, false, false, validateDetail),

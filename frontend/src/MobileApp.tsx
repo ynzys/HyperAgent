@@ -284,7 +284,6 @@ export function MobileApp() {
       }
     }
   });
-  const displayConversationTitle = (title: string) => title === "New chat" ? t("workspace.defaultChatTitle") : title;
   const activeProfileId = detail?.conversation.model_profile_id || choice?.profileId || "";
   const activeProfile = profiles.find((item) => item.id === activeProfileId) ?? null;
   const activeModelId = detail?.conversation.model_id || (choice?.profileId === activeProfileId ? choice.modelId : "") || activeProfile?.model || "";
@@ -475,7 +474,7 @@ export function MobileApp() {
     setBusy(true); setError("");
     try {
       // Match Web: resolve the current account default and grants on the server.
-      const conversation = await api.createConversation(targetProjectId);
+      const conversation = await api.createConversation(targetProjectId, { title: t("workspace.defaultChatTitle") });
       if (!current()) return;
       await refreshConversationList(targetProjectId);
       if (!current()) return;
@@ -512,7 +511,7 @@ export function MobileApp() {
   function beginRenameConversation() {
     if (!detail) return;
     setConversationMenuOpen(false);
-    setRenameValue(displayConversationTitle(detail.conversation.title));
+    setRenameValue(detail.conversation.title);
     setRenameDialogOpen(true);
   }
 
@@ -789,15 +788,15 @@ export function MobileApp() {
         {(busy || chat.loading) && <div className="mobile-inline-status"><LoaderCircle className="spin" size={16} /> {t("mobile.loading")}</div>}
         {!busy && conversations.length === 0 && <div className="mobile-empty"><MessageSquare size={23} /><strong>{t("mobile.noConversations")}</strong><span>{t("mobile.startChatInProject")}</span></div>}
         {conversations.map((item) => <div className="mobile-swipe-row" key={item.id} data-mobile-swipe-id={item.id}>
-          <button type="button" className="mobile-swipe-delete" aria-label={t("mobile.deleteNamedConversation", { name: displayConversationTitle(item.title) })} tabIndex={gestures.swipe.id === item.id && gestures.swipe.offset === -88 ? 0 : -1} aria-hidden={!(gestures.swipe.id === item.id && gestures.swipe.offset === -88)} onClick={() => setDeleteTarget(item)}><Trash2 size={18} />{t("common.delete")}</button>
+          <button type="button" className="mobile-swipe-delete" aria-label={t("mobile.deleteNamedConversation", { name: item.title })} tabIndex={gestures.swipe.id === item.id && gestures.swipe.offset === -88 ? 0 : -1} aria-hidden={!(gestures.swipe.id === item.id && gestures.swipe.offset === -88)} onClick={() => setDeleteTarget(item)}><Trash2 size={18} />{t("common.delete")}</button>
           <button type="button" className="mobile-conversation-row" style={{ transform: `translateX(${gestures.swipe.id === item.id ? gestures.swipe.offset : 0}px)` }} onClick={() => { if (gestures.swipe.id) gestures.closeSwipe(); else void selectConversation(item); }}>
-          <span className="mobile-conversation-copy"><span className="mobile-conversation-title">{item.title ? displayConversationTitle(item.title) : t("mobile.newConversation")}</span>{item.active_run_status && ACTIVE_RUN_STATUSES.has(item.active_run_status) && <small>{t("mobile.replyInProgress")}</small>}</span><span className="mobile-conversation-time">{formatTime(item.updated_at, locale)}</span><ChevronRight size={16} />
+          <span className="mobile-conversation-copy"><span className="mobile-conversation-title">{item.title || t("mobile.newConversation")}</span>{item.active_run_status && ACTIVE_RUN_STATUSES.has(item.active_run_status) && <small>{t("mobile.replyInProgress")}</small>}</span><span className="mobile-conversation-time">{formatTime(item.updated_at, locale)}</span><ChevronRight size={16} />
         </button></div>)}
       </section>
     </>}
 
     {screen === "chat" && <>
-      <header className="mobile-topbar mobile-chat-topbar"><button className="mobile-icon-button" type="button" aria-label={t("mobile.backToConversations")} onClick={navigateBack}><ArrowLeft size={21} /></button><div className="mobile-topbar-title"><strong>{detail?.conversation.title ? displayConversationTitle(detail.conversation.title) : t("mobile.conversation")}</strong><small>{activeProject?.display_name || t("mobile.project")}</small></div><button className="mobile-model-trigger" type="button" aria-label={t("mobile.currentModel", { model: activeModelId || activeProfile?.name || t("mobile.chooseModel") })} title={running ? t("mobile.modelChangeWhileRunning") : t("mobile.changeConversationModel")} disabled={!detail || running || changingConversationModel || !profiles.length} onClick={() => { setModelChangeError(""); setModelPickerOpen(true); }}><span>{activeModelId || activeProfile?.name || t("mobile.chooseModel")}</span><ChevronDown size={15} aria-hidden="true" /></button><div className="mobile-chat-menu-anchor" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setConversationMenuOpen(false); }} onKeyDown={(event) => { if (event.key === "Escape") setConversationMenuOpen(false); }}>
+      <header className="mobile-topbar mobile-chat-topbar"><button className="mobile-icon-button" type="button" aria-label={t("mobile.backToConversations")} onClick={navigateBack}><ArrowLeft size={21} /></button><div className="mobile-topbar-title"><strong>{detail?.conversation.title || t("mobile.conversation")}</strong><small>{activeProject?.display_name || t("mobile.project")}</small></div><button className="mobile-model-trigger" type="button" aria-label={t("mobile.currentModel", { model: activeModelId || activeProfile?.name || t("mobile.chooseModel") })} title={running ? t("mobile.modelChangeWhileRunning") : t("mobile.changeConversationModel")} disabled={!detail || running || changingConversationModel || !profiles.length} onClick={() => { setModelChangeError(""); setModelPickerOpen(true); }}><span>{activeModelId || activeProfile?.name || t("mobile.chooseModel")}</span><ChevronDown size={15} aria-hidden="true" /></button><div className="mobile-chat-menu-anchor" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setConversationMenuOpen(false); }} onKeyDown={(event) => { if (event.key === "Escape") setConversationMenuOpen(false); }}>
         <button className="mobile-icon-button" type="button" aria-label={t("mobile.conversationActions")} aria-haspopup="menu" aria-expanded={conversationMenuOpen} onClick={() => setConversationMenuOpen((open) => !open)}><MoreHorizontal size={21} /></button>
         {conversationMenuOpen && <div className="mobile-chat-menu" role="menu" aria-label={t("mobile.conversationActions")}>
           <button type="button" role="menuitem" disabled={!detail} onClick={() => { setConversationMenuOpen(false); setAttachmentsConversationId(detail?.conversation.id || null); }}><File size={17} /><span>{t("chat.conversationAttachments")}</span></button>
@@ -961,11 +960,11 @@ export function MobileApp() {
       </form>
     </ModalShell>}
     {resourceDeleteTarget && <ConfirmDialog title={t("mobile.deleteProjectResourceTitle")} description={t("mobile.deleteProjectResourceDescription", { name: resourceDeleteTarget.name })} confirmLabel={t("common.delete")} confirming={resourceDeleteBusy} onCancel={() => { if (!resourceDeleteBusy) setResourceDeleteTarget(null); }} onConfirm={() => void deleteProjectResource()} />}
-    {deleteTarget && <DeleteConversationDialog conversation={{ ...deleteTarget, title: displayConversationTitle(deleteTarget.title) }} deleting={deleteBusy} onCancel={() => { if (!deleteBusy) setDeleteTarget(null); }} onConfirm={deleteCurrentConversation} />}
+    {deleteTarget && <DeleteConversationDialog conversation={deleteTarget} deleting={deleteBusy} onCancel={() => { if (!deleteBusy) setDeleteTarget(null); }} onConfirm={deleteCurrentConversation} />}
     {scheduleDialogOpen && detail && <ScheduleDialog
       projects={projects}
       lockedProjectId={detail.conversation.project_id}
-      lockedConversation={{ id: detail.conversation.id, title: displayConversationTitle(detail.conversation.title) }}
+      lockedConversation={{ id: detail.conversation.id, title: detail.conversation.title }}
       eyebrow={activeProject?.display_name || t("mobile.project")}
       schedule={conversationSchedule}
       onClose={() => setScheduleDialogOpen(false)}

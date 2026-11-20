@@ -163,6 +163,28 @@ describe("Web configuration transport boundary", () => {
     expect(calls.every(([target]) => target.startsWith(`${window.location.origin}/api/web/v1/`))).toBe(true);
   });
 
+  it("retries conversation creation on legacy Web backends and saves the requested title", async () => {
+    const created = { id: "chat-1", project_id: "project-1", title: "New chat", lifecycle_state: "active", updated_at: "2026-11-20T00:00:00Z" };
+    const renamed = { ...created, title: "新对话" };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-settings" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: [{ loc: ["body", "title"], msg: "Extra inputs are not permitted" }] }), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ conversation: created }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(renamed), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.createConversation("project-1", { title: "新对话" })).resolves.toMatchObject({ title: "新对话" });
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `${window.location.origin}/api/web/v1/auth/csrf`,
+      `${window.location.origin}/api/web/v1/projects/project-1/conversations`,
+      `${window.location.origin}/api/web/v1/projects/project-1/conversations`,
+      `${window.location.origin}/api/web/v1/conversations/chat-1`,
+    ]);
+    expect(JSON.parse(fetchMock.mock.calls[2][1]?.body as string)).toEqual({});
+    expect(JSON.parse(fetchMock.mock.calls[3][1]?.body as string)).toEqual({ title: "新对话" });
+  });
+
   it("never fetches desktop secrets or operates the server's local UI", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

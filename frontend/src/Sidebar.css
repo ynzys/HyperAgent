@@ -1,7 +1,6 @@
 .navigation-rail {
   height: 100%;
   min-height: 0;
-  border-right: 1px solid var(--border-subtle);
   overflow: hidden;
   grid-column: 1;
 }
@@ -19,7 +18,6 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  border-bottom: 1px solid var(--border-subtle);
   font-weight: 650;
   letter-spacing: 0;
 }
@@ -129,7 +127,7 @@
 }
 
 .project-row.selected {
-  border-color: var(--border-selected);
+  border-color: transparent;
   background: var(--surface-selected);
 }
 

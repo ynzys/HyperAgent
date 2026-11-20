@@ -796,7 +796,10 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       // in the local state. Desktop keeps its existing explicit selection.
       const defaultProfile = state.profiles.find((profile) => profile.is_default) || state.profiles[0];
       const model = defaultProfile?.model || state.catalogs[defaultProfile?.id || ""]?.models[0] || null;
-      const next = IS_WEB_MODE ? await api.createConversation(projectId) : await api.createConversation(projectId, defaultProfile ? { model_profile_id: defaultProfile.id, model_id: model } : undefined);
+      const title = t("workspace.defaultChatTitle");
+      const next = IS_WEB_MODE
+        ? await api.createConversation(projectId, { title })
+        : await api.createConversation(projectId, { title, ...(defaultProfile ? { model_profile_id: defaultProfile.id, model_id: model } : {}) });
       workspace.updateConversationListState("active");
       const project = state.projects.find((item) => item.id === projectId) || state.project;
       if (project) await workspace.expandProject(project, true);

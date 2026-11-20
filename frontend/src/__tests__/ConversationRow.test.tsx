@@ -103,16 +103,12 @@ describe("ConversationRow IM binding marker", () => {
   });
 });
 
-describe("ConversationRow default title localization", () => {
-  it("shows the localized label for the backend default chat title", () => {
-    const originalPreference = window.localStorage.getItem(LOCALE_STORAGE_KEY);
+describe("ConversationRow saved title", () => {
+  it("shows a saved title verbatim after the UI locale changes", () => {
     window.localStorage.setItem(LOCALE_STORAGE_KEY, "zh-CN");
     renderRow({ item: { ...conversation, title: "New chat" } });
 
-    expect(screen.getByText("新对话")).toBeInTheDocument();
-
-    if (originalPreference === null) window.localStorage.removeItem(LOCALE_STORAGE_KEY);
-    else window.localStorage.setItem(LOCALE_STORAGE_KEY, originalPreference);
+    expect(screen.getByText("New chat")).toBeInTheDocument();
   });
 });
 

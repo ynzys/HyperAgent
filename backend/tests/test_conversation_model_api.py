@@ -23,11 +23,12 @@ def test_conversation_model_profile_can_be_selected_and_changed_via_api(tmp_path
 
     created = client.post(
         f"/projects/{project['id']}/conversations",
-        json={"model_profile_id": first["id"]},
+        json={"model_profile_id": first["id"], "title": "Planning"},
     )
     assert created.status_code == 200
     conversation = created.json()
     assert conversation["model_profile_id"] == first["id"]
+    assert conversation["title"] == "Planning"
 
     updated = client.patch(
         f"/conversations/{conversation['id']}/model-profile",

@@ -883,7 +883,7 @@ describe("MobileApp", () => {
     await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
     fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
     fireEvent.click(await screen.findByRole("button", { name: "新建会话" }));
-    await waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(project.id));
+    await waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(project.id, { title: "新对话" }));
     await waitFor(() => expect(api.conversation).toHaveBeenCalledWith(created.id));
     expect(await screen.findByRole("textbox", { name: "发送消息给HydroAgent" })).toBeInTheDocument();
     expect(screen.queryByText("请先选择模型")).not.toBeInTheDocument();
@@ -1110,16 +1110,16 @@ describe("MobileApp", () => {
     expect(screen.queryByRole("button", { name: /Renamed chat/ })).not.toBeInTheDocument();
   });
 
-  it("localizes the default New chat title like the web conversation list", async () => {
+  it("keeps a saved default title unchanged after the locale is set", async () => {
     prepareApi();
     const defaultChat = { ...secondConversation, title: "New chat" };
     vi.spyOn(api, "conversations").mockResolvedValue([defaultChat]);
     vi.spyOn(api, "conversation").mockResolvedValue({ ...baseDetail(defaultChat), messages: [] });
     render(<I18nProvider><MobileApp /></I18nProvider>);
 
-    fireEvent.click(await screen.findByRole("button", { name: /新对话/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /New chat/ }));
     await screen.findByRole("button", { name: "会话操作" });
-    expect(screen.getByText("新对话", { selector: ".mobile-topbar-title strong" })).toBeInTheDocument();
+    expect(screen.getByText("New chat", { selector: ".mobile-topbar-title strong" })).toBeInTheDocument();
   });
 
   it("restores full file access from Web policy after reconnecting, despite denied host commands", async () => {

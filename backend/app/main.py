@@ -2002,6 +2002,7 @@ class ScheduleUpdateRequest(BaseModel):
 class CreateConversationRequest(BaseModel):
     model_profile_id: str | None = None
     model_id: str | None = None
+    title: str = Field(default="New chat", min_length=1, max_length=120)
 
 
 class ConversationModelProfileRequest(BaseModel):
@@ -3991,7 +3992,12 @@ def reveal_resource_externally(project_id: str, body: ResourceOpenRequest):
 @app.post("/projects/{project_id}/conversations")
 def create_conversation(project_id: str, body: CreateConversationRequest | None = None):
     try:
-        return store.create_conversation(project_id, body.model_profile_id if body else None, body.model_id if body else None)
+        return store.create_conversation(
+            project_id,
+            body.model_profile_id if body else None,
+            body.model_id if body else None,
+            body.title if body else "New chat",
+        )
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:

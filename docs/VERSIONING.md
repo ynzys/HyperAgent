@@ -6,7 +6,7 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.
 
 - 当前桌面/Web 源码版本：`0.2.80`
 - 当前 Android App 版本：`0.2.84`
-- 当前官网版本：`0.1.4`（首页与下载页 CSS 缓存标记更新；GitHub Release、Docker 冒烟与 OSS 产物核验完成）。
+- 当前官网版本：`0.1.5`（官网发布流程生成 Windows/macOS 独立下载页和安装帮助页；待正式发布与产物核验）。
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
 - 本次桌面发布 tag：`v0.2.80`（提交 `81ab0a382cb3fd60736c3569a8c19da944a77ed9`；CI run [44687953562](https://github.com/ynzys/HydroAgent/actions/runs/44687953562) 成功，Windows x64、macOS Apple Silicon 与 Intel 产物已发布）。
 - 本次 Web 发布 tag：`web-v0.2.80`（同一提交；CI run [44687953758](https://github.com/ynzys/HydroAgent/actions/runs/44687953758) 成功，Linux x86_64 与 aarch64 产物及 OSS `latest.json` 已核验）。
@@ -16,6 +16,7 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.
 - 官网 `0.1.2`：首页与下载页为 CSS 增加版本查询参数，避免缓存的旧样式造成新演示区退化为默认排版。
 - 官网 `0.1.3`：统一首页与下载页的视觉布局，补充公司联系二维码和联系信息，优化区块高度与状态标签，并增加回到顶部按钮。
 - 官网 `0.1.4`：首页与下载页 CSS 缓存标记同步到官网版本 `0.1.4`；已完成 Docker 镜像冒烟、GitHub Release 与 OSS 核验。
+- 官网 `0.1.5`：官网发布流程从桌面发行清单生成 Windows/macOS 独立下载页与安装帮助页，并打包进官网 Docker 镜像；发布待核验。
 - 桌面/Web `0.2.80`：新会话标题在创建时本地化并持久化；新增 Agent 资源管理与来源校验；改进运行取消、工作区布局和预览宽度，并统一界面图标与主题样式。
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 

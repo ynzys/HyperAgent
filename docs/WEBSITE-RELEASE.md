@@ -7,9 +7,11 @@
 - 标签格式：`website-vX.Y.Z`，首个版本为 `website-v0.1.0`。
 - 官网版本独立于桌面/Web/Android 产品版本，不改动应用版本字段。
 - CI 构建并启动 Docker 镜像，检查首页、下载页、样式和图标都可访问。
-- CI 生成 `HydroAgent-website-X.Y.Z.zip`，其中包含 `website/` 页面、图标、Dockerfile、Nginx 配置和 Compose 文件。
+- 官网发布流程先从 OSS 收集最近 3 个桌面版本的更新清单，并从对应 GitHub Release 下载 macOS DMG，再生成 Windows/macOS 独立下载页和安装帮助页。
+- CI 生成 `HydroAgent-website-X.Y.Z.zip`，其中包含 `website/` 页面、生成的桌面发行页、图标、Dockerfile、Nginx 配置和 Compose 文件。
 - ZIP 和 `latest.json` 发布到 GitHub Release；ZIP 上传至 `oss://<bucket>/hydroagent/website/releases/website-vX.Y.Z/`。
 - OSS 固定索引 `oss://<bucket>/hydroagent/website/latest.json` 指向最新包，并设置为不缓存。
+- 桌面下载页随官网包更新，链接到桌面发行 OSS 中的安装包；无需由桌面发布工作流生成官网专页。
 - OSS 仅保留最新 3 个官网版本；GitHub 官网 Release 保留最新 20 个。
 
 首发 `0.1.0` 已完成：tag `website-v0.1.0` 指向提交 `17c33e5ed6db7af331d2e5a400bfdd0aa7509020`，CI run `44289036105` 成功。官网包 URL 为 `https://hdupdate.myseek.fun/hydroagent/website/releases/website-v0.1.0/HydroAgent-website-0.1.0.zip`，SHA-256 为 `5ac86237eb9c05fc3ff2a9024a1f53faa0e4fca6d173e0dc3be68e4914cb985a`；OSS `latest.json` 和下载 URL 已核对。

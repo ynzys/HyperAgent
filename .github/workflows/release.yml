@@ -606,8 +606,6 @@ jobs:
             --cache-control no-cache
       - name: Generate and upload retained download page
         run: |
-          cp scripts/macos-install.html release-artifacts/macos-install.html
-          cp scripts/windows-install.html release-artifacts/windows-install.html
           python scripts/collect-release-manifests.py --ossutil /tmp/ossutil --out release-manifests --keep 3
           manifests=()
           for manifest in release-manifests/*.json; do manifests+=(--manifest "$manifest"); done
@@ -615,6 +613,8 @@ jobs:
             --dist release-artifacts \
             --base-url "${{ vars.UPDATE_BASE_URL }}" \
             --out release-artifacts/download.html
+          python scripts/make-install-help.py --source scripts/macos-install.html --platform macos --out release-artifacts/macos-install.html
+          python scripts/make-install-help.py --source scripts/windows-install.html --platform windows --out release-artifacts/windows-install.html
           /tmp/ossutil cp -f release-artifacts/download.html "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/download.html" \
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
             --sign-version v4 --region "${OSS_REGION}" \

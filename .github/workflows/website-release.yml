@@ -25,6 +25,44 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Install ossutil
+        shell: bash
+        run: |
+          set -euo pipefail
+          wget -q https://gosspublic.alicdn.com/ossutil/v2/2.2.1/ossutil-2.2.1-linux-amd64.zip -O /tmp/ossutil.zip
+          unzip -q /tmp/ossutil.zip -d /tmp/ossutil2
+          mv /tmp/ossutil2/ossutil-2.2.1-linux-amd64/ossutil /tmp/ossutil
+          chmod +x /tmp/ossutil
+
+      - name: Generate desktop pages for the website package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-artifacts release-manifests website/desktop
+          python scripts/collect-release-manifests.py --ossutil /tmp/ossutil --out release-manifests --keep 3
+          manifests=()
+          for manifest in release-manifests/*.json; do
+            manifests+=(--manifest "$manifest")
+            tag="$(basename "$manifest" .json)"
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.dmg' --dir release-artifacts
+          done
+          for platform in all macos windows; do
+            case "$platform" in
+              all) output=index.html ;;
+              macos) output=macos-download.html ;;
+              windows) output=windows-download.html ;;
+            esac
+            python scripts/make-download-page.py "${manifests[@]}" \
+              --dist release-artifacts \
+              --base-url "$UPDATE_BASE_URL" \
+              --platform "$platform" \
+              --out "website/desktop/$output"
+          done
+          python scripts/make-install-help.py --source scripts/macos-install.html --platform macos --out website/desktop/macos-install.html
+          python scripts/make-install-help.py --source scripts/windows-install.html --platform windows --out website/desktop/windows-install.html
+
       - name: Validate release tag and prepare package
         shell: bash
         run: |
@@ -60,6 +98,11 @@ jobs:
           done
           test -s /tmp/website-index.html
           curl --fail --silent http://127.0.0.1:18080/download.html >/dev/null
+          curl --fail --silent http://127.0.0.1:18080/desktop/index.html >/dev/null
+          curl --fail --silent http://127.0.0.1:18080/desktop/macos-download.html >/dev/null
+          curl --fail --silent http://127.0.0.1:18080/desktop/windows-download.html >/dev/null
+          curl --fail --silent http://127.0.0.1:18080/desktop/macos-install.html >/dev/null
+          curl --fail --silent http://127.0.0.1:18080/desktop/windows-install.html >/dev/null
           curl --fail --silent http://127.0.0.1:18080/site.css >/dev/null
           curl --fail --silent http://127.0.0.1:18080/assets/hydroagent-app-icon.svg >/dev/null
 
@@ -94,15 +137,6 @@ jobs:
             '{channel:"website",version:$version,tag:$tag,artifact:$artifact,url:$url,sha256:$sha256,size:$size}' \
             > release-artifacts/latest.json
           printf 'oss_prefix=%s\npackage_url=%s\n' "$oss_prefix" "$package_url" >> "$GITHUB_OUTPUT"
-
-      - name: Install ossutil
-        shell: bash
-        run: |
-          set -euo pipefail
-          wget -q https://gosspublic.alicdn.com/ossutil/v2/2.2.1/ossutil-2.2.1-linux-amd64.zip -O /tmp/ossutil.zip
-          unzip -q /tmp/ossutil.zip -d /tmp/ossutil2
-          mv /tmp/ossutil2/ossutil-2.2.1-linux-amd64/ossutil /tmp/ossutil
-          chmod +x /tmp/ossutil
 
       - name: Upload website release to Aliyun OSS
         shell: bash

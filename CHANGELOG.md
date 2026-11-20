@@ -6,6 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-11-20（官网）
+
+- 官网发布流程从 OSS 获取最近桌面版本清单并生成 Windows/macOS 独立下载页和安装帮助页，随官网 Docker 镜像发布。
+- 下载页和安装帮助页统一使用官网发行页样式及 HydroAgent H 图标。
+
 ## [0.1.4] - 2026-11-20（官网）
 
 - 首页与下载页 CSS 缓存标记同步到官网版本 `0.1.4`。

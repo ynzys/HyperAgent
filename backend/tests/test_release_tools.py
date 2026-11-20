@@ -44,6 +44,69 @@ def test_retained_release_omits_unavailable_macos_installer(tmp_path: Path) -> N
     assert ".dmg" not in cards
 
 
+def test_download_pages_filter_installers_by_platform(tmp_path: Path) -> None:
+    download_page = load_script("make-download-page.py")
+    platforms = {
+        "darwin-aarch64": {"url": "https://updates.example.test/HydroAgent_aarch64.app.tar.gz"},
+        "darwin-x86_64": {"url": "https://updates.example.test/HydroAgent_x64.app.tar.gz"},
+        "windows-x86_64": {"url": "https://updates.example.test/HydroAgent_x64-setup.exe"},
+    }
+
+    macos = download_page.platform_cards(platforms, "0.2.80", tmp_path, "https://updates.example.test/releases", "Updater", "macos")
+    windows = download_page.platform_cards(platforms, "0.2.80", tmp_path, "https://updates.example.test/releases", "Updater", "windows")
+
+    assert "macOS (Apple Silicon)" in macos
+    assert "macOS (Intel)" in macos
+    assert "Windows x64" not in macos
+    assert "Windows x64" in windows
+    assert "macOS" not in windows
+
+
+def test_install_help_uses_shared_release_page_design(tmp_path: Path) -> None:
+    install_help = load_script("make-install-help.py")
+    source = ROOT / "scripts" / "macos-install.html"
+    output = tmp_path / "macos-install.html"
+    old = sys.argv
+    sys.argv = [
+        "make-install-help.py",
+        "--source",
+        str(source),
+        "--platform",
+        "macos",
+        "--out",
+        str(output),
+    ]
+    try:
+        assert install_help.main() == 0
+    finally:
+        sys.argv = old
+
+    page = output.read_text(encoding="utf-8")
+    assert '<header class="topbar">' in page
+    assert 'class="install-guide"' in page
+    assert "当前 macOS 发行包已完成 Apple Developer ID 签名" in page
+    assert 'href="macos-download.html"' in page
+    assert ":root { color-scheme: light; --ink:#17242c" in page
+    assert 'type="image/svg+xml"' in page
+    assert "data:image/svg+xml;base64," in page
+
+
+def test_website_release_generates_and_packages_desktop_pages() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "website-release.yml").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "website" / "Dockerfile").read_text(encoding="utf-8")
+    download_page = (ROOT / "website" / "download.html").read_text(encoding="utf-8")
+
+    generation = workflow.index("Generate desktop pages for the website package")
+    packaging = workflow.index("zip -qr \"release-artifacts/${package}\" website")
+    docker_build = workflow.index("docker build --pull --tag")
+    assert generation < packaging < docker_build
+    assert "gh release download \"$tag\"" in workflow
+    assert "--platform \"$platform\"" in workflow
+    assert "desktop/ /usr/share/nginx/html/desktop/" in dockerfile
+    assert 'href="desktop/windows-download.html"' in download_page
+    assert 'href="desktop/macos-download.html"' in download_page
+
+
 def test_macos_updater_artifact_is_normalized_for_its_target(tmp_path: Path, monkeypatch) -> None:
     build_release = load_script("build-release.py")
     monkeypatch.setattr(build_release, "ROOT", tmp_path)

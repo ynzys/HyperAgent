@@ -96,9 +96,14 @@ def platform_cards(
     dist: Path,
     base_url: str,
     updater_note: str,
+    platform: str = "all",
 ) -> str:
     cards: list[str] = []
     for key in sorted(platforms):
+        if platform == "macos" and not key.startswith("darwin-"):
+            continue
+        if platform == "windows" and key != "windows-x86_64":
+            continue
         entry = platforms[key]
         if not isinstance(entry, dict):
             continue
@@ -124,44 +129,65 @@ def main() -> int:
     parser.add_argument("--dist", required=True, type=Path, help="Directory containing manual installer artifacts")
     parser.add_argument("--base-url", required=True, help="Public base URL for installer artifacts")
     parser.add_argument("--out", required=True, type=Path, help="Output download.html path")
+    parser.add_argument("--platform", choices=("all", "macos", "windows"), default="all")
     args = parser.parse_args()
 
     manifests = [load_manifest(path) for path in args.manifest]
     by_version = {str(document["version"]): document for document in manifests}
     releases = sorted(by_version.values(), key=lambda document: version_key(str(document["version"])), reverse=True)
     sections = []
-    for index, document in enumerate(releases):
+    for document in releases:
         version = str(document["version"])
         platforms = document["platforms"]
         assert isinstance(platforms, dict)
-        latest = " <span class=\"latest\">最新版本</span>" if index == 0 else ""
+        cards = platform_cards(platforms, version, args.dist, args.base_url, UPDATER_NOTE, args.platform)
+        if not cards:
+            continue
+        latest = " <span class=\"latest\">最新版本</span>" if not sections else ""
         sections.append(
             f'''    <section class="release">
       <h2>Version {html.escape(version)}{latest}</h2>
       <div class="cards">
-{platform_cards(platforms, version, args.dist, args.base_url, UPDATER_NOTE)}
+{cards}
       </div>
     </section>'''
         )
 
-    content = f'''    <section class="section">
-      <div class="help-links">
-        <a class="help" href="macos-install.html">
+    help_links = {
+        "macos": '''        <a class="help" href="macos-install.html">
+          <span class="help-title">macOS 安装帮助</span>
+          <span class="help-text">首次启动、架构选择和“已损坏”提示的处理方法</span>
+        </a>''',
+        "windows": '''        <a class="help" href="windows-install.html">
+          <span class="help-title">Windows 安装帮助</span>
+          <span class="help-text">浏览器下载确认、SmartScreen 和安装问题的处理方法</span>
+        </a>''',
+        "all": '''        <a class="help" href="macos-install.html">
           <span class="help-title">macOS 安装帮助</span>
           <span class="help-text">首次启动、架构选择和“已损坏”提示的处理方法</span>
         </a>
         <a class="help" href="windows-install.html">
           <span class="help-title">Windows 安装帮助</span>
           <span class="help-text">浏览器下载确认、SmartScreen 和安装问题的处理方法</span>
-        </a>
+        </a>''',
+    }[args.platform]
+    heading = {"all": "桌面版下载", "macos": "macOS 下载", "windows": "Windows 下载"}[args.platform]
+    description = {
+        "all": "选择适合你设备的安装包。页面列出当前与保留版本，macOS 同时提供独立安装包与应用内更新包。",
+        "macos": "选择适合 Mac 芯片的安装包。页面列出 Apple Silicon 与 Intel 可用版本及安装帮助。",
+        "windows": "下载 Windows x64 安装程序，并查看浏览器下载与系统安全提示的处理方法。",
+    }[args.platform]
+    content = f'''    <section class="section">
+      <div class="help-links">
+{help_links}
       </div>
     </section>
 {chr(10).join(sections)}'''
     page = render_release_page(
-        title=f"{PRODUCT_NAME} 桌面版下载",
+        title=f"{PRODUCT_NAME} {heading}",
         eyebrow="DESKTOP RELEASES",
-        heading="桌面版下载",
-        description="选择适合你设备的安装包。页面列出当前与保留版本，macOS 同时提供独立安装包与应用内更新包。",
+        heading=heading,
+        description=description,
         content=content,
         footer=f"{PRODUCT_NAME} · signed releases · updater-managed",
     )

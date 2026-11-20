@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import html
+import base64
+from pathlib import Path
 
 
 STYLES = """
@@ -61,10 +63,24 @@ p { margin:10px 0; }
 pre { overflow:auto; margin:12px 0 0; padding:17px 19px; border:1px solid #dce5e9; border-radius:6px; background:#e9eff1; color:#24343d; font:13px/1.8 "DM Mono","Cascadia Code",Consolas,monospace; tab-size:2; }
 code { font-family:"DM Mono","Cascadia Code",Consolas,monospace; font-size:13px; font-variant-ligatures:none; }
 .requirements { color:var(--muted); font-size:14px; }
+.install-guide { max-width:900px; margin:0 auto; }
+.guide-back { display:inline-block; margin:0 0 14px; font-size:14px; font-weight:700; }
+.install-guide h2 { margin-top:30px; }
+.install-guide h3 { margin:18px 0 6px; }
+.install-guide ol,.install-guide ul { margin:8px 0; padding-left:25px; }
+.install-guide li { margin:8px 0; padding-left:4px; }
+.install-guide li::marker { color:var(--accent-strong); font-weight:700; }
+.install-guide .notice { margin:22px 0; padding:16px 18px; border:1px solid #e8d29b; border-radius:6px; background:#fff8e9; color:#72500e; }
+.install-guide .panel { margin:14px 0; padding:15px 18px; border:1px solid var(--line); border-radius:6px; background:var(--surface); }
+.install-guide code { padding:2px 5px; border-radius:4px; background:#e9eff1; }
+.install-guide pre { margin:12px 0; padding:15px 18px; border-color:#263740; background:#17242c; color:#f1f6f7; }
 footer { max-width:968px; margin:0 auto; padding:18px 24px 24px; border-top:1px solid var(--line); color:var(--soft); font-size:13px; }
 @media (max-width:620px) { .topbar { min-height:60px; padding:0 18px; } .channel { font-size:12px; text-align:right; } .hero { padding:40px 19px 38px; } .hero p:last-child { font-size:16px; } main { padding:24px 19px 42px; } h2 { font-size:20px; } .help-links { grid-template-columns:1fr; gap:15px; } .dl-card { gap:11px; padding:12px; } .dl-action { font-size:13px; } .artifact { grid-template-columns:1fr auto; gap:3px 12px; } .artifact-meta { grid-column:1; } .artifact-link { grid-column:2; grid-row:1 / span 2; } pre { margin-right:-3px; margin-left:-3px; padding:13px; font-size:12px; } footer { padding-right:19px; padding-left:19px; } }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important; transition:none!important; } }
 """
+
+ICON_PATH = Path(__file__).resolve().parents[1] / "website" / "assets" / "hydroagent-app-icon.svg"
+FAVICON_DATA_URI = "data:image/svg+xml;base64," + base64.b64encode(ICON_PATH.read_bytes()).decode("ascii")
 
 
 def render_release_page(
@@ -90,6 +106,7 @@ def render_release_page(
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#10191f">
   <meta name="color-scheme" content="light">
+  <link rel="icon" href="{FAVICON_DATA_URI}" type="image/svg+xml">
   <title>{safe_title}</title>
   <style>{STYLES}</style>
 </head>

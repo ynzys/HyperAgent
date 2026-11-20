@@ -1,5 +1,5 @@
 import { FormEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CalendarClock, Check, ChevronDown, ChevronRight, Download, File, Folder, FolderOpen, Hand, Keyboard, Mic, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, ShieldAlert, Square, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, CalendarClock, Check, ChevronDown, ChevronRight, Code2, Download, Eye, File, Folder, FolderOpen, Hand, Keyboard, Mic, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, ShieldAlert, Square, Trash2, Upload, X } from "lucide-react";
 import { api, ApiError, type AgentDescriptor, type Conversation, type McpServerDescriptor, type MessageAttachment, type ModelCatalog, type PermissionPolicy, type Profile, type Project, type Schedule, type SkillDescriptor, type TreeItem, type VisionInputState, type WebAccount } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { MobileChatTranscript } from "./MobileChatTranscript";
@@ -19,6 +19,7 @@ import { WebBillingSettings } from "./WebBillingSettings";
 import { VoiceRecordButton, type VoiceRecordControl } from "./VoiceRecordButton";
 import { useVoiceInput } from "./useVoiceInput";
 import { readWorkspaceSnapshot, useWorkspaceSync } from "./useWorkspaceSync";
+import { resourceKind } from "./preview/resource-types";
 import { checkForAndroidUpdate, downloadAndInstallAndroidUpdate, getInstalledAndroidAppInfo, isAndroidApp, listenForAndroidUpdateProgress, type AndroidUpdateInfo } from "./mobile-updater";
 import "./MobileApp.css";
 
@@ -110,6 +111,7 @@ export function MobileApp() {
   const [path, setPath] = useState("");
   const [treeItems, setTreeItems] = useState<Array<{ name: string; path: string; kind: "directory" | "file" }>>([]);
   const [filePreview, setFilePreview] = useState<MobileProjectFile | null>(null);
+  const [filePreviewHtmlSource, setFilePreviewHtmlSource] = useState(false);
   const [resourceDeleteTarget, setResourceDeleteTarget] = useState<TreeItem | null>(null);
   const [resourceDeleteBusy, setResourceDeleteBusy] = useState(false);
   const fileRequestVersion = useRef(0);
@@ -693,6 +695,7 @@ export function MobileApp() {
   function openFile(item: { name: string; path: string }) {
     fileRequestVersion.current++;
     setBusy(false); setError("");
+    setFilePreviewHtmlSource(false);
     setFilePreview({ projectId, path: item.path, name: item.name });
   }
 
@@ -852,7 +855,10 @@ export function MobileApp() {
     </>}
 
     {screen === "files" && <>
-      <header className="mobile-topbar"><button className="mobile-icon-button" type="button" aria-label={t(filePreview ? "mobile.backToFiles" : "mobile.backToConversations")} onClick={navigateBack}><ArrowLeft size={20} /></button><div className="mobile-topbar-title"><strong>{filePreview?.name || t("mobile.projectFiles")}</strong><small>{activeProject?.display_name || t("mobile.noProject")}</small></div>{filePreview && <button className="mobile-icon-button" type="button" aria-label={t("mobile.closePreview")} onClick={() => setFilePreview(null)}><X size={19} /></button>}</header>
+      <header className="mobile-topbar"><button className="mobile-icon-button" type="button" aria-label={t(filePreview ? "mobile.backToFiles" : "mobile.backToConversations")} onClick={navigateBack}><ArrowLeft size={20} /></button><div className="mobile-topbar-title"><strong>{filePreview?.name || t("mobile.projectFiles")}</strong><small>{activeProject?.display_name || t("mobile.noProject")}</small></div>{filePreview && resourceKind(filePreview.path) === "html" && <div className="mobile-file-preview-actions" role="group" aria-label={t("mobile.fileView")}>
+        <button className="mobile-icon-button" type="button" aria-label={t("mobile.renderedPreview")} title={t("mobile.renderedPreview")} aria-pressed={!filePreviewHtmlSource} onClick={() => setFilePreviewHtmlSource(false)}><Eye size={19} /></button>
+        <button className="mobile-icon-button" type="button" aria-label={t("mobile.sourceCode")} title={t("mobile.sourceCode")} aria-pressed={filePreviewHtmlSource} onClick={() => setFilePreviewHtmlSource(true)}><Code2 size={19} /></button>
+      </div>}{filePreview && <button className="mobile-icon-button" type="button" aria-label={t("mobile.closePreview")} title={t("mobile.closePreview")} onClick={() => setFilePreview(null)}><X size={19} /></button>}</header>
       {!filePreview ? <><div className="mobile-file-breadcrumb"><button type="button" onClick={() => void openDirectory("")}>{activeProject?.display_name || "Project"}</button>{path.split("/").filter(Boolean).map((segment, index, parts) => <span key={`${segment}-${index}`}><ChevronRight size={14} /><button type="button" onClick={() => void openDirectory(parts.slice(0, index + 1).join("/"))}>{segment}</button></span>)}</div><section className="mobile-file-list" data-mobile-refresh="files" aria-busy={busy}>
         {gestures.pull.list === "files" && <div className="mobile-pull-status" role="status"><RefreshCw size={16} />{t(gestures.pull.distance >= 64 ? "mobile.releaseToRefresh" : "mobile.pullToRefresh")}</div>}
         {busy && <div className="mobile-inline-status"><LoaderCircle className="spin" size={16} /> {t("mobile.loadingFiles")}</div>}
@@ -866,7 +872,7 @@ export function MobileApp() {
         })}
         {!busy && !treeItems.length && <div className="mobile-empty"><FolderOpen size={22} /><strong>{t("mobile.folderEmpty")}</strong></div>}
       </section></> : <section className="mobile-file-preview">
-        <MobileProjectFilePreview key={`${filePreview.projectId}:${filePreview.path}`} file={filePreview} />
+        <MobileProjectFilePreview key={`${filePreview.projectId}:${filePreview.path}`} file={filePreview} htmlSource={filePreviewHtmlSource} />
       </section>}
     </>}
 
@@ -878,9 +884,9 @@ export function MobileApp() {
         </div>
       </header>
       <nav className="mobile-settings-nav" aria-label={t("mobile.settingsSections")}>
+        <button type="button" className={settingsSection === "account" ? "selected" : ""} onClick={() => setSettingsSection("account")}>{t("mobile.account")}</button>
         <button type="button" className={settingsSection === "models" ? "selected" : ""} onClick={() => setSettingsSection("models")}>{t("mobile.models")}</button>
         <button type="button" className={settingsSection === "tools" ? "selected" : ""} onClick={() => setSettingsSection("tools")}>{t("mobile.toolsCapabilities")}</button>
-        <button type="button" className={settingsSection === "account" ? "selected" : ""} onClick={() => setSettingsSection("account")}>{t("mobile.account")}</button>
         <button type="button" className={settingsSection === "myBilling" ? "selected" : ""} onClick={() => setSettingsSection("myBilling")}>{t("settings.myBillingNav")}</button>
       </nav>
       <section className="mobile-settings-content">

@@ -9,12 +9,11 @@ const MobilePdfPreview = lazy(() => import("./MobilePdfPreview"));
 
 export type MobileProjectFile = { projectId: string; path: string; name: string };
 
-export function MobileProjectFilePreview({ file }: { file: MobileProjectFile }) {
+export function MobileProjectFilePreview({ file, htmlSource }: { file: MobileProjectFile; htmlSource: boolean }) {
   const { t } = useI18n();
   const kind = resourceKind(file.path);
   const text = ["text", "markdown", "html"].includes(kind);
   const [state, setState] = useState<{ content: string; loading: boolean; error: string | null; encoding?: string }>({ content: "", loading: text, error: null });
-  const [htmlSource, setHtmlSource] = useState(false);
   const htmlDocument = useMemo(() => {
     if (kind !== "html") return "";
     const document = new DOMParser().parseFromString(state.content, "text/html");
@@ -36,10 +35,6 @@ export function MobileProjectFilePreview({ file }: { file: MobileProjectFile }) 
 
   if (kind === "pdf") return <Suspense fallback={<p role="status">{t("mobile.loadingFiles")}</p>}><MobilePdfPreview url={api.resourceBlobUrl(file.projectId, file.path)} name={file.name} /></Suspense>;
   return <>
-    {kind === "html" && <div className="mobile-file-preview-toolbar" role="group" aria-label={t("mobile.fileView")}>
-      <button type="button" aria-pressed={!htmlSource} onClick={() => setHtmlSource(false)}>{t("mobile.renderedPreview")}</button>
-      <button type="button" aria-pressed={htmlSource} onClick={() => setHtmlSource(true)}>{t("mobile.sourceCode")}</button>
-    </div>}
     {kind === "html" && !htmlSource && !state.loading && !state.error
       ? <iframe className="resource-html" title={file.name} srcDoc={htmlDocument} sandbox="" />
       : <ResourceContentView projectId={file.projectId} tab={{ id: file.path, kind: "file", path: file.path, name: file.name }} content={state.content} loading={state.loading} error={state.error} encoding={state.encoding} editing={false} onContentChange={() => undefined} onOpenExternal={() => undefined} showExternalAction={false} />}

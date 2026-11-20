@@ -852,6 +852,28 @@ describe("MobileApp", () => {
     expect(screen.queryByRole("button", { name: /Ready chat/ })).not.toBeInTheDocument();
   });
 
+  it("places HTML view controls in the file header", async () => {
+    prepareApi();
+    vi.spyOn(api, "tree").mockResolvedValue({ items: [{ name: "index.html", path: "index.html", kind: "file" }] } as never);
+    vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "index.html", name: "index.html", media_type: "text/html", content: "<h1>Preview</h1>", revision: "r1", encoding: "utf-8" });
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    await screen.findByRole("button", { name: /Ready chat/ });
+    fireEvent.click(screen.getByRole("button", { name: "文件" }));
+    fireEvent.click(await screen.findByRole("button", { name: "index.html" }));
+
+    const header = document.querySelector(".mobile-topbar")!;
+    expect(within(header).getByRole("button", { name: "预览" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(header).getByRole("button", { name: "源码" })).toHaveAttribute("aria-pressed", "false");
+    expect(Array.from(header.querySelectorAll("button")).map((button) => button.getAttribute("aria-label"))).toEqual([
+      "返回文件列表", "预览", "源码", "关闭预览",
+    ]);
+
+    fireEvent.click(within(header).getByRole("button", { name: "源码" }));
+    expect(await screen.findByText("<h1>Preview</h1>")).toBeInTheDocument();
+    fireEvent.click(within(header).getByRole("button", { name: "预览" }));
+    expect(await screen.findByTitle("index.html")).toBeInTheDocument();
+  });
+
   afterEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();

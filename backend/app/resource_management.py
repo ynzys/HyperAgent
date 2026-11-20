@@ -430,7 +430,11 @@ def create_resource_management_bundle(
             trusted=False,
             replace=replace_existing,
         )
-        descriptor = mcp_manager.upsert(request, project_path)
+        descriptor = mcp_manager.upsert(
+            request,
+            project_path,
+            reject_existing=not replace_existing,
+        )
         return _json({"action": "registered", "mcp_server": _safe_mcp_descriptor(descriptor)})
 
     def delete_mcp_server(server_id: str, scope: ResourceScope = "project") -> str:

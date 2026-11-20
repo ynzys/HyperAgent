@@ -883,7 +883,14 @@ class McpManager:
         descriptors = [entry.descriptor for entry in entries]
         return McpCatalogResponse(servers=descriptors, catalog_hash=_catalog_hash(descriptors))
 
-    def upsert(self, body: McpServerRequest, project_path: Path | None, *, server_id: str | None = None) -> McpServerDescriptor:
+    def upsert(
+        self,
+        body: McpServerRequest,
+        project_path: Path | None,
+        *,
+        server_id: str | None = None,
+        reject_existing: bool = False,
+    ) -> McpServerDescriptor:
         target_id = server_id or body.server_id
         if target_id != body.server_id:
             body = body.model_copy(update={"server_id": target_id})
@@ -891,6 +898,11 @@ class McpManager:
         path = self._managed_path(body.scope, project_path)
         config = self._read_config(path)
         servers = config["mcpServers"]
+        if reject_existing and any(
+            entry.descriptor.server_id == target_id
+            for entry in self._entries(body.scope, project_path)
+        ):
+            raise ValueError(f"MCP server '{target_id}' already exists")
         prior_fingerprint = self._fingerprint_of(body.scope, target_id, project_path)
         if target_id in servers and not body.replace and server_id is None:
             raise ValueError(f"MCP server '{target_id}' already exists")

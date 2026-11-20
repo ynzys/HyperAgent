@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from app.agents import AgentManager
 from app.attachments.models import StoredAttachment
-from app.mcp import McpManager
+from app.mcp import McpManager, McpServerRequest
 from app.resource_management import create_resource_management_bundle
 from app.skills import SkillManager
 
@@ -171,6 +171,47 @@ def test_mcp_registration_is_disabled_untrusted_and_secret_free(resource_bundle)
     assert updated["enabled"] is False and updated["trusted"] is False
     assert json.loads(tools["list_mcp_servers"].invoke({}))[0]["url"] == updated_url
     assert json.loads(tools["delete_mcp_server"].invoke({"server_id": "project-docs"}))["action"] == "deleted"
+
+
+def test_resource_mcp_registration_checks_imported_ids_without_changing_manager_default(resource_bundle):
+    project, _bundle, tools = resource_bundle
+    manager = McpManager(Path(project.canonical_path).parent / "state")
+    imported = manager.project_root(Path(project.canonical_path)) / "imports" / "external.json"
+    imported.parent.mkdir(parents=True)
+    imported.write_text(json.dumps({
+        "mcpServers": {
+            "imported-server": {"type": "http", "url": "https://imported.example.test/mcp"},
+            "settings-server": {"type": "http", "url": "https://settings.example.test/mcp"},
+        },
+    }), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="already exists"):
+        tools["register_mcp_server"].invoke({
+            "server_id": "imported-server",
+            "transport": "streamable_http",
+            "url": "https://assistant.example.test/mcp",
+        })
+
+    listed = json.loads(tools["list_mcp_servers"].invoke({}))
+    assert [(item["server_id"], item["source"]) for item in listed] == [
+        ("imported-server", "external"), ("settings-server", "external"),
+    ]
+
+    replaced = json.loads(tools["register_mcp_server"].invoke({
+        "server_id": "imported-server",
+        "transport": "streamable_http",
+        "url": "https://assistant.example.test/mcp",
+        "replace_existing": True,
+    }))
+    assert replaced["mcp_server"]["source"] == "managed"
+
+    settings_upsert = manager.upsert(McpServerRequest(
+        scope="project",
+        server_id="settings-server",
+        transport="streamable_http",
+        url="https://settings.example.test/edited",
+    ), Path(project.canonical_path))
+    assert settings_upsert.source == "managed"
 
 
 def test_mcp_resource_tools_redact_credentials_from_invalid_legacy_urls(resource_bundle):

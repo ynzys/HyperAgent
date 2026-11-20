@@ -267,7 +267,7 @@ describe("Composer conversation tool permissions", () => {
 describe("Composer message history", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("browses the current conversation's user messages and restores an unsent draft", () => {
+  it("browses the current conversation's user messages and restores an unsent draft", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
 
@@ -300,18 +300,20 @@ describe("Composer message history", () => {
     input.setSelectionRange(0, 0);
     fireEvent.keyDown(input, { key: "ArrowUp" });
     expect(input).toHaveValue("Newest message");
+    await waitFor(() => expect(input.selectionStart).toBe(0));
 
-    input.setSelectionRange(0, 0);
     fireEvent.keyDown(input, { key: "ArrowUp" });
     expect(input).toHaveValue("Older message");
+    await waitFor(() => expect(input.selectionStart).toBe(0));
 
     input.setSelectionRange(input.value.length, input.value.length);
     fireEvent.keyDown(input, { key: "ArrowDown" });
     expect(input).toHaveValue("Newest message");
+    await waitFor(() => expect(input.selectionStart).toBe(input.value.length));
 
-    input.setSelectionRange(input.value.length, input.value.length);
     fireEvent.keyDown(input, { key: "ArrowDown" });
     expect(input).toHaveValue("Unsent draft");
+    await waitFor(() => expect(input.selectionStart).toBe(input.value.length));
   });
 
   it("keeps native multiline navigation when the caret is not at an input boundary", () => {

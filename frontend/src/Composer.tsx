@@ -119,11 +119,13 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
     draftBeforeHistoryRef.current = "";
   }, [messageHistoryKey]);
 
-  function updateHistoryDraft(value: string) {
+  function updateHistoryDraft(value: string, cursorPosition: "start" | "end") {
     updateDraft(value);
     requestAnimationFrame(() => {
       const textarea = textareaRef.current;
-      if (textarea) textarea.setSelectionRange(value.length, value.length);
+      if (!textarea) return;
+      const position = cursorPosition === "start" ? 0 : value.length;
+      textarea.setSelectionRange(position, position);
     });
   }
 
@@ -138,7 +140,7 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
       if (historyIndexRef.current === null) draftBeforeHistoryRef.current = draft;
       const nextIndex = Math.min((historyIndexRef.current ?? -1) + 1, messageHistory.length - 1);
       historyIndexRef.current = nextIndex;
-      updateHistoryDraft(messageHistory[nextIndex]);
+      updateHistoryDraft(messageHistory[nextIndex], "start");
       event.preventDefault();
       return true;
     }
@@ -146,7 +148,7 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
     if (historyIndexRef.current === null) return false;
     const nextIndex = historyIndexRef.current - 1;
     historyIndexRef.current = nextIndex >= 0 ? nextIndex : null;
-    updateHistoryDraft(nextIndex >= 0 ? messageHistory[nextIndex] : draftBeforeHistoryRef.current);
+    updateHistoryDraft(nextIndex >= 0 ? messageHistory[nextIndex] : draftBeforeHistoryRef.current, "end");
     event.preventDefault();
     return true;
   }

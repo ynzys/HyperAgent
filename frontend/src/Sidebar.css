@@ -347,14 +347,11 @@
 .reload-button { width: 30px; height: 30px; padding: 0 !important; display: inline-grid; place-items: center; border: 0 !important; border-radius: var(--radius-xs); background: transparent !important; color: var(--text-link) !important; font-size: 16px !important; line-height: 1; }
 .logout-button { width: 30px; height: 30px; margin-left: auto; padding: 0 !important; display: inline-grid; place-items: center; border: 0 !important; border-radius: var(--radius-xs); background: transparent !important; color: var(--text-link) !important; font-size: 16px !important; line-height: 1; }
 .logout-button:hover { background: var(--surface-hover) !important; color: var(--text-link-hover) !important; }
-.logout-button > svg { stroke-width: 1.8; }
 .logout-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .reload-button:hover { background: var(--surface-hover) !important; color: var(--text-link-hover) !important; }
-.reload-button > svg { stroke-width: 1.8; }
 .reload-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .theme-toggle { width: 30px; height: 30px; padding: 0 !important; display: inline-grid; place-items: center; border: 0 !important; border-radius: var(--radius-xs); background: transparent !important; color: var(--text-link) !important; font-size: 16px !important; line-height: 1; }
 .theme-toggle:hover { background: var(--surface-hover) !important; color: var(--text-link-hover) !important; }
-.theme-toggle > svg { stroke-width: 1.8; }
 .theme-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 @media (max-width: 570px) {

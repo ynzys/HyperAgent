@@ -53,6 +53,7 @@ def resource_bundle(tmp_path: Path):
         agent_manager=AgentManager(tmp_path / "state", tmp_path / "distribution"),
         mcp_manager=McpManager(tmp_path / "state"),
         project=project,
+        available_builtin_capabilities=("builtin:web-access", "builtin:attachments"),
     )
     return project, bundle, {tool.name: tool for tool in bundle.tools}
 
@@ -77,7 +78,7 @@ def test_management_capability_kinds_are_separate(resource_bundle):
     }
     expected = {
         "skill": {"list_skills", "read_skill", "create_skill", "install_skill", "update_skill", "delete_skill"},
-        "agent": {"list_agents", "read_agent", "install_agent", "update_agent", "delete_agent"},
+        "agent": {"list_agents", "read_agent", "list_builtin_capabilities", "install_agent", "update_agent", "delete_agent"},
         "mcp": {"list_mcp_servers", "read_mcp_server", "register_mcp_server", "delete_mcp_server"},
     }
     for kind, names in expected.items():
@@ -85,8 +86,9 @@ def test_management_capability_kinds_are_separate(resource_bundle):
         assert {tool.name for tool in bundle.tools} == names
 
 
-def test_skill_can_be_created_queried_updated_and_deleted(resource_bundle):
-    _project, _bundle, tools = resource_bundle
+def test_skill_can_be_created_queried_updated_and_deleted(resource_bundle, monkeypatch):
+    project, _bundle, tools = resource_bundle
+    monkeypatch.setenv("HYDROAGENT_MODE", "desktop")
     skill_content = "---\nname: meeting-notes\ndescription: Format meeting notes\n---\n\nList decisions.\n"
     updated_skill = "---\nname: meeting-notes\ndescription: Improved meeting notes\n---\n\nList decisions and owners.\n"
 
@@ -94,8 +96,33 @@ def test_skill_can_be_created_queried_updated_and_deleted(resource_bundle):
     assert created_skill["skill"]["scope"] == "project"
     assert json.loads(tools["list_skills"].invoke({}))[0]["name"] == "meeting-notes"
     assert tools["read_skill"].invoke({"name": "meeting-notes"}) == skill_content
-    updated = json.loads(tools["update_skill"].invoke({"name": "meeting-notes", "content": updated_skill}))
+    package = Path(project.canonical_path) / ".hydroagent" / "authoring" / "capability-builder" / "meeting-notes"
+    package.mkdir(parents=True)
+    (package / "SKILL.md").write_text(updated_skill, encoding="utf-8")
+    (package / "references").mkdir()
+    (package / "references" / "owners.md").write_text("Record one owner per action.", encoding="utf-8")
+    installed = SkillManager(Path(project.canonical_path).parent / "state").project_root(project) / "meeting-notes"
+    (installed / "obsolete.md").write_text("Remove with package replacement.", encoding="utf-8")
+    updated = json.loads(tools["update_skill"].invoke({
+        "source_type": "directory",
+        "source": ".hydroagent/authoring/capability-builder/meeting-notes",
+    }))
     assert updated["skill"]["description"] == "Improved meeting notes"
+    assert (installed / "references" / "owners.md").read_text(encoding="utf-8") == "Record one owner per action."
+    assert not (installed / "obsolete.md").exists()
+    assert tools["read_skill"].invoke({"name": "meeting-notes"}) == updated_skill
+
+    missing_package = Path(project.canonical_path) / ".hydroagent" / "authoring" / "capability-builder" / "missing-skill"
+    missing_package.mkdir()
+    (missing_package / "SKILL.md").write_text(
+        "---\nname: missing-skill\ndescription: Not installed yet\n---\n\nInstructions.\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="was not found.*install it first"):
+        tools["update_skill"].invoke({
+            "source_type": "directory",
+            "source": ".hydroagent/authoring/capability-builder/missing-skill",
+        })
 
     assert json.loads(tools["delete_skill"].invoke({"name": "meeting-notes"}))["action"] == "deleted"
 
@@ -113,6 +140,16 @@ def test_mcp_registration_is_disabled_untrusted_and_secret_free(resource_bundle)
     assert "headers" not in tools["register_mcp_server"].args_schema.model_fields
     assert "env" not in tools["register_mcp_server"].args_schema.model_fields
     assert json.loads(tools["read_mcp_server"].invoke({"server_id": "project-docs"}))["server_id"] == "project-docs"
+    assert json.loads(tools["list_builtin_capabilities"].invoke({})) == [
+        "builtin:attachments", "builtin:web-access",
+    ]
+
+    with pytest.raises(ValueError, match="already exists"):
+        tools["register_mcp_server"].invoke({
+            "server_id": "project-docs",
+            "transport": "streamable_http",
+            "url": "https://docs.example.test/should-not-replace",
+        })
 
     with pytest.raises(ValueError, match="query parameters"):
         tools["register_mcp_server"].invoke({
@@ -129,6 +166,7 @@ def test_mcp_registration_is_disabled_untrusted_and_secret_free(resource_bundle)
     updated_url = "https://docs.example.test/v2/mcp"
     updated = json.loads(tools["register_mcp_server"].invoke({
         "server_id": "project-docs", "transport": "streamable_http", "url": updated_url,
+        "replace_existing": True,
     }))["mcp_server"]
     assert updated["enabled"] is False and updated["trusted"] is False
     assert json.loads(tools["list_mcp_servers"].invoke({}))[0]["url"] == updated_url
@@ -352,12 +390,12 @@ def test_install_agent_copies_complete_package(tmp_path: Path, monkeypatch, mode
         assert (installed / name).read_text(encoding="utf-8") == content
 
     with pytest.raises(ValueError, match="already exists"):
-        tools["install_agent"].invoke({**params, "replace_existing": False})
+        tools["install_agent"].invoke(params)
 
     legacy_file = installed / "references" / "outdated.md"
     legacy_file.write_text("Obsolete reference", encoding="utf-8")
     (installed / "scripts" / "check.py").write_text("# old script", encoding="utf-8")
-    replacement = json.loads(tools["install_agent"].invoke(params))
+    replacement = json.loads(tools["install_agent"].invoke({**params, "replace_existing": True}))
     assert replacement["agent"]["name"] == "meeting-helper"
     assert not legacy_file.exists()
     for name, content in AGENT_PACKAGE.items():
@@ -383,12 +421,38 @@ def test_web_install_agent_rejects_local_package_sources(tmp_path: Path):
     project = SimpleNamespace(canonical_path=str(tmp_path))
     bundle = _resource_bundle(project, tmp_path / "state", web_runtime=True)
     tools = {tool.name: tool for tool in bundle.tools}
+    agent_directory = tmp_path / "meeting-helper"
+    agent_directory.mkdir()
+    (agent_directory / "AGENT.md").write_text(AGENT_CONTENT, encoding="utf-8")
+    installed = json.loads(tools["install_agent"].invoke({
+        "source_type": "directory", "source": "meeting-helper",
+    }))
+    assert installed["agent"]["name"] == "meeting-helper"
+    assert installed["agent"]["scope"] == "project"
+
+    updated_content = AGENT_CONTENT.replace("Summarize decisions", "Summarize decisions and owners")
+    (agent_directory / "AGENT.md").write_text(updated_content, encoding="utf-8")
+    updated = json.loads(tools["update_agent"].invoke({
+        "source_type": "directory", "source": "meeting-helper",
+    }))
+    assert updated["action"] == "updated"
+    assert "Summarize decisions and owners" in (
+        (AgentManager.project_root(project) / "meeting-helper" / "AGENT.md").read_text(encoding="utf-8")
+    )
+
     zip_path = tmp_path / "agent.zip"
+    outside_agent = tmp_path.parent / "outside-agent"
+    outside_agent.mkdir(exist_ok=True)
+    outside_agent_package = outside_agent / "meeting-helper"
+    outside_agent_package.mkdir(exist_ok=True)
+    (outside_agent_package / "AGENT.md").write_text(AGENT_CONTENT, encoding="utf-8")
     with ZipFile(zip_path, "w", ZIP_DEFLATED) as archive:
         archive.writestr("AGENT.md", AGENT_CONTENT)
     for name in ("install_agent", "update_agent"):
-        with pytest.raises(ValueError, match="Desktop mode only"):
-            tools[name].invoke({"source_type": "directory", "source": str(tmp_path)})
+        with pytest.raises(ValueError, match="relative to the active project"):
+            tools[name].invoke({"source_type": "directory", "source": str(agent_directory)})
+        with pytest.raises(ValueError, match="stay inside the active project"):
+            tools[name].invoke({"source_type": "directory", "source": "../outside-agent"})
         with pytest.raises(ValueError, match="attachment from the active conversation"):
             tools[name].invoke({"source_type": "zip", "source": str(zip_path)})
     with pytest.raises(ValueError, match="HTTPS GitHub"):
@@ -471,7 +535,7 @@ def test_web_resource_tools_deny_every_global_operation_without_current_authoriz
     assert tools["list_skills"].invoke({"scope": "global"}) == "[]"
     allowed = False
     for tool in tools.values():
-        if tool.name in {"list_skills", "list_agents", "list_mcp_servers"}:
+        if tool.name in {"list_skills", "list_agents", "list_mcp_servers", "list_builtin_capabilities"}:
             assert tool.invoke({"scope": "global"}) == "[]"
             continue
         supplied = {
@@ -543,12 +607,17 @@ def test_install_skill_extracts_complete_zip_attachment_into_active_project(tmp_
     assert result["skill"]["resource_count"] == 1
 
     params = {"source_type": "zip", "source": attachment.id}
+    (installed / "legacy.md").write_text("Removed by update.", encoding="utf-8")
+    updated = json.loads(tools["update_skill"].invoke(params))
+    assert updated["action"] == "updated"
+    assert not (installed / "legacy.md").exists()
+
     with pytest.raises(ValueError, match="already exists"):
         tools["install_skill"].invoke({**params, "replace_existing": False})
     obsolete = installed / "references" / "obsolete.md"
     obsolete.write_text("old resource", encoding="utf-8")
     (installed / "references" / "guide.md").write_text("old guidance", encoding="utf-8")
-    tools["install_skill"].invoke(params)
+    tools["install_skill"].invoke({**params, "replace_existing": True})
     assert not obsolete.exists()
     assert (installed / "references" / "guide.md").read_text(encoding="utf-8") == "Bundled guidance\n"
 
@@ -581,7 +650,7 @@ def test_install_skill_accepts_github_tree_urls_and_uses_existing_git_installer(
     })
 
     assert calls == [(("project", "https://github.com/example/skills.git"), {
-        "ref": "main", "subdirectory": "skills/github-skill", "project": project, "replace": True,
+        "ref": "main", "subdirectory": "skills/github-skill", "project": project, "replace": False,
     })]
 
 
@@ -612,34 +681,75 @@ def test_install_skill_directory_is_desktop_only_and_requires_absolute_path(tmp_
     project_dir = tmp_path / "project"
     project_dir.mkdir()
     project = SimpleNamespace(canonical_path=str(project_dir))
-    source = tmp_path / "desktop-skill"
+    source = project_dir / "desktop-skill"
     source.mkdir()
     (source / "SKILL.md").write_text(
         "---\nname: desktop-skill\ndescription: Local Skill\n---\n\nUse it.\n", encoding="utf-8",
     )
+    outside_source = tmp_path / "outside-skill"
+    outside_source.mkdir()
+    (outside_source / "SKILL.md").write_text(
+        "---\nname: desktop-skill\ndescription: Local Skill\n---\n\nUse it.\n", encoding="utf-8",
+    )
     monkeypatch.setenv("HYDROAGENT_MODE", "web")
     web_tools = {tool.name: tool for tool in _resource_bundle(project, tmp_path / "state").tools}
-    with pytest.raises(ValueError, match="Desktop mode only"):
+    web_result = json.loads(web_tools["install_skill"].invoke({
+        "source_type": "directory", "source": "desktop-skill",
+    }))
+    assert web_result["skill"]["scope"] == "project"
+    with pytest.raises(ValueError, match="stay inside the active project"):
+        web_tools["install_skill"].invoke({"source_type": "directory", "source": "../outside-skill"})
+    with pytest.raises(ValueError, match="relative to the active project"):
         web_tools["install_skill"].invoke({"source_type": "directory", "source": str(source)})
 
     monkeypatch.setenv("HYDROAGENT_MODE", "desktop")
     tools = {tool.name: tool for tool in _resource_bundle(project, tmp_path / "state").tools}
-    with pytest.raises(ValueError, match="must be absolute"):
-        tools["install_skill"].invoke({"source_type": "directory", "source": "relative/path"})
-    result = json.loads(tools["install_skill"].invoke({"scope": "global", "source_type": "directory", "source": str(source)}))
+    project_result = json.loads(tools["install_skill"].invoke({
+        "source_type": "directory", "source": "desktop-skill",
+        "replace_existing": True,
+    }))
+    assert project_result["skill"]["scope"] == "project"
+    desktop_source = tmp_path / "desktop-skill"
+    desktop_source.mkdir()
+    (desktop_source / "SKILL.md").write_text(
+        "---\nname: desktop-skill\ndescription: Local Skill\n---\n\nUse it.\n", encoding="utf-8",
+    )
+    result = json.loads(tools["install_skill"].invoke({"scope": "global", "source_type": "directory", "source": str(desktop_source)}))
     assert result["skill"]["name"] == "desktop-skill"
     assert result["skill"]["scope"] == "global"
     installed = tmp_path / "state" / "skills" / "desktop-skill"
     (installed / "obsolete.txt").write_text("old resource", encoding="utf-8")
-    content = (source / "SKILL.md").read_text(encoding="utf-8").replace("Use it.", "Updated instructions.")
-    (source / "SKILL.md").write_text(content, encoding="utf-8")
-    tools["install_skill"].invoke({"scope": "global", "source_type": "directory", "source": str(source)})
+    content = (desktop_source / "SKILL.md").read_text(encoding="utf-8").replace("Use it.", "Updated instructions.")
+    (desktop_source / "SKILL.md").write_text(content, encoding="utf-8")
+    tools["install_skill"].invoke({
+        "scope": "global", "source_type": "directory", "source": str(desktop_source),
+        "replace_existing": True,
+    })
     assert (installed / "SKILL.md").read_text(encoding="utf-8") == content
     assert not (installed / "obsolete.txt").exists()
 
 
+def test_desktop_agent_install_accepts_project_relative_package_directory(tmp_path: Path, monkeypatch):
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    project = SimpleNamespace(canonical_path=str(project_dir))
+    source = project_dir / ".hydroagent" / "authoring" / "capability-builder" / "meeting-helper"
+    source.mkdir(parents=True)
+    (source / "AGENT.md").write_text(AGENT_CONTENT, encoding="utf-8")
+    monkeypatch.setenv("HYDROAGENT_MODE", "desktop")
+    tools = {tool.name: tool for tool in _resource_bundle(project, tmp_path / "state").tools}
+
+    installed = json.loads(tools["install_agent"].invoke({
+        "source_type": "directory",
+        "source": ".hydroagent/authoring/capability-builder/meeting-helper",
+    }))
+
+    assert installed["agent"]["name"] == "meeting-helper"
+    assert installed["agent"]["scope"] == "project"
+
+
 @pytest.mark.parametrize("mode", ["desktop", "web"])
-def test_install_skill_git_replaces_same_name_package_by_default(tmp_path: Path, monkeypatch, mode):
+def test_install_skill_git_requires_explicit_same_name_replacement(tmp_path: Path, monkeypatch, mode):
     monkeypatch.setenv("HYDROAGENT_MODE", mode)
     repository = tmp_path / "repository"
     repository.mkdir()
@@ -662,9 +772,11 @@ def test_install_skill_git_replaces_same_name_package_by_default(tmp_path: Path,
     params = {"source_type": "github", "source": remote, "ref": "main"}
     tools["install_skill"].invoke(params)
     installed = project_path / ".hydroagent" / "skills" / "git-skill"
+    with pytest.raises(ValueError, match="already exists"):
+        tools["install_skill"].invoke(params)
     (installed / "obsolete.txt").write_text("old resource", encoding="utf-8")
     (installed / "resource.txt").write_text("old resource", encoding="utf-8")
-    tools["install_skill"].invoke(params)
+    tools["install_skill"].invoke({**params, "replace_existing": True})
     assert (installed / "SKILL.md").read_text(encoding="utf-8") == content
     assert (installed / "resource.txt").read_text(encoding="utf-8") == "new resource"
     assert not (installed / "obsolete.txt").exists()

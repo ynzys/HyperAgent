@@ -2,7 +2,7 @@
 
 | 用户说 | 执行 |
 |--------|------|
-| 一键启动 | `powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1` |
+| 一键启动 | `powershell -ExecutionPolicy Bypass -File scripts\start-ds.ps1` |
 | 一键关闭 / 一键停止 | `powershell -ExecutionPolicy Bypass -File scripts\stop-all.ps1` |
 
 规则：
@@ -73,7 +73,7 @@ HydroAgent 的 UI 以“中正、清晰、克制、可扫描”为基准。后�
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **HydroAgent** (8745 symbols, 51699 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **HydroAgent** (8756 symbols, 51776 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > If any GitNexus tool warns the index is stale, run `npx gitnexus analyze` in terminal first.
 

@@ -12,6 +12,20 @@ capabilities:
       - glob
       - write_file
       - edit_file
+    deny: []
+  builtin:
+    allow: []
+  mcp:
+    requires: []
+    prefers: []
+skills:
+  external:
+    requires: []
+    prefers: []
+  bundled: []
+scripts:
+  bundled: []
+max_turns: 60
 ---
 
 用自然语言写清它该交付什么，以及结果放到当前项目的哪里。

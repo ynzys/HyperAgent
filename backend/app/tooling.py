@@ -129,6 +129,16 @@ class ToolBundle:
                         and previous.capability_ref == binding.capability_ref
                     ):
                         continue
+                    if (
+                        previous.source == binding.source == BUILTIN_TOOL_SOURCE
+                        and previous.capability_ref is not None
+                        and previous.capability_ref == binding.capability_ref
+                        and previous.requires_approval == binding.requires_approval
+                        and getattr(previous.tool, "args_schema", None) is not None
+                        and getattr(previous.tool, "args_schema", None)
+                        is getattr(binding.tool, "args_schema", None)
+                    ):
+                        continue
                     raise ValueError(
                         f"Conflicting tool registration '{binding.name}' "
                         f"from '{previous.source}' and '{binding.source}'"

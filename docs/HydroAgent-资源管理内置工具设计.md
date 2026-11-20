@@ -2,15 +2,15 @@
 
 ## 目标
 
-在普通会话中暴露 Skill、MCP、Agent 的查询和注册能力。能力开发助手负责起草或修改内容；内置工具负责调用现有 Manager 校验并落盘。当前不单独建设创作工作台，也不把注册流程实现为子 Agent。
+Skill、MCP、Agent 的查询和注册工具仅在 Run 显式选择对应内置 capability，或由所选 Agent 的 manifest 声明时装配，不默认注入普通父会话。内置「能力构建 Agent」负责按用户指定的完成度创建资源文件、校验规范并调用现有 Manager 注册。当前不单独建设创作工作台。详细创作流程见[内置能力构建 Agent 设计](HydroAgent-内置能力构建Agent设计.md)。
 
 ## 首版边界
 
 - 工具默认操作当前会话项目。桌面端也可按请求操作 global 目录；Web 普通用户只能操作项目资源，Web 管理员可操作 global 目录。Web 普通用户调用三个列表工具时，即使误传 `scope=global` 也会按 project 查询；其他 global 读取或写入不会被隐式降级，仍须通过管理员授权。
-- Skill 工具：`list_skills`、`read_skill`、`create_skill`、`install_skill`、`update_skill`、`delete_skill`。GitHub 安装仅接受 HTTPS `github.com` 仓库 URL 或指向 Skill 目录的 GitHub tree/blob URL；ZIP 接受当前会话附件，桌面也接受本机 ZIP 绝对路径；目录安装仅桌面支持。安装按包内 Skill 名称定位，没有则安装，同名默认整包覆盖并移除新包中没有的旧文件；仅显式设置 `replace_existing=false` 才拒绝覆盖。`update_skill` 只更新 `SKILL.md` 并保留其他资源；`create_skill` 用于新写入单个 `SKILL.md`，不接收资源文件。
-- Agent 工具：`list_agents`、`read_agent`、`install_agent`、`update_agent`、`delete_agent`。安装要求完整的 `schema_version: 2` Agent 包。支持 Git/GitHub 仓库、会话 ZIP 附件；桌面还支持本机 ZIP 和目录。Web Git 来源仅接受 HTTPS `github.com`，避免服务端 Git 客户端访问内网地址。安装依据 `AGENT.md` 的 name 定位，没有则安装，同名默认整包覆盖并清除替换包未包含的旧文件；仅显式设置 `replace_existing=false` 才拒绝覆盖。`update_agent` 仅接受 ZIP 或桌面目录，并要求所选范围内已有同名 Agent；内置 distribution Agent 只读。列表和读取可查询内置 Agent，Web 端查询 distribution 要求管理员权限。
-- MCP 工具：`list_mcp_servers`、`read_mcp_server`、`register_mcp_server`、`delete_mcp_server`。注册按所选范围内的 server ID 执行 upsert：没有则新增，同 ID 则覆盖，不需要额外覆盖参数。工具不接收环境变量或 Header 凭证；保存时强制 `enabled=false`、`trusted=false`。用户在 MCP 设置中补充凭证、测试连接、选择信任并启用。
-- ZIP 包通过当前会话附件传入；管理 ZIP 的大小上限为 20 MiB。目录只能由桌面本地目录工具安装。包内名称决定 Skill/Agent 目标名称，MCP 以 server ID 决定目标。
+- Skill 工具：`list_skills`、`read_skill`、`create_skill`、`install_skill`、`update_skill`、`delete_skill`。GitHub 安装仅接受 HTTPS `github.com` 仓库 URL 或指向 Skill 目录的 GitHub tree/blob URL；ZIP 接受当前会话附件，桌面也接受本机 ZIP 绝对路径；目录来源可用相对当前项目的路径，Web 必须解析到项目内部，桌面还接受本机绝对路径。`install_skill` 用于新包，同名默认拒绝，只有显式设置 `replace_existing=true` 才整包替换。`update_skill` 只接受 ZIP 或目录，要求所选范围内已存在同名 Skill，并整包替换，清除新包中没有的旧文件。`create_skill` 用于新建单个 `SKILL.md`，不接收资源文件。
+- Agent 工具：`list_agents`、`read_agent`、`list_builtin_capabilities`、`install_agent`、`update_agent`、`delete_agent`。安装要求完整的 `schema_version: 2` Agent 包。支持 Git/GitHub 仓库、会话 ZIP 附件；桌面还支持本机 ZIP 和目录；目录来源可用相对当前项目的路径，Web 必须解析到项目内部，桌面还接受本机绝对路径。Web Git 来源仅接受 HTTPS `github.com`，避免服务端 Git 客户端访问内网地址。安装依据 `AGENT.md` 的 name 定位，没有则安装；同名默认拒绝，只有显式设置 `replace_existing=true` 才整包替换并清除替换包未包含的旧文件。`update_agent` 仅接受 ZIP 或目录，并要求所选范围内已有同名 Agent；内置 distribution Agent 只读。列表和读取可查询内置 Agent，Web 端查询 distribution 要求管理员权限。`list_builtin_capabilities` 返回当前有效的 `builtin:*` ID。
+- MCP 工具：`list_mcp_servers`、`read_mcp_server`、`register_mcp_server`、`delete_mcp_server`。注册按所选范围内的 server ID 新建；同 ID 默认拒绝，只有显式设置 `replace_existing=true` 才覆盖。工具不接收环境变量或 Header 凭证；保存时强制 `enabled=false`、`trusted=false`。用户在 MCP 设置中补充凭证、测试连接、选择信任并启用。
+- ZIP 包通过当前会话附件传入；管理 ZIP 的大小上限为 20 MiB。Web 的 Agent/Skill 目录来源必须解析到当前项目内部，Web 普通用户只能操作自己的项目资源；桌面端可用当前项目相对目录或本机目录，并管理全局或项目范围。包内名称决定 Skill/Agent 目标名称，MCP 以 server ID 决定目标。
 - 查询类工具无需 Approval；写入类工具沿用当前 PermissionPolicy 的外部工具 Approval 行为。
 
 ## 工具目录
@@ -18,12 +18,12 @@
 | 类型 | 内置能力 | 工具 | 行为 |
 |---|---|---|---|
 | Skill | `builtin:skill-management` | `list_skills`、`read_skill` | 按范围查询；读取 `SKILL.md` |
-| Skill | `builtin:skill-management` | `create_skill`、`update_skill` | 新建 Skill 说明；更新已有说明并保留资源 |
-| Skill | `builtin:skill-management` | `install_skill`、`delete_skill` | 从 GitHub、ZIP 或桌面目录安装；同名默认整包覆盖；删除 |
-| Agent | `builtin:agent-management` | `list_agents`、`read_agent` | 按范围查询；读取 `AGENT.md`，可列出只读内置 Agent |
-| Agent | `builtin:agent-management` | `install_agent`、`update_agent`、`delete_agent` | 安装完整包，同名默认整包覆盖；替换已有包；删除；内置 Agent 只读 |
+| Skill | `builtin:skill-management` | `create_skill` | 新建单个 Skill 说明 |
+| Skill | `builtin:skill-management` | `install_skill`、`update_skill`、`delete_skill` | 安装新完整包；更新已有完整包；同名新安装默认拒绝；删除 |
+| Agent | `builtin:agent-management` | `list_agents`、`read_agent`、`list_builtin_capabilities` | 按范围查询；读取 `AGENT.md`，列出只读内置 Agent 与有效 builtin ID |
+| Agent | `builtin:agent-management` | `install_agent`、`update_agent`、`delete_agent` | 安装完整包；同名默认拒绝；显式授权后替换；删除；内置 Agent 只读 |
 | MCP | `builtin:mcp-management` | `list_mcp_servers`、`read_mcp_server` | 返回不含凭证值的元数据 |
-| MCP | `builtin:mcp-management` | `register_mcp_server`、`delete_mcp_server` | 按范围和服务器 ID 新增或覆盖连接配置；删除 |
+| MCP | `builtin:mcp-management` | `register_mcp_server`、`delete_mcp_server` | 按范围和服务器 ID 新增；显式授权后覆盖；删除 |
 
 ## 运行与安全
 

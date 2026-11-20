@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -102,6 +103,38 @@ def test_tool_bundle_shares_identical_mcp_registration_but_closes_both_views():
     assert closed == ["child", "parent"]
 
 
+def test_tool_bundle_shares_repeated_builtin_capability_registration():
+    schema = object()
+    parent_tool = SimpleNamespace(name="list_skills", args_schema=schema)
+    child_tool = SimpleNamespace(name="list_skills", args_schema=schema)
+    closed = []
+    parent = ToolBundle(
+        bindings=(ToolBinding(
+            tool=parent_tool,
+            source="builtin",
+            requires_approval=True,
+            capability_ref="builtin:skill-management",
+        ),),
+        close_callback=lambda: closed.append("parent"),
+    )
+    child = ToolBundle(
+        bindings=(ToolBinding(
+            tool=child_tool,
+            source="builtin",
+            requires_approval=True,
+            capability_ref="builtin:skill-management",
+        ),),
+        close_callback=lambda: closed.append("child"),
+    )
+
+    combined = ToolBundle.combine(parent, child)
+
+    assert combined.tools == [parent_tool]
+    assert combined.approval_tool_names == {"list_skills"}
+    combined.close()
+    assert closed == ["child", "parent"]
+
+
 @pytest.mark.parametrize("conflict", ["implementation", "schema", "source", "approval", "capability", "builtin"])
 def test_tool_bundle_rejects_conflicting_shared_registrations(conflict):
     shared = _tool("mcp__project__docs__search")
@@ -161,5 +194,7 @@ def test_runtime_service_keeps_core_web_capability_when_catalog_is_injected(tmp_
     assert {tool.name for tool in resolved.tools} == {
         "list_skills", "read_skill", "create_skill", "install_skill", "update_skill", "delete_skill",
         "list_mcp_servers", "read_mcp_server", "register_mcp_server", "delete_mcp_server",
-        "list_agents", "read_agent", "install_agent", "update_agent", "delete_agent",
+        "list_agents", "read_agent", "list_builtin_capabilities", "install_agent", "update_agent", "delete_agent",
     }
+    builtin_tool = next(tool for tool in resolved.tools if tool.name == "list_builtin_capabilities")
+    assert set(json.loads(builtin_tool.invoke({}))) == set(catalog.capabilities)

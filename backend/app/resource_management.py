@@ -48,20 +48,37 @@ class _SkillContentInput(_NamedResourceInput):
 
 class _SkillInstallInput(_ResourceScopeInput):
     source_type: Literal["github", "zip", "directory"]
-    source: str = Field(min_length=1, max_length=10_000)
+    source: str = Field(
+        min_length=1,
+        max_length=10_000,
+        description="Use a project-relative package directory on Web or Desktop, or an absolute directory path on Desktop. Other source types use their corresponding source value.",
+    )
     ref: str | None = Field(default=None, max_length=512)
     subdirectory: str | None = Field(default=None, max_length=2_000)
-    replace_existing: bool = Field(default=True, description="Replace the entire same-name Skill package in the selected scope by default. Set false only to reject an existing Skill.")
+    replace_existing: bool = Field(default=False, description="Set true only when the user authorized replacing the entire same-name Skill package.")
+
+
+class _SkillUpdateInput(_ResourceScopeInput):
+    source_type: Literal["zip", "directory"]
+    source: str = Field(
+        min_length=1,
+        max_length=10_000,
+        description="Use a project-relative package directory on Web/Desktop, or an absolute local directory or ZIP path on Desktop. ZIP updates use a conversation attachment ID on Web.",
+    )
 
 
 class _AgentInstallInput(_SkillInstallInput):
     source_type: Literal["git", "github", "zip", "directory"]
-    replace_existing: bool = Field(default=True, description="Replace the entire same-name Agent package in the selected scope by default. Set false only to reject an existing Agent.")
+    replace_existing: bool = Field(default=False, description="Set true only when the user authorized replacing the entire same-name Agent package.")
 
 
 class _AgentUpdateInput(_ResourceScopeInput):
     source_type: Literal["zip", "directory"]
-    source: str = Field(min_length=1, max_length=10_000)
+    source: str = Field(
+        min_length=1,
+        max_length=10_000,
+        description="Use a project-relative package directory on Web or Desktop, or an absolute directory path on Desktop. ZIP updates use an attachment ID.",
+    )
 
 
 class _AgentScopeInput(_ResourceScopeInput):
@@ -85,6 +102,10 @@ class _McpRegistrationInput(_ResourceScopeInput):
     command: str | None = Field(default=None, max_length=10_000)
     args: list[str] = Field(default_factory=list, max_length=1_000)
     url: str | None = Field(default=None, max_length=10_000)
+    replace_existing: bool = Field(
+        default=False,
+        description="Replace an existing server with this ID only when the user explicitly authorizes the update.",
+    )
 
 
 def _json(value) -> str:
@@ -185,6 +206,7 @@ def create_resource_management_bundle(
     project: Project | None = None,
     web_runtime: bool = False,
     authorize_web_global_catalog: Callable[[], bool] | None = None,
+    available_builtin_capabilities: Iterable[str] = (),
     **_kwargs,
 ) -> ToolBundle:
     """Build catalog tools with a shared authorization check for scope."""
@@ -236,7 +258,7 @@ def create_resource_management_bundle(
         source: str,
         ref: str | None = None,
         subdirectory: str | None = None,
-        replace_existing: bool = True,
+        replace_existing: bool = False,
         scope: ResourceScope = "project",
     ) -> str:
         current = project_for_scope(scope)
@@ -291,16 +313,33 @@ def create_resource_management_bundle(
             )
         if source_type == "directory":
             if is_web:
-                raise ValueError("Local directory installation is available in Desktop mode only; use a ZIP attachment")
-            local_directory = Path(source).expanduser()
-            if not local_directory.is_absolute():
-                raise ValueError(f"Desktop {resource_name} directory path must be absolute")
+                if project is None:
+                    raise ValueError("Web directory installation requires an active project")
+                relative_source = Path(source)
+                if relative_source.is_absolute():
+                    raise ValueError("Web package directory must be relative to the active project")
+                project_root = Path(project.canonical_path).resolve()
+                try:
+                    local_directory = (project_root / relative_source).resolve(strict=True)
+                except (OSError, RuntimeError) as exc:
+                    raise ValueError("Web package directory must exist inside the active project") from exc
+                if not local_directory.is_relative_to(project_root):
+                    raise ValueError("Web package directory must stay inside the active project")
+            else:
+                local_directory = Path(source).expanduser()
+                if not local_directory.is_absolute():
+                    if project is None:
+                        raise ValueError(f"Desktop relative {resource_name} paths require an active project")
+                    local_directory = Path(project.canonical_path) / local_directory
             install_options = {"require_existing": True} if require_existing else {}
             return manager.install_local(scope, str(local_directory), project=current, replace=replace_existing, **install_options)
         raise ValueError("Expected a ZIP attachment or Desktop directory")
 
-    def update_skill(name: str, content: str, scope: ResourceScope = "project") -> str:
-        descriptor = skill_manager.save_skill(scope, name, content, project_for_scope(scope))
+    def update_skill(source_type: str, source: str, scope: ResourceScope = "project") -> str:
+        descriptor = install_local_package(
+            skill_manager, "SKILL.md", "Skill", source_type, source, scope, project_for_scope(scope),
+            replace_existing=True, allow_desktop_zip_path=True, require_existing=True,
+        )
         return _json({"action": "updated", "skill": descriptor})
 
     def delete_skill(name: str, scope: ResourceScope = "project") -> str:
@@ -315,12 +354,15 @@ def create_resource_management_bundle(
     def read_agent(name: str, scope: AgentScope = "project") -> str:
         return agent_manager.read_agent(scope, name, agent_project_for_read(scope))
 
+    def list_builtin_capabilities() -> str:
+        return _json(sorted(set(available_builtin_capabilities)))
+
     def install_agent(
         source_type: str,
         source: str,
         ref: str | None = None,
         subdirectory: str | None = None,
-        replace_existing: bool = True,
+        replace_existing: bool = False,
         scope: ResourceScope = "project",
     ) -> str:
         current = project_for_scope(scope)
@@ -369,6 +411,7 @@ def create_resource_management_bundle(
         args: list[str] | None = None,
         url: str | None = None,
         scope: ResourceScope = "project",
+        replace_existing: bool = False,
     ) -> str:
         project_path = mcp_project_path(scope)
         for value in (command, *(args or [])):
@@ -385,7 +428,7 @@ def create_resource_management_bundle(
             url=url,
             enabled=False,
             trusted=False,
-            replace=True,
+            replace=replace_existing,
         )
         descriptor = mcp_manager.upsert(request, project_path)
         return _json({"action": "registered", "mcp_server": _safe_mcp_descriptor(descriptor)})
@@ -399,8 +442,9 @@ def create_resource_management_bundle(
         StructuredTool.from_function(func=read_skill, name="read_skill", args_schema=_NamedResourceInput, description="Read a Skill's SKILL.md in the selected scope."),
     )
     agent_read_tools = (
-        StructuredTool.from_function(func=list_agents, name="list_agents", args_schema=_AgentScopeInput, description="List Agents in the selected scope. Web non-administrators should omit scope; global is treated as project. Use scope=distribution for built-in Agents when authorized."),
-        StructuredTool.from_function(func=read_agent, name="read_agent", args_schema=_AgentReadInput, description="Read an Agent's AGENT.md in the selected scope. Use scope=distribution for built-in Agents."),
+        StructuredTool.from_function(func=list_agents, name="list_agents", args_schema=_AgentScopeInput, description="List Agent packages in the selected scope. Use project by default. Web non-administrators must use project scope. Reading the distribution Agent catalog is administrator-only on Web."),
+        StructuredTool.from_function(func=read_agent, name="read_agent", args_schema=_AgentReadInput, description="Read an Agent's AGENT.md in the selected scope. On Web, distribution Agents are readable only by administrators."),
+        StructuredTool.from_function(func=list_builtin_capabilities, name="list_builtin_capabilities", description="List valid builtin:* capability IDs that Agent manifests may declare."),
     )
     mcp_read_tools = (
         StructuredTool.from_function(func=list_mcp_servers, name="list_mcp_servers", args_schema=_ResourceScopeInput, description="List safe, non-secret metadata for MCP servers in the selected scope. Web non-administrators should omit scope; global is treated as project."),
@@ -413,8 +457,19 @@ def create_resource_management_bundle(
     )
     skill_mutation_tools = (
         StructuredTool.from_function(func=create_skill, name="create_skill", args_schema=_SkillContentInput, description="Create a Skill from newly authored SKILL.md content. Use install_skill to import an existing package from GitHub, ZIP, or a Desktop directory."),
-        StructuredTool.from_function(func=install_skill, name="install_skill", args_schema=_SkillInstallInput, description="Install a complete Skill package into the selected scope. source_type=github accepts a repository URL or GitHub tree/blob URL (with optional ref/subdirectory); source_type=zip accepts a conversation attachment_id or an absolute .zip path in Desktop; source_type=directory accepts an absolute local folder path in Desktop only. Imports preserve bundled resource files. Installing a same-name Skill replaces its entire package by default, removing files absent from the new package. Set replace_existing=false only to reject an existing Skill."),
-        StructuredTool.from_function(func=update_skill, name="update_skill", args_schema=_SkillContentInput, description="Update the SKILL.md of an existing Skill in the selected scope, preserving its resource files."),
+        StructuredTool.from_function(func=install_skill, name="install_skill", args_schema=_SkillInstallInput, description="Install a complete Skill package into the selected scope. source_type=github accepts a repository URL or GitHub tree/blob URL (with optional ref/subdirectory); source_type=zip accepts a conversation attachment_id or an absolute .zip path in Desktop; source_type=directory accepts a project-relative folder on Web/Desktop or an absolute local folder path on Desktop. Web paths must resolve inside the active project. Imports preserve bundled resource files. A same-name package is rejected by default. Set replace_existing=true only when the user authorized replacing the entire package, including removing files absent from the new package."),
+        StructuredTool.from_function(
+            func=update_skill,
+            name="update_skill",
+            args_schema=_SkillUpdateInput,
+            description=(
+                "Replace the entire package of an installed Skill in the selected scope. The name in SKILL.md "
+                "must match a Skill already installed in that scope. Use source_type=zip with the conversation "
+                "attachment ID or an absolute .zip path on Desktop, or source_type=directory with a project-relative "
+                "folder on Web/Desktop or an absolute folder path on Desktop. Web paths must resolve inside the active "
+                "project. Files omitted from the replacement are removed."
+            ),
+        ),
         StructuredTool.from_function(func=delete_skill, name="delete_skill", args_schema=_NamedResourceInput, description="Delete a Skill from the selected scope."),
     )
     agent_mutation_tools = (
@@ -427,10 +482,10 @@ def create_resource_management_bundle(
                 "scripts and other resources. Use source_type=git (or github) for a repository URL, optionally with "
                 "ref and subdirectory. Web requires HTTPS. For a ZIP package, call source_type=zip directly "
                 "with the conversation attachment_id or, on Desktop, the absolute path to the .zip file. "
-                "Use source_type=directory for an existing local folder on Desktop. "
+                "Use source_type=directory with a project-relative folder on Web/Desktop, or an absolute local folder on Desktop. Web paths must resolve inside the active project. "
                 "Use update_agent to replace an installed Agent with a ZIP or directory. "
-                "Installing a same-name Agent replaces its entire package in the selected scope by default, "
-                "removing files absent from the new package. Set replace_existing=false only to reject an existing Agent."
+                "A same-name Agent is rejected by default. Set replace_existing=true only when the user authorized "
+                "replacing the entire package, including removing files absent from the new package."
             ),
         ),
         StructuredTool.from_function(
@@ -440,8 +495,9 @@ def create_resource_management_bundle(
             description=(
                 "Replace the entire package of an installed Agent in the selected scope. The name in AGENT.md "
                 "must match an Agent already installed in that scope. Use source_type=zip with the conversation "
-                "attachment_id or an absolute .zip path on Desktop, or source_type=directory with an absolute "
-                "folder path on Desktop. Files omitted from the replacement are removed. Built-in Agents are read-only."
+                "attachment_id or an absolute .zip path on Desktop, or source_type=directory with a project-relative "
+                "folder on Web/Desktop or an absolute folder path on Desktop. Web paths must resolve inside the active project. Files omitted from "
+                "the replacement are removed. Built-in Agents are read-only."
             ),
         ),
         StructuredTool.from_function(func=delete_agent, name="delete_agent", args_schema=_NamedResourceInput, description="Delete an Agent from the project or global scope. Built-in Agents are read-only."),
@@ -453,8 +509,9 @@ def create_resource_management_bundle(
             args_schema=_McpRegistrationInput,
             description=(
                 "Register an MCP server directly from the user's configuration. Creates a new entry or replaces the "
-                "same server ID in the selected scope. The saved configuration is disabled and untrusted. "
-                "Enter credentials and approve the server in MCP Settings."
+                "same server ID in the selected scope only when replace_existing=true. Existing IDs are rejected by "
+                "default. The saved configuration is disabled and untrusted. Enter credentials and approve the server "
+                "in MCP Settings."
             ),
         ),
         StructuredTool.from_function(func=delete_mcp_server, name="delete_mcp_server", args_schema=_McpServerIdInput, description="Delete an MCP server from the selected scope."),
@@ -481,13 +538,14 @@ def create_resource_management_bundle(
         system_prompt_instructions=(
             "Resource management tools default to the active project. Use scope=global only if the user explicitly requests the shared catalog and global access is authorized. "
             "For Web non-administrators, omit scope when listing Skills, Agents, or MCP servers; these list tools treat global as project and return only active-project entries. "
-            "Use install_skill for existing Skill packages; it replaces the entire same-name package in the selected scope by default. "
-            "Use create_skill only for newly authored SKILL.md content. Preserve bundled resources, "
-            "and use install_agent to install an Agent package; it replaces the entire same-name package in the selected scope by default. "
-            "Use update_agent to replace an already-installed same-name Agent package from ZIP or a Desktop directory. "
+            "Use install_skill for a new Skill package; same-name installs are rejected by default and replace_existing=true requires explicit user authorization. "
+            "Use create_skill only to create a single SKILL.md, and use update_skill to replace a full installed Skill package from ZIP or directory. "
+            "Use install_agent to install a new Agent package; same-name installs are rejected by default and replace_existing=true requires explicit user authorization. "
+            "Use update_agent to replace an already-installed same-name Agent package from ZIP or a project-relative/absolute Desktop directory. "
             "Never claim a resource was changed unless the corresponding tool succeeds. "
-            "When the user provides an MCP configuration to register or update, call register_mcp_server directly in the requested scope. "
-            "It creates a new entry or replaces the same server ID in that scope. "
+            "Before registering an MCP configuration, inspect the requested scope for the same server ID. "
+            "Existing IDs are rejected by default; set replace_existing=true only when the user explicitly authorizes replacing that configuration. "
+            "Call register_mcp_server in the requested scope. "
             "MCP registration saves a disabled, untrusted configuration. Add credentials separately in MCP Settings.",
         ),
     )

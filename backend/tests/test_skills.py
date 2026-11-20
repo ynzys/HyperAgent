@@ -94,6 +94,45 @@ def test_create_skill_registers_valid_content_in_the_requested_scope(tmp_path: P
         manager.create_skill("project", "meeting-brief", content, project)
 
 
+@pytest.mark.parametrize(
+    ("frontmatter", "body", "error"),
+    [
+        ("name: " + "a" * 65 + "\ndescription: Valid description", "Instructions.", "lowercase kebab-case name"),
+        ("name: valid-skill\ndescription: " + "x" * 1025, "Instructions.", "description must be at most"),
+        ("name: valid-skill\ndescription: Contains <tag>", "Instructions.", "description must be at most"),
+        ("name: valid-skill\ndescription: Valid description\nunknown: value", "Instructions.", "unsupported fields: unknown"),
+        ("name: valid-skill\ndescription: Valid description\nmetadata: [invalid]", "Instructions.", "metadata must be a mapping"),
+        ("name: valid-skill\ndescription: Valid description\nallowed-tools: [read_file]", "Instructions.", "allowed-tools must be a string"),
+        ("name: valid-skill\ndescription: Valid description", "", "must contain instructions"),
+        ("name: valid-skill\nname: other-skill\ndescription: Valid description", "Instructions.", "not valid YAML"),
+    ],
+)
+def test_install_rejects_nonconforming_skill_frontmatter(tmp_path: Path, frontmatter: str, body: str, error: str):
+    manager = SkillManager(tmp_path / "data")
+    source = tmp_path / "source" / "valid-skill"
+    source.mkdir(parents=True)
+    (source / "SKILL.md").write_text(f"---\n{frontmatter}\n---\n\n{body}\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match=error):
+        manager.install_local("global", str(source))
+
+
+def test_install_accepts_standard_optional_skill_metadata(tmp_path: Path):
+    manager = SkillManager(tmp_path / "data")
+    source = tmp_path / "source" / "valid-skill"
+    source.mkdir(parents=True)
+    (source / "SKILL.md").write_text(
+        "---\nname: valid-skill\ndescription: Valid description\nlicense: MIT\n"
+        "compatibility: HydroAgent\nmetadata:\n  author: HydroAgent\n"
+        "allowed-tools: read_file glob\n---\n\nInstructions.\n",
+        encoding="utf-8",
+    )
+
+    installed = manager.install_local("global", str(source))
+
+    assert installed.name == "valid-skill"
+
+
 def test_skill_mutations_serialize_replacements_within_one_scope(tmp_path: Path, monkeypatch):
     manager = SkillManager(tmp_path / "data")
     first_source = write_skill(tmp_path / "first", "release-notes", body="First source.")

@@ -67,9 +67,11 @@ scripts:
 ```
 
 - `skills.bundled` 必须是 Agent 目录内的相对路径，且该目录含 `SKILL.md`。
-- `skills.external` 引用用户环境里已安装的 Skill，不会把 Skill 复制到全局。
-- `scripts.bundled` 必须是 Agent 目录内的脚本目录。
+- `skills.external` 引用格式为 `global/<name>` 或 `project/<name>`，并且引用的 Skill 必须已安装在对应作用域。
+- `scripts.bundled` 必须是 Agent 目录内真实存在且包含资源文件的脚本目录。
 - 包内 Skill/脚本只挂到该 Agent，不污染全局目录。
+
+创建 Agent 时保留模板中的所有映射组。`skills` 必须包含 `external.requires`、`external.prefers` 和 `bundled`；`scripts` 必须包含 `bundled`。无条目时写空列表。内置能力必须从 `list_builtin_capabilities` 返回的 ID 中选择。安装前检查 MCP 是否存在、启用且可信，并检查外部 Skill 作用域引用是否能解析。缺失 required 依赖会阻止 Agent 启动，必须在安装前告知用户并在结果中列明。
 
 ## 运行边界
 

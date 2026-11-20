@@ -35,6 +35,7 @@ SkillSource = Literal["external", "local", "git"]
 SkillStatus = Literal["ready", "invalid"]
 
 _SKILL_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_SKILL_FRONTMATTER_FIELDS = frozenset({"name", "description", "license", "compatibility", "metadata", "allowed-tools"})
 _MAX_SKILL_FILE_BYTES = 256 * 1024
 _MAX_SKILL_TREE_BYTES = 20 * 1024 * 1024
 _MAX_SKILL_TREE_FILES = 1_000
@@ -207,6 +208,7 @@ class SkillManager:
         *,
         project: Project | None = None,
         replace: bool = False,
+        require_existing: bool = False,
     ) -> SkillDescriptor:
         source = Path(source_path).expanduser().resolve()
         if not source.is_dir():
@@ -220,6 +222,7 @@ class SkillManager:
                 project=project,
                 replace=replace,
                 provenance={"source": "local", "path": str(source)},
+                require_existing=require_existing,
             )
 
     def install_git(
@@ -361,10 +364,12 @@ class SkillManager:
         project: Project | None,
         replace: bool,
         provenance: dict[str, object],
+        require_existing: bool = False,
     ) -> SkillDescriptor:
         root = self._checked_root_for(scope, project)
-        root.mkdir(parents=True, exist_ok=True)
         destination = root / descriptor.name
+        if require_existing and not destination.is_dir():
+            raise ValueError(f"Skill '{descriptor.name}' was not found in the {scope} directory; install it first")
         if destination.exists() and not replace:
             raise ValueError(f"Skill '{descriptor.name}' already exists in the {scope} directory")
         if destination.exists():
@@ -372,6 +377,7 @@ class SkillManager:
         destination_resolved = destination.resolve() if destination.exists() else destination.absolute()
         if source == destination_resolved:
             raise ValueError("A Skill cannot be installed from its destination directory")
+        root.mkdir(parents=True, exist_ok=True)
 
         with tempfile.TemporaryDirectory(prefix=f"{PRODUCT_NAME.lower()}-skill-install-", dir=root.parent) as temporary:
             staged = Path(temporary) / descriptor.name
@@ -473,12 +479,36 @@ class SkillManager:
         metadata = _parse_frontmatter(content)
         name = metadata.get("name")
         description = metadata.get("description")
-        if not isinstance(name, str) or not _SKILL_NAME.fullmatch(name):
+        if not isinstance(name, str) or len(name) > 64 or not _SKILL_NAME.fullmatch(name):
             raise ValueError("SKILL.md frontmatter requires a lowercase kebab-case name")
         if require_directory_name_match and name != directory.name:
             raise ValueError("Skill directory name must match frontmatter name")
         if not isinstance(description, str) or not description.strip():
             raise ValueError("SKILL.md frontmatter requires a description")
+        description = description.strip()
+        if len(description) > 1024 or "<" in description or ">" in description:
+            raise ValueError("SKILL.md frontmatter description must be at most 1,024 characters and cannot contain angle brackets")
+        unexpected_fields = sorted(set(metadata) - _SKILL_FRONTMATTER_FIELDS)
+        if unexpected_fields:
+            raise ValueError("SKILL.md frontmatter contains unsupported fields: " + ", ".join(unexpected_fields))
+        for field in ("license", "compatibility"):
+            if field in metadata and not isinstance(metadata[field], str):
+                raise ValueError(f"SKILL.md frontmatter {field} must be a string")
+        compatibility = metadata.get("compatibility")
+        if isinstance(compatibility, str) and len(compatibility) > 500:
+            raise ValueError("SKILL.md frontmatter compatibility must be at most 500 characters")
+        metadata_values = metadata.get("metadata")
+        if "metadata" in metadata and (
+            not isinstance(metadata_values, dict)
+            or any(not isinstance(key, str) or not isinstance(value, str) for key, value in metadata_values.items())
+        ):
+            raise ValueError("SKILL.md frontmatter metadata must be a mapping of strings to strings")
+        allowed_tools = metadata.get("allowed-tools")
+        if "allowed-tools" in metadata and not isinstance(allowed_tools, str):
+            raise ValueError("SKILL.md frontmatter allowed-tools must be a string")
+        body_match = re.match(r"^---\s*\n.*?\n---\s*\n(.*)$", content, re.DOTALL)
+        if body_match is None or not body_match.group(1).strip():
+            raise ValueError("SKILL.md must contain instructions after frontmatter")
         content_hash, resource_count = _tree_fingerprint(directory, content_override=content_override)
         provenance_data = provenance if isinstance(provenance, dict) else {}
         return SkillDescriptor(
@@ -568,12 +598,44 @@ def _parse_frontmatter(content: str) -> dict[str, object]:
     if not match:
         raise ValueError("SKILL.md must begin with YAML frontmatter")
     try:
-        document = yaml.safe_load(match.group(1))
+        document = yaml.load(match.group(1), Loader=_UniqueKeySafeLoader)
     except yaml.YAMLError as exc:
         raise ValueError("SKILL.md frontmatter is not valid YAML") from exc
     if not isinstance(document, dict):
         raise ValueError("SKILL.md frontmatter must be a mapping")
+    if any(not isinstance(key, str) for key in document):
+        raise ValueError("SKILL.md frontmatter keys must be strings")
     return document
+
+
+class _UniqueKeySafeLoader(yaml.SafeLoader):
+    pass
+
+
+def _construct_unique_mapping(loader, node, deep=False):
+    mapping = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            duplicate = key in mapping
+        except TypeError as exc:
+            raise yaml.constructor.ConstructorError(
+                "while constructing a mapping", node.start_mark,
+                "found an unhashable key", key_node.start_mark,
+            ) from exc
+        if duplicate:
+            raise yaml.constructor.ConstructorError(
+                "while constructing a mapping", node.start_mark,
+                f"found duplicate key {key!r}", key_node.start_mark,
+            )
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+_UniqueKeySafeLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+    _construct_unique_mapping,
+)
 
 
 def _tree_fingerprint(directory: Path, *, content_override: str | None = None) -> tuple[str, int]:

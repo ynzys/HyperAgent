@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 一键启动：后端 + Vite + Tauri App（macOS/Linux）
-# 与 scripts/start-all.ps1 等价的 shell 版本
+# 与 scripts/start-ds.ps1 等价的 shell 版本
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

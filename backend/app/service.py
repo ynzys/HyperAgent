@@ -124,6 +124,7 @@ class RuntimeService:
                         skill_manager=self.skill_manager,
                         agent_manager=self.agent_manager,
                         mcp_manager=self.mcp_manager,
+                        available_builtin_capabilities=self.builtin_tool_catalog.capabilities,
                     ),
                 )
         if ATTACHMENT_CAPABILITY not in self.builtin_tool_catalog.capabilities:

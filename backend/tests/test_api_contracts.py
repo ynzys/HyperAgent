@@ -400,8 +400,8 @@ def test_agent_catalog_exposes_distribution_profile(main_app):
     response = client.get("/agents")
     assert response.status_code == 200
     catalog = response.json()
-    assert catalog["distribution_agents"][0]["name"] == "industry-intelligence"
-    assert catalog["distribution_agents"][0]["source"] == "builtin"
+    industry_agent = next(item for item in catalog["distribution_agents"] if item["name"] == "industry-intelligence")
+    assert industry_agent["source"] == "builtin"
     assert catalog["effective_agents"][0]["effective"] is True
 
     manifest = client.get("/agents/distribution/industry-intelligence")
@@ -597,9 +597,7 @@ def test_send_message_returns_public_run_summary(main_app, tmp_path, monkeypatch
     async def fake_start(conversation_id, content, capability_refs=(), attachment_ids=(), **_kwargs):
         assert conversation_id == conversation.id
         assert content == "hello"
-        assert set(capability_refs) == {
-            "builtin:skill-management", "builtin:mcp-management", "builtin:agent-management",
-        }
+        assert capability_refs == ()
         return message, run, False
 
     monkeypatch.setattr(main_app.service, "start", fake_start)

@@ -69,11 +69,6 @@ from .mcp import McpManager, McpServerConfigDocumentRequest, McpServerRequest, M
 from .mcp_adapter import McpAdapter, McpConnectionError
 from .service import CheckpointCleanupError
 from .catalog_archive import MAX_CATALOG_ARCHIVE_BYTES, extract_catalog_archive as _extract_catalog_archive, install_catalog_archive
-from .resource_management import (
-    AGENT_MANAGEMENT_CAPABILITY,
-    MCP_MANAGEMENT_CAPABILITY,
-    SKILL_MANAGEMENT_CAPABILITY,
-)
 from .schedules import CronExpression, parse_cron
 from .run_event_payloads import approval_tool_review_summaries, tool_action_summaries
 from .attachments.audio_video_validation import media_kind_for_name
@@ -3928,13 +3923,6 @@ def create_web_auth_router(
                     raise HTTPException(status_code, str(exc)) from exc
             try:
                 capability_refs = tuple(body.capability_refs)
-                if not internal_schedule:
-                    capability_refs = tuple(dict.fromkeys((
-                        *capability_refs,
-                        SKILL_MANAGEMENT_CAPABILITY,
-                        MCP_MANAGEMENT_CAPABILITY,
-                        AGENT_MANAGEMENT_CAPABILITY,
-                    )))
                 web_catalog_admin_id = None
                 if (
                     request is not None

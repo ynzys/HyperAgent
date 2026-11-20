@@ -44,12 +44,26 @@ capabilities:
       - glob
       - write_file
       - edit_file
+    deny: []
+  builtin:
+    allow: []
+  mcp:
+    requires: []
+    prefers: []
+skills:
+  external:
+    requires: []
+    prefers: []
+  bundled: []
+scripts:
+  bundled: []
+max_turns: 60
 ---
 
 用自然语言写清它该交付什么、写到哪里。
 ```
 
-必填项只有 `schema_version: 2`、`name`、`version`、`description` 和 Markdown 正文。完整字段见 `references/manifest.md`。可直接复制 `templates/AGENT.md` 后改名。
+运行时允许省略没有使用的可选字段，但本 Skill 创建的 Agent 必须保留示例中的完整映射结构和空列表，避免产生多种清单形态。完整字段见 `references/manifest.md`。可直接复制 `templates/AGENT.md` 后仅替换字段值与正文。
 
 新 Agent 默认将 `max_turns` 设为 `60`。该值限制模型调用轮数，复杂设计专家可以在多个阶段调用工具、根据结果修正并验证；过低的限制容易在任务尚未完成时中止。若省略 `max_turns`，运行时不设置 Agent 级轮数上限，因此只有在明确需要且另有 token、时间或运行预算护栏时才省略。运行轮数上限不能代替对工具 schema 的准确理解，提示词应要求先核对工具输入契约，避免用多轮试字段名的方式探测参数。
 
@@ -59,11 +73,11 @@ capabilities:
 2. **`name`** 只能是小写字母、数字和连字符，例如 `html-slide-simple`。
 3. **`version`** 使用语义化版本，例如 `0.1.0`。
 4. **`description`** 给主 Agent 看，用来决定要不要委派；写成可执行的专长，不要写成广告。
-5. **正文** 才是专家自己的系统提示词。先写交付物，再写必要约束。不要把 Skill、脚本、工作流和校验器堆进去，除非已经证明缺它们就会失败。
+5. **正文** 才是专家自己的系统提示词，不能为空。先写交付物，再写必要约束。不要把 Skill、脚本、工作流和校验器堆进去，除非已经证明缺它们就会失败。
 6. **工具是白名单**。`capabilities.native.allow` 为空时，这个 Agent 没有文件/命令类 native 工具。需要写文件就必须显式允许 `write_file`。
 7. **声明不会扩大权限**。父 Run 是纯聊天或拒绝写入时，Agent 不能因为清单里写了 `write_file` 就获得写入权。
 8. **未知字段会被拒绝**。不要写 `tools`、`source`、`permissions`、`cli`。`scripts.external` 当前不可用。
-9. 需要网页时声明 `builtin:web-access`；需要已安装 MCP 时用 `capabilities.mcp.requires`。包内方法放 `skills.bundled`，包内脚本放 `scripts.bundled`。
+9. 内置能力 ID 必须来自 `list_builtin_capabilities`。外部 Skill 使用 `global/<name>` 或 `project/<name>` 完整 ID；MCP 依赖必须引用已配置、启用且可信的服务。包内方法放 `skills.bundled`，包内脚本放 `scripts.bundled`，声明的目录必须真实存在且含有资源文件。
 10. 文件工具的 `/` 是当前项目根目录，不是操作系统盘符。要写到项目里，使用 `/filename.html` 或 `/subdir/index.html`。
 
 需要写文件时，至少允许：
@@ -113,6 +127,8 @@ native:
 
 - 目录名与 `name` 一致
 - `AGENT.md` 能被 HydroAgent 解析，而不是只有 Markdown 预览看起来正常
+- YAML 无重复键，`capabilities`、`skills`、`scripts` 是完整映射，依赖 ID 与作用域有效
+- `scripts.bundled` 路径确实存在，所有 required 依赖可用；缺失依赖必须在报告中列明
 - 正文能单独看懂交付物，不依赖未声明的工具
 - 若目标是生成文件，清单里已允许 `write_file`，且项目权限不是纯聊天
 

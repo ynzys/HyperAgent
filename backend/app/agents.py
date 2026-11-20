@@ -41,7 +41,12 @@ AgentSource = Literal["builtin", "external", "local", "git", "market"]
 AgentStatus = Literal["ready", "invalid"]
 
 _AGENT_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-_AGENT_VERSION = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
+_AGENT_VERSION = re.compile(
+    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+    r"(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)"
+    r"(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?"
+    r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
+)
 _MCP_SERVER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _MAX_AGENT_TURNS = 100
 _NATIVE_AGENT_TOOLS = frozenset(
@@ -446,6 +451,7 @@ class AgentManager:
                 "SKILL.md must begin with YAML frontmatter": "AGENT.md must begin with YAML frontmatter",
                 "SKILL.md frontmatter is not valid YAML": "AGENT.md frontmatter is not valid YAML",
                 "SKILL.md frontmatter must be a mapping": "AGENT.md frontmatter must be a mapping",
+                "SKILL.md frontmatter keys must be strings": "AGENT.md frontmatter keys must be strings",
             }.get(str(exc))
             if agent_message is None:
                 raise
@@ -468,10 +474,12 @@ class AgentManager:
         if not isinstance(description, str) or not description.strip():
             raise ValueError("AGENT.md frontmatter requires a description")
         model = metadata.get("model")
-        if model is not None and (not isinstance(model, str) or not model.strip() or model == "inherit"):
-            model = None
-        elif isinstance(model, str):
+        if "model" in metadata and (not isinstance(model, str) or not model.strip()):
+            raise ValueError("AGENT.md frontmatter model must be a non-empty model ID or 'inherit'")
+        if isinstance(model, str):
             model = model.strip()
+            if model == "inherit":
+                model = None
         schema_version = metadata.get("schema_version")
         if isinstance(schema_version, bool) or schema_version != 2:
             raise ValueError("AGENT.md frontmatter requires schema_version: 2")
@@ -668,6 +676,8 @@ def _parse_v2_resources(
 ]:
     """Parse the v2 resource groups into the runtime profile."""
     raw_capabilities = metadata.get("capabilities")
+    if "capabilities" in metadata and raw_capabilities is None:
+        raise ValueError("AGENT.md frontmatter capabilities must be a mapping")
     if raw_capabilities is None:
         raw_capabilities = {}
     if not isinstance(raw_capabilities, dict):
@@ -682,6 +692,8 @@ def _parse_v2_resources(
     raw_native = raw_capabilities.get("native", {})
     if not isinstance(raw_native, dict) or set(raw_native) - {"allow", "deny"}:
         raise ValueError("AGENT.md frontmatter capabilities.native only contains: allow, deny")
+    if any(key in raw_native and raw_native[key] is None for key in ("allow", "deny")):
+        raise ValueError("AGENT.md frontmatter capabilities.native allow and deny must be lists")
     native_allow = _string_list(raw_native.get("allow"), "capabilities.native.allow")
     native_deny = _string_list(raw_native.get("deny"), "capabilities.native.deny")
     unknown_native = (set(native_allow) | set(native_deny)) - _NATIVE_AGENT_TOOLS
@@ -694,6 +706,8 @@ def _parse_v2_resources(
     raw_builtin = raw_capabilities.get("builtin", {})
     if not isinstance(raw_builtin, dict) or set(raw_builtin) - {"allow"}:
         raise ValueError("AGENT.md frontmatter capabilities.builtin only contains: allow")
+    if "allow" in raw_builtin and raw_builtin["allow"] is None:
+        raise ValueError("AGENT.md frontmatter capabilities.builtin.allow must be a list")
     builtin = _string_list(raw_builtin.get("allow"), "capabilities.builtin.allow")
     if any(not item.startswith("builtin:") for item in builtin):
         raise ValueError("AGENT.md frontmatter capabilities.builtin.allow must contain builtin:* references")
@@ -701,6 +715,8 @@ def _parse_v2_resources(
     raw_mcp = raw_capabilities.get("mcp", {})
     if not isinstance(raw_mcp, dict) or set(raw_mcp) - {"requires", "prefers"}:
         raise ValueError("AGENT.md frontmatter capabilities.mcp only contains: requires, prefers")
+    if any(key in raw_mcp and raw_mcp[key] is None for key in ("requires", "prefers")):
+        raise ValueError("AGENT.md frontmatter capabilities.mcp requires and prefers must be lists")
     mcp_requires = _mcp_requirements(raw_mcp.get("requires"), "capabilities.mcp.requires")
     mcp_prefers = _mcp_requirements(raw_mcp.get("prefers"), "capabilities.mcp.prefers")
     duplicate_mcp = {(item.scope, item.server) for item in mcp_requires}.intersection(
@@ -710,6 +726,10 @@ def _parse_v2_resources(
         formatted = ", ".join(f"{scope or 'auto'}:{server}" for scope, server in sorted(duplicate_mcp))
         raise ValueError(f"AGENT.md MCP entries cannot be both required and preferred: {formatted}")
 
+    if "skills" in metadata and metadata["skills"] is None:
+        raise ValueError("AGENT.md frontmatter skills must be a mapping")
+    if "scripts" in metadata and metadata["scripts"] is None:
+        raise ValueError("AGENT.md frontmatter scripts must be a mapping")
     skills, optional_skills, bundled_skills = _v2_skills(metadata.get("skills"), directory)
     scripts = _v2_scripts(metadata.get("scripts"), directory)
     return (
@@ -764,12 +784,21 @@ def _v2_skills(value: object, directory: Path) -> tuple[list[str], list[str], li
     external = value.get("external", {})
     if not isinstance(external, dict) or set(external) - {"requires", "prefers"}:
         raise ValueError("AGENT.md frontmatter skills.external only contains: requires, prefers")
+    if any(key in external and external[key] is None for key in ("requires", "prefers")):
+        raise ValueError("AGENT.md frontmatter skills.external requires and prefers must be lists")
     required = _string_list(external.get("requires"), "skills.external.requires")
     preferred = _string_list(external.get("prefers"), "skills.external.prefers")
+    for reference in (*required, *preferred):
+        if not re.fullmatch(r"(?:global|project)/(?=.{1,64}\Z)[a-z0-9]+(?:-[a-z0-9]+)*", reference):
+            raise ValueError(
+                "AGENT.md external Skill references must use global/<name> or project/<name>"
+            )
     overlap = set(required).intersection(preferred)
     if overlap:
         raise ValueError(f"AGENT.md external Skills cannot be both required and preferred: {', '.join(sorted(overlap))}")
     bundled = _string_list(value.get("bundled"), "skills.bundled")
+    if "bundled" in value and value["bundled"] is None:
+        raise ValueError("AGENT.md frontmatter skills.bundled must be a list")
     _validate_bundled_skill_paths(directory, bundled)
     return required, preferred, bundled
 
@@ -777,12 +806,13 @@ def _v2_skills(value: object, directory: Path) -> tuple[list[str], list[str], li
 def _v2_scripts(value: object, directory: Path) -> list[str]:
     if value is None:
         return []
-    if not isinstance(value, dict) or set(value) - {"bundled", "external"}:
-        raise ValueError("AGENT.md schema_version 2 scripts only contain: bundled, external")
-    external = value.get("external")
-    if external not in (None, {}, []):
+    if isinstance(value, dict) and "external" in value:
         raise ValueError("AGENT.md scripts.external is not supported until the script registry is implemented")
+    if not isinstance(value, dict) or set(value) - {"bundled"}:
+        raise ValueError("AGENT.md schema_version 2 scripts only contain: bundled")
     bundled = _string_list(value.get("bundled"), "scripts.bundled")
+    if "bundled" in value and value["bundled"] is None:
+        raise ValueError("AGENT.md frontmatter scripts.bundled must be a list")
     _validate_script_paths(directory, bundled, "scripts.bundled")
     return bundled
 
@@ -816,10 +846,12 @@ def _validate_script_paths(directory: Path, paths: list[str], field: str) -> Non
             target.relative_to(root)
         except ValueError as exc:
             raise ValueError(f"AGENT.md frontmatter {field} must stay inside the Agent directory") from exc
-        if target.exists():
-            if not target.is_dir():
-                raise ValueError(f"Agent script resource '{raw_path}' must be a directory")
-            _assert_tree_is_safe(target)
+        if not target.is_dir():
+            raise ValueError(f"Agent script resource '{raw_path}' must be an existing directory")
+        _assert_tree_is_safe(target)
+        _content_hash, file_count = _tree_fingerprint(target)
+        if file_count == 0:
+            raise ValueError(f"Agent script resource '{raw_path}' must contain at least one file")
 
 
 def _source_from_provenance(scope: AgentScope, provenance: object) -> AgentSource:

@@ -114,11 +114,6 @@ from .web_auth import (
     create_web_auth_router,
 )
 from .publishing import get_local_publisher
-from .resource_management import (
-    AGENT_MANAGEMENT_CAPABILITY,
-    MCP_MANAGEMENT_CAPABILITY,
-    SKILL_MANAGEMENT_CAPABILITY,
-)
 
 logger = logging.getLogger(f"{LOGGER_NAME}.api")
 
@@ -4093,16 +4088,10 @@ async def delete_conversation(conversation_id: str):
 @app.post("/conversations/{conversation_id}/messages")
 async def send_message(conversation_id: str, body: SendMessageRequest):
     try:
-        capability_refs = tuple(dict.fromkeys((
-            *body.capability_refs,
-            SKILL_MANAGEMENT_CAPABILITY,
-            MCP_MANAGEMENT_CAPABILITY,
-            AGENT_MANAGEMENT_CAPABILITY,
-        )))
         message, run, queued = await conversation_ingress.start_desktop(
             conversation_id,
             body.content,
-            capability_refs,
+            tuple(body.capability_refs),
             tuple(body.attachment_ids),
             source="desktop",
             agent_mode=body.agent_mode,

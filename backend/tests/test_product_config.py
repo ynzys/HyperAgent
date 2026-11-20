@@ -127,20 +127,20 @@ def test_provenance_path_reads_legacy_and_writes_new(tmp_path) -> None:
     assert not legacy.exists()
 
 def test_launch_scripts_read_product_config() -> None:
-    start_all = (ROOT / "scripts" / "start-all.ps1").read_text(encoding="utf-8")
+    start_ds = (ROOT / "scripts" / "start-ds.ps1").read_text(encoding="utf-8")
     start_dev = (ROOT / "scripts" / "start-dev.ps1").read_text(encoding="utf-8")
     start_sh = (ROOT / "scripts" / "start-all.sh").read_text(encoding="utf-8")
     product_ps1 = (ROOT / "scripts" / "product.ps1").read_text(encoding="utf-8")
-    assert "product.ps1" in start_all
+    assert "product.ps1" in start_ds
     assert "product.ps1" in start_dev
     assert "scripts/product-config.py" in start_sh
-    assert "Resolve-ProductDevelopmentStateRoot" in start_all
+    assert "Resolve-ProductDevelopmentStateRoot" in start_ds
     assert "Resolve-ProductDevelopmentStateRoot" in start_dev
     assert "Resolve-ProductStateRoot" in product_ps1
     assert "DATA_ROOT=\"$HOME/${DATA_DIR_NAME}-dev\"" in start_sh
     assert "LOG_ROOT=\"$STATE_ROOT/logs\"" in start_sh
     assert "-dev" in product_ps1
-    assert "HYDROAGENT_DATA_DIR" not in start_all
+    assert "HYDROAGENT_DATA_DIR" not in start_ds
     assert "HYDROAGENT_DATA_DIR" not in start_dev
     assert "HYDROAGENT_DATA_DIR" not in start_sh
 

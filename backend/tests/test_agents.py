@@ -177,6 +177,113 @@ def test_manifest_rejects_unsupported_tools_field(tmp_path: Path):
         manager.install_local("global", str(source))
 
 
+def test_manifest_requires_scoped_external_skill_references(tmp_path: Path):
+    manager = AgentManager(tmp_path / "data", tmp_path / "distribution")
+    source = write_agent(tmp_path / "source", "invalid-agent")
+    manifest = source / "AGENT.md"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "    requires: []\n    prefers: []\n  bundled: []",
+            "    requires:\n      - release-notes\n    prefers: []\n  bundled: []",
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="global/<name> or project/<name>"):
+        manager.install_local("global", str(source))
+
+
+def test_manifest_accepts_scoped_external_skill_references(tmp_path: Path):
+    manager = AgentManager(tmp_path / "data", tmp_path / "distribution")
+    source = write_agent(tmp_path / "source", "valid-agent")
+    manifest = source / "AGENT.md"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "    requires: []\n    prefers: []\n  bundled: []",
+            "    requires:\n      - global/release-notes\n    prefers: []\n  bundled: []",
+        ),
+        encoding="utf-8",
+    )
+
+    installed = manager.install_local("global", str(source))
+
+    assert installed.name == "valid-agent"
+    assert manager.resolve("valid-agent").skill_refs == ("global/release-notes",)
+
+
+def test_manifest_rejects_missing_bundled_script_directories(tmp_path: Path):
+    manager = AgentManager(tmp_path / "data", tmp_path / "distribution")
+    source = write_agent(tmp_path / "source", "invalid-agent")
+    manifest = source / "AGENT.md"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "scripts:\n  bundled: []",
+            "scripts:\n  bundled: [scripts/]",
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="must be an existing directory"):
+        manager.install_local("global", str(source))
+
+
+def test_manifest_rejects_empty_bundled_script_directories(tmp_path: Path):
+    manager = AgentManager(tmp_path / "data", tmp_path / "distribution")
+    source = write_agent(tmp_path / "source", "invalid-agent")
+    (source / "scripts").mkdir()
+    manifest = source / "AGENT.md"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "scripts:\n  bundled: []",
+            "scripts:\n  bundled: [scripts/]",
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="must contain at least one file"):
+        manager.install_local("global", str(source))
+
+
+def test_manifest_rejects_non_semver_versions(tmp_path: Path):
+    manager = AgentManager(tmp_path / "data", tmp_path / "distribution")
+    source = write_agent(tmp_path / "source", "invalid-agent", version="01.0.0")
+
+    with pytest.raises(ValueError, match="semantic version"):
+        manager.install_local("global", str(source))
+
+
+def test_manifest_rejects_null_resource_mappings(tmp_path: Path):
+    manager = AgentManager(tmp_path / "data", tmp_path / "distribution")
+    source = write_agent(tmp_path / "source", "invalid-agent")
+    manifest = source / "AGENT.md"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "skills:\n  external:\n    requires: []\n    prefers: []\n  bundled: []",
+            "skills: null",
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="skills must be a mapping"):
+        manager.install_local("global", str(source))
+
+
+def test_manifest_rejects_scripts_external_even_when_empty(tmp_path: Path):
+    manager = AgentManager(tmp_path / "data", tmp_path / "distribution")
+    source = write_agent(tmp_path / "source", "invalid-agent")
+    manifest = source / "AGENT.md"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "scripts:\n  bundled: []",
+            "scripts:\n  bundled: []\n  external: []",
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="scripts.external is not supported"):
+        manager.install_local("global", str(source))
+
+
 @pytest.mark.parametrize(
     ("content", "expected_error"),
     [
@@ -222,6 +329,22 @@ def test_builtin_research_analyst_is_a_web_only_profile(tmp_path: Path):
     assert profile.max_turns == 24
     assert "publication date from" in profile.instructions
     assert "Sources" in profile.instructions
+
+
+def test_builtin_capability_builder_declares_resource_tools_and_authoring_skill(tmp_path: Path):
+    distribution_root = Path(__file__).parents[1] / "app" / "agents"
+    profile = AgentManager(tmp_path / "data", distribution_root).resolve("capability-builder")
+
+    assert profile.native_tool_allowlist == (
+        "ls", "read_file", "glob", "grep", "write_file", "edit_file",
+    )
+    assert profile.builtin_capability_refs == (
+        "builtin:skill-management", "builtin:agent-management", "builtin:mcp-management",
+    )
+    assert profile.bundled_skill_paths == ("skills/hydroagent-resource-authoring",)
+    assert profile.max_turns == 60
+    assert "MCP Settings" in profile.instructions
+    assert "do not list or read distribution Agents" in profile.instructions
 
 
 def test_v2_manifest_separates_native_external_and_bundled_resources(tmp_path: Path):

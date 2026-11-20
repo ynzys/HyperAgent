@@ -95,14 +95,34 @@ def _safe_mcp_descriptor(descriptor) -> dict:
     values = descriptor.model_dump(mode="json")
     raw_url = values.get("url")
     if isinstance(raw_url, str):
-        parsed = urlsplit(raw_url)
-        values["url"] = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
+        try:
+            parsed = urlsplit(raw_url)
+            hostname = parsed.hostname
+            if parsed.netloc and not hostname:
+                values["url"] = None
+            else:
+                port = parsed.port
+                netloc = ""
+                if hostname:
+                    netloc = f"[{hostname}]" if ":" in hostname else hostname
+                    if port is not None:
+                        netloc = f"{netloc}:{port}"
+                values["url"] = urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
+        except ValueError:
+            values["url"] = None
     values.pop("args", None)
     values.pop("command", None)
     return values
 
 
 def _github_skill_source(url: str, ref: str | None, subdirectory: str | None) -> tuple[str, str | None, str | None]:
+    parsed = urlsplit(url.strip())
+    if parsed.scheme != "https" or parsed.hostname != "github.com" or parsed.port not in (None, 443):
+        raise ValueError("Skill GitHub source must be an HTTPS URL on github.com")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("GitHub source URLs must not include credentials")
+    if parsed.query or parsed.fragment:
+        raise ValueError("GitHub source URLs must not include query parameters or fragments")
     return _github_package_source(url, ref, subdirectory, "SKILL.md", "Skill")
 
 
@@ -139,8 +159,12 @@ def _agent_git_source(
 ) -> tuple[str, str | None, str | None]:
     url = source.strip()
     parsed = urlsplit(url)
-    if is_web and (parsed.scheme != "https" or not parsed.hostname):
-        raise ValueError("Web Agent installation requires a remote HTTPS Git repository URL")
+    if is_web and (
+        parsed.scheme != "https"
+        or parsed.hostname != "github.com"
+        or parsed.port not in (None, 443)
+    ):
+        raise ValueError("Web Agent installation requires an HTTPS GitHub repository URL")
     if not parsed.hostname or parsed.scheme not in {"https", "http", "ssh"}:
         raise ValueError("Agent Git source must be a repository URL; use directory for a local checkout")
     if parsed.password is not None or (parsed.username is not None and parsed.scheme != "ssh"):

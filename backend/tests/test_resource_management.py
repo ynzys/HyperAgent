@@ -135,6 +135,28 @@ def test_mcp_registration_is_disabled_untrusted_and_secret_free(resource_bundle)
     assert json.loads(tools["delete_mcp_server"].invoke({"server_id": "project-docs"}))["action"] == "deleted"
 
 
+def test_mcp_resource_tools_redact_credentials_from_invalid_legacy_urls(resource_bundle):
+    project, _bundle, tools = resource_bundle
+    manager = McpManager(Path(project.canonical_path).parent / "state")
+    imported = manager.project_root(Path(project.canonical_path)) / "imports" / "legacy.json"
+    imported.parent.mkdir(parents=True)
+    imported.write_text(json.dumps({
+        "mcpServers": {
+            "legacy": {"type": "sse", "url": "https://user:secret@example.test/mcp?token=query-secret#fragment-secret"},
+            "legacy-ipv6": {"type": "sse", "url": "https://user:secret@[2001:db8::1]:9443/mcp"},
+        },
+    }), encoding="utf-8")
+
+    listed = json.loads(tools["list_mcp_servers"].invoke({}))
+    by_id = {item["server_id"]: item for item in listed}
+    assert by_id["legacy"]["url"] == "https://example.test/mcp"
+    assert by_id["legacy-ipv6"]["url"] == "https://[2001:db8::1]:9443/mcp"
+    assert "secret" not in json.dumps(listed)
+    assert "query-secret" not in json.dumps(listed)
+    assert "fragment-secret" not in json.dumps(listed)
+    assert json.loads(tools["read_mcp_server"].invoke({"server_id": "legacy"}))["url"] == "https://example.test/mcp"
+
+
 def test_missing_global_mcp_lookup_allows_registration_to_continue(tmp_path: Path, monkeypatch):
     from langchain_core.messages import AIMessage
     from langgraph.graph import END, START, MessagesState, StateGraph
@@ -369,8 +391,16 @@ def test_web_install_agent_rejects_local_package_sources(tmp_path: Path):
             tools[name].invoke({"source_type": "directory", "source": str(tmp_path)})
         with pytest.raises(ValueError, match="attachment from the active conversation"):
             tools[name].invoke({"source_type": "zip", "source": str(zip_path)})
-    with pytest.raises(ValueError, match="remote HTTPS Git repository"):
+    with pytest.raises(ValueError, match="HTTPS GitHub"):
         tools["install_agent"].invoke({"source_type": "git", "source": tmp_path.as_uri()})
+    for source in (
+        "https://127.0.0.1/internal.git",
+        "https://internal.example.test/agent.git",
+        "https://github.com:8443/example/agent.git",
+        "http://github.com/example/agent.git",
+    ):
+        with pytest.raises(ValueError, match="HTTPS GitHub"):
+            tools["install_agent"].invoke({"source_type": "git", "source": source})
 
 
 @pytest.mark.parametrize("web_runtime", [False, True], ids=["desktop", "web-admin"])
@@ -553,6 +583,29 @@ def test_install_skill_accepts_github_tree_urls_and_uses_existing_git_installer(
     assert calls == [(("project", "https://github.com/example/skills.git"), {
         "ref": "main", "subdirectory": "skills/github-skill", "project": project, "replace": True,
     })]
+
+
+@pytest.mark.parametrize("source", [
+    "https://127.0.0.1/internal.git",
+    "https://internal.example.test/skills.git",
+    "https://github.com:8443/example/skills.git",
+    "http://github.com/example/skills.git",
+    "file:///tmp/internal.git",
+])
+def test_install_skill_github_source_rejects_non_github_origins(resource_bundle, source):
+    _project, _bundle, tools = resource_bundle
+    with pytest.raises(ValueError, match="HTTPS URL on github.com"):
+        tools["install_skill"].invoke({"source_type": "github", "source": source})
+
+
+@pytest.mark.parametrize("source", [
+    "https://github.com/example/skills.git?token=query-secret",
+    "https://github.com/example/skills.git#fragment-secret",
+])
+def test_install_skill_github_source_rejects_query_and_fragment(resource_bundle, source):
+    _project, _bundle, tools = resource_bundle
+    with pytest.raises(ValueError, match="query parameters or fragments"):
+        tools["install_skill"].invoke({"source_type": "github", "source": source})
 
 
 def test_install_skill_directory_is_desktop_only_and_requires_absolute_path(tmp_path: Path, monkeypatch):

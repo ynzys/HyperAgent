@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-11-20（官网）
+
+- 首页与下载页 CSS 缓存标记同步到官网版本 `0.1.4`。
+
 ## [0.2.80] - 2026-11-20（桌面/Web）
 
 - 新建会话时保存当前界面语言对应的标题，创建后不再随语言切换重新翻译；Web 客户端兼容暂未支持标题字段的旧服务端。

@@ -6,6 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.81] - 2026-11-20（桌面/Web）
+
+- 新增受显式能力授权的 Agent、Skill 与 MCP 配置助手，强化 Skill 和 Agent 包清单及资源文件校验。
+- Skill 更新改为整包替换，与 Agent 更新机制一致；同名安装默认拒绝，替换需明确授权。
+- 支持从项目目录导入 Skill 与 Agent，并限制 Web 普通用户的目录来源在当前项目范围内。
+- 加强 MCP 同名服务器冲突校验，避免助手导入时覆盖已有配置。
+
 ## [0.1.5] - 2026-11-20（官网）
 
 - 官网发布流程从 OSS 获取最近桌面版本清单并生成 Windows/macOS 独立下载页和安装帮助页，随官网 Docker 镜像发布。

@@ -1,13 +1,15 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.2.80` 是 `0.2.0` 运行时基线上的补丁版本；Android App 使用独立标签版本 `0.2.84`。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.2.81` 是 `0.2.0` 运行时基线上的补丁版本；Android App 使用独立标签版本 `0.2.84`。
 
 ## 当前基线
 
-- 当前桌面/Web 源码版本：`0.2.80`
+- 当前桌面/Web 源码版本：`0.2.81`
 - 当前 Android App 版本：`0.2.84`
 - 当前官网版本：`0.1.5`（官网发布流程生成 Windows/macOS 独立下载页和安装帮助页；GitHub Release、Docker 冒烟与 OSS 产物核验完成）。
-- 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
+- 发布基线提交：`f915b94`（Agent/Skill/MCP 资源管理能力强化）
+- 本次桌面发布 tag：`v0.2.81`（待发布；基于提交 `f915b94` 增加发布版本记录，CI 与产物待核验）。
+- 本次 Web 发布 tag：`web-v0.2.81`（待发布；与桌面版使用同一发布提交，CI 与产物待核验）。
 - 本次桌面发布 tag：`v0.2.80`（提交 `81ab0a382cb3fd60736c3569a8c19da944a77ed9`；CI run [44687953562](https://github.com/ynzys/HydroAgent/actions/runs/44687953562) 成功，Windows x64、macOS Apple Silicon 与 Intel 产物已发布）。
 - 本次 Web 发布 tag：`web-v0.2.80`（同一提交；CI run [44687953758](https://github.com/ynzys/HydroAgent/actions/runs/44687953758) 成功，Linux x86_64 与 aarch64 产物及 OSS `latest.json` 已核验）。
 - 本次 Android App 发布 tag：`android-v0.2.84`（等待发布 CI、签名校验、GitHub Release 和 OSS 下载产物核验）。
@@ -18,6 +20,7 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.
 - 官网 `0.1.4`：首页与下载页 CSS 缓存标记同步到官网版本 `0.1.4`；已完成 Docker 镜像冒烟、GitHub Release 与 OSS 核验。
 - 官网 `0.1.5`：官网发布流程从桌面发行清单生成 Windows/macOS 独立下载页与安装帮助页，并打包进官网 Docker 镜像；GitHub Release、Docker 冒烟与 OSS 产物核验完成。
 - 桌面/Web `0.2.80`：新会话标题在创建时本地化并持久化；新增 Agent 资源管理与来源校验；改进运行取消、工作区布局和预览宽度，并统一界面图标与主题样式。
+- 桌面/Web `0.2.81`：新增 Agent、Skill 与 MCP 配置助手，强化资源包校验、整包更新与同名冲突处理，并支持受项目边界约束的本地包导入。
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式

@@ -132,3 +132,57 @@ class WebBillingMeter:
 
     def release(self, reservation: ServiceReservation) -> None:
         self.store.release_run_quota_reservation(reservation.id)
+
+
+class RealtimeAudioBillingSession:
+    """Reserve hosted audio usage in minute blocks and settle captured PCM duration."""
+
+    SAMPLE_RATE = 16_000
+    BYTES_PER_SAMPLE = 2
+    RESERVATION_BLOCK_MS = 60_000
+
+    def __init__(self, meter: WebBillingMeter, *, provider: str, model: str) -> None:
+        self.meter = meter
+        self.provider = provider
+        self.model = model
+        self.audio_bytes = 0
+        self.reservations: list[ServiceReservation] = []
+
+    def reserve_audio_bytes(self, byte_count: int) -> None:
+        if byte_count <= 0:
+            return
+        next_audio_bytes = self.audio_bytes + byte_count
+        duration_ms = self._duration_ms(next_audio_bytes)
+        reserved_ms = len(self.reservations) * self.RESERVATION_BLOCK_MS
+        while reserved_ms < duration_ms:
+            reservation = self.meter.reserve_native(
+                "audio", self.RESERVATION_BLOCK_MS,
+                provider=self.provider, model=self.model,
+            )
+            self.reservations.append(reservation)
+            reserved_ms += self.RESERVATION_BLOCK_MS
+        self.audio_bytes = next_audio_bytes
+
+    def settle(self) -> None:
+        actual_duration_ms = self._duration_ms(self.audio_bytes)
+        settled_duration_ms = 0
+        reservations, self.reservations = self.reservations, []
+        for index, reservation in enumerate(reservations):
+            quantity = min(max(actual_duration_ms - settled_duration_ms, 0), self.RESERVATION_BLOCK_MS)
+            try:
+                if quantity:
+                    self.meter.settle_native(
+                        reservation, quantity, note="千问云实时语音识别用量",
+                    )
+                    settled_duration_ms += quantity
+                else:
+                    self.meter.release(reservation)
+            except Exception:
+                for pending in reservations[index:]:
+                    self.meter.release(pending)
+                raise
+
+    @classmethod
+    def _duration_ms(cls, audio_bytes: int) -> int:
+        bytes_per_second = cls.SAMPLE_RATE * cls.BYTES_PER_SAMPLE
+        return (audio_bytes * 1000 + bytes_per_second - 1) // bytes_per_second

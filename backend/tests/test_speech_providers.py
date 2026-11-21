@@ -90,11 +90,13 @@ async def test_qwencloud_realtime_proxy_uses_bearer_auth_and_relays_events(monke
 
     monkeypatch.setattr(speech_providers.websockets, "connect", FakeUpstreamConnection)
     client = FakeWebSocket()
+    audio_byte_counts: list[int] = []
 
     await proxy_qwencloud_realtime(
         client,
         upstream_url="wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime",
         api_key="qwen-test-key",
+        on_audio_bytes=lambda byte_count: _record_audio_bytes(audio_byte_counts, byte_count),
     )
 
     assert client.accepted is True
@@ -112,6 +114,11 @@ async def test_qwencloud_realtime_proxy_uses_bearer_auth_and_relays_events(monke
         "conversation.item.input_audio_transcription.completed",
         "session.finished",
     ]
+    assert audio_byte_counts == [3]
+
+
+async def _record_audio_bytes(recorded: list[int], byte_count: int) -> None:
+    recorded.append(byte_count)
 
 
 def test_realtime_speech_profile_is_independent_of_file_transcription_profiles(tmp_path):

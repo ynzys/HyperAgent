@@ -4,6 +4,7 @@ import asyncio
 import json
 from io import BytesIO
 from types import SimpleNamespace
+from datetime import UTC, datetime, timedelta
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -658,6 +659,7 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         websocket_url = realtime_session.json()["websocket_url"]
         assert realtime_session.json()["vad_silence_duration_ms"] == 1200
         assert websocket_url == f"wss://alternate.example.test/api/web/v1/conversations/{conversation.id}/realtime-speech"
+        identity.adjust_account_balance(admin_id, 100, actor_account_id=admin_id, note="test realtime speech credit")
         web_dev_origin = "http://127.0.0.1:7174"
         app.state.web_csrf_origins.add(web_dev_origin)
         dev_session = client.post(
@@ -670,8 +672,9 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
             f"ws://127.0.0.1:8768/api/web/v1/conversations/{conversation.id}/realtime-speech"
         )
 
-        async def proxy_test_websocket(websocket, **_kwargs):
+        async def proxy_test_websocket(websocket, *, on_audio_bytes, **_kwargs):
             await websocket.accept()
+            await on_audio_bytes(32_000)
             await websocket.send_text("proxy connected")
 
         from app import speech_providers
@@ -681,6 +684,16 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
             headers={"origin": alternate_origin},
         ) as websocket:
             assert websocket.receive_text() == "proxy connected"
+
+        audio_usage = [
+            item for item in identity.billing_account(admin_id)["transactions"]
+            if item["service_category"] == "audio"
+        ]
+        assert len(audio_usage) == 1
+        assert audio_usage[0]["meter_quantity"] == 1000
+        assert audio_usage[0]["meter_unit"] == "millisecond"
+        assert audio_usage[0]["provider"] == "qianwen_cloud"
+        assert audio_usage[0]["model"] == "qwen3-asr-flash-realtime"
 
         speech_status = client.get(f"/api/web/v1/conversations/{conversation.id}/realtime-speech-status")
         assert speech_status.status_code == 200
@@ -2128,6 +2141,36 @@ def test_admin_assigns_subscription_from_plan_catalog_only(tmp_path):
         assert assigned.json()["monthly_subscription"]["period_kind"] == "week"
         assert assigned.json()["monthly_subscription"]["period_quota_fen"] == 4000
         assert store.billing_account(target_id)["balance_units"] == 0
+
+        future_start = datetime.now(UTC) + timedelta(days=35)
+        future_end = future_start + timedelta(days=30)
+        with store._lock:
+            store._conn.execute(
+                "INSERT INTO web_account_subscriptions "
+                "(id,account_id,payment_order_id,plan_id,plan_name,price_fen,monthly_quota_fen,period_kind,period_quota_fen,starts_at,expires_at,created_at) "
+                "VALUES(?,?,NULL,?,?,?,?,?,?,?,?,?)",
+                ("future-subscription", target_id, plan["id"], plan["name"], plan["price_fen"],
+                 plan["monthly_quota_fen"], plan["period_kind"], plan["period_quota_fen"],
+                 future_start.isoformat().replace("+00:00", "Z"), future_end.isoformat().replace("+00:00", "Z"),
+                 datetime.now(UTC).isoformat().replace("+00:00", "Z")),
+            )
+
+        cancel_url = f"/api/web/v1/auth/admin/accounts/{target_id}/subscription"
+        no_csrf_cancel = client.delete(cancel_url, headers={"x-hydroagent-runtime-token": "test-admin-token"})
+        assert no_csrf_cancel.status_code == 403
+        cancelled = client.delete(cancel_url, headers=admin_headers)
+        assert cancelled.status_code == 200, cancelled.text
+        assert cancelled.json()["cancelled_subscriptions"] == 2
+        assert cancelled.json()["billing"]["current_subscription"] is None
+        assert cancelled.json()["billing"]["upcoming_subscriptions"] == []
+        assert store._conn.execute(
+            "SELECT COUNT(*) FROM web_account_subscriptions WHERE account_id=? AND expires_at>?",
+            (target_id, datetime.now(UTC).isoformat().replace("+00:00", "Z")),
+        ).fetchone()[0] == 0
+        assert store._conn.execute(
+            "SELECT COUNT(*) FROM web_audit_events WHERE account_id=? AND action='billing.subscription.cancelled'",
+            (target_id,),
+        ).fetchone()[0] == 1
     finally:
         client.close()
         store.close()

@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.web_identity import IdentityError, WebIdentityStore, digest_token, hash_password, verify_password
-from app.web_billing_meter import WebBillingMeter
+from app.web_billing_meter import RealtimeAudioBillingSession, WebBillingMeter
 
 
 def test_payment_order_settlement_is_atomic_and_idempotent(tmp_path):
@@ -510,6 +510,62 @@ def test_service_token_usage_settles_with_token_snapshot_and_no_native_charge(tm
         assert transaction["output_tokens"] == 1_000_000
         assert transaction["native_rate_fen"] == 0
         assert transaction["native_amount_units"] is None
+    finally:
+        store.close()
+
+
+def test_realtime_audio_billing_reserves_and_settles_actual_pcm_duration(tmp_path):
+    store = WebIdentityStore(tmp_path / "realtime-audio-billing.sqlite3")
+    try:
+        account, token = store.create_pending_account(
+            login="realtime-meter-user", email="realtime-meter@example.com",
+            display_name="Realtime Meter User", password="realtime-meter-user-password-123",
+        )
+        account = store.verify_email(token)
+        store.adjust_account_balance(account.id, 500, actor_account_id=account.id, note="test credit")
+        meter = WebBillingMeter(store, account.id, conversation_id="chat-realtime")
+        session = RealtimeAudioBillingSession(meter, provider="qianwen_cloud", model="qwen3-asr-flash-realtime")
+
+        session.reserve_audio_bytes(60_000 * 16_000 * 2 // 1000)
+        session.reserve_audio_bytes(32)
+        assert len(session.reservations) == 2
+        session.settle()
+
+        transactions = [
+            transaction for transaction in store.billing_account(account.id)["transactions"]
+            if transaction["service_category"] == "audio"
+        ]
+        assert sorted(transaction["meter_quantity"] for transaction in transactions) == [1, 60_000]
+        assert all(transaction["meter_unit"] == "millisecond" for transaction in transactions)
+        assert all(transaction["provider"] == "qianwen_cloud" for transaction in transactions)
+        assert all(transaction["model"] == "qwen3-asr-flash-realtime" for transaction in transactions)
+        assert sum(transaction["native_amount_units"] for transaction in transactions) == 2_000_034
+        assert store.billing_account(account.id)["balance_units"] == 500_000_000 - 2_000_034
+        assert session.reservations == []
+    finally:
+        store.close()
+
+
+def test_realtime_audio_billing_rejects_audio_without_reservable_balance(tmp_path):
+    store = WebIdentityStore(tmp_path / "realtime-audio-insufficient-balance.sqlite3")
+    try:
+        account, token = store.create_pending_account(
+            login="realtime-poor-user", email="realtime-poor@example.com",
+            display_name="Realtime Poor User", password="realtime-poor-user-password-123",
+        )
+        account = store.verify_email(token)
+        store.adjust_account_balance(account.id, 1, actor_account_id=account.id, note="test credit")
+        session = RealtimeAudioBillingSession(
+            WebBillingMeter(store, account.id),
+            provider="qianwen_cloud", model="qwen3-asr-flash-realtime",
+        )
+
+        with pytest.raises(IdentityError, match="余额不足"):
+            session.reserve_audio_bytes(32)
+
+        assert session.audio_bytes == 0
+        assert session.reservations == []
+        assert store.billing_account(account.id)["balance_units"] == 1_000_000
     finally:
         store.close()
 

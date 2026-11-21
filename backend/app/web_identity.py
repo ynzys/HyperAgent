@@ -2046,6 +2046,32 @@ class WebIdentityStore:
                 raise
         return self.billing_account(account_id, limit=50)
 
+    def cancel_account_subscriptions(self, account_id: str, *, actor_account_id: str) -> dict[str, object]:
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                if self._conn.execute("SELECT 1 FROM web_accounts WHERE id=?", (account_id,)).fetchone() is None:
+                    raise IdentityError("Account is unavailable")
+                cursor = self._conn.execute(
+                    "UPDATE web_account_subscriptions SET expires_at=? WHERE account_id=? AND expires_at>?",
+                    (now, account_id, now),
+                )
+                cancelled_count = cursor.rowcount
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) "
+                    "VALUES(?,?,?,'billing.subscription.cancelled','success',?)",
+                    (uuid.uuid4().hex, actor_account_id, account_id, now),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return {
+            "billing": self.billing_account(account_id, limit=50),
+            "cancelled_subscriptions": cancelled_count,
+        }
+
     @staticmethod
     def _access_key_payload(row: sqlite3.Row) -> dict[str, object]:
         now = _stamp(_utcnow())

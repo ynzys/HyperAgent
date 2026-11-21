@@ -38,6 +38,34 @@ const account: WebAccount = {
 };
 
 describe("Web Settings", () => {
+  it("lets admins cancel current and upcoming subscriptions after confirmation", async () => {
+    const { WebBillingSettings } = await import("../WebBillingSettings");
+    const billing = {
+      account_id: account.id, balance_units: 0,
+      current_subscription: { id: "sub-current", plan_name: "Standard", price_fen: 9900, starts_at: "2026-11-01T00:00:00Z", expires_at: "2026-12-01T00:00:00Z" },
+      upcoming_subscriptions: [{ id: "sub-upcoming", plan_name: "Standard", price_fen: 9900, monthly_quota_fen: 12000, period_kind: "none" as const, period_quota_fen: 0, starts_at: "2026-12-01T00:00:00Z", expires_at: "2027-01-01T00:00:00Z" }],
+      transactions: [],
+    };
+    vi.spyOn(api.webAuth, "adminAccounts").mockResolvedValue({ items: [account] });
+    vi.spyOn(api.webAuth, "adminAccountBilling").mockResolvedValue(billing);
+    vi.spyOn(api.webAuth, "adminBillingPrice").mockResolvedValue({ input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", unit: "per_million_tokens" });
+    vi.spyOn(api.webAuth, "adminPayHydroSettings").mockResolvedValue({ api_key: "", api_key_configured: false, base_url: "https://pay.hydrocoder.com/api/v1", managed_settings_available: true });
+    vi.spyOn(api.webAuth, "adminSubscriptionPlans").mockResolvedValue({ items: [] });
+    const cancel = vi.spyOn(api.webAuth, "adminCancelSubscription").mockResolvedValue({
+      billing: { account_id: account.id, balance_units: 0, current_subscription: null, upcoming_subscriptions: [], transactions: [] },
+      cancelled_subscriptions: 2,
+    });
+
+    render(<WebBillingSettings admin />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel subscription now" }));
+    const confirmation = screen.getByRole("alertdialog", { name: "Cancel subscription now" });
+    expect(within(confirmation).getByText(/unused amounts are not refunded/i)).toBeInTheDocument();
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Cancel subscription now" }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith(account.id));
+    expect(await screen.findByText("Cancelled 2 current or upcoming subscriptions.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel subscription now" })).not.toBeInTheDocument();
+  });
+
   it("assigns the first newly created plan to an account without a subscription", async () => {
     const { WebBillingSettings } = await import("../WebBillingSettings");
     const billing = { account_id: account.id, balance_units: 0, current_subscription: null, transactions: [] };

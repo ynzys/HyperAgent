@@ -1745,7 +1745,11 @@ def create_web_auth_router(
             await websocket.close(code=4404)
             return
         try:
+            from starlette.websockets import WebSocketDisconnect
+
             from .speech_providers import QWEN_REALTIME_API_KEY_ENV, proxy_qwencloud_realtime, qwencloud_realtime_websocket_url
+            from .web_billing_meter import RealtimeAudioBillingSession, WebBillingMeter
+
             api_key_env = QWEN_REALTIME_API_KEY_ENV
             api_key = env_store.value(api_key_env) or os.environ.get(api_key_env, "")
             if not api_key:
@@ -1754,7 +1758,26 @@ def create_web_auth_router(
             upstream_url = qwencloud_realtime_websocket_url(
                 base_url="https://maas.qianwenaiapi.com", region=str(profile["region"]), model=str(profile["model"]),
             )
-            await proxy_qwencloud_realtime(websocket, upstream_url=upstream_url, api_key=api_key)
+            billing = RealtimeAudioBillingSession(
+                WebBillingMeter(store, account.id, conversation_id=conversation_id),
+                provider="qianwen_cloud", model=str(profile["model"]),
+            )
+
+            async def reserve_realtime_audio(byte_count: int) -> None:
+                try:
+                    await asyncio.to_thread(billing.reserve_audio_bytes, byte_count)
+                except IdentityError as exc:
+                    await websocket.send_json({"type": "error", "error": {"message": str(exc)}})
+                    await websocket.close(code=4429, reason="audio quota unavailable")
+                    raise WebSocketDisconnect(code=4429) from exc
+
+            try:
+                await proxy_qwencloud_realtime(
+                    websocket, upstream_url=upstream_url, api_key=api_key,
+                    on_audio_bytes=reserve_realtime_audio,
+                )
+            finally:
+                await asyncio.to_thread(billing.settle)
         except KeyError:
             await websocket.close(code=4404)
 
@@ -4796,6 +4819,20 @@ def create_web_auth_router(
             raise HTTPException(422, str(exc)) from exc
         notify_billing_change(account_id)
         return billing
+
+    @router.delete("/admin/accounts/{account_id}/subscription")
+    async def admin_cancel_account_subscription(account_id: str, request: Request):
+        actor = await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            result = await asyncio.to_thread(
+                store.cancel_account_subscriptions, account_id, actor_account_id=actor.id,
+            )
+        except IdentityError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        notify_billing_change(account_id)
+        return result
 
     @router.get("/admin/invitations")
     async def admin_list_invitations(request: Request):

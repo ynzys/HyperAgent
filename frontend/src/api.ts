@@ -1334,6 +1334,7 @@ const webAuth = {
   adminAccountBilling: (id: string, page?: number) => webAuthRequest<WebBillingAccount>(`/admin/accounts/${encodeURIComponent(id)}/billing${page ? `?page=${page}` : ""}`),
   adjustAdminAccountBalance: (id: string, amount_fen: number, note: string) => webAuthRequest<WebBillingAccount>(`/admin/accounts/${encodeURIComponent(id)}/billing/adjust`, { method: "POST", body: JSON.stringify({ amount_fen, note }) }),
   adminAssignSubscription: (id: string, plan_id: string) => webAuthRequest<WebBillingAccount>(`/admin/accounts/${encodeURIComponent(id)}/subscription`, { method: "POST", body: JSON.stringify({ plan_id }) }),
+  adminCancelSubscription: (id: string) => webAuthRequest<{ billing: WebBillingAccount; cancelled_subscriptions: number }>(`/admin/accounts/${encodeURIComponent(id)}/subscription`, { method: "DELETE" }),
   adminInvitations: () => webAuthRequest<{ items: WebInvitation[] }>("/admin/invitations"),
   createInvitation: (expires_in_hours: 24 | 72 | 168 | 720) => webAuthRequest<{ id: string; code: string; code_hint: string; expires_at: string; created_at: string }>("/admin/invitations", { method: "POST", body: JSON.stringify({ expires_in_hours }) }),
   deleteInvitation: (id: string) => webAuthRequest<{ ok: boolean }>(`/admin/invitations/${encodeURIComponent(id)}`, { method: "DELETE" }),

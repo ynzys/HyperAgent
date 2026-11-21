@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from urllib.parse import quote, urlsplit
 
 import websockets
@@ -31,7 +33,13 @@ def qwencloud_realtime_websocket_url(*, base_url: str, region: str, model: str =
     return f"wss://{hostname}/api-ws/v1/realtime?model={quote(model, safe='')}"
 
 
-async def proxy_qwencloud_realtime(websocket: WebSocket, *, upstream_url: str, api_key: str) -> None:
+async def proxy_qwencloud_realtime(
+    websocket: WebSocket,
+    *,
+    upstream_url: str,
+    api_key: str,
+    on_audio_bytes: Callable[[int], Awaitable[None]] | None = None,
+) -> None:
     """Keep the QwenCloud API key on Runtime while relaying the JSON WebSocket protocol."""
     await websocket.accept()
     try:
@@ -57,6 +65,14 @@ async def proxy_qwencloud_realtime(websocket: WebSocket, *, upstream_url: str, a
                         logger.info("Qwen realtime session.update (VAD silence_duration_ms=%s)", silence_duration)
                     elif isinstance(payload, dict) and payload.get("type") == "session.finish":
                         logger.info("Qwen realtime session.finish received")
+                    elif (isinstance(payload, dict) and payload.get("type") == "input_audio_buffer.append"
+                            and isinstance(payload.get("audio"), str) and on_audio_bytes is not None):
+                        try:
+                            audio_bytes = len(base64.b64decode(payload["audio"], validate=True))
+                        except ValueError:
+                            audio_bytes = 0
+                        if audio_bytes:
+                            await on_audio_bytes(audio_bytes)
                     await upstream.send(event)
 
             async def forward_provider_events() -> None:

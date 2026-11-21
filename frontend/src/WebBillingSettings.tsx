@@ -216,6 +216,7 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
   const [selectedPlanId, setSelectedPlanId] = useState("");
   const [selectedAssignmentPlanId, setSelectedAssignmentPlanId] = useState("");
   const [pendingAssignment, setPendingAssignment] = useState<{ accountId: string; planId: string; planName: string; currentPlanName: string } | null>(null);
+  const [pendingCancellation, setPendingCancellation] = useState(false);
   const [subscriptionPlans, setSubscriptionPlans] = useState<WebSubscriptionPlan[]>([]);
   const [editingPlanId, setEditingPlanId] = useState("");
   const [planName, setPlanName] = useState("");
@@ -402,6 +403,19 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
     } catch (error) {
       setFeedback({ kind: "error", text: error instanceof Error ? error.message : t("settings.billingAssignPlanFailed") });
     } finally { setBusy(false); setPendingAssignment(null); }
+  }
+
+  async function cancelSubscription() {
+    if (!billing || busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const result = await api.webAuth.adminCancelSubscription(billing.account_id);
+      setBilling(result.billing);
+      setFeedback({ kind: "success", text: t("settings.billingCancelSubscriptionSaved", { count: result.cancelled_subscriptions }) });
+    } catch (error) {
+      setFeedback({ kind: "error", text: error instanceof Error ? error.message : t("settings.billingCancelSubscriptionFailed") });
+    } finally { setBusy(false); setPendingCancellation(false); }
   }
 
   function editPlan(plan: WebSubscriptionPlan) {
@@ -618,6 +632,7 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
             const plan = subscriptionPlans.find((item) => item.id === selectedAssignmentPlanId && item.active);
             if (plan) setPendingAssignment({ accountId, planId: plan.id, planName: plan.name, currentPlanName: billing.current_subscription?.plan_name ?? t("settings.billingNoCurrentPlan") });
           }} disabled={busy || !selectedAssignmentPlanId}>{busy ? t("settings.billingProcessing") : t("settings.billingAssignPlan")}</button>
+          {(billing.current_subscription || billing.upcoming_subscriptions?.length) && <button className="web-auth-danger" type="button" onClick={() => setPendingCancellation(true)} disabled={busy}>{t("settings.billingCancelSubscription")}</button>}
         </div>
 
         <BillingHistory key={billing.account_id} billing={billing} admin t={t} />
@@ -632,6 +647,14 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
       <footer>
         <button type="button" onClick={() => setPendingAssignment(null)} disabled={busy}>{t("common.cancel")}</button>
         <button type="button" className="danger" onClick={() => void assignSubscription()} disabled={busy}>{busy ? t("settings.billingProcessing") : t("settings.billingAssignPlan")}</button>
+      </footer>
+    </ModalShell>}
+    {pendingCancellation && billing && <ModalShell className="conversation-confirmation" role="alertdialog" labelledBy="billing-cancel-subscription-title" onClose={() => { if (!busy) setPendingCancellation(false); }}>
+      <div className="confirmation-heading"><h2 id="billing-cancel-subscription-title">{t("settings.billingCancelSubscription")}</h2></div>
+      <p>{t("settings.billingCancelSubscriptionConfirm", { account: billing.account_id })}</p>
+      <footer>
+        <button type="button" onClick={() => setPendingCancellation(false)} disabled={busy}>{t("common.cancel")}</button>
+        <button type="button" className="danger" onClick={() => void cancelSubscription()} disabled={busy}>{busy ? t("settings.billingProcessing") : t("settings.billingCancelSubscription")}</button>
       </footer>
     </ModalShell>}
   </section>;

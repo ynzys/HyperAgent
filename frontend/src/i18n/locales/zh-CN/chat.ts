@@ -10,6 +10,7 @@ export const chat = {
   "chat.realtimeVoiceShortcutHint": "点击麦克风开始或结束实时听写，也可按住 Ctrl+Shift，松开结束",
   "chat.realtimeVoiceStart": "开始实时语音输入",
   "chat.realtimeVoiceStop": "结束实时语音输入",
+  "chat.realtimeVoiceUnavailable": "请先在设置中启用千问云实时语音",
   "chat.textInput": "文字输入",
   "chat.voiceInput": "语音输入",
   "chat.inputPlaceholder": "输入文字、图片，或直接按住说话",

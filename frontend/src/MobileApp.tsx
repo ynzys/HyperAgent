@@ -19,6 +19,7 @@ import { WebBillingSettings } from "./WebBillingSettings";
 import { VoiceRecordButton, type VoiceRecordControl } from "./VoiceRecordButton";
 import { useVoiceInput } from "./useVoiceInput";
 import { useRealtimeVoiceInput } from "./useRealtimeVoiceInput";
+import { RealtimeVoiceButton } from "./RealtimeVoiceButton";
 import { withRealtimeSpeechPreview } from "./realtime-speech-preview";
 import { readWorkspaceSnapshot, useWorkspaceSync } from "./useWorkspaceSync";
 import { resourceKind } from "./preview/resource-types";
@@ -886,6 +887,7 @@ export function MobileApp() {
         </div>
 
         <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} onClick={() => attachmentInputRef.current?.click()} disabled={running || uploading || voice.busy || realtimeVoice.phase !== "idle" || !detail}><Plus size={19} /></button>
+        <RealtimeVoiceButton phase={realtimeVoice.phase} className="mobile-icon-button" disabled={!realtimeVoice.available || running || uploading || voice.busy || voice.voiceMode || !detail} unavailable={!realtimeVoice.available} start={realtimeVoice.start} stop={realtimeVoice.stop} />
         <button className="mobile-icon-button" type="button" aria-label={t(voice.voiceMode ? "chat.textInput" : "chat.voiceInput")} aria-pressed={voice.voiceMode} disabled={running || uploading || voice.busy || realtimeVoice.phase !== "idle" || !detail} onClick={() => voice.setVoiceMode(!voice.voiceMode)}>{voice.voiceMode ? <Keyboard size={18} /> : <Mic size={18} />}</button>
         <span className="mobile-composer-spacer" />
         {running ? <button className="mobile-send-button stop" type="button" aria-label={t("mobile.stopResponse")} onClick={() => void cancelRun()}><Square size={16} fill="currentColor" /></button> : <button className="mobile-send-button" type="submit" aria-label={t("mobile.sendMessage")} disabled={(!draft.trim() && !attachments.length) || uploading || voice.busy || realtimeVoice.phase !== "idle" || !detail}><Send size={18} /></button>}

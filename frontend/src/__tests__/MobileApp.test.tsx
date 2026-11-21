@@ -217,6 +217,44 @@ describe("MobileApp", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("shows a dedicated real-time speech button that starts and stops streaming", async () => {
+    prepareApi();
+    vi.mocked(api.realtimeSpeechStatus).mockResolvedValue({ enabled: true });
+    vi.mocked(startRealtimeSpeech).mockClear();
+    let callbacks!: RealtimeSpeechCallbacks;
+    const stop = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(startRealtimeSpeech).mockImplementation(async (_id, receivedCallbacks) => {
+      callbacks = receivedCallbacks;
+      return { stop };
+    });
+
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
+    const input = await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    const startButton = await screen.findByRole("button", { name: "开始实时语音输入" });
+    expect(startButton).toHaveClass("mobile-icon-button", "realtime-voice-button");
+    await waitFor(() => expect(api.realtimeSpeechStatus).toHaveBeenCalledWith(secondConversation.id));
+
+    fireEvent.click(startButton);
+    await waitFor(() => expect(startRealtimeSpeech).toHaveBeenCalledWith(secondConversation.id, expect.any(Object), expect.any(AbortSignal)));
+    act(() => callbacks.onInterim("实时识别中"));
+    expect(input).toHaveValue("实时识别中");
+
+    const stopButton = await screen.findByRole("button", { name: "结束实时语音输入" });
+    expect(stopButton).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(stopButton);
+    await waitFor(() => expect(stop).toHaveBeenCalledWith(false));
+  });
+
+  it("explains that real-time speech must be enabled before using its mobile button", async () => {
+    prepareApi();
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
+    await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "请先在设置中启用千问云实时语音" })).toBeDisabled());
+  });
+
   it.each(["tap", "move", "cancel"])("keeps ordinary typing without recording for a %s gesture", async (gesture) => {
     prepareApi();
     vi.mocked(startVoiceRecording).mockClear();
@@ -253,8 +291,10 @@ describe("MobileApp", () => {
     expect(buttons[0]).toHaveClass("mobile-chat-access-trigger");
     expect(buttons[1]).toHaveClass("mobile-attach-button");
     expect(buttons[1].querySelector("svg")).toHaveClass("lucide-plus");
-    expect(buttons[2]).toHaveAccessibleName("语音输入");
-    fireEvent.click(buttons[2]);
+    expect(buttons[2]).toHaveAccessibleName("请先在设置中启用千问云实时语音");
+    expect(buttons[2]).toBeDisabled();
+    expect(buttons[3]).toHaveAccessibleName("语音输入");
+    fireEvent.click(buttons[3]);
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     const hold = screen.getByRole("button", { name: "按住说话" });
     fireEvent.pointerDown(hold, { pointerId: 1, button: 0 });

@@ -181,6 +181,7 @@
 .mobile-composer:focus-within { border-color: var(--accent-muted); }
 .mobile-composer-controls { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 6px 6px; }
 .mobile-composer-controls .mobile-icon-button, .mobile-composer-controls .mobile-send-button { flex-basis: var(--control-height-compact); width: var(--control-height-compact); height: var(--control-height-compact); }
+.mobile-composer-controls .realtime-voice-button { flex: 0 0 var(--control-height-compact); border-radius: 6px; }
 .mobile-composer-controls .mobile-icon-button:hover:not(:disabled), .mobile-composer-controls .mobile-icon-button[aria-pressed="true"] { background: var(--surface-hover); color: var(--text-link); }
 .mobile-composer-controls button:focus-visible { outline: 2px solid var(--accent-muted); outline-offset: 2px; }
 .mobile-composer-spacer { flex: 1; }

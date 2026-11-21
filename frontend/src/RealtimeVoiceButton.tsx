@@ -5,19 +5,21 @@ import { useI18n } from "./i18n";
 type RealtimeVoiceButtonProps = {
   phase: RealtimeSpeechConnectionPhase;
   disabled?: boolean;
+  unavailable?: boolean;
+  className?: string;
   start: () => void | Promise<void>;
   stop: (cancel?: boolean) => void | Promise<void>;
 };
 
-export function RealtimeVoiceButton({ phase, disabled = false, start, stop }: RealtimeVoiceButtonProps) {
+export function RealtimeVoiceButton({ phase, disabled = false, unavailable = false, className = "", start, stop }: RealtimeVoiceButtonProps) {
   const { t } = useI18n();
   const active = phase !== "idle";
   const busy = phase === "requesting-microphone" || phase === "starting" || phase === "stopping";
-  const label = t(active ? "chat.realtimeVoiceStop" : "chat.realtimeVoiceStart");
+  const label = t(unavailable && !active ? "chat.realtimeVoiceUnavailable" : active ? "chat.realtimeVoiceStop" : "chat.realtimeVoiceStart");
 
   return <button
     type="button"
-    className={`composer-btn voice-record-button realtime-voice-button${phase === "recording" ? " recording" : ""}`}
+    className={`composer-btn voice-record-button realtime-voice-button${className ? ` ${className}` : ""}${phase === "recording" ? " recording" : ""}`}
     aria-label={label}
     aria-pressed={active}
     aria-busy={busy}

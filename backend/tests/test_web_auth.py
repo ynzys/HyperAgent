@@ -579,11 +579,12 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
     ))
     client = TestClient(app)
     try:
-        _active_account(identity, client, login="admin", role="admin")
+        admin_id = _active_account(identity, client, login="admin", role="admin")
         for path in (
             "/api/web/v1/admin/settings/application",
             "/api/web/v1/admin/settings/web",
             "/api/web/v1/admin/settings/audio-profiles",
+            "/api/web/v1/admin/settings/realtime-speech",
             "/api/web/v1/admin/settings/video-profiles",
             "/api/web/v1/admin/settings/ocr-profiles",
         ):
@@ -619,12 +620,71 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         audio = client.post(
             "/api/web/v1/admin/settings/audio-profiles",
             headers=_csrf(client),
-            json={"name": "ASR", "base_url": "https://example.test/v1", "model": "whisper-1", "api_key_env": "ASR_KEY", "api_key": "secret"},
+            json={"name": "ASR", "base_url": "https://maas.qianwenaiapi.com/v1", "model": "qwen-audio-3.1-asr-flash-filetrans", "api_key_env": "ASR_KEY", "api_key": "secret", "protocol": "qianwen_filetrans"},
         )
         assert audio.status_code == 200
         assert audio.json()["api_key_configured"] is True
         audio_id = audio.json()["id"]
         assert client.delete(f"/api/web/v1/admin/settings/audio-profiles/{audio_id}", headers=_csrf(client)).status_code == 200
+        realtime = client.put(
+            "/api/web/v1/admin/settings/realtime-speech",
+            headers=_csrf(client), json={
+                "provider": "qianwen_cloud", "api_key": "qwen-realtime-secret",
+                "model": "qwen3-asr-flash-realtime", "region": "cn-beijing",
+                "vad_silence_duration_ms": 1200, "is_active": True,
+            },
+        )
+        assert realtime.status_code == 200, realtime.text
+        assert realtime.json()["api_key_configured"] is True
+        assert realtime.json()["endpoint"] == "wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime"
+        assert realtime.json()["vad_silence_duration_ms"] == 1200
+        assert "qwen-realtime-secret" not in realtime.text
+        realtime_key = client.get("/api/web/v1/admin/settings/realtime-speech/api-key")
+        assert realtime_key.status_code == 200
+        assert realtime_key.json() == {"api_key": "qwen-realtime-secret"}
+        project_path = tmp_path / "realtime-project"
+        project_path.mkdir()
+        owned_project = runtime.open_project(str(project_path))
+        identity.set_project_owner(owned_project.id, admin_id)
+        conversation = runtime.create_conversation(owned_project.id)
+        alternate_origin = "https://alternate.example.test"
+        app.state.web_csrf_origins = {ORIGIN, alternate_origin}
+        session_route = f"/api/web/v1/conversations/{conversation.id}/realtime-speech-session"
+        realtime_session = client.post(
+            session_route,
+            headers={**_csrf(client), "origin": alternate_origin},
+        )
+        assert realtime_session.status_code == 200, realtime_session.text
+        websocket_url = realtime_session.json()["websocket_url"]
+        assert realtime_session.json()["vad_silence_duration_ms"] == 1200
+        assert websocket_url == f"wss://alternate.example.test/api/web/v1/conversations/{conversation.id}/realtime-speech"
+        web_dev_origin = "http://127.0.0.1:7174"
+        app.state.web_csrf_origins.add(web_dev_origin)
+        dev_session = client.post(
+            session_route,
+            headers={**_csrf(client), "origin": web_dev_origin, "host": "127.0.0.1:8768"},
+        )
+        assert dev_session.status_code == 200, dev_session.text
+        assert dev_session.json()["vad_silence_duration_ms"] == 1200
+        assert dev_session.json()["websocket_url"] == (
+            f"ws://127.0.0.1:8768/api/web/v1/conversations/{conversation.id}/realtime-speech"
+        )
+
+        async def proxy_test_websocket(websocket, **_kwargs):
+            await websocket.accept()
+            await websocket.send_text("proxy connected")
+
+        from app import speech_providers
+        monkeypatch.setattr(speech_providers, "proxy_qwencloud_realtime", proxy_test_websocket)
+        with client.websocket_connect(
+            f"/api/web/v1/conversations/{conversation.id}/realtime-speech",
+            headers={"origin": alternate_origin},
+        ) as websocket:
+            assert websocket.receive_text() == "proxy connected"
+
+        speech_status = client.get(f"/api/web/v1/conversations/{conversation.id}/realtime-speech-status")
+        assert speech_status.status_code == 200
+        assert speech_status.json() == {"enabled": True}
 
         video = client.post(
             "/api/web/v1/admin/settings/video-profiles",
@@ -649,6 +709,8 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         _active_account(identity, client, login="ordinary")
         assert client.get("/api/web/v1/admin/settings/application").status_code == 403
         assert client.get("/api/web/v1/admin/settings/audio-profiles").status_code == 403
+        assert client.get("/api/web/v1/admin/settings/realtime-speech").status_code == 403
+        assert client.get("/api/web/v1/admin/settings/realtime-speech/api-key").status_code == 403
         assert client.get("/api/web/v1/admin/settings/ocr-profiles").status_code == 403
     finally:
         client.close()

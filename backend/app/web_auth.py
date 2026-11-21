@@ -33,7 +33,7 @@ from typing import Callable, Literal
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
@@ -366,6 +366,16 @@ class WebAudioProfileBody(BaseModel):
     clear_api_key: bool = False
     language: str = Field(default="", max_length=32)
     protocol: str = "auto"
+    is_active: bool = False
+
+
+class WebRealtimeSpeechProfileBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider: Literal["qianwen_cloud"] = "qianwen_cloud"
+    api_key: str | None = Field(default=None, min_length=1, max_length=10_000)
+    model: Literal["qwen3-asr-flash-realtime"] = "qwen3-asr-flash-realtime"
+    region: Literal["cn-beijing", "ap-southeast-1"] = "cn-beijing"
+    vad_silence_duration_ms: int | None = Field(default=None, ge=200, le=6000)
     is_active: bool = False
 
 
@@ -1674,6 +1684,94 @@ def create_web_auth_router(
         finally:
             await file.close()
 
+    @catalog_router.post("/conversations/{conversation_id}/realtime-speech-session")
+    async def create_owned_realtime_speech_session(conversation_id: str, request: Request, response: Response):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_conversation(account, conversation_id, request)
+        if runtime_store is None or env_store is None:
+            raise HTTPException(503, "Real-time speech settings are unavailable")
+        profile = await asyncio.to_thread(runtime_store.realtime_speech_profile)
+        if profile is None or not profile["is_active"]:
+            raise HTTPException(400, "请先在设置中配置并启用千问云实时语音识别")
+        try:
+            from .speech_providers import QWEN_REALTIME_API_KEY_ENV
+            api_key_env = QWEN_REALTIME_API_KEY_ENV
+            api_key = env_store.value(api_key_env) or os.environ.get(api_key_env, "")
+            if not api_key:
+                raise RuntimeError("qwencloud_profile_missing_or_invalid")
+            origin = request.headers.get("origin", public_origin)
+            allowed_origins = getattr(request.app.state, "web_csrf_origins", {public_origin})
+            if origin not in allowed_origins:
+                raise HTTPException(403, "Origin is not allowed")
+            parsed_origin = urlsplit(origin)
+            parsed_api_origin = urlsplit(str(request.base_url))
+            websocket_path = request.url.path.rsplit("/realtime-speech-session", 1)[0] + "/realtime-speech"
+            websocket_scheme = "wss" if parsed_origin.scheme == "https" else "ws"
+            websocket_netloc = (
+                parsed_api_origin.netloc
+                if parsed_api_origin.hostname and parsed_api_origin.hostname == parsed_origin.hostname
+                else parsed_origin.netloc
+            )
+            websocket_url = f"{websocket_scheme}://{websocket_netloc}{websocket_path}"
+            response.headers["Cache-Control"] = "no-store"
+            return {
+                "provider": "qianwen_cloud",
+                "websocket_url": websocket_url,
+                "vad_silence_duration_ms": int(profile.get("vad_silence_duration_ms", 800)),
+            }
+        except (KeyError, RuntimeError) as exc:
+            raise HTTPException(502, f"Unable to prepare a QwenCloud real-time speech session ({exc})") from exc
+
+    @catalog_router.websocket("/conversations/{conversation_id}/realtime-speech")
+    async def proxy_owned_realtime_speech(conversation_id: str, websocket: WebSocket):
+        origin = websocket.headers.get("origin", "")
+        allowed_origins = getattr(websocket.app.state, "web_csrf_origins", {public_origin})
+        if origin not in allowed_origins:
+            await websocket.close(code=4403)
+            return
+        session_token = websocket.cookies.get(session_cookie, "")
+        account = await asyncio.to_thread(store.account_for_session, session_token) if session_token else None
+        if account is None:
+            await websocket.close(code=4401)
+            return
+        summary = await asyncio.to_thread(authorization.conversation, account.id, conversation_id)
+        if summary is None or runtime_store is None or env_store is None:
+            await websocket.close(code=4404)
+            return
+        profile = await asyncio.to_thread(runtime_store.realtime_speech_profile)
+        if profile is None or not profile["is_active"]:
+            await websocket.close(code=4404)
+            return
+        try:
+            from .speech_providers import QWEN_REALTIME_API_KEY_ENV, proxy_qwencloud_realtime, qwencloud_realtime_websocket_url
+            api_key_env = QWEN_REALTIME_API_KEY_ENV
+            api_key = env_store.value(api_key_env) or os.environ.get(api_key_env, "")
+            if not api_key:
+                await websocket.close(code=4404)
+                return
+            upstream_url = qwencloud_realtime_websocket_url(
+                base_url="https://maas.qianwenaiapi.com", region=str(profile["region"]), model=str(profile["model"]),
+            )
+            await proxy_qwencloud_realtime(websocket, upstream_url=upstream_url, api_key=api_key)
+        except KeyError:
+            await websocket.close(code=4404)
+
+    @catalog_router.get("/conversations/{conversation_id}/realtime-speech-status")
+    async def get_owned_realtime_speech_status(conversation_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        await require_owned_conversation(account, conversation_id, request)
+        if runtime_store is None or env_store is None:
+            return {"enabled": False}
+        profile = await asyncio.to_thread(runtime_store.realtime_speech_profile)
+        if not profile or not profile["is_active"]:
+            return {"enabled": False}
+        from .speech_providers import QWEN_REALTIME_API_KEY_ENV
+        api_key_env = QWEN_REALTIME_API_KEY_ENV
+        api_key = env_store.value(api_key_env) or os.environ.get(api_key_env, "")
+        return {"enabled": bool(api_key)}
+
     @catalog_router.delete("/conversations/{conversation_id}/attachments/{attachment_id}")
     async def delete_owned_image_attachment(conversation_id: str, attachment_id: str, request: Request):
         account = await _authenticated_account(request, store, session_cookie)
@@ -2386,6 +2484,76 @@ def create_web_auth_router(
         await asyncio.to_thread(runtime_store.ensure_default_audio_transcription_profiles)
         profiles = await asyncio.to_thread(runtime_store.audio_transcription_profiles)
         return [attachment_profile_payload(profile, env_store) for profile in profiles]
+
+    @catalog_router.get("/admin/settings/realtime-speech")
+    async def get_web_realtime_speech_profile(request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if runtime_store is None or env_store is None:
+            raise HTTPException(503, "Real-time speech settings are unavailable")
+        profile = await asyncio.to_thread(runtime_store.realtime_speech_profile)
+        from .speech_providers import QWEN_REALTIME_API_KEY_ENV, qwencloud_realtime_websocket_url
+        if profile is None:
+            profile = {
+                "provider": "qianwen_cloud", "secret_env": QWEN_REALTIME_API_KEY_ENV,
+                "model": "qwen3-asr-flash-realtime", "region": "cn-beijing",
+                "vad_silence_duration_ms": 800, "is_active": False,
+            }
+        api_key_env = QWEN_REALTIME_API_KEY_ENV
+        api_key = env_store.value(api_key_env) or os.environ.get(api_key_env, "")
+        region = str(profile.get("region") or "cn-beijing")
+        return {
+            "provider": "qianwen_cloud",
+            "endpoint": qwencloud_realtime_websocket_url(base_url="https://maas.qianwenaiapi.com", region=region),
+            "model": "qwen3-asr-flash-realtime", "region": region,
+            "vad_silence_duration_ms": int(profile.get("vad_silence_duration_ms", 800)),
+            "is_active": bool(profile.get("is_active")),
+            "api_key_configured": bool(api_key), "api_key_length": len(api_key),
+        }
+
+    @catalog_router.put("/admin/settings/realtime-speech")
+    async def save_web_realtime_speech_profile(body: WebRealtimeSpeechProfileBody, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None or env_store is None:
+            raise HTTPException(503, "Real-time speech settings are unavailable")
+        from .speech_providers import QWEN_REALTIME_API_KEY_ENV, qwencloud_realtime_websocket_url
+        current_key = env_store.value(QWEN_REALTIME_API_KEY_ENV) or os.environ.get(QWEN_REALTIME_API_KEY_ENV, "")
+        api_key = body.api_key or current_key
+        if body.is_active and not api_key:
+            raise HTTPException(400, "Configure the QwenCloud API Key before enabling real-time speech")
+        try:
+            profile = await asyncio.to_thread(
+                runtime_store.save_realtime_speech_profile,
+                {
+                    "provider": body.provider,
+                    "secret_env": QWEN_REALTIME_API_KEY_ENV,
+                    "model": body.model,
+                    "region": body.region,
+                    "vad_silence_duration_ms": body.vad_silence_duration_ms,
+                    "is_active": body.is_active,
+                },
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if body.api_key:
+            env_store.set(QWEN_REALTIME_API_KEY_ENV, body.api_key)
+        return {
+            "provider": "qianwen_cloud",
+            "endpoint": qwencloud_realtime_websocket_url(base_url="https://maas.qianwenaiapi.com", region=body.region),
+            "model": body.model, "region": body.region,
+            "vad_silence_duration_ms": profile["vad_silence_duration_ms"],
+            "is_active": body.is_active,
+            "api_key_configured": bool(api_key), "api_key_length": len(api_key),
+        }
+
+    @catalog_router.get("/admin/settings/realtime-speech/api-key")
+    async def get_web_realtime_speech_api_key(request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if env_store is None:
+            raise HTTPException(503, "Real-time speech settings are unavailable")
+        from .speech_providers import QWEN_REALTIME_API_KEY_ENV
+        return {"api_key": env_store.value(QWEN_REALTIME_API_KEY_ENV)}
 
     @catalog_router.post("/admin/settings/audio-profiles")
     async def save_web_audio_profile(body: WebAudioProfileBody, request: Request):

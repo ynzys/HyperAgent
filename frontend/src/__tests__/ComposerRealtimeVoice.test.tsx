@@ -1,0 +1,58 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+import { Composer, type ComposerSessionState } from "../Composer";
+import { api } from "../api";
+import { startRealtimeSpeech, type RealtimeSpeechCallbacks } from "../realtime-speech";
+
+vi.mock("../realtime-speech", () => ({ startRealtimeSpeech: vi.fn() }));
+afterEach(() => vi.restoreAllMocks());
+
+it("uses the hold shortcut for live speech and appends final text to the draft", async () => {
+  vi.spyOn(api, "contextUsage").mockResolvedValue({});
+  vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
+  let callbacks!: RealtimeSpeechCallbacks;
+  const stop = vi.fn().mockResolvedValue(undefined);
+  vi.mocked(startRealtimeSpeech).mockImplementation(async (_conversationId, value) => {
+    callbacks = value;
+    return { stop };
+  });
+  function Draft() {
+    const [session, setSession] = useState<ComposerSessionState>({ draft: "Existing draft", selectedMcpRefs: [] });
+    return <Composer conversationId="chat-1" project={null} queueCount={0} archived={false} runActive={false} compacting={false} cancelling={false} canStop={false} profiles={[]} modelIdsByProfile={{}} selectedProfileId="" selectedModelId="" contextCapabilityKey="" modelSelectionDisabled={false} conversationRevision="0" projectPolicyVersion={0} onSend={vi.fn()} onCompact={vi.fn()} onCancel={vi.fn()} onModelSelect={vi.fn()} sessionState={session} onSessionStateChange={setSession} />;
+  }
+
+  render(<Draft />);
+  const input = screen.getByRole("textbox");
+  input.focus();
+  fireEvent.keyDown(input, { key: "Control", ctrlKey: true });
+  fireEvent.keyDown(input, { key: "Shift", ctrlKey: true, shiftKey: true });
+  await waitFor(() => expect(startRealtimeSpeech).toHaveBeenCalledWith("chat-1", expect.any(Object), expect.any(AbortSignal)));
+  act(() => callbacks.onInterim("实时"));
+  expect(input).toHaveValue("Existing draft 实时");
+  expect(document.querySelector(".realtime-voice-status")).toHaveTextContent("Listening");
+  act(() => callbacks.onInterim("实时预览继续"));
+  expect(input).toHaveValue("Existing draft 实时预览继续");
+  act(() => callbacks.onFinal("实时识别结果"));
+  fireEvent.keyUp(input, { key: "Shift", ctrlKey: true });
+  await waitFor(() => expect(stop).toHaveBeenCalledWith(false));
+  expect(input).toHaveValue("Existing draft 实时识别结果");
+  await waitFor(() => expect(screen.queryByText("实时识别结果")).not.toBeInTheDocument());
+});
+
+it("starts and stops live speech from the composer microphone button", async () => {
+  vi.spyOn(api, "contextUsage").mockResolvedValue({});
+  vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
+  const stop = vi.fn().mockResolvedValue(undefined);
+  vi.mocked(startRealtimeSpeech).mockResolvedValue({ stop });
+  function Draft() {
+    const [session, setSession] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [] });
+    return <Composer conversationId="chat-1" project={null} queueCount={0} archived={false} runActive={false} compacting={false} cancelling={false} canStop={false} profiles={[]} modelIdsByProfile={{}} selectedProfileId="" selectedModelId="" contextCapabilityKey="" modelSelectionDisabled={false} conversationRevision="0" projectPolicyVersion={0} onSend={vi.fn()} onCompact={vi.fn()} onCancel={vi.fn()} onModelSelect={vi.fn()} sessionState={session} onSessionStateChange={setSession} />;
+  }
+
+  render(<Draft />);
+  fireEvent.click(screen.getByRole("button", { name: "Start live voice input" }));
+  await waitFor(() => expect(startRealtimeSpeech).toHaveBeenCalledWith("chat-1", expect.any(Object), expect.any(AbortSignal)));
+  fireEvent.click(await screen.findByRole("button", { name: "Stop live voice input" }));
+  await waitFor(() => expect(stop).toHaveBeenCalledWith(false));
+});

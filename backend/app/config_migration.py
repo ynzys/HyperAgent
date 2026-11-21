@@ -20,6 +20,7 @@ CONFIG_TABLES = (
     "context_settings",
     "application_settings",
     "audio_transcription_profiles",
+    "realtime_speech_profiles",
     "video_understanding_profiles",
 )
 
@@ -42,6 +43,12 @@ def _table_columns(connection: sqlite3.Connection, table: str) -> list[str]:
     if not rows:
         raise ValueError(f"Configuration table is missing: {table}")
     return [str(row[1]) for row in rows]
+
+
+def _has_table(connection: sqlite3.Connection, table: str) -> bool:
+    return connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+    ).fetchone() is not None
 
 
 def _backup_database(database: Path) -> Path:
@@ -146,7 +153,7 @@ def migrate_desktop_configuration(
     table_rows: dict[str, int] = {}
     try:
         for table in CONFIG_TABLES:
-            table_rows[table] = len(source.execute(f"SELECT 1 FROM {table}").fetchall())
+            table_rows[table] = len(source.execute(f"SELECT 1 FROM {table}").fetchall()) if _has_table(source, table) else 0
         if dry_run:
             return ConfigMigrationReport(source_root, destination_root, len(source_env.values), table_rows, None)
 
@@ -159,6 +166,8 @@ def migrate_desktop_configuration(
             _copy_table(source, destination, table, replace_singleton=True)
         for table in ("audio_transcription_profiles", "video_understanding_profiles"):
             _copy_table(source, destination, table)
+        if _has_table(source, "realtime_speech_profiles"):
+            _copy_table(source, destination, "realtime_speech_profiles", replace_singleton=True)
         destination.commit()
 
         target_env = LocalEnvStore(destination_root / ".env")

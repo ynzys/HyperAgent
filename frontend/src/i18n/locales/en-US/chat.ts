@@ -3,6 +3,13 @@ import type { MessageCatalog } from "../../types";
 export const chat = {
   "chat.voiceRecordingToText": "Recording; release to transcribe",
   "chat.voiceTranscribing": "Transcribing…",
+  "chat.realtimeVoiceStarting": "Connecting to live speech…",
+  "chat.realtimeVoiceMicrophone": "Allow microphone access in your browser…",
+  "chat.realtimeVoiceListening": "Listening…",
+  "chat.realtimeVoiceFinishing": "Finishing recognition…",
+  "chat.realtimeVoiceShortcutHint": "Click the microphone to start or finish live dictation, or hold Ctrl+Shift and release to finish.",
+  "chat.realtimeVoiceStart": "Start live voice input",
+  "chat.realtimeVoiceStop": "Stop live voice input",
   "chat.textInput": "Text input",
   "chat.voiceInput": "Voice input",
   "chat.inputPlaceholder": "Type a message, add images, or hold to speak",

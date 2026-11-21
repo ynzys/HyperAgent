@@ -6,6 +6,7 @@ import { I18nProvider } from "../i18n";
 import { LOCALE_STORAGE_KEY } from "../i18n/locale-resolver";
 import { api, ApiError, type Conversation, type Detail, type Profile, type Project, type Run, type RunEvent, type RuntimeRunEvent, type SendResult, type WebAccount } from "../api";
 import { startVoiceRecording } from "../voice-recorder";
+import { startRealtimeSpeech, type RealtimeSpeechCallbacks } from "../realtime-speech";
 
 const mobileUpdaterMocks = vi.hoisted(() => ({
   isAndroidApp: vi.fn(() => false),
@@ -17,6 +18,7 @@ const mobileUpdaterMocks = vi.hoisted(() => ({
 vi.mock("../mobile-updater", () => mobileUpdaterMocks);
 
 vi.mock("../voice-recorder", () => ({ startVoiceRecording: vi.fn() }));
+vi.mock("../realtime-speech", () => ({ startRealtimeSpeech: vi.fn() }));
 
 beforeEach(() => {
   window.localStorage.setItem(LOCALE_STORAGE_KEY, "zh-CN");
@@ -177,6 +179,41 @@ describe("MobileApp", () => {
       expect(transcribe).toHaveBeenCalledWith(secondConversation.id, file);
       expect(screen.getByRole("textbox")).toHaveValue("已有文字 直接长按识别");
       expect(send).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("uses live speech on mobile when the real-time provider is enabled", async () => {
+    prepareApi();
+    vi.mocked(api.realtimeSpeechStatus).mockResolvedValue({ enabled: true });
+    let callbacks!: RealtimeSpeechCallbacks;
+    const stop = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(startRealtimeSpeech).mockImplementation(async (_id, receivedCallbacks) => {
+      callbacks = receivedCallbacks;
+      return { stop };
+    });
+    const transcribe = vi.spyOn(api, "transcribeVoiceInput");
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
+    const input = await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    fireEvent.change(input, { target: { value: "已有文字" } });
+    await waitFor(() => expect(api.realtimeSpeechStatus).toHaveBeenCalledWith(secondConversation.id));
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(input, { pointerId: 1, button: 0, isPrimary: true, clientX: 30, clientY: 30 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+      await act(async () => { await Promise.resolve(); });
+      expect(startRealtimeSpeech).toHaveBeenCalledWith(secondConversation.id, expect.any(Object), expect.any(AbortSignal));
+      act(() => callbacks.onInterim("正在识别"));
+      expect(input).toHaveValue("已有文字 正在识别");
+      expect(document.querySelector(".mobile-realtime-voice-status")).toHaveTextContent("正在聆听");
+      act(() => callbacks.onInterim("正在识别并持续更新"));
+      expect(input).toHaveValue("已有文字 正在识别并持续更新");
+      act(() => callbacks.onFinal("实时文本"));
+      fireEvent.pointerUp(document.querySelector(".mobile-composer-input")!, { pointerId: 1 });
+      await act(async () => { await Promise.resolve(); });
+      expect(stop).toHaveBeenCalledWith(false);
+      expect(screen.getByRole("textbox")).toHaveValue("已有文字 实时文本");
+      expect(transcribe).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); }
   });
 
@@ -861,7 +898,7 @@ describe("MobileApp", () => {
     fireEvent.click(screen.getByRole("button", { name: "文件" }));
     fireEvent.click(await screen.findByRole("button", { name: "index.html" }));
 
-    const header = document.querySelector(".mobile-topbar")!;
+    const header = document.querySelector<HTMLElement>(".mobile-topbar")!;
     expect(within(header).getByRole("button", { name: "预览" })).toHaveAttribute("aria-pressed", "true");
     expect(within(header).getByRole("button", { name: "源码" })).toHaveAttribute("aria-pressed", "false");
     expect(Array.from(header.querySelectorAll("button")).map((button) => button.getAttribute("aria-label"))).toEqual([
@@ -892,6 +929,7 @@ describe("MobileApp", () => {
     vi.spyOn(api, "availableMcpServers").mockResolvedValue({ servers: [] } as never);
     vi.spyOn(api, "conversation").mockImplementation(async (id) => baseDetail(id === firstConversation.id ? firstConversation : secondConversation));
     vi.spyOn(api, "events").mockReturnValue({ close: vi.fn() });
+    vi.spyOn(api, "realtimeSpeechStatus").mockResolvedValue({ enabled: false });
   }
 
   it.each([null, { model_profile_id: "cached-profile", model_id: "cached-model" }])("lets the server resolve the default model after visiting an existing conversation (%j)", async (defaultModel) => {

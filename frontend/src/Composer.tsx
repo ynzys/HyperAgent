@@ -1,13 +1,15 @@
-import { LoaderCircle } from "lucide-react";
+import { LoaderCircle, Mic } from "lucide-react";
 import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type AgentMode, type MessageAttachment, type ModelCapability, type Profile, type Project, type VisionInputState } from "./api";
 import { ComposerActions } from "./ComposerActions";
 import type { ModelDirectorySnapshot } from "./ModelPicker";
 import { ComposerCapabilities } from "./ComposerCapabilities";
 import { ComposerInput } from "./ComposerInput";
+import { RealtimeVoiceButton } from "./RealtimeVoiceButton";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { VoiceRecordButton } from "./VoiceRecordButton";
 import { useVoiceInput } from "./useVoiceInput";
+import { useRealtimeVoiceInput } from "./useRealtimeVoiceInput";
 import type { ComposerSessionState, ComposerSessionUpdater } from "./composer-types";
 import { useI18n } from "./i18n";
 
@@ -78,6 +80,7 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
   const imageInputRef = useRef<HTMLInputElement>(null);
   const historyIndexRef = useRef<number | null>(null);
   const draftBeforeHistoryRef = useRef("");
+  const realtimeShortcutDownRef = useRef(false);
   const usesExternalSessionState = sessionState !== undefined && onSessionStateChange !== undefined;
   const activeSessionState = usesExternalSessionState ? sessionState : localSessionState;
   const draft = activeSessionState.draft;
@@ -101,13 +104,54 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
     setAttachmentError(null);
     updateDraft((current) => current ? `${current.trimEnd()} ${text}` : text);
   }, setAttachmentError);
+  const realtimeVoice = useRealtimeVoiceInput(conversationId, (text) => {
+    historyIndexRef.current = null;
+    draftBeforeHistoryRef.current = "";
+    setAttachmentError(null);
+    updateDraft((current) => current ? `${current}${/\s$/.test(current) ? "" : " "}${text}` : text);
+  }, setAttachmentError);
+
+  useEffect(() => {
+    const isVoiceShortcut = (event: globalThis.KeyboardEvent) =>
+      (event.key === "Control" || event.key === "Shift") && event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey;
+    const keydown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape" && document.activeElement === textareaRef.current) {
+        realtimeShortcutDownRef.current = false;
+        void realtimeVoice.stop(true);
+        return;
+      }
+      if (!isVoiceShortcut(event) || event.repeat || archived || sendingDisabled || attachmentUploadCount > 0 || document.activeElement !== textareaRef.current) return;
+      event.preventDefault();
+      realtimeShortcutDownRef.current = true;
+      void realtimeVoice.start();
+    };
+    const keyup = (event: globalThis.KeyboardEvent) => {
+      if ((event.key !== "Control" && event.key !== "Shift") || !realtimeShortcutDownRef.current) return;
+      event.preventDefault();
+      realtimeShortcutDownRef.current = false;
+      void realtimeVoice.stop(false);
+    };
+    const stopOnBlur = () => { realtimeShortcutDownRef.current = false; void realtimeVoice.stop(false); };
+    const stopWhenHidden = () => { if (document.hidden) stopOnBlur(); };
+    window.addEventListener("keydown", keydown);
+    window.addEventListener("keyup", keyup);
+    window.addEventListener("blur", stopOnBlur);
+    document.addEventListener("visibilitychange", stopWhenHidden);
+    return () => {
+      window.removeEventListener("keydown", keydown);
+      window.removeEventListener("keyup", keyup);
+      window.removeEventListener("blur", stopOnBlur);
+      document.removeEventListener("visibilitychange", stopWhenHidden);
+      if (realtimeShortcutDownRef.current) stopOnBlur();
+    };
+  }, [archived, sendingDisabled, attachmentUploadCount, realtimeVoice.start, realtimeVoice.stop]);
 
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
     if (!textarea) return;
     textarea.style.height = "0px";
     textarea.style.height = `${Math.max(textarea.scrollHeight, 64)}px`;
-  }, [draft]);
+  }, [draft, realtimeVoice.interim]);
   useEffect(() => {
     if (!usesExternalSessionState) setLocalSessionState({ draft: "", selectedMcpRefs: [] });
     setAttachmentError(null);
@@ -254,11 +298,16 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
   return <form className="composer" onSubmit={submit}>
     <div className="composer-status-row"><div className="composer-status-primary"><div className="queue-status" role="status">{sendingDisabled ? "Web 消息发送与 Agent 运行接入中" : t("chat.queue", { count: queueCount, noun: queueCount === 1 ? t("chat.queueMessage") : t("chat.queueMessages") })}</div>{runActive && <div className="composer-run-indicator"><LoaderCircle size={16} aria-hidden="true" /><span>{t("chat.runActive")}</span></div>}</div><ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive && !sendingDisabled} compacting={compacting} onCompact={() => void onCompact()} /></div>
     <div className="composer-input-wrap">
-      <ComposerInput draft={draft} archived={archived} runActive={runActive} textareaRef={textareaRef} onDraftChange={handleDraftChange} onPaste={pasteImages} onHistoryNavigate={navigateMessageHistory} delegateMentionCandidates={delegateMentionCandidates} onCompleteDelegateMention={completeDelegateMention} pendingImageAttachments={pendingImageAttachments} attachmentUploadCount={attachmentUploadCount} attachmentError={attachmentError} onRemoveImage={(attachment) => void removeImageAttachment(attachment)} />
+      <ComposerInput draft={draft} realtimePreview={realtimeVoice.interim} realtimeActive={realtimeVoice.phase !== "idle"} archived={archived} runActive={runActive} textareaRef={textareaRef} onDraftChange={handleDraftChange} onPaste={pasteImages} onHistoryNavigate={navigateMessageHistory} delegateMentionCandidates={delegateMentionCandidates} onCompleteDelegateMention={completeDelegateMention} pendingImageAttachments={pendingImageAttachments} attachmentUploadCount={attachmentUploadCount} attachmentError={attachmentError} onRemoveImage={(attachment) => void removeImageAttachment(attachment)} />
+      {realtimeVoice.phase !== "idle" && <div className={`realtime-voice-status ${realtimeVoice.phase === "recording" ? "recording" : ""}`} role="status" aria-live="polite">
+        {realtimeVoice.phase === "recording" ? <Mic size={15} aria-hidden="true" /> : <LoaderCircle size={15} className="icon-spin" aria-hidden="true" />}
+        <span>{realtimeVoice.phase === "requesting-microphone" ? t("chat.realtimeVoiceMicrophone") : realtimeVoice.phase === "starting" ? t("chat.realtimeVoiceStarting") : realtimeVoice.phase === "stopping" ? t("chat.realtimeVoiceFinishing") : t("chat.realtimeVoiceListening")}</span>
+      </div>}
       <div className="composer-controls">
-        <VoiceRecordButton key={conversationId} disabled={archived || sendingDisabled || attachmentUploadCount > 0} className="composer-btn" onFile={voice.transcribe} onError={setAttachmentError} onBusyChange={voice.onBusyChange} />
+        <RealtimeVoiceButton phase={realtimeVoice.phase} disabled={archived || sendingDisabled || attachmentUploadCount > 0 || voice.busy} start={realtimeVoice.start} stop={realtimeVoice.stop} />
+        <VoiceRecordButton key={conversationId} disabled={archived || sendingDisabled || attachmentUploadCount > 0 || realtimeVoice.phase !== "idle"} className="composer-btn" onFile={voice.transcribe} onError={setAttachmentError} onBusyChange={voice.onBusyChange} />
         <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onFocusDraft={() => textareaRef.current?.focus()} />
-          <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop && !sendingDisabled} submitDisabled={sendingDisabled || (!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0 || voice.busy} onCancel={onCancel} />
+          <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop && !sendingDisabled} submitDisabled={sendingDisabled || (!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0 || voice.busy || realtimeVoice.phase !== "idle"} onCancel={onCancel} />
       </div>
     </div>
   </form>;

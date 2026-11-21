@@ -2,9 +2,12 @@ import type { ClipboardEvent, KeyboardEvent, RefObject } from "react";
 import { Bot, FileAudio, FileText, FileVideo, X } from "lucide-react";
 import { api, type MessageAttachment } from "./api";
 import { useI18n } from "./i18n";
+import { withRealtimeSpeechPreview } from "./realtime-speech-preview";
 
 type ComposerInputProps = {
   draft: string;
+  realtimePreview: string;
+  realtimeActive: boolean;
   archived: boolean;
   runActive: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -19,10 +22,11 @@ type ComposerInputProps = {
   onRemoveImage: (attachment: MessageAttachment) => void;
 };
 
-export function ComposerInput({ draft, archived, runActive, textareaRef, onDraftChange, onPaste, onHistoryNavigate, delegateMentionCandidates, onCompleteDelegateMention, pendingImageAttachments, attachmentUploadCount, attachmentError, onRemoveImage }: ComposerInputProps) {
+export function ComposerInput({ draft, realtimePreview, realtimeActive, archived, runActive, textareaRef, onDraftChange, onPaste, onHistoryNavigate, delegateMentionCandidates, onCompleteDelegateMention, pendingImageAttachments, attachmentUploadCount, attachmentError, onRemoveImage }: ComposerInputProps) {
   const { t } = useI18n();
+  const visibleDraft = withRealtimeSpeechPreview(draft, realtimePreview);
   return <>
-    <textarea ref={textareaRef} value={draft} onChange={(event) => onDraftChange(event.target.value)} onPaste={onPaste} placeholder={archived ? t("chat.restoreToContinue") : runActive ? t("chat.queueReply") : t("chat.askProject")} disabled={archived} rows={1} onKeyDown={(event) => { if (onHistoryNavigate?.(event)) return; if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+    <textarea ref={textareaRef} value={visibleDraft} onChange={(event) => onDraftChange(event.target.value)} onPaste={onPaste} placeholder={archived ? t("chat.restoreToContinue") : runActive ? t("chat.queueReply") : t("chat.askProject")} title={t("chat.realtimeVoiceShortcutHint")} disabled={archived} readOnly={realtimeActive} rows={1} onKeyDown={(event) => { if (onHistoryNavigate?.(event)) return; if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
     {delegateMentionCandidates.length > 0 && <div className="composer-delegate-mention-menu" role="listbox" aria-label={t("chat.explicitDelegate")}>
       {delegateMentionCandidates.map((agentName) => <button type="button" key={agentName} role="option" aria-selected={false} onMouseDown={(event) => event.preventDefault()} onClick={() => onCompleteDelegateMention(agentName)}>
         <Bot size={16} aria-hidden="true" />

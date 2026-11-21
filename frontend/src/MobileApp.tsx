@@ -1,4 +1,4 @@
-import { FormEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, CalendarClock, Check, ChevronDown, ChevronRight, Code2, Download, Eye, File, Folder, FolderOpen, Hand, Keyboard, Mic, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, ShieldAlert, Square, Trash2, Upload, X } from "lucide-react";
 import { api, ApiError, type AgentDescriptor, type Conversation, type McpServerDescriptor, type MessageAttachment, type ModelCatalog, type PermissionPolicy, type Profile, type Project, type Schedule, type SkillDescriptor, type TreeItem, type VisionInputState, type WebAccount } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
@@ -18,6 +18,8 @@ import { MobileProjectManager } from "./MobileProjectManager";
 import { WebBillingSettings } from "./WebBillingSettings";
 import { VoiceRecordButton, type VoiceRecordControl } from "./VoiceRecordButton";
 import { useVoiceInput } from "./useVoiceInput";
+import { useRealtimeVoiceInput } from "./useRealtimeVoiceInput";
+import { withRealtimeSpeechPreview } from "./realtime-speech-preview";
 import { readWorkspaceSnapshot, useWorkspaceSync } from "./useWorkspaceSync";
 import { resourceKind } from "./preview/resource-types";
 import { checkForAndroidUpdate, downloadAndInstallAndroidUpdate, getInstalledAndroidAppInfo, isAndroidApp, listenForAndroidUpdateProgress, type AndroidUpdateInfo } from "./mobile-updater";
@@ -577,39 +579,73 @@ export function MobileApp() {
   const voice = useVoiceInput(screen === "chat" ? detail?.conversation.id : null, (text) => {
     setDraft((current) => current ? `${current.trimEnd()} ${text}` : text);
   }, setError);
+  const realtimeVoice = useRealtimeVoiceInput(screen === "chat" ? detail?.conversation.id : null, (text) => {
+    setDraft((current) => current ? `${current}${/\s$/.test(current) ? "" : " "}${text}` : text);
+  }, setError, true);
+  const mobileComposerTextareaRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const textarea = mobileComposerTextareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = "0px";
+    textarea.style.height = `${Math.min(Math.max(textarea.scrollHeight, 44), 128)}px`;
+    if (realtimeVoice.interim) textarea.scrollTop = textarea.scrollHeight;
+  }, [draft, realtimeVoice.interim, screen]);
   const voiceRecordControlRef = useRef<VoiceRecordControl | null>(null);
-  const voiceHoldRef = useRef<{ pointerId: number; x: number; y: number; active: boolean; timer?: ReturnType<typeof setTimeout> } | null>(null);
+  const voiceHoldRef = useRef<{ pointerId: number; x: number; y: number; active: boolean; realtime: boolean; timer?: ReturnType<typeof setTimeout> } | null>(null);
 
   function finishVoiceHold(cancel = false) {
     const hold = voiceHoldRef.current;
     if (!hold) return;
     clearTimeout(hold.timer);
     voiceHoldRef.current = null;
-    if (hold.active) void voiceRecordControlRef.current?.stop(cancel);
+    if (!hold.active) return;
+    if (hold.realtime) {
+      void realtimeVoice.stop(cancel).finally(() => {
+        if (!cancel) requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".mobile-composer textarea")?.focus());
+      });
+    } else {
+      void voiceRecordControlRef.current?.stop(cancel);
+    }
   }
 
   function beginVoiceHold(event: PointerEvent<HTMLDivElement>) {
-    if (voice.voiceMode || voice.busy || running || uploading || !detail || voiceHoldRef.current || event.button !== 0 || event.isPrimary === false || !(event.target instanceof HTMLTextAreaElement)) return;
+    if (voice.voiceMode || voice.busy || realtimeVoice.phase !== "idle" || running || uploading || !detail || voiceHoldRef.current || event.button !== 0 || event.isPrimary === false || !(event.target instanceof HTMLTextAreaElement)) return;
     const area = event.currentTarget;
     const input = event.target;
-    const hold = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, active: false, timer: undefined as ReturnType<typeof setTimeout> | undefined };
+    const hold = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, active: false, realtime: false, timer: undefined as ReturnType<typeof setTimeout> | undefined };
     voiceHoldRef.current = hold;
     hold.timer = setTimeout(() => {
       if (voiceHoldRef.current !== hold) return;
       hold.active = true;
       area.setPointerCapture?.(hold.pointerId);
       input.blur();
-      voice.setVoiceMode(true);
-      void voiceRecordControlRef.current?.start();
+      hold.realtime = realtimeVoice.available;
+      if (hold.realtime) {
+        void realtimeVoice.start();
+      } else {
+        voice.setVoiceMode(true);
+        void voiceRecordControlRef.current?.start();
+      }
     }, 350);
   }
 
   useEffect(() => () => finishVoiceHold(true), [screen, detail?.conversation.id]);
+  useEffect(() => {
+    if (realtimeVoice.phase === "idle") return;
+    const stop = () => { void realtimeVoice.stop(false); };
+    const stopWhenHidden = () => { if (document.hidden) stop(); };
+    window.addEventListener("blur", stop);
+    document.addEventListener("visibilitychange", stopWhenHidden);
+    return () => {
+      window.removeEventListener("blur", stop);
+      document.removeEventListener("visibilitychange", stopWhenHidden);
+    };
+  }, [realtimeVoice.phase, realtimeVoice.stop]);
 
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
     const content = draft.trim();
-    if ((!content && !attachments.length) || !detail || running || uploading || voice.busy) return;
+    if ((!content && !attachments.length) || !detail || running || uploading || voice.busy || realtimeVoice.phase !== "idle") return;
     const refs = [...preferences.mcpRefs, ...(preferences.webSearch ? ["builtin:web-access"] : []), ...(preferences.agent ? [`agent:${preferences.agent}`] : [])];
     const skill = skills.find((item) => `${item.scope}/${item.name}` === preferences.skill);
     const prompt = `${skill ? `/skill ${preferences.skill}\n` : ""}${content}`;
@@ -817,6 +853,10 @@ export function MobileApp() {
         locatedConversationRef.current = detail.conversation.id;
         requestAnimationFrame(() => locateAttachmentMessage(transcriptRef.current, messageId));
       }} />}
+      {realtimeVoice.phase !== "idle" && <div className="mobile-inline-status mobile-realtime-voice-status" role="status" aria-live="polite">
+        {realtimeVoice.phase === "recording" ? <Mic size={16} aria-hidden="true" /> : <LoaderCircle className="spin" size={16} aria-hidden="true" />}
+        <span>{realtimeVoice.phase === "requesting-microphone" ? t("chat.realtimeVoiceMicrophone") : realtimeVoice.phase === "starting" ? t("chat.realtimeVoiceStarting") : realtimeVoice.phase === "stopping" ? t("chat.realtimeVoiceFinishing") : t("chat.realtimeVoiceListening")}</span>
+      </div>}
       {chat.connectionStatus && <div className="mobile-inline-status" role="status" aria-live="polite">{t(chat.connectionStatus === "offline" ? "mobile.networkDisconnected" : "mobile.networkSyncing")}</div>}
       {error && <div className="mobile-inline-error" role="alert">{error}<button type="button" aria-label="Dismiss" onClick={() => setError("")}><X size={16} /></button></div>}
       <form className="mobile-composer" onSubmit={(event) => void sendMessage(event)}>
@@ -829,7 +869,7 @@ export function MobileApp() {
           onContextMenu={(event) => { if (voiceHoldRef.current || voice.voiceMode) event.preventDefault(); }}>
           <div hidden={!voice.voiceMode}><VoiceRecordButton key={detail?.conversation.id} controlRef={voiceRecordControlRef} showLabel className="composer-voice-area" disabled={running || uploading || !detail} onFile={voice.transcribe} onError={setError} onBusyChange={voice.onBusyChange} /></div>
           {!voice.voiceMode && (
-            <textarea aria-label={t("mobile.messagePlaceholder")} placeholder={running ? t("mobile.generating") : t("chat.inputPlaceholder")} value={draft} onChange={(event) => setDraft(event.target.value)} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} disabled={running || !detail} rows={1} />
+            <textarea ref={mobileComposerTextareaRef} aria-label={t("mobile.messagePlaceholder")} placeholder={running ? t("mobile.generating") : t("chat.inputPlaceholder")} value={withRealtimeSpeechPreview(draft, realtimeVoice.interim)} onChange={(event) => setDraft(event.target.value)} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} disabled={running || !detail} readOnly={realtimeVoice.phase !== "idle"} rows={1} />
           )}
       {(attachments.length > 0 || uploading) && <div className="mobile-attachment-strip">{attachments.map((item) => <span key={item.id}>{(item.kind === "image" || item.media_type.startsWith("image/")) && <img src={api.attachmentBlobUrl(item.id)} alt={item.original_name} />}<span>{item.original_name}</span><button type="button" aria-label={t("mobile.removeAttachment", { name: item.original_name })} onClick={() => setAttachments((current) => current.filter((attachment) => attachment.id !== item.id))}><X size={14} /></button></span>)}{uploading && <span>{t("mobile.uploading")}</span>}</div>}
         </div>
@@ -845,10 +885,10 @@ export function MobileApp() {
           </div>}
         </div>
 
-        <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} onClick={() => attachmentInputRef.current?.click()} disabled={running || uploading || voice.busy || !detail}><Plus size={19} /></button>
-        <button className="mobile-icon-button" type="button" aria-label={t(voice.voiceMode ? "chat.textInput" : "chat.voiceInput")} aria-pressed={voice.voiceMode} disabled={running || uploading || voice.busy || !detail} onClick={() => voice.setVoiceMode(!voice.voiceMode)}>{voice.voiceMode ? <Keyboard size={18} /> : <Mic size={18} />}</button>
+        <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} onClick={() => attachmentInputRef.current?.click()} disabled={running || uploading || voice.busy || realtimeVoice.phase !== "idle" || !detail}><Plus size={19} /></button>
+        <button className="mobile-icon-button" type="button" aria-label={t(voice.voiceMode ? "chat.textInput" : "chat.voiceInput")} aria-pressed={voice.voiceMode} disabled={running || uploading || voice.busy || realtimeVoice.phase !== "idle" || !detail} onClick={() => voice.setVoiceMode(!voice.voiceMode)}>{voice.voiceMode ? <Keyboard size={18} /> : <Mic size={18} />}</button>
         <span className="mobile-composer-spacer" />
-        {running ? <button className="mobile-send-button stop" type="button" aria-label={t("mobile.stopResponse")} onClick={() => void cancelRun()}><Square size={16} fill="currentColor" /></button> : <button className="mobile-send-button" type="submit" aria-label={t("mobile.sendMessage")} disabled={(!draft.trim() && !attachments.length) || uploading || voice.busy || !detail}><Send size={18} /></button>}
+        {running ? <button className="mobile-send-button stop" type="button" aria-label={t("mobile.stopResponse")} onClick={() => void cancelRun()}><Square size={16} fill="currentColor" /></button> : <button className="mobile-send-button" type="submit" aria-label={t("mobile.sendMessage")} disabled={(!draft.trim() && !attachments.length) || uploading || voice.busy || realtimeVoice.phase !== "idle" || !detail}><Send size={18} /></button>}
         </div>
       </form>
 

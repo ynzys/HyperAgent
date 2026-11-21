@@ -188,6 +188,30 @@ export type AudioTranscriptionProfileInput = {
   protocol?: "auto" | "openai_compatible" | "qianwen_filetrans";
   is_active?: boolean;
 };
+export type RealtimeSpeechProfile = {
+  provider: "qianwen_cloud";
+  endpoint: string;
+  model: "qwen3-asr-flash-realtime";
+  region: string;
+  vad_silence_duration_ms?: number;
+  is_active: boolean;
+  api_key_configured: boolean;
+  api_key_length: number;
+};
+export type RealtimeSpeechProfileInput = {
+  provider: "qianwen_cloud";
+  api_key?: string;
+  model: "qwen3-asr-flash-realtime";
+  region: string;
+  vad_silence_duration_ms?: number;
+  is_active: boolean;
+};
+export type RealtimeSpeechSession = {
+  provider: "qianwen_cloud";
+  websocket_url: string;
+  vad_silence_duration_ms?: number;
+};
+export type RealtimeSpeechStatus = { enabled: boolean };
 export type VideoUnderstandingProfile = {
   id: string;
   name: string;
@@ -1510,6 +1534,21 @@ async function snapshotProjectImageAttachment(conversationId: string, projectId:
 
 export const api = {
   webAuth,
+  realtimeSpeechProfile: () => IS_WEB_MODE
+    ? webCatalogRequest<RealtimeSpeechProfile>("/admin/settings/realtime-speech")
+    : request<RealtimeSpeechProfile>("/realtime-speech-profile"),
+  saveRealtimeSpeechProfile: (profile: RealtimeSpeechProfileInput) => IS_WEB_MODE
+    ? webCatalogRequest<RealtimeSpeechProfile>("/admin/settings/realtime-speech", { method: "PUT", body: JSON.stringify(profile) })
+    : request<RealtimeSpeechProfile>("/realtime-speech-profile", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
+  realtimeSpeechApiKey: () => IS_WEB_MODE
+    ? webCatalogRequest<{ api_key: string }>("/admin/settings/realtime-speech/api-key", { cache: "no-store" })
+    : request<{ api_key: string }>("/realtime-speech-profile/api-key", undefined, false, true),
+  realtimeSpeechSession: (conversationId: string) => IS_WEB_MODE
+    ? webCatalogRequest<RealtimeSpeechSession>(`/conversations/${encodeURIComponent(conversationId)}/realtime-speech-session`, { method: "POST" })
+    : request<RealtimeSpeechSession>(`/conversations/${encodeURIComponent(conversationId)}/realtime-speech-session`, { method: "POST" }),
+  realtimeSpeechStatus: (conversationId: string) => IS_WEB_MODE
+    ? webCatalogRequest<RealtimeSpeechStatus>(`/conversations/${encodeURIComponent(conversationId)}/realtime-speech-status`)
+    : request<RealtimeSpeechStatus>(`/conversations/${encodeURIComponent(conversationId)}/realtime-speech-status`),
   audioTranscriptionProfiles: () => IS_WEB_MODE ? webCatalogRequest<AudioTranscriptionProfile[]>("/admin/settings/audio-profiles") : request<AudioTranscriptionProfile[]>("/audio-transcription-profiles"),
   saveAudioTranscriptionProfile: (profile: AudioTranscriptionProfileInput) => IS_WEB_MODE
     ? webCatalogRequest<AudioTranscriptionProfile>("/admin/settings/audio-profiles", { method: "POST", body: JSON.stringify(profile) })

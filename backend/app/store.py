@@ -71,7 +71,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 31
+SCHEMA_VERSION = 32
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 
 # Run states that mean "this conversation is busy right now".
@@ -361,6 +361,20 @@ class Store:
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS realtime_speech_profiles (
+              id TEXT PRIMARY KEY,
+              provider TEXT NOT NULL DEFAULT 'qianwen_cloud',
+              app_key TEXT NOT NULL DEFAULT '',
+              access_key_id TEXT NOT NULL DEFAULT '',
+              secret_env TEXT NOT NULL DEFAULT '',
+              region TEXT NOT NULL DEFAULT 'cn-beijing',
+              audio_profile_id TEXT NOT NULL DEFAULT '',
+              model TEXT NOT NULL DEFAULT 'qwen3-asr-flash-realtime',
+              vad_silence_duration_ms INTEGER NOT NULL DEFAULT 800 CHECK (vad_silence_duration_ms BETWEEN 200 AND 6000),
+              is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS video_understanding_profiles (
               id TEXT PRIMARY KEY,
               name TEXT NOT NULL,
@@ -571,6 +585,7 @@ class Store:
         if version < 26:
             self._ensure_video_understanding_profiles_table()
         self._ensure_ocr_profiles_table()
+        self._ensure_realtime_speech_profile_columns()
         if version < 30:
             self._migrate_conversation_permission_policies()
         self._assert_baseline_schema()
@@ -1143,6 +1158,17 @@ class Store:
             self.conn.execute(
                 "ALTER TABLE audio_transcription_profiles ADD COLUMN protocol TEXT NOT NULL DEFAULT 'auto'"
             )
+
+    def _ensure_realtime_speech_profile_columns(self) -> None:
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(realtime_speech_profiles)")}
+        additions = {
+            "audio_profile_id": "TEXT NOT NULL DEFAULT ''",
+            "model": "TEXT NOT NULL DEFAULT 'qwen3-asr-flash-realtime'",
+            "vad_silence_duration_ms": "INTEGER NOT NULL DEFAULT 800 CHECK (vad_silence_duration_ms BETWEEN 200 AND 6000)",
+        }
+        for name, definition in additions.items():
+            if name not in columns:
+                self.conn.execute(f"ALTER TABLE realtime_speech_profiles ADD COLUMN {name} {definition}")
 
     def _ensure_video_understanding_profiles_table(self) -> None:
         self.conn.execute(
@@ -2225,6 +2251,56 @@ class Store:
                   int(bool(data.get("is_active"))), existing["created_at"] if existing else timestamp, timestamp),
             )
         return self.audio_transcription_profile(profile_id)
+
+    def realtime_speech_profile(self) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT * FROM realtime_speech_profiles WHERE id = 'realtime-speech'"
+        ).fetchone()
+        return dict(row) if row else None
+
+    def save_realtime_speech_profile(self, data: dict[str, Any]) -> dict[str, Any]:
+        profile_id = "realtime-speech"
+        provider = str(data.get("provider", "qianwen_cloud")).strip()
+        secret_env = str(data.get("secret_env", "HYDROAGENT_REALTIME_ASR_API_KEY")).strip()
+        model = str(data.get("model", "qwen3-asr-flash-realtime")).strip()
+        region = str(data.get("region", "cn-beijing")).strip()
+        if provider != "qianwen_cloud":
+            raise ValueError("Unsupported real-time speech provider")
+        if not secret_env or not secret_env.replace("_", "a").isalnum() or secret_env[0].isdigit():
+            raise ValueError("Real-time speech API key must use a valid environment-variable name")
+        if model != "qwen3-asr-flash-realtime":
+            raise ValueError("Unsupported QwenCloud real-time speech model")
+        if region not in {"cn-beijing", "ap-southeast-1"}:
+            raise ValueError("Unsupported QwenCloud real-time region")
+        timestamp = now()
+        with self.transaction() as conn:
+            existing = conn.execute(
+                "SELECT created_at, vad_silence_duration_ms FROM realtime_speech_profiles WHERE id = ?", (profile_id,)
+            ).fetchone()
+            silence_duration = data.get("vad_silence_duration_ms")
+            if silence_duration is None:
+                silence_duration = existing["vad_silence_duration_ms"] if existing else 800
+            if isinstance(silence_duration, bool):
+                raise ValueError("Real-time speech VAD silence duration must be between 200 and 6000 ms")
+            try:
+                silence_duration = int(silence_duration)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Real-time speech VAD silence duration must be an integer") from exc
+            if not 200 <= silence_duration <= 6000:
+                raise ValueError("Real-time speech VAD silence duration must be between 200 and 6000 ms")
+            conn.execute(
+                """INSERT INTO realtime_speech_profiles
+                   (id, provider, app_key, access_key_id, secret_env, region, audio_profile_id, model, vad_silence_duration_ms, is_active, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET provider=excluded.provider, app_key=excluded.app_key,
+                   access_key_id=excluded.access_key_id, secret_env=excluded.secret_env, region=excluded.region,
+                   audio_profile_id=excluded.audio_profile_id, model=excluded.model,
+                   vad_silence_duration_ms=excluded.vad_silence_duration_ms,
+                   is_active=excluded.is_active, updated_at=excluded.updated_at""",
+                (profile_id, provider, "", "", secret_env, region, "", model, silence_duration,
+                 int(bool(data.get("is_active"))), existing["created_at"] if existing else timestamp, timestamp),
+            )
+        return self.realtime_speech_profile() or {}
 
     def activate_audio_transcription_profile(self, profile_id: str) -> dict[str, Any]:
         self.audio_transcription_profile(profile_id)

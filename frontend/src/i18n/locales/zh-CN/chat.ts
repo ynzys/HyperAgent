@@ -3,6 +3,13 @@ import type { MessageCatalog } from "../../types";
 export const chat = {
   "chat.voiceRecordingToText": "正在录音，松开转文字",
   "chat.voiceTranscribing": "正在识别…",
+  "chat.realtimeVoiceStarting": "正在连接实时语音…",
+  "chat.realtimeVoiceMicrophone": "请允许浏览器使用麦克风…",
+  "chat.realtimeVoiceListening": "正在聆听…",
+  "chat.realtimeVoiceFinishing": "正在完成识别…",
+  "chat.realtimeVoiceShortcutHint": "点击麦克风开始或结束实时听写，也可按住 Ctrl+Shift，松开结束",
+  "chat.realtimeVoiceStart": "开始实时语音输入",
+  "chat.realtimeVoiceStop": "结束实时语音输入",
   "chat.textInput": "文字输入",
   "chat.voiceInput": "语音输入",
   "chat.inputPlaceholder": "输入文字、图片，或直接按住说话",

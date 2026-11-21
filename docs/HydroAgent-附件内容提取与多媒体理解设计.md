@@ -503,6 +503,16 @@ Office 容器虽在上传阶段已经执行 ZIP 项数、解压总量、压缩�
 
 音频附件和录音文件不引入本地 Python 音频识别库。系统使用独立配置的远程 ASR 服务。普通服务采用 OpenAI 兼容的 `POST /audio/transcriptions` multipart 接口；检测到千问云 `maas.qianwenaiapi.com` 与 `*-filetrans` 模型时，自动切换为千问云异步 DashScope 流程：获取上传凭证、上传到临时 OSS、提交 `file_urls`、轮询任务并下载转写 JSON。配置字段包括名称、接口地址、模型、可选语言和 API Key 环境变量；API Key 仍保存在 Runtime 的本地 `.env`，不进入 SQLite。配置可以有多个，但数据库通过激活操作保证最多一个 `is_active`。
 
+#### 已实现：聊天输入框中的千问云实时语音识别
+
+聊天实时语音是独立的 ASR 配置和 WebSocket 链路，不复用 `*-filetrans` 批量转写协议。当前服务商固定为千问云，模型为 `qwen3-asr-flash-realtime`，支持北京和新加坡区域。上游地址为 `wss://{region}.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime`。API Key 存在 Runtime 管理的 `.env` 中，环境变量名为 `HYDROAGENT_REALTIME_ASR_API_KEY`，由桌面 Runtime 或 Web 后端在连接上游时通过 Bearer 鉴权，浏览器不直接持有上游连接凭据。
+
+前端通过 `getUserMedia` 采集单声道音频，将样本编码为 16 kHz PCM16，并以 `input_audio_buffer.append` 事件持续发送。会话使用中文转写和服务端 VAD；静音阈值保存在 `realtime_speech_profiles.vad_silence_duration_ms`，默认 800 ms，可设为 200–6000 ms。停止录音时发送 `session.finish`，等待千问云返回最终转写后结束会话。临时识别文本仅作为输入框预览，已完成的语音段追加到草稿中；此功能只做语音识别转文字，不包含机器翻译，也不保存录音文件。
+
+桌面和 Web 共用 Composer 实时语音按钮，支持点击开始/结束及 `Ctrl+Shift` 按住说话、松开结束。移动端在文本输入框按住约 350 ms 开始语音操作，松开结束；实时服务可用时走流式识别，不可用时回退到传统录音上传识别。用户也可以切换移动端语音输入模式，继续使用按住录音、松开后上传并等待完整识别结果的旧流程。普通上传识别仍使用激活的音频转写配置，因此其千问 `*-filetrans` / DashScope 兼容逻辑与实时 WebSocket 链路分离。
+
+桌面和 Web 的浏览器 WebSocket 先连接本机 Runtime 或 Web 后端代理，再由服务端连接千问云。Web 会话校验登录身份、会话所属权和 Origin；上游 API Key 不通过会话初始化接口返回。实时语音代码不使用阿里云 NLS/NTS 客户端或百炼实时语音端点。
+
 转写由内置 `transcribe_attachment` 工具按需触发。工具只能读取当前 Conversation 的音频附件；已有同一附件哈希、同一转写模型和版本的成功 `transcript` Extraction 时直接读取结果，不再次请求远程服务。首次成功后保存正文、分段/时间戳（服务返回时保留）、模型标识、状态和错误诊断，因此后续 Run 可以随时通过附件工具读取，不依赖首次 Run、IM 进程或原始上传缓存。
 
 音频转写和视频音轨转写不引入本地 Python 识别库。视频理解先用 `ffmpeg` 从 MP4 等已接受格式中提取单声道 16 kHz WAV，再调用激活的 ASR 配置；画面侧按时间范围抽取 JPEG 关键帧，使用视频理解配置通过 OpenAI 兼容的多帧消息请求远程模型。两条结果都写入 `attachment_extractions`，按附件哈希、模型配置、时间范围、提示词和版本复用，后续 Run 可以通过工具读取分段文本或完整理解结果。

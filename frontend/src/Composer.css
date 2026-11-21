@@ -41,6 +41,20 @@
 
 .composer-input-wrap:focus-within { border-color: var(--accent-muted); }
 
+.realtime-voice-status {
+  min-width: 0;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: var(--font-size-help);
+}
+.realtime-voice-status.recording { color: var(--text-link); }
+.realtime-voice-status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .composer-delegate-mention-menu {
   width: min(360px, calc(100% - 24px));
   max-height: 192px;

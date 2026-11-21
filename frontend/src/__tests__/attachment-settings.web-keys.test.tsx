@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AudioTranscriptionSettings } from "../AudioTranscriptionSettings";
 import { OcrSettings } from "../OcrSettings";
@@ -90,6 +90,10 @@ describe("Web attachment API key controls", () => {
   });
 
   it("shows and saves an existing supported audio profile with a legacy ID", async () => {
+    vi.spyOn(api, "realtimeSpeechProfile").mockResolvedValue({
+      provider: "qianwen_cloud", endpoint: "wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime",
+      model: "qwen3-asr-flash-realtime", region: "cn-beijing", is_active: false, api_key_configured: false, api_key_length: 0,
+    });
     const legacyAudioProfile = {
       ...audioProfile,
       id: "52ec5133-f576-4a86-9ceb-03ce47b690cb",
@@ -105,11 +109,11 @@ describe("Web attachment API key controls", () => {
     ]);
     const saveProfile = vi.spyOn(api, "saveAudioTranscriptionProfile").mockResolvedValue(legacyAudioProfile);
 
-    render(<AudioTranscriptionSettings />);
+    const { container } = render(<AudioTranscriptionSettings />);
     await screen.findByRole("button", { name: "Show API key" });
     expect(screen.queryByText("Unsupported model")).not.toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText("zh"), { target: { value: "en" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    fireEvent.click(within(container.querySelector(".profile-layout")!).getByRole("button", { name: "Save configuration" }));
 
     await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
       id: legacyAudioProfile.id,
@@ -117,5 +121,68 @@ describe("Web attachment API key controls", () => {
       protocol: legacyAudioProfile.protocol,
       language: "en",
     })));
+  });
+
+  it("opens real-time speech settings from the audio profile list", async () => {
+    vi.spyOn(api, "audioTranscriptionProfiles").mockResolvedValue([audioProfile]);
+    vi.spyOn(api, "realtimeSpeechProfile").mockResolvedValue({
+      provider: "qianwen_cloud", endpoint: "wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime",
+      model: "qwen3-asr-flash-realtime", region: "cn-beijing", is_active: false,
+      api_key_configured: true, api_key_length: 19,
+    });
+    const readRealtimeKey = vi.spyOn(api, "realtimeSpeechApiKey").mockResolvedValue({ api_key: "qwen-realtime-secret" });
+    const saveRealtime = vi.spyOn(api, "saveRealtimeSpeechProfile").mockResolvedValue({
+      provider: "qianwen_cloud", endpoint: "wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime",
+      model: "qwen3-asr-flash-realtime", region: "cn-beijing", is_active: false,
+      vad_silence_duration_ms: 1200, api_key_configured: true, api_key_length: 19,
+    });
+    const clipboardWrite = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: clipboardWrite } });
+
+    render(<AudioTranscriptionSettings />);
+    await screen.findByRole("button", { name: /QwenCloud real-time speech/ });
+    const listItems = document.querySelectorAll(".profile-list .profile-item");
+    expect(listItems[listItems.length - 1]).toHaveTextContent("QwenCloud real-time speech");
+    fireEvent.click(screen.getByRole("button", { name: /QwenCloud real-time speech/ }));
+    expect(await screen.findByRole("heading", { name: "QwenCloud real-time speech" })).toBeInTheDocument();
+    expect(document.querySelectorAll(".profile-item.selected")).toHaveLength(1);
+    expect(document.querySelector(".profile-item.selected")).toHaveTextContent("QwenCloud real-time speech");
+    expect(document.querySelector(".profile-list-divider")).toHaveAttribute("role", "separator");
+    expect(screen.getByRole("textbox", { name: "Endpoint URL" })).toHaveAttribute("readonly");
+    expect(screen.getByRole("textbox", { name: "Configuration name" })).toHaveAttribute("readonly");
+    expect(screen.getByRole("textbox", { name: "API key environment variable" })).toHaveValue("HYDROAGENT_REALTIME_ASR_API_KEY");
+    expect(screen.getByRole("combobox", { name: "Transcription protocol" })).toHaveValue("qianwen_realtime");
+    expect(screen.getByRole("textbox", { name: "Language (optional)" })).toHaveValue("zh");
+    const vadSilenceDuration = document.querySelector<HTMLInputElement>(".realtime-speech-form input[type=number]")!;
+    expect(vadSilenceDuration).toHaveValue(800);
+    fireEvent.change(vadSilenceDuration, { target: { value: "1200" } });
+    expect(screen.queryByRole("button", { name: "QwenCloud API Key" })).not.toBeInTheDocument();
+    const realtimeKey = document.querySelector<HTMLInputElement>(".realtime-speech-form .api-key-control input")!;
+    expect(realtimeKey.closest("label")).toHaveClass("realtime-api-key-field");
+    expect(realtimeKey).toHaveValue("*******************");
+    const realtimeCopy = screen.getByRole("button", { name: "Copy API key" });
+    const realtimeShow = screen.getByRole("button", { name: "Show API key" });
+    expect(realtimeCopy).toBeEnabled();
+    fireEvent.click(realtimeCopy);
+    await waitFor(() => expect(clipboardWrite).toHaveBeenCalledWith("qwen-realtime-secret"));
+    fireEvent.click(realtimeShow);
+    await waitFor(() => expect(realtimeKey).toHaveValue("qwen-realtime-secret"));
+    expect(readRealtimeKey).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save configuration" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await waitFor(() => expect(saveRealtime).toHaveBeenCalledWith({
+      provider: "qianwen_cloud",
+      model: "qwen3-asr-flash-realtime", region: "cn-beijing",
+      vad_silence_duration_ms: 1200, is_active: false,
+    }));
+
+    fireEvent.focus(realtimeKey);
+    fireEvent.change(realtimeKey, { target: { value: "replacement-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await waitFor(() => expect(saveRealtime).toHaveBeenLastCalledWith({
+      provider: "qianwen_cloud", api_key: "replacement-secret",
+      model: "qwen3-asr-flash-realtime", region: "cn-beijing",
+      vad_silence_duration_ms: 1200, is_active: false,
+    }));
   });
 });

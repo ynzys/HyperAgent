@@ -77,6 +77,21 @@ describe("api.send", () => {
       expect.objectContaining({ body: JSON.stringify({ content: "Describe this", capability_refs: [], attachment_ids: ["attachment-1"] }) }),
     );
   });
+
+  it("sends an explicit reasoning level only when selected for this run", async () => {
+    const sendResult = { message: { id: "message-1" }, run: { id: "run-1" }, queued: false };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(runtimeTokenResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify(sendResult), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.send("conversation-1", "Use low effort", [], [], undefined, undefined, "low");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      "http://127.0.0.1:8765/conversations/conversation-1/messages",
+      expect.objectContaining({ body: JSON.stringify({ content: "Use low effort", capability_refs: [], attachment_ids: [], reasoning_level: "low" }) }),
+    );
+  });
 });
 
 describe("IM binding APIs", () => {

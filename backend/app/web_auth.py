@@ -54,6 +54,7 @@ from .env_store import LocalEnvStore
 from .model_catalog import DiscoveredModel, fetch_provider_model_catalog, normalize_base_url, probe_request_protocol, PROBE_UNSUPPORTED
 from .models import (
     ApprovalDecision, ModelCapabilitySource, ModelProvider, ProjectPermissionPreset, RequestProtocol, RunStatus, RunSummary,
+    ModelParameterConfig,
     TransportMode, VisionInputState, WebSearchProvider, MAX_WEB_SEARCH_MAX_CALLS_PER_RUN,
     is_openai_compatible_provider, normalize_model_provider, normalize_profile_base_url,
     normalize_request_protocol_for_provider, normalize_transport_settings, official_base_url_for_provider,
@@ -483,6 +484,7 @@ class WebModelProfileRequest(BaseModel):
     api_key: str | None = Field(default=None, min_length=1, max_length=10_000, exclude=True)
     clear_api_key: bool = False
     temperature: float = Field(default=0.2, ge=0, le=2)
+    model_parameter_config: ModelParameterConfig | None = None
     request_protocol: RequestProtocol = RequestProtocol.CHAT_COMPLETIONS
     transport_mode: TransportMode = TransportMode.SYSTEM
     proxy_url: str = Field(default="", max_length=2_000)
@@ -510,7 +512,21 @@ class WebModelCapabilityRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model_id: str = Field(min_length=1, max_length=512)
     context_window: int | None = Field(default=None, ge=1)
-    vision_state: VisionInputState = VisionInputState.UNSUPPORTED
+    vision_state: VisionInputState | None = None
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    reasoning_level: str | None = Field(default=None, min_length=1, max_length=80)
+    reasoning_level_exclusions: list[str] = Field(default_factory=list, max_length=32)
+    request_protocol: RequestProtocol | None = None
+
+
+class WebProfileModelParametersRequest(BaseModel):
+    model_parameter_config: ModelParameterConfig
+    temperature: float = Field(ge=0, le=2)
+
+
+class WebProfileModelCatalogRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    models: list[WebDiscoveredModelRequest] = Field(default_factory=list, max_length=1_000)
 
 
 class WebModelCapabilityAutoRequest(BaseModel):
@@ -530,6 +546,7 @@ class WebMessageBody(BaseModel):
     attachment_ids: list[str] = Field(default_factory=list, max_length=8)
     agent_mode: str | None = Field(default=None, pattern="^(direct|delegate)$")
     explicit_agent: str | None = Field(default=None, min_length=1, max_length=128)
+    reasoning_level: str | None = Field(default=None, min_length=1, max_length=80)
     business_context: str | None = Field(default=None, max_length=100_000)
 
     @model_validator(mode="after")
@@ -3443,18 +3460,61 @@ def create_web_auth_router(
             raise HTTPException(422, "A model ID is required")
         try:
             profile_data = body.model_dump(exclude={"api_key", "clear_api_key", "discovered_models"})
+            if "discovered_models" in body.model_fields_set:
+                profile_data["discovered_models"] = [
+                    DiscoveredModel(model_id=item.model_id, context_window=item.context_window, vision_input=item.vision_input)
+                    for item in body.discovered_models
+                ]
+            if "temperature" not in body.model_fields_set:
+                profile_data.pop("temperature", None)
+            if "model_parameter_config" not in body.model_fields_set:
+                profile_data.pop("model_parameter_config", None)
             profile = await asyncio.to_thread(runtime_store.save_profile, profile_data)
             if body.clear_api_key:
                 env_store.remove(profile.api_key_env)
             elif body.api_key:
                 env_store.set(profile.api_key_env, body.api_key)
-            if body.discovered_models:
-                await asyncio.to_thread(runtime_store.replace_models_for_profile, profile.id, [
-                    DiscoveredModel(model_id=item.model_id, context_window=item.context_window, vision_input=item.vision_input)
-                    for item in body.discovered_models
-                ])
             return model_profile_payload(profile)
         except (ValueError, KeyError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @catalog_router.put("/models/{profile_id}/parameters")
+    async def save_web_model_parameters(profile_id: str, body: WebProfileModelParametersRequest, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Model profile storage is unavailable")
+        try:
+            profile = await asyncio.to_thread(
+                runtime_store.save_profile_model_parameters,
+                profile_id,
+                temperature=body.temperature,
+                parameter_config=body.model_parameter_config,
+            )
+            return model_profile_payload(profile)
+        except KeyError as exc:
+            raise HTTPException(404, "Model profile not found") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @catalog_router.put("/models/{profile_id}/catalog")
+    async def save_web_model_catalog(profile_id: str, body: WebProfileModelCatalogRequest, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Model profile catalog is unavailable")
+        try:
+            await asyncio.to_thread(runtime_store.replace_models_for_profile, profile_id, [
+                DiscoveredModel(model_id=item.model_id, context_window=item.context_window, vision_input=item.vision_input)
+                for item in body.models
+            ])
+            profile = await asyncio.to_thread(runtime_store.profile_or_raise, profile_id)
+            return model_catalog_payload(profile)
+        except KeyError as exc:
+            raise HTTPException(404, "Model profile not found") from exc
+        except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
     @catalog_router.post("/models/preview")
@@ -3547,7 +3607,12 @@ def create_web_auth_router(
         try:
             await asyncio.to_thread(runtime_store.profile_or_raise, profile_id)
             capability = await asyncio.to_thread(runtime_store.save_model_capability, profile_id, body.model_id,
-                context_window=body.context_window, vision_state=body.vision_state)
+                **({"context_window": body.context_window} if "context_window" in body.model_fields_set else {}),
+                **({"vision_state": body.vision_state} if "vision_state" in body.model_fields_set and body.vision_state is not None else {}),
+                **({"temperature": body.temperature} if "temperature" in body.model_fields_set else {}),
+                **({"reasoning_level": body.reasoning_level} if "reasoning_level" in body.model_fields_set else {}),
+                **({"reasoning_level_exclusions": body.reasoning_level_exclusions} if "reasoning_level_exclusions" in body.model_fields_set else {}),
+                **({"request_protocol": body.request_protocol} if body.request_protocol is not None else {}))
             return capability.model_dump(mode="json")
         except KeyError as exc:
             raise HTTPException(404, "Model profile not found") from exc
@@ -3583,7 +3648,9 @@ def create_web_auth_router(
                 context_window=match.context_window if match.context_window is not None else existing.context_window,
                 vision_state=vision_state,
                 source=ModelCapabilitySource.PROVIDER if match.context_window is not None else existing.source,
-                vision_source=vision_source)
+                vision_source=vision_source,
+                temperature=existing.temperature,
+                reasoning_level=existing.reasoning_level)
             return capability.model_dump(mode="json")
         except KeyError as exc:
             raise HTTPException(404, "Model profile not found") from exc
@@ -4133,6 +4200,7 @@ def create_web_auth_router(
                     tuple(body.attachment_ids),
                     agent_mode=body.agent_mode,
                     explicit_agent=body.explicit_agent,
+                    **({"reasoning_level": body.reasoning_level} if body.reasoning_level is not None else {}),
                     billing_account_id=account.id,
                     web_catalog_admin_id=web_catalog_admin_id,
                 )

@@ -81,6 +81,7 @@ from .models import (
     ConversationState,
     MAX_WEB_SEARCH_MAX_CALLS_PER_RUN,
     ModelCapabilitySource,
+    ModelParameterConfig,
     ModelProvider,
     ProjectPermissionPreset,
     RequestProtocol,
@@ -1763,6 +1764,7 @@ class SendMessageRequest(BaseModel):
     attachment_ids: list[str] = Field(default_factory=list, max_length=8)
     agent_mode: Literal["direct", "delegate"] | None = None
     explicit_agent: str | None = Field(default=None, min_length=1, max_length=128)
+    reasoning_level: str | None = Field(default=None, min_length=1, max_length=80)
 
     @model_validator(mode="after")
     def require_message_content_or_attachment(self) -> "SendMessageRequest":
@@ -2053,7 +2055,8 @@ class ProfileRequest(BaseModel):
     api_key_env: str = ""
     api_key: str | None = Field(default=None, min_length=1, max_length=10_000, exclude=True)
     clear_api_key: bool = False
-    temperature: float = 0.2
+    temperature: float = Field(default=0.2, ge=0, le=2)
+    model_parameter_config: ModelParameterConfig | None = None
     request_protocol: RequestProtocol = RequestProtocol.CHAT_COMPLETIONS
     transport_mode: TransportMode = TransportMode.SYSTEM
     proxy_url: str = ""
@@ -2214,7 +2217,11 @@ class ModelCapabilityRequest(BaseModel):
 
     model_id: str = Field(min_length=1, max_length=512)
     context_window: int | None = Field(default=None, ge=1)
-    vision_state: VisionInputState = VisionInputState.UNSUPPORTED
+    vision_state: VisionInputState | None = None
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    reasoning_level: str | None = Field(default=None, min_length=1, max_length=80)
+    reasoning_level_exclusions: list[str] = Field(default_factory=list, max_length=32)
+    request_protocol: RequestProtocol | None = None
 
     @field_validator("model_id")
     @classmethod
@@ -2223,6 +2230,17 @@ class ModelCapabilityRequest(BaseModel):
         if not normalized:
             raise ValueError("A model ID is required")
         return normalized
+
+
+class ProfileModelParametersRequest(BaseModel):
+    model_parameter_config: ModelParameterConfig
+    temperature: float = Field(ge=0, le=2)
+
+
+class ProfileModelCatalogRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    models: list[DiscoveredModelRequest] = Field(default_factory=list, max_length=1_000)
 
 
 class SkillContentRequest(BaseModel):
@@ -4107,6 +4125,7 @@ async def send_message(conversation_id: str, body: SendMessageRequest):
             source="desktop",
             agent_mode=body.agent_mode,
             explicit_agent=body.explicit_agent,
+            **({"reasoning_level": body.reasoning_level} if body.reasoning_level is not None else {}),
         )
         return {"message": message, "run": run_summary_response(run), "queued": queued}
     except KeyError as exc:
@@ -5189,6 +5208,9 @@ def _preserve_manual_capabilities(catalog: dict, stored: list[ModelCapability]) 
             entry["vision_input"] = stored_item.vision_input
             entry["vision_source"] = stored_item.vision_source.value
             entry["vision_state"] = stored_item.vision_state.value
+        entry["temperature"] = stored_item.temperature
+        entry["reasoning_level"] = stored_item.reasoning_level
+        entry["reasoning_level_exclusions"] = stored_item.reasoning_level_exclusions
     return catalog
 
 
@@ -5237,20 +5259,50 @@ def preview_model_catalog_response(base_url: str, models: list[str | DiscoveredM
 def save_profile(body: SavedProfileRequest):
     try:
         profile_data = body.model_dump(exclude={"api_key", "clear_api_key", "discovered_models"})
+        if "discovered_models" in body.model_fields_set:
+            profile_data["discovered_models"] = [
+                DiscoveredModel(model_id=item.model_id, context_window=item.context_window, vision_input=item.vision_input)
+                for item in body.discovered_models
+            ]
+        if "temperature" not in body.model_fields_set:
+            profile_data.pop("temperature", None)
+        if "model_parameter_config" not in body.model_fields_set:
+            profile_data.pop("model_parameter_config", None)
         profile = store.save_profile(profile_data)
         if body.clear_api_key:
             local_env.remove(profile.api_key_env)
         elif body.api_key:
             local_env.set(profile.api_key_env, body.api_key)
-        if body.discovered_models:
-            store.replace_models_for_profile(
-                profile.id,
-                [
-                    DiscoveredModel(model_id=item.model_id, context_window=item.context_window, vision_input=item.vision_input)
-                    for item in body.discovered_models
-                ],
-            )
         return profile_response(profile)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.put("/model-profiles/{profile_id}/parameters")
+def save_profile_model_parameters(profile_id: str, body: ProfileModelParametersRequest):
+    try:
+        profile = store.save_profile_model_parameters(
+            profile_id,
+            temperature=body.temperature,
+            parameter_config=body.model_parameter_config,
+        )
+        return profile_response(profile)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.put("/model-profiles/{profile_id}/models")
+def save_profile_model_catalog(profile_id: str, body: ProfileModelCatalogRequest):
+    try:
+        store.replace_models_for_profile(
+            profile_id,
+            [DiscoveredModel(model_id=item.model_id, context_window=item.context_window, vision_input=item.vision_input) for item in body.models],
+        )
+        return model_catalog_response(store.profile_or_raise(profile_id))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -5375,8 +5427,12 @@ def save_model_capability(profile_id: str, body: ModelCapabilityRequest):
         capability = store.save_model_capability(
             profile.id,
             body.model_id,
-            context_window=body.context_window,
-            vision_state=body.vision_state,
+            **({"context_window": body.context_window} if "context_window" in body.model_fields_set else {}),
+            **({"vision_state": body.vision_state} if "vision_state" in body.model_fields_set and body.vision_state is not None else {}),
+            **({"temperature": body.temperature} if "temperature" in body.model_fields_set else {}),
+            **({"reasoning_level": body.reasoning_level} if "reasoning_level" in body.model_fields_set else {}),
+            **({"reasoning_level_exclusions": body.reasoning_level_exclusions} if "reasoning_level_exclusions" in body.model_fields_set else {}),
+            **({"request_protocol": body.request_protocol} if body.request_protocol is not None else {}),
         )
         return capability.model_dump(mode="json")
     except KeyError as exc:

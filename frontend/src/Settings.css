@@ -298,6 +298,41 @@
   gap: 13px;
 }
 
+.profile-config-tabs {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-rail);
+}
+
+.profile-config-tabs button {
+  min-height: var(--segmented-control-height);
+  padding: 0 13px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-control);
+  white-space: nowrap;
+}
+
+.profile-config-tabs button:last-child { border-right: 0; }
+.profile-config-tabs button:hover { background: var(--surface-hover); color: var(--text-strong); }
+.profile-config-tabs button.selected { background: var(--surface-selected); color: var(--text-strong); }
+
+.reasoning-protocol-tabs { margin-bottom: 2px; }
+
+.profile-config-panel {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 13px;
+}
+
 .form-heading {
   margin-bottom: 3px;
   display: flex;
@@ -450,68 +485,418 @@
 
 .model-add-field > button:disabled { opacity: .4; }
 
-.model-capability-editor {
-  margin-top: 10px;
-  padding-top: 18px;
+.supplier-model-parameter-config {
   display: grid;
-  gap: 13px;
+  gap: 12px;
+  padding-top: 18px;
   border-top: 1px solid var(--border-subtle);
 }
 
-.model-capability-heading {
+.supplier-model-parameter-config label {
+  display: grid;
+  gap: 6px;
+}
+
+.supplier-model-parameter-config .supplier-temperature-support {
   display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: 16px;
+  align-items: center;
+  gap: 9px;
 }
 
-.model-capability-heading h3 {
-  margin: 0;
-  color: var(--text-strong);
-  font-size: 18px;
-  font-weight: 600;
+.supplier-temperature-support input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
 }
 
-.model-capability-heading p {
-  margin: 5px 0 0;
+.supplier-temperature-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.supplier-temperature-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 7px;
+}
+
+.supplier-model-parameter-config small {
   color: var(--text-muted);
   font-size: var(--font-size-help);
   line-height: 1.5;
 }
 
-.model-capability-source {
-  max-width: 40%;
-  overflow: hidden;
+.temperature-range-hint { margin-top: -7px; }
+
+.reasoning-levels-field {
+  display: grid;
+  gap: 8px;
+}
+
+.reasoning-levels-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.reasoning-levels-toggle {
+  min-width: 0;
+  min-height: var(--control-height-compact);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--text-strong);
+  cursor: pointer;
+}
+
+.reasoning-levels-toggle:hover { color: var(--text-link-hover); }
+.reasoning-levels-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.reasoning-levels-label {
+  color: var(--text-strong);
+  font-size: var(--font-size-label);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.reasoning-level-count {
   color: var(--text-muted);
   font-size: var(--font-size-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
+
+.reasoning-levels-hint {
+  color: var(--text-muted);
+  font-size: var(--font-size-help);
+  line-height: 1.5;
+}
+
+.reasoning-level-list {
+  display: grid;
+  gap: 10px;
+}
+
+.reasoning-level-row {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-elevated);
+}
+
+.reasoning-level-fields,
+.reasoning-parameter-row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) 32px;
+  align-items: start;
+  gap: 10px;
+}
+
+.reasoning-parameter-list {
+  display: grid;
+  gap: 8px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border-subtle);
+}
+
+.reasoning-parameter-row {
+  grid-template-columns: minmax(0, 1fr) minmax(110px, 0.72fr) minmax(0, 1fr) 32px;
+}
+
+.reasoning-level-fields label,
+.reasoning-parameter-row label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.reasoning-level-id-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 7px;
+}
+
+.reasoning-level-id-label small {
+  color: var(--text-muted);
+  font-size: var(--font-size-help);
+  font-weight: 400;
+}
+
+.reasoning-level-remove,
+.reasoning-parameter-remove {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  align-self: center;
+  margin-top: 12px;
+  transform: translateY(6px);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-xs);
+  background: var(--surface-control);
+  color: var(--danger-text-secondary);
+  cursor: pointer;
+}
+
+.reasoning-level-remove:hover:not(:disabled),
+.reasoning-parameter-remove:hover:not(:disabled) {
+  border-color: var(--danger-border);
+  background: var(--danger-surface);
+  color: var(--danger-text);
+}
+
+.reasoning-level-remove:focus-visible,
+.reasoning-parameter-remove:focus-visible,
+.reasoning-add-level:focus-visible,
+.reasoning-add-parameter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.reasoning-parameter-boolean {
+  min-height: var(--control-height);
+  grid-template-columns: 16px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.reasoning-parameter-boolean input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+}
+
+.reasoning-parameter-row textarea {
+  min-height: 64px;
+  resize: vertical;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--font-size-code);
+}
+
+.reasoning-add-level,
+.reasoning-add-parameter {
+  width: fit-content;
+  min-height: var(--control-height-compact);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--font-size-control);
+}
+
+.reasoning-add-parameter {
+  min-height: var(--control-height-inline);
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-link);
+}
+
+.reasoning-add-level {
+  padding: 0 10px;
+  border: 1px solid var(--border-selected);
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+  color: var(--text-link);
+  cursor: pointer;
+}
+
+.reasoning-add-level:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-link-hover);
+}
+
+.reasoning-add-parameter:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-link-hover);
+}
+
+.model-add-field-note {
+  margin-top: -8px;
+  color: var(--text-muted);
+  font-size: var(--font-size-help);
+  line-height: 1.5;
+}
+
+.model-list-count {
+  color: var(--text-muted);
+  font-size: var(--font-size-meta);
+  font-weight: 400;
+}
+
+@media (max-width: 570px) {
+  .reasoning-level-fields,
+  .reasoning-parameter-row {
+    grid-template-columns: minmax(0, 1fr) 32px;
+  }
+
+  .reasoning-level-fields label,
+  .reasoning-parameter-row label { grid-column: 1; }
+  .reasoning-level-fields .reasoning-level-remove { grid-column: 2; grid-row: 1 / span 2; }
+  .reasoning-parameter-row .reasoning-parameter-remove { grid-column: 2; grid-row: 1 / span 3; }
+  .reasoning-level-remove,
+  .reasoning-parameter-remove { margin-top: 0; transform: none; }
+}
+
+.model-capability-editor {
+  display: grid;
+  gap: 13px;
+}
+
+.model-reasoning-levels {
+  display: grid;
+  gap: 9px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.model-reasoning-levels-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  color: var(--text-strong);
+  font-size: var(--font-size-label);
+  font-weight: 600;
+}
+
+.model-reasoning-levels-heading small {
+  color: var(--text-muted);
+  font-size: var(--font-size-help);
+  font-weight: 400;
+}
+
+.model-reasoning-level-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.model-reasoning-level-item {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 3px 2px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  font-size: var(--font-size-control);
+}
+
+.model-reasoning-level-item button {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.model-reasoning-level-item button:hover:not(:disabled) {
+  background: var(--danger-surface);
+  color: var(--danger-text);
+}
+
+.model-reasoning-level-item button:focus-visible,
+.model-reasoning-level-add > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.model-reasoning-level-add {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+
+.model-reasoning-level-add label {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-label);
+}
+
+.model-reasoning-level-add select {
+  min-height: var(--control-height-compact);
+  padding: 4px 9px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  color: var(--text-strong);
+  font-size: var(--font-size-control);
+}
+
+.model-reasoning-level-add > button {
+  width: var(--control-height-compact);
+  height: var(--control-height-compact);
+  min-height: var(--control-height-compact);
+  flex: 0 0 var(--control-height-compact);
+  display: grid;
+  place-items: center;
+  align-self: end;
+  padding: 0;
+  border: 1px solid var(--border-selected);
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+  color: var(--text-link);
+  font-size: var(--font-size-control);
+  cursor: pointer;
+}
+
+.model-reasoning-level-add > button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-link-hover);
+}
+
+.model-reasoning-level-add > button:disabled,
+.model-reasoning-level-item button:disabled { opacity: .45; cursor: default; }
 
 .model-capability-controls {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-areas:
+    "model context"
+    "vision auto"
+    "reasoning management"
+    "temperature ."
+    ". save";
   align-items: start;
   gap: 12px;
 }
 
-.model-capability-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  /* The capability buttons end where the form's own save button ends. */
-  justify-content: flex-end;
-  justify-self: end;
-  align-self: center;
-  gap: 9px;
-}
+.model-capability-model { grid-area: model; }
+.model-capability-context { grid-area: context; }
+.model-capability-vision-area { grid-area: vision; }
+.model-capability-reasoning { grid-area: reasoning; }
+.model-capability-temperature { grid-area: temperature; }
+.model-capability-controls > .model-capability-auto { grid-area: auto; justify-self: end; align-self: center; }
+.model-capability-controls > .model-reasoning-levels { grid-area: management; align-self: start; }
+.model-capability-save { grid-area: save; justify-self: end; align-self: start; }
 
-.model-capability-actions > .primary {
+.model-capability-save > .primary {
   margin-top: 0;
   white-space: nowrap;
 }
 
-.model-capability-actions > .model-capability-auto {
+.model-capability-controls > .model-capability-auto {
   margin-top: 0;
   /* Same box as `.primary` so both buttons share one row height. */
   padding: 8px 13px;
@@ -520,10 +905,13 @@
   background: var(--surface-elevated);
   color: var(--text-link);
   font-size: var(--font-size-control);
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.35;
+  text-align: center;
 }
 
-.model-capability-actions > .model-capability-auto:disabled { opacity: .4; }
+.model-capability-controls > .model-capability-auto:disabled { opacity: .4; }
 
 .capability-field-heading {
   display: flex;
@@ -608,12 +996,6 @@
   color: var(--text-muted);
   font-size: var(--font-size-help);
   line-height: 1.45;
-}
-
-.catalog-count {
-  margin-top: -5px;
-  color: var(--text-muted);
-  font-size: var(--font-size-meta);
 }
 
 .form-error {
@@ -1269,11 +1651,23 @@
     flex-direction: column;
   }
 
-  .model-capability-controls { grid-template-columns: 1fr; }
-  .model-capability-actions > .primary { margin-top: 0; }
+  .supplier-temperature-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
-  .model-capability-heading { align-items: stretch; flex-direction: column; gap: 5px; }
-  .model-capability-source { max-width: 100%; }
+  .model-capability-controls {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "model"
+      "context"
+      "vision"
+      "auto"
+      "reasoning"
+      "management"
+      "temperature"
+      "save";
+  }
+  .model-reasoning-level-add { align-items: stretch; flex-direction: column; }
+  .model-reasoning-level-add label { min-width: 0; }
+  .model-reasoning-level-add > button { align-self: end; }
 
   .model-field > button { height: 34px; }
 
@@ -1307,10 +1701,6 @@
 .profile-form input[type="checkbox"] { min-height: 0; }
 .model-field > button,
 .model-add-field > button { min-height: 38px; font-size: var(--font-size-control); }
-.model-capability-heading h3 { font-size: 18px; font-weight: 600; }
-.model-capability-heading p { font-size: var(--font-size-help); line-height: 1.5; }
-.model-capability-source,
-.catalog-count { font-size: var(--font-size-meta); }
 .model-capability-controls > :is(label, .model-capability-vision) { font-size: var(--font-size-label); line-height: 1.4; }
 .model-capability-controls :is(select, input[type="number"]),
 .vision-state-control { min-height: var(--control-height); font-size: var(--font-size-control); line-height: 1.4; }

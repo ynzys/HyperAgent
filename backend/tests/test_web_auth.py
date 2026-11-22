@@ -370,10 +370,7 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
         saved = client.post("/api/web/v1/models", headers=csrf, json={
             "name": "Primary", "provider": "openai_compatible", "base_url": "https://models.example/v1",
             "model": "model-a", "api_key": "secret-model-key", "is_default": True,
-            "discovered_models": [
-                {"model_id": "model-a", "context_window": 32000},
-                {"model_id": "model-b", "context_window": 64000},
-            ],
+            "discovered_models": [{"model_id": "model-a", "context_window": 32000, "vision_input": True}],
         })
         assert saved.status_code == 200
         profile = saved.json()
@@ -381,6 +378,37 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
         assert "api_key" not in profile
         assert env_store.value(profile["api_key_env"]) == "secret-model-key"
         assert "secret-model-key" not in (tmp_path / "runtime.sqlite3").read_bytes().decode("latin1")
+        assert runtime.models_for_profile(profile["id"]) == ["model-a"]
+
+        catalog_saved = client.put(f"/api/web/v1/models/{profile['id']}/catalog", headers=csrf, json={"models": [
+            {"model_id": "model-a", "context_window": 32000},
+            {"model_id": "model-b", "context_window": 64000},
+        ]})
+        assert catalog_saved.status_code == 200
+        parameters_saved = client.put(f"/api/web/v1/models/{profile['id']}/parameters", headers=csrf, json={
+            "temperature": 0.6,
+            "model_parameter_config": {
+                "temperature_supported": True,
+                "temperature_min": 0,
+                "temperature_max": 1,
+                "temperature_step": 0.1,
+                "reasoning_levels": [{"id": "high", "label": "High", "parameters": {"reasoning_effort": "high"}}],
+            },
+        })
+        assert parameters_saved.status_code == 200
+        capability_saved = client.put(f"/api/web/v1/models/{profile['id']}/capabilities", headers=csrf, json={
+            "model_id": "model-a",
+            "reasoning_level_exclusions": ["high"],
+        })
+        assert capability_saved.status_code == 200
+        assert capability_saved.json()["reasoning_level_exclusions"] == ["high"]
+        updated_basic = client.post("/api/web/v1/models", headers=csrf, json={
+            "id": profile["id"], "name": "Primary renamed", "provider": "openai_compatible",
+            "base_url": "https://models.example/v1", "model": "model-a", "is_default": True,
+        })
+        assert updated_basic.status_code == 200
+        assert updated_basic.json()["temperature"] == 0.6
+        assert updated_basic.json()["model_parameter_config"]["reasoning_levels_by_protocol"]["chat_completions"][0]["id"] == "high"
 
         assert client.get("/api/web/v1/models").json()[0]["id"] == profile["id"]
         assert client.get(f"/api/web/v1/models/{profile['id']}/catalog").json()["models"] == ["model-a", "model-b"]
@@ -388,10 +416,12 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
         duplicate = client.post("/api/web/v1/models", headers=csrf, json={
             "name": "Secondary provider", "provider": "anthropic", "base_url": "https://secondary.example/v1",
             "model": "model-b", "api_key": "secondary-secret", "is_default": False,
-            "discovered_models": [{"model_id": "model-b", "context_window": 32000}],
         })
         assert duplicate.status_code == 200
         duplicate_profile = duplicate.json()
+        assert client.put(f"/api/web/v1/models/{duplicate_profile['id']}/catalog", headers=csrf, json={
+            "models": [{"model_id": "model-b", "context_window": 32000}],
+        }).status_code == 200
 
         user_id = _active_account(identity, client, login="alice")
         identity.set_service_grant(user_id, api_enabled=True, service_enabled=True,

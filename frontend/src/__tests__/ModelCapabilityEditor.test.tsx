@@ -16,8 +16,14 @@ describe("ModelCapabilityEditor", () => {
 
   it("saves the selected model's context window and visual-input capability", async () => {
     const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue(capability);
-    render(<ModelCapabilityEditor profileId="profile-1" profileName="Local model" defaultModelId="model-1" modelIds={["model-1"]} capabilities={[capability]} onCapabilitySaved={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
+    render(<ModelCapabilityEditor profileId="profile-1" defaultModelId="model-1" modelIds={["model-1"]} capabilities={[capability]} onCapabilitySaved={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
 
+    expect(screen.getByRole("region", { name: "Model capabilities" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Model capabilities" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Select model")).toBeInTheDocument();
+    expect(document.querySelector(".model-capability-auto")).toHaveClass("model-capability-auto");
+    expect(document.querySelector(".model-capability-save")).toBeInTheDocument();
+    expect(document.querySelector(".model-capability-temperature")).not.toBeInTheDocument();
     fireEvent.change(await screen.findByLabelText(/Context window \(tokens\)/), { target: { value: "65536" } });
     fireEvent.click(screen.getByRole("radio", { name: "Not supported" }));
     fireEvent.click(screen.getByRole("button", { name: "Save model capability" }));
@@ -26,7 +32,136 @@ describe("ModelCapabilityEditor", () => {
       model_id: "model-1",
       context_window: 65536,
       vision_state: "unsupported",
+      temperature: null,
+      reasoning_level: null,
+      reasoning_level_exclusions: [],
     }));
+  });
+
+  it("saves model-specific temperature and reasoning defaults", async () => {
+    const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue(capability);
+    render(<ModelCapabilityEditor
+      profileId="profile-1"
+      defaultModelId="model-1"
+      modelIds={["model-1"]}
+      capabilities={[capability]}
+      parameterConfig={{ temperature_supported: true, temperature_min: 0, temperature_max: 1, temperature_step: 0.1, reasoning_levels: [
+        { id: "balanced", label: "Balanced", parameters: { reasoning_effort: "medium" } },
+      ] }}
+      onCapabilitySaved={vi.fn()}
+      onSaved={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    fireEvent.change(await screen.findByLabelText(/Model temperature/), { target: { value: "0.7" } });
+    fireEvent.change(screen.getByLabelText(/Reasoning level/), { target: { value: "balanced" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save model capability" }));
+
+    await waitFor(() => expect(saveModelCapability).toHaveBeenCalledWith("profile-1", expect.objectContaining({
+      model_id: "model-1",
+      temperature: 0.7,
+      reasoning_level: "balanced",
+    })));
+    expect(saveModelCapability.mock.calls[0][1]).not.toHaveProperty("context_window");
+    expect(saveModelCapability.mock.calls[0][1]).not.toHaveProperty("vision_state");
+  });
+
+  it("keeps the save action in its dedicated grid area when custom temperature is hidden", async () => {
+    render(<ModelCapabilityEditor
+      profileId="profile-1"
+      defaultModelId="model-1"
+      modelIds={["model-1"]}
+      capabilities={[capability]}
+      parameterConfig={{ temperature_supported: false, temperature_min: 0, temperature_max: 2, temperature_step: 0.1, reasoning_levels: [] }}
+      onCapabilitySaved={vi.fn()}
+      onSaved={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    expect(screen.queryByLabelText(/Model temperature/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save model capability" }).parentElement).toHaveClass("model-capability-save");
+    expect(document.querySelector(".model-capability-save")).toBeInTheDocument();
+  });
+
+  it("saves model reasoning settings under the protocol currently being edited", async () => {
+    const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue(capability);
+    render(<ModelCapabilityEditor
+      profileId="profile-1"
+      defaultModelId="model-1"
+      modelIds={["model-1"]}
+      capabilities={[capability]}
+      requestProtocol="responses"
+      parameterConfig={{
+        temperature_supported: false,
+        temperature_min: 0,
+        temperature_max: 2,
+        temperature_step: 0.1,
+        reasoning_levels: [],
+        reasoning_levels_by_protocol: {
+          responses: [{ id: "high", label: "High", parameters: { reasoning: { effort: "high" } } }],
+        },
+      }}
+      onCapabilitySaved={vi.fn()}
+      onSaved={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    await screen.findByLabelText(/Reasoning level/);
+    fireEvent.click(screen.getByRole("button", { name: "Save model capability" }));
+
+    await waitFor(() => expect(saveModelCapability).toHaveBeenCalledWith("profile-1", expect.objectContaining({
+      model_id: "model-1",
+      reasoning_level: null,
+      reasoning_level_exclusions: [],
+      request_protocol: "responses",
+    })));
+  });
+
+  it("filters model levels, inherits newly added provider levels, and can add a removed level back", async () => {
+    const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue(capability);
+    const onSaved = vi.fn().mockResolvedValue(undefined);
+    const baseProps = {
+      profileId: "profile-1",
+      defaultModelId: "model-1",
+      modelIds: ["model-1"],
+      capabilities: [{ ...capability, reasoning_level: null, reasoning_level_exclusions: ["high"] }],
+      onCapabilitySaved: vi.fn(),
+      onSaved,
+    };
+    const parameterConfig = {
+      temperature_supported: true,
+      temperature_min: 0,
+      temperature_max: 1,
+      temperature_step: 0.1,
+      reasoning_levels: [
+        { id: "low", label: "Low", parameters: { reasoning_effort: "low" } },
+        { id: "high", label: "High", parameters: { reasoning_effort: "high" } },
+      ],
+    };
+    const { rerender, container } = render(<ModelCapabilityEditor {...baseProps} parameterConfig={parameterConfig} />);
+
+    const levelSelect = await screen.findByLabelText(/Reasoning level/);
+    expect(levelSelect.querySelectorAll("option")).toHaveLength(2);
+    expect(levelSelect.querySelector("option[value='high']")).not.toBeInTheDocument();
+    expect(container.querySelector(".model-reasoning-level-list")?.querySelectorAll("[role='listitem']")).toHaveLength(1);
+    expect(container.querySelector(".model-reasoning-level-item span")).toHaveTextContent("Low");
+    expect(container.querySelector(".model-reasoning-level-list")?.textContent).not.toContain("High");
+
+    rerender(<ModelCapabilityEditor {...baseProps} parameterConfig={{
+      ...parameterConfig,
+      reasoning_levels: [...parameterConfig.reasoning_levels, { id: "max", label: "Max", parameters: { reasoning_effort: "max" } }],
+    }} />);
+
+    expect(await screen.findByRole("option", { name: "Max" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Add a provider level"), { target: { value: "high" } });
+    const addLevelButton = screen.getByRole("button", { name: "Add level" });
+    expect(addLevelButton).toHaveAttribute("title", "Add level");
+    expect(addLevelButton.querySelector("svg")).toBeInTheDocument();
+    expect(addLevelButton).not.toHaveTextContent("Add level");
+    fireEvent.click(addLevelButton);
+    expect(screen.getByRole("option", { name: "High" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save model capability" }));
+    await waitFor(() => expect(saveModelCapability).toHaveBeenCalledWith("profile-1", expect.objectContaining({
+      reasoning_level_exclusions: [],
+    })));
   });
 
   it("loads each model's capability independently", async () => {
@@ -37,10 +172,10 @@ describe("ModelCapabilityEditor", () => {
       source: "unknown",
       vision_state: "unknown",
     };
-    render(<ModelCapabilityEditor profileId="profile-1" profileName="Local model" defaultModelId="model-1" modelIds={["model-1", "model-2"]} capabilities={[capability, nextCapability]} onCapabilitySaved={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
+    render(<ModelCapabilityEditor profileId="profile-1" defaultModelId="model-1" modelIds={["model-1", "model-2"]} capabilities={[capability, nextCapability]} onCapabilitySaved={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
 
     expect(await screen.findByRole("radio", { name: "Supported" })).toBeChecked();
-    fireEvent.change(screen.getByLabelText("Capability model"), { target: { value: "model-2" } });
+    fireEvent.change(screen.getByLabelText("Select model"), { target: { value: "model-2" } });
 
     await waitFor(() => {
       expect(screen.getByLabelText(/Context window \(tokens\)/)).toHaveValue(null);
@@ -58,13 +193,13 @@ describe("ModelCapabilityEditor", () => {
     const onCapabilitySaved = vi.fn();
     const onSaved = vi.fn().mockResolvedValue(undefined);
     const nextCapability: ModelCapability = { ...capability, model_id: "model-2", context_window: 2000, vision_state: "unsupported", vision_input: false };
-    const props = { profileId: "profile-1", profileName: "Local model", defaultModelId: "model-1", modelIds: ["model-1", "model-2"], capabilities: [capability, nextCapability], onCapabilitySaved, onSaved };
+    const props = { profileId: "profile-1", defaultModelId: "model-1", modelIds: ["model-1", "model-2"], capabilities: [capability, nextCapability], onCapabilitySaved, onSaved };
     const { rerender, unmount } = render(<ModelCapabilityEditor {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "Auto" }));
+    fireEvent.click(screen.getByRole("button", { name: "Auto-detect and save maximum context window and vision support" }));
 
     if (change === "model" || change === "round-trip") {
-      fireEvent.change(screen.getByLabelText("Capability model"), { target: { value: "model-2" } });
-      if (change === "round-trip") fireEvent.change(screen.getByLabelText("Capability model"), { target: { value: "model-1" } });
+      fireEvent.change(screen.getByLabelText("Select model"), { target: { value: "model-2" } });
+      if (change === "round-trip") fireEvent.change(screen.getByLabelText("Select model"), { target: { value: "model-1" } });
     } else if (change === "profile") {
       rerender(<ModelCapabilityEditor {...props} profileId="profile-2" capabilities={[{ ...nextCapability, model_id: "model-1" }]} />);
     } else if (change === "refresh") {
@@ -84,8 +219,9 @@ describe("ModelCapabilityEditor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save model capability" }));
     await waitFor(() => expect(save).toHaveBeenCalledWith(change === "profile" ? "profile-2" : "profile-1", {
       model_id: change === "model" ? "model-2" : "model-1",
-      context_window: nextSelected ? 2000 : 32768,
-      vision_state: nextSelected ? "unsupported" : "supported",
+      temperature: null,
+      reasoning_level: null,
+      reasoning_level_exclusions: [],
     }));
   });
 
@@ -97,10 +233,10 @@ describe("ModelCapabilityEditor", () => {
       .mockReturnValueOnce(new Promise((resolve) => { resolveNew = resolve; }));
     const onCapabilitySaved = vi.fn();
     const onSaved = vi.fn().mockResolvedValue(undefined);
-    render(<ModelCapabilityEditor profileId="profile-1" profileName="Local model" defaultModelId="model-1" modelIds={["model-1", "model-2"]} capabilities={[capability]} onCapabilitySaved={onCapabilitySaved} onSaved={onSaved} />);
-    fireEvent.click(screen.getByRole("button", { name: "Auto" }));
-    fireEvent.change(screen.getByLabelText("Capability model"), { target: { value: "model-2" } });
-    fireEvent.click(screen.getByRole("button", { name: "Auto" }));
+    render(<ModelCapabilityEditor profileId="profile-1" defaultModelId="model-1" modelIds={["model-1", "model-2"]} capabilities={[capability]} onCapabilitySaved={onCapabilitySaved} onSaved={onSaved} />);
+    fireEvent.click(screen.getByRole("button", { name: "Auto-detect and save maximum context window and vision support" }));
+    fireEvent.change(screen.getByLabelText("Select model"), { target: { value: "model-2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Auto-detect and save maximum context window and vision support" }));
     expect(auto).toHaveBeenCalledTimes(2);
     await act(async () => rejectOld(new Error("Old request failed")));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -114,7 +250,7 @@ describe("ModelCapabilityEditor", () => {
   });
 
   it("says which state is in force while the model stays unjudged", async () => {
-    render(<ModelCapabilityEditor profileId="profile-1" profileName="Local model" defaultModelId="model-2" modelIds={["model-2"]} capabilities={[capability, { model_id: "model-2", context_window: null, vision_input: false, source: "unknown", vision_state: "unknown" }]} onCapabilitySaved={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
+    render(<ModelCapabilityEditor profileId="profile-1" defaultModelId="model-2" modelIds={["model-2"]} capabilities={[capability, { model_id: "model-2", context_window: null, vision_input: false, source: "unknown", vision_state: "unknown" }]} onCapabilitySaved={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
 
     // Icon-only segments still name the state they set, and the note repeats it.
     const unjudged = await screen.findByRole("radio", { name: "Unknown" });

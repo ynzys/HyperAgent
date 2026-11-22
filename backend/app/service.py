@@ -28,7 +28,9 @@ from .models import (
     DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN,
     MAX_WEB_SEARCH_MAX_CALLS_PER_RUN,
     ModelCapability,
+    ModelCapabilitySource,
     ModelProfile,
+    RequestProtocol,
     RunStatus,
     RuntimeEvent,
     WebSearchProvider,
@@ -576,6 +578,7 @@ class RuntimeService:
         *,
         agent_mode: str | None = None,
         explicit_agent: str | None = None,
+        reasoning_level: str | None = None,
         im_source: dict[str, Any] | None = None,
         billing_account_id: str | None = None,
         web_catalog_admin_id: str | None = None,
@@ -607,6 +610,24 @@ class RuntimeService:
             raise ValueError("Only one explicit Agent capability may be selected for a Run")
         queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
         if queued_run:
+            if reasoning_level is not None:
+                queued_capability = queued_run.capability_snapshot.get("model_capability")
+                queued_profile = self._profile_for_run(queued_run)
+                if queued_profile is None:
+                    raise ValueError("The reasoning level cannot be applied to this queued Run")
+                protocol = queued_profile.request_protocol
+                protocol_key = protocol.value if protocol in {RequestProtocol.CHAT_COMPLETIONS, RequestProtocol.RESPONSES} else None
+                if isinstance(queued_capability, dict):
+                    queued_levels = queued_capability.get("reasoning_levels_by_protocol")
+                    queued_level = (
+                        queued_levels.get(protocol_key)
+                        if protocol_key and isinstance(queued_levels, dict) and queued_levels
+                        else queued_capability.get("reasoning_level")
+                    )
+                else:
+                    queued_level = None
+                if queued_level != reasoning_level:
+                    raise ValueError("The reasoning level cannot be changed after a Run is queued")
             if agent_refs:
                 existing_agent = queued_run.capability_snapshot.get("agent")
                 existing_refs = tuple(existing_agent.get("refs", []) if isinstance(existing_agent, dict) else [])
@@ -665,7 +686,11 @@ class RuntimeService:
         if agent_profile and selected_agent_mode == "direct" and agent_profile.model and profile:
             profile = profile.model_copy(update={"model": agent_profile.model})
         snapshot = self._snapshot(profile)
-        capability_snapshot = self._capability_snapshot(profile, permission_policy)
+        capability_snapshot = self._capability_snapshot(
+            profile,
+            permission_policy,
+            reasoning_level=reasoning_level,
+        )
         skill_sources = self.skill_manager.sources_for_runtime(project)
         if agent_profiles:
             agent_snapshot = self._assemble_agent_snapshot(
@@ -715,6 +740,7 @@ class RuntimeService:
         *,
         agent_mode: str | None = None,
         explicit_agent: str | None = None,
+        reasoning_level: str | None = None,
         im_source: dict[str, Any] | None = None,
         billing_account_id: str | None = None,
         web_catalog_admin_id: str | None = None,
@@ -732,6 +758,7 @@ class RuntimeService:
                 attachment_ids,
                 agent_mode=agent_mode,
                 explicit_agent=explicit_agent,
+                reasoning_level=reasoning_level,
                 im_source=im_source,
                 billing_account_id=billing_account_id,
                 web_catalog_admin_id=web_catalog_admin_id,
@@ -1009,8 +1036,44 @@ class RuntimeService:
             snapshot["mode"] = "demo"
         return snapshot
 
-    def _capability_snapshot(self, profile, permission_policy=None):
+    def _capability_snapshot(self, profile, permission_policy=None, *, reasoning_level: str | None = None):
         capability = self.store.model_capability_for_profile(profile.id, profile.model) if profile else None
+        if reasoning_level is not None:
+            if profile is None:
+                raise ValueError("A model profile is required to override reasoning level")
+            if capability is None:
+                timestamp = datetime.now(timezone.utc)
+                capability = ModelCapability(
+                    profile_id=profile.id,
+                    model_id=profile.model,
+                    context_window=None,
+                    vision_input=False,
+                    source=ModelCapabilitySource.UNKNOWN,
+                    vision_source=ModelCapabilitySource.UNKNOWN,
+                    discovered_at=timestamp,
+                    updated_at=timestamp,
+                )
+            protocol = profile.request_protocol
+            option = next(
+                (item for item in profile.model_parameter_config.reasoning_levels_for_protocol(protocol) if item.id == reasoning_level),
+                None,
+            )
+            if option is None:
+                raise ValueError(f"Reasoning level {reasoning_level!r} is not configured for this Profile protocol")
+            protocol_key = protocol.value if protocol in {RequestProtocol.CHAT_COMPLETIONS, RequestProtocol.RESPONSES} else None
+            exclusions_by_protocol = capability.reasoning_level_exclusions_by_protocol
+            excluded_levels = (
+                exclusions_by_protocol.get(protocol_key, capability.reasoning_level_exclusions if not exclusions_by_protocol else [])
+                if protocol_key else capability.reasoning_level_exclusions
+            )
+            if reasoning_level in excluded_levels:
+                raise ValueError(f"Reasoning level {reasoning_level!r} is disabled for this model")
+            if protocol_key:
+                selected_levels = dict(capability.reasoning_levels_by_protocol)
+                selected_levels[protocol_key] = reasoning_level
+                capability = capability.model_copy(update={"reasoning_levels_by_protocol": selected_levels})
+            else:
+                capability = capability.model_copy(update={"reasoning_level": reasoning_level})
         snapshot = CapabilitySnapshotV1(
             tool_runtime={
                 "version": "native-v1",

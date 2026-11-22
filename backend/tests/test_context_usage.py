@@ -187,6 +187,43 @@ def test_run_snapshot_freezes_context_settings(tmp_path: Path):
     assert store.application_settings().enable_general_purpose_subagent is False
 
 
+def test_run_snapshot_applies_reasoning_level_override_without_changing_model_default(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({
+        "name": "Responses",
+        "model": "model-a",
+        "request_protocol": "responses",
+        "model_parameter_config": {
+            "reasoning_levels_by_protocol": {
+                "responses": [{"id": "low", "label": "Low", "parameters": {"reasoning": {"effort": "low", "summary": "auto"}}}],
+            },
+        },
+    })
+    service = RuntimeService(store)
+
+    snapshot = service._capability_snapshot(profile, reasoning_level="low")
+    saved_capability = store.model_capability_for_profile(profile.id, "model-a")
+
+    assert snapshot["model_capability"]["reasoning_levels_by_protocol"] == {"responses": "low"}
+    assert saved_capability.reasoning_levels_by_protocol == {}
+
+
+def test_run_snapshot_rejects_excluded_reasoning_level_override(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({
+        "name": "Chat Completions",
+        "model": "model-a",
+        "model_parameter_config": {
+            "reasoning_levels": [{"id": "low", "label": "Low", "parameters": {"reasoning_effort": "low"}}],
+        },
+    })
+    store.save_model_capability(profile.id, "model-a", context_window=10_000, reasoning_level_exclusions=["low"])
+    service = RuntimeService(store)
+
+    with pytest.raises(ValueError, match="disabled for this model"):
+        service._capability_snapshot(profile, reasoning_level="low")
+
+
 def test_retired_context_fields_are_rejected_by_public_requests(tmp_path: Path, monkeypatch):
     monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main

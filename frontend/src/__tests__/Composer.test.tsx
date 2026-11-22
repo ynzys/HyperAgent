@@ -264,6 +264,56 @@ describe("Composer conversation tool permissions", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "This chat's tool permission: Controlled access" })).toHaveAttribute("aria-busy", "false"));
   });
 });
+
+describe("Composer reasoning level override", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("sends the selected level as a one-run override", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    render(<Composer
+      conversationId="conversation-1"
+      project={null}
+      queueCount={0}
+      archived={false}
+      runActive={false}
+      compacting={false}
+      cancelling={false}
+      canStop={false}
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId="profile-1"
+      selectedModelId="model-1"
+      selectedModelCapability={undefined}
+      reasoningLevels={[
+        { id: "low", label: "Low", parameters: { reasoning_effort: "low" } },
+        { id: "high", label: "High", parameters: { reasoning_effort: "high" } },
+      ]}
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      onSend={onSend}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    const selector = screen.getByRole("button", { name: "Reasoning effort" });
+    expect(selector).toHaveTextContent("Model default");
+    fireEvent.click(selector);
+    const defaultOption = screen.getByRole("menuitemradio", { name: "Model default" });
+    expect(defaultOption).toHaveAttribute("aria-checked", "true");
+    expect(defaultOption).toHaveClass("selected");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
+    expect(selector).toHaveTextContent("Low");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use low effort" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Use low effort", undefined, undefined, undefined, undefined, "low"));
+    await waitFor(() => expect(selector).toHaveTextContent("Model default"));
+  });
+});
 describe("Composer message history", () => {
   afterEach(() => vi.restoreAllMocks());
 

@@ -22,7 +22,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 import app.runtime as runtime
-from app.models import ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, VisionInputState, permission_policy_for_preset, web_permission_policy_for_preset
+from app.models import ModelCapability, ModelParameterConfig, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, ReasoningLevelOption, RequestProtocol, VisionInputState, permission_policy_for_preset, web_permission_policy_for_preset
 from app.runtime import DeepAgentsAdapter, EffectiveThreadContext, ManualCompactionResult, RunRequest
 from app.skills import SkillDescriptor, SkillSources
 from app.tooling import ToolBinding, ToolBundle
@@ -1118,6 +1118,17 @@ def test_assistant_response_filter_excludes_tool_call_chunks_but_keeps_text():
     assert "".join(part.text for part in visible if part.kind == "visible") == "Visible response"
 
 
+def test_assistant_response_filter_flushes_visible_tail_at_tool_call_boundary():
+    response_filter = runtime.AssistantResponseFilter()
+
+    visible = response_filter.feed(AIMessageChunk(content="The previous sentence is complete."))
+    assert "".join(part.text for part in visible if part.kind == "visible") != "The previous sentence is complete."
+
+    visible.extend(response_filter.feed(AIMessageChunk(content="", tool_call_chunks=[{"name": "grep", "args": "{}"}])))
+
+    assert "".join(part.text for part in visible if part.kind == "visible") == "The previous sentence is complete."
+
+
 def test_capability_model_profile_uses_the_context_window_directly():
     now = datetime.now(timezone.utc)
     capability = ModelCapability(
@@ -1574,6 +1585,7 @@ def test_provider_native_chat_model_uses_langchain_provider_boundary(tmp_path: P
             provider=ModelProvider.GOOGLE_GENAI,
             base_url="https://gateway.example.test/gemini",
             model="gemini-2.5-pro",
+                model_parameter_config={"temperature_supported": True},
             api_key_env="HYDROAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
@@ -1622,6 +1634,7 @@ def test_openai_compatible_chat_model_uses_langchain_provider_boundary(tmp_path:
                 base_url="https://gateway.example.test/v1",
                 model="gpt-compatible",
                 request_protocol="responses",
+                model_parameter_config={"temperature_supported": True},
                 api_key_env="HYDROAGENT_TEST_API_KEY",
                 api_key_configured=True,
                 created_at=now,
@@ -1643,6 +1656,204 @@ def test_openai_compatible_chat_model_uses_langchain_provider_boundary(tmp_path:
         "timeout": 120.0,
         "use_responses_api": True,
     }
+
+
+@pytest.mark.parametrize(("provider", "parameter"), [
+    (ModelProvider.OPENAI_COMPATIBLE, {"reasoning_effort": "high"}),
+    (ModelProvider.ANTHROPIC, {"thinking": {"type": "enabled", "budget_tokens": 2048}}),
+    (ModelProvider.GOOGLE_GENAI, {"thinking_budget": 2048}),
+])
+def test_model_specific_reasoning_level_and_temperature_are_applied(tmp_path: Path, provider, parameter):
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="Provider",
+        provider=provider,
+        base_url="https://gateway.example.test/v1" if provider is ModelProvider.OPENAI_COMPATIBLE else "",
+        model="reasoning-model",
+        api_key_env="TEST_KEY",
+        temperature=0.2,
+        model_parameter_config=ModelParameterConfig(
+            temperature_supported=True,
+            temperature_min=0,
+            temperature_max=1,
+            temperature_step=0.1,
+            reasoning_levels=[ReasoningLevelOption(id="deep", label="Deep", parameters=parameter)],
+        ),
+        created_at=now,
+        updated_at=now,
+    )
+    capability = ModelCapability(
+        profile_id=profile.id,
+        model_id=profile.model,
+        temperature=0.65,
+        reasoning_level="deep",
+        discovered_at=now,
+        updated_at=now,
+    )
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=profile,
+        capability=capability,
+    )
+
+    options = runtime._provider_chat_model_options(request, "test-key", object() if provider is ModelProvider.OPENAI_COMPATIBLE else None)
+    runtime._apply_reasoning_level(options, request)
+
+    assert options["temperature"] == 0.65
+    assert {key: options[key] for key in parameter} == parameter
+
+
+def test_excluded_model_reasoning_level_is_rejected_at_runtime(tmp_path: Path):
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="Provider",
+        provider=ModelProvider.OPENAI_COMPATIBLE,
+        base_url="https://gateway.example.test/v1",
+        model="reasoning-model",
+        api_key_env="TEST_KEY",
+        model_parameter_config=ModelParameterConfig(reasoning_levels=[
+            ReasoningLevelOption(id="high", label="High", parameters={"reasoning_effort": "high"}),
+        ]),
+        created_at=now,
+        updated_at=now,
+    )
+    capability = ModelCapability(
+        profile_id=profile.id,
+        model_id=profile.model,
+        reasoning_level="high",
+        reasoning_level_exclusions=["high"],
+        discovered_at=now,
+        updated_at=now,
+    )
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=profile,
+        capability=capability,
+    )
+
+    with pytest.raises(ValueError, match="disabled for this model"):
+        runtime._apply_reasoning_level({}, request)
+
+
+def test_openai_compatible_reasoning_parameters_follow_the_selected_protocol(tmp_path: Path):
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="OpenAI-compatible",
+        provider=ModelProvider.OPENAI_COMPATIBLE,
+        base_url="https://gateway.example.test/v1",
+        model="reasoning-model",
+        api_key_env="TEST_KEY",
+        model_parameter_config=ModelParameterConfig(
+            reasoning_levels_by_protocol={
+                "chat_completions": [ReasoningLevelOption(id="high", label="High", parameters={"reasoning_effort": "high"})],
+                "responses": [ReasoningLevelOption(id="high", label="High", parameters={"reasoning": {"effort": "high"}})],
+            },
+        ),
+        created_at=now,
+        updated_at=now,
+    )
+    capability = ModelCapability(
+        profile_id=profile.id,
+        model_id=profile.model,
+        reasoning_levels_by_protocol={"chat_completions": "high", "responses": "high"},
+        discovered_at=now,
+        updated_at=now,
+    )
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=profile,
+        capability=capability,
+    )
+
+    chat_options = runtime._provider_chat_model_options(request, "test-key", object())
+    runtime._apply_reasoning_level(chat_options, request)
+    assert chat_options["reasoning_effort"] == "high"
+    assert "reasoning" not in chat_options
+
+    profile.request_protocol = RequestProtocol.RESPONSES
+    response_options = runtime._provider_chat_model_options(request, "test-key", object())
+    runtime._apply_reasoning_level(response_options, request)
+    assert response_options["reasoning"] == {"effort": "high"}
+    assert "reasoning_effort" not in response_options
+
+
+def test_unselected_model_reasoning_level_uses_model_default_without_sending_disable_parameters(tmp_path: Path):
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="OpenAI-compatible",
+        provider=ModelProvider.OPENAI_COMPATIBLE,
+        base_url="https://gateway.example.test/v1",
+        model="reasoning-model",
+        api_key_env="TEST_KEY",
+        model_parameter_config=ModelParameterConfig(
+            reasoning_levels_by_protocol={
+                "chat_completions": [ReasoningLevelOption(id="high", label="High", parameters={"reasoning_effort": "high"})],
+            },
+        ),
+        created_at=now,
+        updated_at=now,
+    )
+    capability = ModelCapability(
+        profile_id=profile.id,
+        model_id=profile.model,
+        reasoning_levels_by_protocol={},
+        reasoning_level_exclusions_by_protocol={"chat_completions": ["high"]},
+        discovered_at=now,
+        updated_at=now,
+    )
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=profile,
+        capability=capability,
+    )
+
+    options = runtime._provider_chat_model_options(request, "test-key", object())
+    runtime._apply_reasoning_level(options, request)
+
+    assert "reasoning_effort" not in options
+    assert "reasoning" not in options
+
+
+def test_provider_configuration_can_disable_temperature(tmp_path: Path):
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="Provider",
+        provider=ModelProvider.ANTHROPIC,
+        model="reasoning-model",
+        api_key_env="TEST_KEY",
+        temperature=0.2,
+        model_parameter_config=ModelParameterConfig(temperature_supported=False),
+        created_at=now,
+        updated_at=now,
+    )
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=profile,
+    )
+
+    options = runtime._provider_chat_model_options(request, "test-key")
+
+    assert "temperature" not in options
 
 
 def test_custom_openai_compatible_chat_completions_does_not_force_stream_usage(tmp_path: Path, monkeypatch):

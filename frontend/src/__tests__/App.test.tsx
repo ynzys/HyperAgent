@@ -815,7 +815,7 @@ describe("App transcript scrolling", () => {
     fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
     await screen.findByText("Just chat normally");
 
-    expect(screen.getAllByText("Running")).toHaveLength(2);
+    expect(screen.getByText("Thinking")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Hide process (0)" })).toBeInTheDocument();
     expect(document.querySelector(".run-activity-indicator")).not.toBeInTheDocument();
   });

@@ -122,6 +122,25 @@ describe("RunTimeline", () => {
     expect(screen.queryByText("execute")).not.toBeInTheDocument();
   });
 
+  it("shows model activity while a Run is active and keeps the tool name visible during tool calls", () => {
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      handler({ kind: "tool.started", sequence: 1, payload: { tool_call_id: "c1", tool: { name: "read_file" } } });
+      return { close: vi.fn() };
+    });
+
+    render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} activity="thinking" />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Running read_file");
+  });
+
+  it("shows thinking status while an active Run waits between model updates", () => {
+    vi.spyOn(api, "events").mockReturnValue({ close: vi.fn() });
+
+    render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} activity="thinking" />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Thinking");
+  });
+
   it("keeps the process collapsed in compact density until the reader asks", async () => {
     vi.spyOn(api, "events").mockImplementation((_runId, _handler) => ({ close: vi.fn() }));
     render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} density="compact" />);

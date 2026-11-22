@@ -49,9 +49,19 @@ const controlledPolicy: PermissionPolicy = {
 describe("Settings model capabilities", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  function renderSettings(activeProject?: Project, onModelCapabilitySaved?: (profileId: string, nextCapability: ModelCapability) => void) {
+  function renderSettings(activeProject?: Project, onModelCapabilitySaved?: (profileId: string, nextCapability: ModelCapability) => void, initialTab: "basic" | "provider" | "models" = "basic") {
     vi.spyOn(api, "publisherServiceStatus").mockResolvedValue({ state: "stopped", port: 8770 });
-    return render(<Settings profiles={[profile]} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onModelCapabilitySaved={onModelCapabilitySaved} onPermissionSaved={vi.fn()} />);
+    const view = render(<Settings profiles={[profile]} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onModelCapabilitySaved={onModelCapabilitySaved} onPermissionSaved={vi.fn()} />);
+    if (initialTab !== "basic") fireEvent.click(screen.getByRole("tab", { name: initialTab === "models" ? "Model capabilities" : "Provider parameters" }));
+    return view;
+  }
+
+  function openModelCapabilities() {
+    fireEvent.click(screen.getByRole("tab", { name: "Model capabilities" }));
+  }
+
+  function openBasicConfiguration() {
+    fireEvent.click(screen.getByRole("tab", { name: "Basic configuration" }));
   }
 
   it("announces successful admin actions in a transient status message", async () => {
@@ -70,7 +80,7 @@ describe("Settings model capabilities", () => {
       ...catalog,
       capabilities: [{ ...capability, context_window: null, vision_input: true, vision_state: "supported", source: "unknown", vision_source: "provider" }],
     });
-    renderSettings();
+    renderSettings(undefined, undefined, "models");
 
     const windowField = await screen.findByLabelText("Context window (tokens)");
     const supported = screen.getByRole("radio", { name: "Supported" });
@@ -86,12 +96,12 @@ describe("Settings model capabilities", () => {
   it("reports that a probe was saved immediately", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     vi.spyOn(api, "autoModelCapability").mockResolvedValue({ ...capability, context_window: 200_000, vision_input: true, vision_state: "supported", source: "provider" });
-    renderSettings();
+    renderSettings(undefined, undefined, "models");
 
     await screen.findByLabelText("Context window (tokens)");
     expect(screen.queryByText("Restored and saved.")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Auto" }));
+    fireEvent.click(screen.getByRole("button", { name: "Auto-detect and save maximum context window and vision support" }));
 
     await waitFor(() => expect(screen.getByText("Restored and saved.")).toBeInTheDocument());
 
@@ -108,8 +118,9 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(providerCatalog);
     // The refresh reports exactly what the catalog already held, so nothing but
     // the refresh signal can tell the form to re-align.
-    vi.spyOn(api, "previewProfileModels").mockResolvedValue(providerCatalog);
-    renderSettings();
+    const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(providerCatalog);
+    vi.spyOn(api, "saveProfileModelCatalog").mockResolvedValue(providerCatalog);
+    renderSettings(undefined, undefined, "models");
 
     const windowField = await screen.findByLabelText("Context window (tokens)");
     const vision = screen.getByRole("radio", { name: "Supported" });
@@ -120,10 +131,13 @@ describe("Settings model capabilities", () => {
     expect(windowField).toHaveValue(999);
     expect(vision).not.toBeChecked();
 
+    openBasicConfiguration();
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(previewProfileModels).toHaveBeenCalled());
+    openModelCapabilities();
 
-    await waitFor(() => expect(windowField).toHaveValue(32000));
-    expect(vision).toBeChecked();
+    await waitFor(() => expect(screen.getByLabelText("Context window (tokens)")).toHaveValue(32000));
+    expect(screen.getByRole("radio", { name: "Supported" })).toBeChecked();
   });
 
   it("applies a probe result over unsaved edits", async () => {
@@ -138,7 +152,7 @@ describe("Settings model capabilities", () => {
       vision_state: "supported",
       source: "provider",
     });
-    renderSettings();
+    renderSettings(undefined, undefined, "models");
 
     const vision = await screen.findByRole("radio", { name: "Supported" });
     await waitFor(() => expect(vision).toBeChecked());
@@ -147,13 +161,13 @@ describe("Settings model capabilities", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Not supported" }));
     expect(vision).not.toBeChecked();
 
-    fireEvent.click(screen.getByRole("button", { name: "Auto" }));
+    fireEvent.click(screen.getByRole("button", { name: "Auto-detect and save maximum context window and vision support" }));
 
     await waitFor(() => expect(vision).toBeChecked());
     expect(screen.getByLabelText("Context window (tokens)")).toHaveValue(200000);
   });
 
-  it("sends the detected vision flag so discovery can persist it", async () => {
+  it("persists detected vision flags when an existing profile refreshes", async () => {
     const discoveredCatalog: ModelCatalog = {
       base_url: profile.base_url,
       models: ["model-1", "vision-model", "unknown-model"],
@@ -165,23 +179,50 @@ describe("Settings model capabilities", () => {
     };
     vi.spyOn(api, "profileModels").mockResolvedValue(discoveredCatalog);
     const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(discoveredCatalog);
-    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue({ ...profile, model: "model-1" });
+    const saveCatalog = vi.spyOn(api, "saveProfileModelCatalog").mockResolvedValue(discoveredCatalog);
     renderSettings();
 
     await screen.findByRole("button", { name: "Refresh" });
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(previewProfileModels).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
-
-    await waitFor(() => expect(saveProfile).toHaveBeenCalled());
-    const payload = saveProfile.mock.calls.at(-1)?.[0] as { discovered_models?: Array<Record<string, unknown>> };
-    const byId = Object.fromEntries((payload.discovered_models || []).map((item) => [item.model_id, item]));
-    expect(Object.keys(byId).sort()).toEqual(["model-1", "unknown-model", "vision-model"]);
-    expect(byId["model-1"].vision_input).toBe(false);
-    expect(byId["vision-model"].vision_input).toBe(true);
+    await waitFor(() => expect(saveCatalog).toHaveBeenCalledWith("profile-1", [
+      { model_id: "model-1", context_window: 32_000, vision_input: false },
+      { model_id: "vision-model", context_window: 32_000, vision_input: true },
+      { model_id: "unknown-model", context_window: null, vision_input: null },
+    ]));
     // An unknown modality must stay unknown instead of being sent as "no images".
-    expect(byId["unknown-model"].vision_input).toBeNull();
+    expect(saveCatalog.mock.calls[0][1].find((item) => item.model_id === "unknown-model")?.vision_input).toBeNull();
+  });
+
+  it("keeps the saved model catalog when refresh fails or returns no models", async () => {
+    const saveCatalog = vi.spyOn(api, "saveProfileModelCatalog");
+    vi.spyOn(api, "previewProfileModels").mockResolvedValue({ base_url: profile.base_url, models: [], capabilities: [] });
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    renderSettings();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The endpoint returned no models. The existing model list was kept.");
+    expect(screen.getByLabelText("Model list (selected model is the default) (2)")).toHaveValue("model-1");
+    expect(saveCatalog).not.toHaveBeenCalled();
+  });
+
+  it("keeps the saved model catalog when persisting a successful refresh fails", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "previewProfileModels").mockResolvedValue({
+      base_url: profile.base_url,
+      models: ["new-model"],
+      capabilities: [{ model_id: "new-model", context_window: 64_000, vision_input: false, source: "provider", vision_state: "unsupported" }],
+    });
+    const saveCatalog = vi.spyOn(api, "saveProfileModelCatalog").mockRejectedValue(new Error("Catalog write failed"));
+    renderSettings();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Catalog write failed");
+    expect(saveCatalog).toHaveBeenCalledWith("profile-1", [{ model_id: "new-model", context_window: 64_000, vision_input: false }]);
+    expect(screen.getByLabelText("Model list (selected model is the default) (2)")).toHaveValue("model-1");
   });
 
   it("labels the capability source and can restore the advertised window", async () => {
@@ -194,12 +235,12 @@ describe("Settings model capabilities", () => {
       context_window: 200_000,
       source: "provider",
     });
-    renderSettings();
+    renderSettings(undefined, undefined, "models");
 
     await waitFor(() => expect(screen.getByLabelText("Context window (tokens)")).toHaveValue(12000));
     expect(screen.getByText("Manual")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Auto" }));
+    fireEvent.click(screen.getByRole("button", { name: "Auto-detect and save maximum context window and vision support" }));
 
     await waitFor(() => expect(autoModelCapability).toHaveBeenCalledWith("profile-1", "model-1"));
     await waitFor(() => expect(screen.getByLabelText("Context window (tokens)")).toHaveValue(200000));
@@ -211,10 +252,10 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "autoModelCapability").mockRejectedValue(
       new ApiError("This endpoint advertises no context window or vision support for model-1", "capability_not_advertised", 400),
     );
-    renderSettings();
+    renderSettings(undefined, undefined, "models");
 
     await screen.findByLabelText("Context window (tokens)");
-    fireEvent.click(screen.getByRole("button", { name: "Auto" }));
+    fireEvent.click(screen.getByRole("button", { name: "Auto-detect and save maximum context window and vision support" }));
 
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent("This endpoint advertises no context window or vision support for model-1, so nothing can be restored."),
@@ -224,10 +265,10 @@ describe("Settings model capabilities", () => {
   it("keeps an unmapped Runtime error message as-is", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     vi.spyOn(api, "autoModelCapability").mockRejectedValue(new Error("Model discovery failed (401)"));
-    renderSettings();
+    renderSettings(undefined, undefined, "models");
 
     await screen.findByLabelText("Context window (tokens)");
-    fireEvent.click(screen.getByRole("button", { name: "Auto" }));
+    fireEvent.click(screen.getByRole("button", { name: "Auto-detect and save maximum context window and vision support" }));
 
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Model discovery failed (401)"));
   });
@@ -236,7 +277,7 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue({ ...capability, context_window: 65536 });
     const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue(profile);
-    renderSettings();
+    renderSettings(undefined, undefined, "models");
 
     fireEvent.change(await screen.findByLabelText(/Context window \(tokens\)/), { target: { value: "65536" } });
     fireEvent.click(screen.getByRole("button", { name: "Save model capability" }));
@@ -244,7 +285,10 @@ describe("Settings model capabilities", () => {
     await waitFor(() => expect(saveModelCapability).toHaveBeenCalledWith("profile-1", {
       model_id: "model-1",
       context_window: 65536,
-      vision_state: "unsupported",
+      temperature: null,
+      reasoning_level: null,
+      reasoning_level_exclusions: [],
+      request_protocol: "chat_completions",
     }));
     expect(saveProfile).not.toHaveBeenCalled();
   });
@@ -254,7 +298,7 @@ describe("Settings model capabilities", () => {
     const savedCapability = { ...capability, vision_input: true, vision_state: "supported" as const };
     vi.spyOn(api, "saveModelCapability").mockResolvedValue(savedCapability);
     const onModelCapabilitySaved = vi.fn();
-    renderSettings(undefined, onModelCapabilitySaved);
+    renderSettings(undefined, onModelCapabilitySaved, "models");
 
     fireEvent.click(await screen.findByRole("radio", { name: "Supported" }));
     fireEvent.click(screen.getByRole("button", { name: "Save model capability" }));
@@ -274,39 +318,228 @@ describe("Settings model capabilities", () => {
     expect(request).not.toHaveProperty("context_window");
     expect(request).not.toHaveProperty("output_token_reserve");
     expect(request).not.toHaveProperty("discovered_models");
+    expect(request).not.toHaveProperty("temperature");
+    expect(request).not.toHaveProperty("model_parameter_config");
   });
 
-  it("persists a new profile's previewed model catalog when saving", async () => {
+  it("saves visually configured reasoning levels and provider parameters", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const saveParameters = vi.spyOn(api, "saveProfileModelParameters").mockResolvedValue({
+      ...profile,
+      model_parameter_config: {
+        temperature_supported: true,
+        temperature_min: 0,
+        temperature_max: 2,
+        temperature_step: 0.1,
+        reasoning_levels: [],
+        reasoning_levels_by_protocol: {
+          chat_completions: [{ id: "high", label: "High", parameters: { reasoning_effort: "high" } }],
+        },
+      },
+    });
+    renderSettings(undefined, undefined, "provider");
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "Add reasoning level" }))[0]);
+    fireEvent.change(screen.getAllByLabelText("ID").at(-1)!, { target: { value: "high" } });
+    fireEvent.change(screen.getAllByLabelText("Display name").at(-1)!, { target: { value: "High" } });
+    fireEvent.change(screen.getAllByLabelText("Provider parameter").at(-1)!, { target: { value: "reasoning_effort" } });
+    fireEvent.change(screen.getAllByLabelText("Parameter value").at(-1)!, { target: { value: "high" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save provider parameters" }));
+
+    await waitFor(() => expect(saveParameters).toHaveBeenCalledWith("profile-1", expect.objectContaining({
+      temperature: 0.2,
+      model_parameter_config: expect.objectContaining({
+        reasoning_levels_by_protocol: {
+          chat_completions: [{ id: "high", label: "High", parameters: { reasoning_effort: "high" } }],
+        },
+      }),
+    })));
+  });
+
+  it("stores OpenAI-compatible reasoning levels separately for each request protocol", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const saveParameters = vi.spyOn(api, "saveProfileModelParameters").mockResolvedValue(profile);
+    renderSettings();
+
+    fireEvent.change(await screen.findByLabelText("Request protocol"), { target: { value: "responses" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Provider parameters" }));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Add reasoning level" }))[0]);
+    fireEvent.change(screen.getAllByLabelText("ID").at(-1)!, { target: { value: "high" } });
+    fireEvent.change(screen.getAllByLabelText("Display name").at(-1)!, { target: { value: "High" } });
+    fireEvent.change(screen.getAllByLabelText("Provider parameter").at(-1)!, { target: { value: "reasoning" } });
+    fireEvent.change(screen.getAllByLabelText("Value type").at(-1)!, { target: { value: "json" } });
+    fireEvent.change(screen.getAllByLabelText("Parameter value").at(-1)!, { target: { value: '{"effort":"high"}' } });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Chat Completions" }));
+    expect(screen.queryByLabelText("Provider parameter")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Responses" }));
+    expect(screen.getByLabelText("Provider parameter")).toHaveValue("reasoning");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save provider parameters" }));
+    await waitFor(() => expect(saveParameters).toHaveBeenCalledWith("profile-1", expect.objectContaining({
+      model_parameter_config: expect.objectContaining({
+        reasoning_levels: [],
+        reasoning_levels_by_protocol: {
+          responses: [{ id: "high", label: "High", parameters: { reasoning: { effort: "high" } } }],
+        },
+      }),
+    })));
+  });
+
+  it("places temperature support before its values and explains the allowed range", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    renderSettings(undefined, undefined, "provider");
+
+    const support = await screen.findByLabelText("Enable custom temperature");
+    expect(support).not.toBeChecked();
+    const defaultTemperature = screen.getByText("Provider default temperature").closest("label")!;
+    const temperatureFields = defaultTemperature.parentElement!;
+    expect(Boolean(support.closest("label")!.compareDocumentPosition(defaultTemperature) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(temperatureFields).toHaveClass("supplier-temperature-fields");
+    expect(temperatureFields.querySelectorAll("label")).toHaveLength(4);
+    expect(screen.getByText("The minimum and maximum limit the provider and model-specific temperature values.")).toBeInTheDocument();
+  });
+
+  it("collapses reasoning level details and expands when adding a level", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    renderSettings(undefined, undefined, "provider");
+
+    const toggle = await screen.findByRole("button", { name: "Reasoning levels" });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Add levels for this provider and set the matching parameter names and values.")).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Add levels for this provider and set the matching parameter names and values.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Add reasoning level" })[0]);
+
+    expect(screen.getByRole("button", { name: /Reasoning levels \(1\)/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByLabelText("ID")).toBeInTheDocument();
+    expect(screen.getByLabelText("Provider parameter")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove this parameter" })).not.toBeInTheDocument();
+  });
+
+  it("keeps one parameter row per level and only shows parameter deletion when there are extras", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    renderSettings(undefined, undefined, "provider");
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "Add reasoning level" }))[0]);
+    expect(screen.getAllByLabelText("Provider parameter")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Remove this parameter" })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Provider parameter"), { target: { value: "effort" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add parameter" }));
+    expect(screen.getAllByLabelText("Provider parameter")).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Remove this parameter" })).toHaveLength(2);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove this parameter" })[0]);
+    expect(screen.getAllByLabelText("Provider parameter")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Remove this parameter" })).not.toBeInTheDocument();
+  });
+
+  it("adds a reasoning level from the button below the list", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    renderSettings(undefined, undefined, "provider");
+
+    const addButtons = await screen.findAllByRole("button", { name: "Add reasoning level" });
+    fireEvent.click(addButtons.at(-1)!);
+
+    expect(screen.getAllByRole("region", { name: /^Reasoning level \d+$/ })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Add reasoning level" })).toHaveLength(2);
+  });
+
+  it("requires unique reasoning level IDs before saving", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const saveParameters = vi.spyOn(api, "saveProfileModelParameters").mockResolvedValue(profile);
+    renderSettings(undefined, undefined, "provider");
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "Add reasoning level" }))[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Add reasoning level" })[0]);
+    fireEvent.change(screen.getAllByLabelText("ID")[0], { target: { value: "same" } });
+    fireEvent.change(screen.getAllByLabelText("Display name")[0], { target: { value: "First" } });
+    fireEvent.change(screen.getAllByLabelText("ID")[1], { target: { value: "same" } });
+    fireEvent.change(screen.getAllByLabelText("Display name")[1], { target: { value: "Second" } });
+    fireEvent.change(screen.getAllByLabelText("Provider parameter")[0], { target: { value: "effort" } });
+    fireEvent.change(screen.getAllByLabelText("Provider parameter")[1], { target: { value: "effort" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save provider parameters" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Reasoning level internal IDs must be unique.");
+    expect(saveParameters).not.toHaveBeenCalled();
+  });
+
+  it("persists an existing profile refresh without coupling it to a later profile save", async () => {
+    const previewCatalog: ModelCatalog = {
+      base_url: profile.base_url,
+      models: ["model-1", "model-b"],
+      capabilities: [
+        { model_id: "model-1", context_window: null, vision_input: false, source: "unknown", vision_state: "unknown" },
+        { model_id: "model-b", context_window: 128_000, vision_input: false, source: "provider", vision_state: "unsupported" },
+      ],
+    };
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(previewCatalog);
+    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue(profile);
+    const saveCatalog = vi.spyOn(api, "saveProfileModelCatalog").mockResolvedValue(previewCatalog);
+    renderSettings();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(previewProfileModels).toHaveBeenCalled());
+
+    await waitFor(() => expect(saveCatalog).toHaveBeenCalledWith("profile-1", [
+      { model_id: "model-1", context_window: null, vision_input: null },
+      { model_id: "model-b", context_window: 128_000, vision_input: false },
+    ]));
+
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await waitFor(() => expect(saveProfile).toHaveBeenCalled());
+    expect(saveProfile.mock.calls[0][0]).not.toHaveProperty("discovered_models");
+    expect(saveProfile.mock.calls[0][0]).not.toHaveProperty("temperature");
+    expect(saveProfile.mock.calls[0][0]).not.toHaveProperty("model_parameter_config");
+    expect(saveCatalog.mock.invocationCallOrder[0]).toBeLessThan(saveProfile.mock.invocationCallOrder[0]);
+  });
+
+  it("saves previewed models atomically with a new profile", async () => {
     const previewCatalog: ModelCatalog = {
       base_url: "https://models.example.test/v1",
       models: ["model-a", "model-b"],
       capabilities: [
-        { model_id: "model-a", context_window: null, vision_input: false, source: "unknown", vision_state: "unknown" },
+        { model_id: "model-a", context_window: null, vision_input: null, source: "unknown", vision_state: "unknown" },
         { model_id: "model-b", context_window: 128_000, vision_input: false, source: "provider", vision_state: "unsupported" },
       ],
     };
-    const saved = { ...profile, id: "new-profile", model: "model-a", base_url: previewCatalog.base_url };
+    const savedProfile = { ...profile, id: "new-profile", model: "model-a", base_url: previewCatalog.base_url };
     const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(previewCatalog);
-    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue(saved);
-    const onSaved = vi.fn().mockResolvedValue(undefined);
-    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
+    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue(savedProfile);
+    const props = {
+      theme: "dark" as const,
+      resolvedTheme: "dark" as const,
+      accent: "neutral" as const,
+      chatDensity: "standard" as const,
+      webCapabilityDefaults: { webSearchEnabled: true, webResearchEnabled: false },
+      onChatDensityChange: vi.fn(),
+      onWebCapabilityDefaultsChange: vi.fn(),
+      onClose: vi.fn(),
+      onThemeChange: vi.fn(),
+      onAccentChange: vi.fn(),
+      onSaved: vi.fn().mockResolvedValue(undefined),
+      onPermissionSaved: vi.fn(),
+    };
+    const view = render(<Settings profiles={[]} {...props} />);
 
     fireEvent.change(screen.getByLabelText("Connection name"), { target: { value: "New connection" } });
     fireEvent.change(screen.getByLabelText("API URL"), { target: { value: previewCatalog.base_url } });
     fireEvent.change(screen.getByPlaceholderText("Paste API key"), { target: { value: "test-key" } });
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(previewProfileModels).toHaveBeenCalled());
-
     fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
     await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
-      model: "model-a",
       discovered_models: [
         { model_id: "model-a", context_window: null, vision_input: null },
         { model_id: "model-b", context_window: 128_000, vision_input: false },
       ],
     })));
-    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
-    expect(saveProfile.mock.invocationCallOrder[0]).toBeLessThan(onSaved.mock.invocationCallOrder[0]);
+    expect(screen.getByLabelText("Model list (selected model is the default) (2)")).toHaveValue("model-a");
   });
 
   it("sets the network capabilities new sessions start with", async () => {
@@ -333,7 +566,7 @@ describe("Settings model capabilities", () => {
     expect(onWebCapabilityDefaultsChange).toHaveBeenLastCalledWith({ webSearchEnabled: false, webResearchEnabled: false });
   });
 
-  it("discovers models from the edited saved profile and persists that result without a second refresh", async () => {
+  it("persists a successful refresh from edited saved profile fields immediately", async () => {
     const refreshedCatalog: ModelCatalog = {
       base_url: "https://new-api.example.test/v1",
       models: ["new-model"],
@@ -342,6 +575,7 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(refreshedCatalog);
     const refreshProfileModels = vi.spyOn(api, "refreshProfileModels");
+    const saveCatalog = vi.spyOn(api, "saveProfileModelCatalog").mockResolvedValue(refreshedCatalog);
     const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue({ ...profile, base_url: refreshedCatalog.base_url, model: "new-model" });
     renderSettings();
 
@@ -355,13 +589,16 @@ describe("Settings model capabilities", () => {
       api_key: "replacement-key",
     })));
     expect(refreshProfileModels).not.toHaveBeenCalled();
+    await waitFor(() => expect(saveCatalog).toHaveBeenCalledWith(profile.id, [
+      { model_id: "new-model", context_window: 128_000, vision_input: false },
+    ]));
 
     fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
     await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
       base_url: refreshedCatalog.base_url,
       model: "new-model",
-      discovered_models: [{ model_id: "new-model", context_window: 128_000, vision_input: false }],
     })));
+    expect(saveProfile.mock.calls[0][0]).not.toHaveProperty("discovered_models");
   });
 
   it("refreshes provider-native model catalogs before saving", async () => {
@@ -407,7 +644,7 @@ describe("Settings model capabilities", () => {
       transport_mode: "proxy",
       proxy_url: "http://127.0.0.1:7890",
     })));
-    expect(await screen.findByLabelText("Model list (selected model is the default)")).toHaveValue("claude-sonnet-4-5");
+    expect(await screen.findByLabelText(/^Model list \(selected model is the default\)/)).toHaveValue("claude-sonnet-4-5");
     fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
 
     await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
@@ -417,17 +654,20 @@ describe("Settings model capabilities", () => {
       request_protocol: "provider_native",
       transport_mode: "proxy",
       proxy_url: "http://127.0.0.1:7890",
+    })));
+    expect(saveProfile.mock.calls[0][0]).toMatchObject({
       discovered_models: [
         { model_id: "claude-sonnet-4-5", context_window: null, vision_input: null },
         { model_id: "claude-opus-4-5", context_window: null, vision_input: null },
       ],
-    })));
+    });
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
   });
 
-  it("detects the request protocol from its own button and keeps Refresh list-only", async () => {
+  it("detects the request protocol independently from model refresh", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(catalog);
+    const saveCatalog = vi.spyOn(api, "saveProfileModelCatalog").mockResolvedValue(catalog);
     const detectProfileProtocol = vi.spyOn(api, "detectProfileProtocol").mockResolvedValue({
       base_url: profile.base_url,
       request_protocol: "responses",
@@ -441,6 +681,7 @@ describe("Settings model capabilities", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
 
     await waitFor(() => expect(previewProfileModels).toHaveBeenCalled());
+    await waitFor(() => expect(saveCatalog).toHaveBeenCalledWith("profile-1", expect.any(Array)));
     expect(detectProfileProtocol).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Request protocol")).toHaveValue("chat_completions");
     expect(screen.queryByText(/supports Responses/)).not.toBeInTheDocument();
@@ -554,7 +795,7 @@ describe("Settings model capabilities", () => {
     expect(screen.getByLabelText("Request protocol")).toHaveValue("chat_completions");
   });
 
-  it("detects the protocol without an API key", async () => {
+  it("keeps protocol detection disabled until an API key is available", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const detectProfileProtocol = vi.spyOn(api, "detectProfileProtocol").mockResolvedValue({
       base_url: profile.base_url,
@@ -564,14 +805,24 @@ describe("Settings model capabilities", () => {
     render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
 
     fireEvent.change(screen.getByLabelText("API URL"), { target: { value: "https://relay.example.test/v1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Detect" }));
-
-    await waitFor(() => expect(detectProfileProtocol).toHaveBeenCalledWith(expect.objectContaining({
-      base_url: "https://relay.example.test/v1",
-      api_key: undefined,
-    })));
-    await waitFor(() => expect(screen.getByLabelText("Request protocol")).toHaveValue("responses"));
+    const detectButton = screen.getByRole("button", { name: "Detect" });
+    expect(detectButton).toBeDisabled();
+    expect(detectButton).toHaveAttribute("title", "Enter or save an API key to detect the protocol");
+    fireEvent.click(detectButton);
+    expect(detectProfileProtocol).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+  });
+
+  it("places the API key before protocol detection", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    renderSettings();
+
+    const apiKeyInput = await screen.findByPlaceholderText("Enter a replacement to change it.");
+    const connectionRoute = screen.getByLabelText("Connection route");
+    const protocolInput = screen.getByLabelText("Request protocol");
+    expect(Boolean(apiKeyInput.compareDocumentPosition(connectionRoute) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(connectionRoute.compareDocumentPosition(protocolInput) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(screen.getByRole("button", { name: "Detect" })).toBeEnabled();
   });
 
   it("shows a saved provider-native profile's actual API URL", async () => {
@@ -588,7 +839,7 @@ describe("Settings model capabilities", () => {
     render(<Settings profiles={[geminiProfile]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
 
     expect(await screen.findByLabelText("API URL")).toHaveValue("https://gateway.example.test/gemini");
-    const modelList = await screen.findByLabelText("Model list (selected model is the default)");
+    const modelList = await screen.findByLabelText(/^Model list \(selected model is the default\)/);
     expect(modelList.tagName).toBe("SELECT");
     expect(modelList).toHaveValue("gemini-2.5-pro");
     expect(screen.getByRole("button", { name: "Remove this model" })).toBeInTheDocument();
@@ -608,12 +859,21 @@ describe("Settings model capabilities", () => {
 
     render(<Settings profiles={[geminiProfile]} catalogs={{ [geminiProfile.id]: { base_url: geminiProfile.base_url, models: ["gemini-3.5-pro", "gemini-2.5-pro"], capabilities: [] } }} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
 
-    const modelList = await screen.findByLabelText("Model list (selected model is the default)") as HTMLSelectElement;
+    const modelList = await screen.findByLabelText(/^Model list \(selected model is the default\)/) as HTMLSelectElement;
     expect(modelList.tagName).toBe("SELECT");
     expect([...modelList.options].map((option) => option.value).filter(Boolean)).toEqual(["gemini-3.5-pro", "gemini-2.5-pro"]);
-    expect(screen.getByRole("button", { name: "Remove this model" })).toBeInTheDocument();
-    expect(screen.getByText("This configuration has 2 cached models")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Model capabilities", level: 3 })).toBeInTheDocument();
+    const removeModelButton = screen.getByRole("button", { name: "Remove this model" });
+    const refreshButton = screen.getByRole("button", { name: "Refresh" });
+    expect(removeModelButton.parentElement).toBe(refreshButton.parentElement);
+    expect(Boolean(removeModelButton.compareDocumentPosition(refreshButton) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    openModelCapabilities();
+    expect(screen.queryByLabelText("Add model manually")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save model list" })).not.toBeInTheDocument();
+    openBasicConfiguration();
+    expect(screen.getByLabelText("Model list (selected model is the default) (2)")).toBeInTheDocument();
+    openModelCapabilities();
+    expect(screen.getByRole("region", { name: "Model capabilities" })).toBeInTheDocument();
   });
 
   it("hydrates the saved provider-native profile after profiles arrive asynchronously", async () => {
@@ -632,10 +892,11 @@ describe("Settings model capabilities", () => {
     view.rerender(<Settings profiles={[geminiProfile]} catalogs={{ [geminiProfile.id]: { base_url: geminiProfile.base_url, models: ["gemini-3.5-pro", "gemini-2.5-pro"], capabilities: [] } }} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
 
     await waitFor(() => expect(screen.getByLabelText("API URL")).toHaveValue(geminiProfile.base_url));
-    const modelList = screen.getByLabelText("Model list (selected model is the default)") as HTMLSelectElement;
+    const modelList = screen.getByLabelText(/^Model list \(selected model is the default\)/) as HTMLSelectElement;
     expect(modelList.tagName).toBe("SELECT");
     expect([...modelList.options].map((option) => option.value).filter(Boolean)).toEqual(["gemini-3.5-pro", "gemini-2.5-pro"]);
     expect(screen.getByRole("button", { name: "Remove this model" })).toBeInTheDocument();
+    openModelCapabilities();
   });
 
   it("keeps a saved provider-native default model when adding another model from an empty catalog", async () => {
@@ -652,7 +913,7 @@ describe("Settings model capabilities", () => {
     const onSaved = vi.fn().mockResolvedValue(undefined);
     render(<Settings profiles={[geminiProfile]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
 
-    const initialModelList = await screen.findByLabelText("Model list (selected model is the default)");
+    const initialModelList = await screen.findByLabelText(/^Model list \(selected model is the default\)/);
     expect(initialModelList.tagName).toBe("SELECT");
     expect(initialModelList).toHaveValue("gemini-3.5-pro");
 
@@ -660,7 +921,7 @@ describe("Settings model capabilities", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    const updatedModelList = screen.getByLabelText("Model list (selected model is the default)") as HTMLSelectElement;
+    const updatedModelList = screen.getByLabelText(/^Model list \(selected model is the default\)/) as HTMLSelectElement;
     expect([...updatedModelList.options].map((option) => option.value).filter(Boolean)).toEqual(["gemini-3.5-pro", "gemini-2.5-pro"]);
     expect(updatedModelList).toHaveValue("gemini-2.5-pro");
   });
@@ -692,14 +953,27 @@ describe("Settings model capabilities", () => {
     const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue({ model_id: "manual-model", context_window: null, vision_input: false, source: "manual", vision_state: "unknown" });
     const onSaved = vi.fn().mockResolvedValue(undefined);
     render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
-
     fireEvent.change(await screen.findByLabelText("Add model manually"), { target: { value: "manual-model" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
 
     await waitFor(() => expect(saveModelCapability).toHaveBeenCalledWith("profile-1", { model_id: "manual-model", context_window: null, vision_state: "unknown" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    const select = await screen.findByDisplayValue("manual-model");
-    expect(select).toBeInTheDocument();
+    expect(await screen.findByLabelText(/^Model list \(selected model is the default\)/)).toHaveValue("manual-model");
+  });
+
+  it("saves a manually added model with a new profile", async () => {
+    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue({ ...profile, id: "new-profile", model: "manual-model" });
+    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText("API URL"), { target: { value: "https://models.example.test/v1" } });
+    fireEvent.change(screen.getByLabelText("Add model manually"), { target: { value: "manual-model" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
+      model: "manual-model",
+      discovered_models: [{ model_id: "manual-model", context_window: null, vision_input: null }],
+    })));
   });
 
   it("removes the selected model and auto-selects another one", async () => {
@@ -712,7 +986,7 @@ describe("Settings model capabilities", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove this model" }));
 
     await waitFor(() => expect(deleteModelCapability).toHaveBeenCalledWith("profile-1", "model-1"));
-    await waitFor(() => expect(screen.getByLabelText("Model list (selected model is the default)")).toHaveValue("model-2"));
+    await waitFor(() => expect(screen.getByLabelText(/^Model list \(selected model is the default\)/)).toHaveValue("model-2"));
   });
 
   it("removes the last selected model without re-adding the old profile default", async () => {
@@ -725,7 +999,7 @@ describe("Settings model capabilities", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove this model" }));
 
     await waitFor(() => expect(deleteModelCapability).toHaveBeenCalledWith("profile-1", "model-1"));
-    await waitFor(() => expect(screen.getByLabelText("Model list (selected model is the default)")).toHaveValue(""));
+    await waitFor(() => expect(screen.getByLabelText(/^Model list \(selected model is the default\)/)).toHaveValue(""));
     expect(screen.queryByRole("button", { name: "Remove this model" })).not.toBeInTheDocument();
   });
 

@@ -349,14 +349,14 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
               return <Fragment key={message.id}>
                 <MessageView message={message} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} {...editHandlersFor(message.id)} />
                 {turns.map(({ run, answers }) => <Fragment key={run.id}>
-                  <RunTimeline run={run} approvals={detail.approvals} density={chatDensity} onOpenPath={openProcessPath} />
+                  <RunTimeline run={run} approvals={detail.approvals} density={chatDensity} onOpenPath={openProcessPath} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />
                   {answers.map((answer) => <MessageView key={answer.id} message={answer} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} />)}
                 </Fragment>)}
               </Fragment>;
             })
             : <div className="start-copy">{t("chat.ready")}</div>}
-          {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} density={chatDensity} onOpenPath={openProcessPath} />)}
-          {timelineRun && ![...runTimelineGroups.byMessage.values()].some((runs) => runs.some((run) => run.id === timelineRun.id)) && !runTimelineGroups.orphaned.some((run) => run.id === timelineRun.id) && <RunTimeline run={timelineRun} approvals={detail.approvals} density={chatDensity} onOpenPath={openProcessPath} />}
+          {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} density={chatDensity} onOpenPath={openProcessPath} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />)}
+          {timelineRun && ![...runTimelineGroups.byMessage.values()].some((runs) => runs.some((run) => run.id === timelineRun.id)) && !runTimelineGroups.orphaned.some((run) => run.id === timelineRun.id) && <RunTimeline run={timelineRun} approvals={detail.approvals} density={chatDensity} onOpenPath={openProcessPath} activity={isRunning ? "thinking" : undefined} />}
           {showRunActivityIndicator && <RunActivityIndicator status={currentRun?.status || detail.conversation.active_run_status} />}
           {visiblePendingApprovals.map((approval: Approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={onDecideApproval} />)}
           </div>

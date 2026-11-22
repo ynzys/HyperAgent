@@ -36,6 +36,7 @@ from .models import (
     ModelCapability,
     ModelCapabilitySource,
     ModelProfile,
+    ModelParameterConfig,
     ModelProvider,
     Project,
     ProjectPermissionPreset,
@@ -71,8 +72,9 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 32
+SCHEMA_VERSION = 35
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
+_UNCHANGED = object()
 
 # Run states that mean "this conversation is busy right now".
 _ACTIVE_RUN_STATUSES = (
@@ -246,6 +248,7 @@ class Store:
               request_protocol TEXT NOT NULL DEFAULT 'chat_completions' CHECK (request_protocol IN ('chat_completions', 'responses', 'provider_native')),
               transport_mode TEXT NOT NULL DEFAULT 'system' CHECK (transport_mode IN ('system', 'direct', 'proxy')),
               proxy_url TEXT NOT NULL DEFAULT '',
+              model_parameter_config_json TEXT NOT NULL DEFAULT '{}',
               is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS model_catalog (
@@ -255,6 +258,11 @@ class Store:
               vision_input INTEGER NOT NULL DEFAULT 0,
               capability_source TEXT NOT NULL DEFAULT 'unknown',
               vision_source TEXT NOT NULL DEFAULT 'unknown',
+              temperature REAL,
+              reasoning_level TEXT,
+              reasoning_level_exclusions_json TEXT NOT NULL DEFAULT '[]',
+              reasoning_levels_by_protocol_json TEXT NOT NULL DEFAULT '{}',
+              reasoning_level_exclusions_by_protocol_json TEXT NOT NULL DEFAULT '{}',
               discovered_at TEXT NOT NULL, updated_at TEXT NOT NULL,
               PRIMARY KEY (profile_id, model_id)
             );
@@ -588,6 +596,9 @@ class Store:
         self._ensure_realtime_speech_profile_columns()
         if version < 30:
             self._migrate_conversation_permission_policies()
+        if version < 35:
+            self._migrate_model_parameter_configuration()
+            self._migrate_protocol_reasoning_levels()
         self._assert_baseline_schema()
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
@@ -1043,6 +1054,81 @@ class Store:
                 "ALTER TABLE model_catalog ADD COLUMN vision_source TEXT NOT NULL DEFAULT 'unknown'"
             )
 
+    def _migrate_model_parameter_configuration(self) -> None:
+        """Add supplier-level parameter definitions and model-level defaults."""
+
+        profile_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_profiles)")}
+        if "model_parameter_config_json" not in profile_columns:
+            self.conn.execute(
+                "ALTER TABLE model_profiles ADD COLUMN model_parameter_config_json TEXT NOT NULL DEFAULT '{}'"
+            )
+        catalog_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_catalog)")}
+        if "temperature" not in catalog_columns:
+            self.conn.execute("ALTER TABLE model_catalog ADD COLUMN temperature REAL")
+        if "reasoning_level" not in catalog_columns:
+            self.conn.execute("ALTER TABLE model_catalog ADD COLUMN reasoning_level TEXT")
+        if "reasoning_level_exclusions_json" not in catalog_columns:
+            self.conn.execute("ALTER TABLE model_catalog ADD COLUMN reasoning_level_exclusions_json TEXT NOT NULL DEFAULT '[]'")
+        if "reasoning_levels_by_protocol_json" not in catalog_columns:
+            self.conn.execute("ALTER TABLE model_catalog ADD COLUMN reasoning_levels_by_protocol_json TEXT NOT NULL DEFAULT '{}'")
+        if "reasoning_level_exclusions_by_protocol_json" not in catalog_columns:
+            self.conn.execute("ALTER TABLE model_catalog ADD COLUMN reasoning_level_exclusions_by_protocol_json TEXT NOT NULL DEFAULT '{}'")
+
+    def _migrate_protocol_reasoning_levels(self) -> None:
+        """Move legacy model reasoning choices under the profile's active protocol."""
+
+        profile_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_profiles)")}
+        catalog_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_catalog)")}
+        if not {"id", "provider", "request_protocol", "model_parameter_config_json"}.issubset(profile_columns):
+            return
+        if not {"profile_id", "model_id", "reasoning_level", "reasoning_level_exclusions_json", "reasoning_levels_by_protocol_json", "reasoning_level_exclusions_by_protocol_json"}.issubset(catalog_columns):
+            return
+        profiles = self.conn.execute(
+            "SELECT id, provider, request_protocol, model_parameter_config_json FROM model_profiles"
+        ).fetchall()
+        for row in profiles:
+            if row["provider"] != ModelProvider.OPENAI_COMPATIBLE.value:
+                continue
+            protocol = RequestProtocol(row["request_protocol"])
+            try:
+                config = ModelParameterConfig.model_validate(json.loads(row["model_parameter_config_json"] or "{}"))
+            except ValueError:
+                continue
+            migrated = config.migrate_legacy_levels(protocol)
+            if migrated != config:
+                self.conn.execute(
+                    "UPDATE model_profiles SET model_parameter_config_json = ? WHERE id = ?",
+                    (migrated.model_dump_json(), row["id"]),
+                )
+
+        rows = self.conn.execute(
+            """SELECT c.profile_id, c.model_id, c.reasoning_level, c.reasoning_level_exclusions_json,
+                      p.request_protocol
+               FROM model_catalog c JOIN model_profiles p ON p.id = c.profile_id
+               WHERE c.reasoning_level IS NOT NULL OR c.reasoning_level_exclusions_json != '[]'"""
+        ).fetchall()
+        for row in rows:
+            protocol = row["request_protocol"]
+            if protocol not in {"chat_completions", "responses"}:
+                continue
+            levels = {"reasoning_level": row["reasoning_level"]} if row["reasoning_level"] is not None else {}
+            raw_exclusions = json.loads(row["reasoning_level_exclusions_json"] or "[]")
+            exclusions = {"reasoning_level_exclusions": raw_exclusions} if raw_exclusions else {}
+            self.conn.execute(
+                """UPDATE model_catalog
+                   SET reasoning_levels_by_protocol_json = ?,
+                       reasoning_level_exclusions_by_protocol_json = ?,
+                       reasoning_level = NULL,
+                       reasoning_level_exclusions_json = '[]'
+                   WHERE profile_id = ? AND model_id = ?""",
+                (
+                    json.dumps({protocol: levels["reasoning_level"]} if levels else {}, ensure_ascii=False),
+                    json.dumps({protocol: exclusions["reasoning_level_exclusions"]} if exclusions else {}, ensure_ascii=False),
+                    row["profile_id"],
+                    row["model_id"],
+                ),
+            )
+
     def _backfill_manual_vision_source(self) -> None:
         """Attribute existing hand-saved visual input to the user.
 
@@ -1211,7 +1297,9 @@ class Store:
                 "request_protocol", "transport_mode", "proxy_url", "is_default", "created_at", "updated_at",
             },
             "model_catalog": {
-                "profile_id", "model_id", "context_window", "vision_input", "capability_source", "vision_source", "discovered_at", "updated_at",
+                "profile_id", "model_id", "context_window", "vision_input", "capability_source", "vision_source",
+                "reasoning_level_exclusions_json", "reasoning_levels_by_protocol_json",
+                "reasoning_level_exclusions_by_protocol_json", "discovered_at", "updated_at",
             },
             "context_settings": {"singleton", "auto_compact_threshold", "updated_at"},
             "application_settings": {
@@ -3891,7 +3979,9 @@ class Store:
             raise ValueError("A model ID is required")
         profile_id, timestamp = data.get("id") or uid(), now()
         existing = self.conn.execute(
-            """SELECT provider, base_url, api_key_env, request_protocol, transport_mode, proxy_url
+            """SELECT provider, base_url, api_key_env, request_protocol, transport_mode, proxy_url,
+                      temperature,
+                      model_parameter_config_json
                FROM model_profiles WHERE id = ?""",
             (profile_id,),
         ).fetchone()
@@ -3909,16 +3999,25 @@ class Store:
         if provider is not ModelProvider.OPENAI_COMPATIBLE:
             if not base_url:
                 base_url = official_base_url_for_provider(provider)
+        raw_parameter_config = data.get("model_parameter_config")
+        if raw_parameter_config is None and existing:
+            raw_parameter_config = json.loads(existing["model_parameter_config_json"] or "{}")
+        parameter_config = ModelParameterConfig.model_validate(raw_parameter_config or {})
+        if provider is ModelProvider.OPENAI_COMPATIBLE:
+            parameter_config = parameter_config.migrate_legacy_levels(request_protocol)
+        if provider is ModelProvider.OPENAI_COMPATIBLE:
+            parameter_config = parameter_config.migrate_legacy_levels(request_protocol)
         with self.transaction() as conn:
             if data.get("is_default"):
                 conn.execute("UPDATE model_profiles SET is_default = 0")
             conn.execute(
                 """INSERT INTO model_profiles
-                   (id, name, provider, base_url, model, api_key_env, temperature, request_protocol, transport_mode, proxy_url, is_default, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   (id, name, provider, base_url, model, api_key_env, temperature, request_protocol, transport_mode, proxy_url, model_parameter_config_json, is_default, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET name=excluded.name, provider=excluded.provider, base_url=excluded.base_url,
                 model=excluded.model, api_key_env=excluded.api_key_env, temperature=excluded.temperature,
                 request_protocol=excluded.request_protocol, transport_mode=excluded.transport_mode, proxy_url=excluded.proxy_url,
+                model_parameter_config_json=excluded.model_parameter_config_json,
                 is_default=excluded.is_default, updated_at=excluded.updated_at""",
                 (
                     profile_id,
@@ -3927,35 +4026,68 @@ class Store:
                     base_url,
                     model_id,
                     api_key_env,
-                    data.get("temperature", 0.2),
+                    data.get("temperature", existing["temperature"] if existing else 0.2),
                     request_protocol.value,
                     transport_mode.value,
                     proxy_url,
+                    parameter_config.model_dump_json(),
                     bool(data.get("is_default")),
                     timestamp,
                     timestamp,
                 ),
             )
-            self._ensure_profile_model_catalog_entry(conn, profile_id, model_id, timestamp)
+            if "discovered_models" in data:
+                self._replace_models_for_profile(conn, profile_id, data["discovered_models"])
         row = self.conn.execute("SELECT * FROM model_profiles WHERE id = ?", (profile_id,)).fetchone()
         return self._profile(row)
 
-    def _ensure_profile_model_catalog_entry(self, conn: sqlite3.Connection, profile_id: str, model_id: str, timestamp: str) -> None:
-        normalized_model_id = model_id.strip()
-        if not normalized_model_id:
-            return
-        conn.execute(
-            """INSERT OR IGNORE INTO model_catalog
-               (profile_id, model_id, context_window, capability_source, discovered_at, updated_at)
-               VALUES (?, ?, NULL, ?, ?, ?)""",
-            (
-                profile_id,
-                normalized_model_id,
-                ModelCapabilitySource.UNKNOWN.value,
-                timestamp,
-                timestamp,
-            ),
-        )
+    def save_profile_model_parameters(
+        self,
+        profile_id: str,
+        *,
+        temperature: float,
+        parameter_config: ModelParameterConfig,
+    ) -> ModelProfile:
+        profile = self._profile_or_raise(profile_id)
+        if profile.provider is ModelProvider.OPENAI_COMPATIBLE:
+            parameter_config = parameter_config.migrate_legacy_levels(profile.request_protocol)
+        if parameter_config.temperature_supported and not parameter_config.temperature_min <= temperature <= parameter_config.temperature_max:
+            raise ValueError("Temperature is outside the supplier's supported range")
+        timestamp = now()
+        with self.transaction() as conn:
+            conn.execute(
+                """UPDATE model_profiles
+                   SET temperature = ?, model_parameter_config_json = ?, updated_at = ?
+                   WHERE id = ?""",
+                (temperature, parameter_config.model_dump_json(), timestamp, profile.id),
+            )
+            protocol = profile.request_protocol
+            protocol_key = protocol.value if protocol in {RequestProtocol.CHAT_COMPLETIONS, RequestProtocol.RESPONSES} else None
+            level_ids = [level.id for level in parameter_config.reasoning_levels_for_protocol(protocol)]
+            catalog_rows = conn.execute(
+                "SELECT model_id, reasoning_levels_by_protocol_json, reasoning_level_exclusions_by_protocol_json, reasoning_level, reasoning_level_exclusions_json FROM model_catalog WHERE profile_id = ?",
+                (profile.id,),
+            ).fetchall()
+            for row in catalog_rows:
+                if protocol_key:
+                    level_map = json.loads(row["reasoning_levels_by_protocol_json"] or "{}")
+                    exclusions_map = json.loads(row["reasoning_level_exclusions_by_protocol_json"] or "{}")
+                    if level_map.get(protocol_key) not in level_ids:
+                        level_map.pop(protocol_key, None)
+                    exclusions_map[protocol_key] = [item for item in exclusions_map.get(protocol_key, []) if item in level_ids]
+                    conn.execute(
+                        "UPDATE model_catalog SET reasoning_levels_by_protocol_json = ?, reasoning_level_exclusions_by_protocol_json = ?, updated_at = ? WHERE profile_id = ? AND model_id = ?",
+                        (json.dumps(level_map, ensure_ascii=False), json.dumps(exclusions_map, ensure_ascii=False), timestamp, profile.id, row["model_id"]),
+                    )
+                else:
+                    if row["reasoning_level"] not in level_ids:
+                        conn.execute("UPDATE model_catalog SET reasoning_level = NULL, updated_at = ? WHERE profile_id = ? AND model_id = ?", (timestamp, profile.id, row["model_id"]))
+                    native_exclusions = json.loads(row["reasoning_level_exclusions_json"] or "[]")
+                    kept = [item for item in native_exclusions if item in level_ids]
+                    if kept != native_exclusions:
+                        conn.execute("UPDATE model_catalog SET reasoning_level_exclusions_json = ?, updated_at = ? WHERE profile_id = ? AND model_id = ?", (json.dumps(kept, ensure_ascii=False), timestamp, profile.id, row["model_id"]))
+        row = self.conn.execute("SELECT * FROM model_profiles WHERE id = ?", (profile.id,)).fetchone()
+        return self._profile(row)
 
     def default_profile(self) -> ModelProfile | None:
         row = self.conn.execute("SELECT * FROM model_profiles ORDER BY is_default DESC, updated_at DESC LIMIT 1").fetchone()
@@ -4113,6 +4245,11 @@ class Store:
         """Refresh discovery without discarding manually configured model limits."""
 
         self._profile_or_raise(profile_id)
+        with self.transaction() as conn:
+            self._replace_models_for_profile(conn, profile_id, models)
+        return self.models_for_profile(profile_id)
+
+    def _replace_models_for_profile(self, conn: sqlite3.Connection, profile_id: str, models: list[str | DiscoveredModel]) -> None:
         discovered_by_id: dict[str, DiscoveredModel] = {}
         for item in models:
             discovered = DiscoveredModel(item) if isinstance(item, str) else item
@@ -4127,123 +4264,204 @@ class Store:
             )
 
         timestamp = now()
-        with self.transaction() as conn:
-            model_ids = sorted(discovered_by_id)
-            manual_source = ModelCapabilitySource.MANUAL.value
-            if model_ids:
-                placeholders = ", ".join("?" for _ in model_ids)
-                conn.execute(
-                    f"""DELETE FROM model_catalog
-                        WHERE profile_id = ? AND capability_source != ? AND vision_source != ?
-                        AND model_id NOT IN ({placeholders})""",
-                    (profile_id, manual_source, manual_source, *model_ids),
-                )
-            else:
-                conn.execute(
-                    "DELETE FROM model_catalog WHERE profile_id = ? AND capability_source != ? AND vision_source != ?",
-                    (profile_id, manual_source, manual_source),
-                )
+        model_ids = sorted(discovered_by_id)
+        manual_source = ModelCapabilitySource.MANUAL.value
+        if model_ids:
+            placeholders = ", ".join("?" for _ in model_ids)
+            conn.execute(
+                f"""DELETE FROM model_catalog
+                    WHERE profile_id = ? AND capability_source != ? AND vision_source != ?
+                    AND model_id NOT IN ({placeholders})""",
+                (profile_id, manual_source, manual_source, *model_ids),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM model_catalog WHERE profile_id = ? AND capability_source != ? AND vision_source != ?",
+                (profile_id, manual_source, manual_source),
+            )
 
-            for discovered in discovered_by_id.values():
-                source = (
-                    ModelCapabilitySource.PROVIDER.value
-                    if discovered.context_window is not None
-                    else ModelCapabilitySource.UNKNOWN.value
-                )
-                vision_source = (
-                    ModelCapabilitySource.PROVIDER.value
-                    if discovered.vision_input is not None
-                    else ModelCapabilitySource.UNKNOWN.value
-                )
-                conn.execute(
-                    """INSERT INTO model_catalog
-                       (profile_id, model_id, context_window, vision_input, capability_source, vision_source, discovered_at, updated_at)
-                       VALUES (?, ?, ?, COALESCE(?, 0), ?, ?, ?, ?)
-                       ON CONFLICT(profile_id, model_id) DO UPDATE SET
-                         context_window = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.context_window ELSE excluded.context_window END,
-                         vision_input = CASE
-                           WHEN model_catalog.vision_source = ? THEN model_catalog.vision_input
-                           WHEN ? IS NULL THEN model_catalog.vision_input
-                           ELSE excluded.vision_input END,
-                         capability_source = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.capability_source ELSE excluded.capability_source END,
-                         vision_source = CASE
-                           WHEN model_catalog.vision_source = ? THEN model_catalog.vision_source
-                           WHEN ? IS NULL THEN model_catalog.vision_source
-                           ELSE excluded.vision_source END,
-                         discovered_at = excluded.discovered_at,
-                         updated_at = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.updated_at ELSE excluded.updated_at END""",
-                    (
-                        profile_id,
-                        discovered.model_id,
-                        discovered.context_window,
-                        None if discovered.vision_input is None else int(discovered.vision_input),
-                        source,
-                        vision_source,
-                        timestamp,
-                        timestamp,
-                        manual_source,
-                        manual_source,
-                        None if discovered.vision_input is None else int(discovered.vision_input),
-                        manual_source,
-                        manual_source,
-                        None if discovered.vision_input is None else int(discovered.vision_input),
-                        manual_source,
-                    ),
-                )
-        return self.models_for_profile(profile_id)
+        for discovered in discovered_by_id.values():
+            source = (
+                ModelCapabilitySource.PROVIDER.value
+                if discovered.context_window is not None
+                else ModelCapabilitySource.UNKNOWN.value
+            )
+            vision_source = (
+                ModelCapabilitySource.PROVIDER.value
+                if discovered.vision_input is not None
+                else ModelCapabilitySource.UNKNOWN.value
+            )
+            conn.execute(
+                """INSERT INTO model_catalog
+                   (profile_id, model_id, context_window, vision_input, capability_source, vision_source, discovered_at, updated_at)
+                   VALUES (?, ?, ?, COALESCE(?, 0), ?, ?, ?, ?)
+                   ON CONFLICT(profile_id, model_id) DO UPDATE SET
+                     context_window = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.context_window ELSE excluded.context_window END,
+                     vision_input = CASE
+                       WHEN model_catalog.vision_source = ? THEN model_catalog.vision_input
+                       WHEN ? IS NULL THEN model_catalog.vision_input
+                       ELSE excluded.vision_input END,
+                     capability_source = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.capability_source ELSE excluded.capability_source END,
+                     vision_source = CASE
+                       WHEN model_catalog.vision_source = ? THEN model_catalog.vision_source
+                       WHEN ? IS NULL THEN model_catalog.vision_source
+                       ELSE excluded.vision_source END,
+                     discovered_at = excluded.discovered_at,
+                     updated_at = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.updated_at ELSE excluded.updated_at END""",
+                (
+                    profile_id,
+                    discovered.model_id,
+                    discovered.context_window,
+                    None if discovered.vision_input is None else int(discovered.vision_input),
+                    source,
+                    vision_source,
+                    timestamp,
+                    timestamp,
+                    manual_source,
+                    manual_source,
+                    None if discovered.vision_input is None else int(discovered.vision_input),
+                    manual_source,
+                    manual_source,
+                    None if discovered.vision_input is None else int(discovered.vision_input),
+                    manual_source,
+                ),
+            )
 
     def save_model_capability(
         self,
         profile_id: str,
         model_id: str,
         *,
-        context_window: int | None,
-        vision_state: VisionInputState = VisionInputState.UNSUPPORTED,
+        context_window: int | None | object = _UNCHANGED,
+        vision_state: VisionInputState | object = _UNCHANGED,
         source: ModelCapabilitySource = ModelCapabilitySource.MANUAL,
         vision_source: ModelCapabilitySource | None = None,
+        temperature: float | None | object = _UNCHANGED,
+        reasoning_level: str | None | object = _UNCHANGED,
+        reasoning_level_exclusions: list[str] | object = _UNCHANGED,
+        request_protocol: RequestProtocol | None = None,
     ) -> ModelCapability:
         """Store one model's limits.
 
-        `MANUAL` is the default because a caller that states a value is stating
-        the user's own choice; restoring what the endpoint advertises passes
-        `PROVIDER` so later refreshes keep maintaining the row. Visual input is
-        stated as one of three states, and an unjudged model is its own source:
-        `UNKNOWN` cannot be attributed to either the user or the endpoint.
+        Explicit context and vision values default to `MANUAL`; restoring values
+        advertised by the endpoint passes `PROVIDER`. Omitted fields retain both
+        their values and sources. An unjudged vision value uses `UNKNOWN`.
         """
 
-        self._profile_or_raise(profile_id)
+        profile = self._profile_or_raise(profile_id)
         normalized_model_id = model_id.strip()
         if not normalized_model_id:
             raise ValueError("A model ID is required")
-        vision_input = vision_state is VisionInputState.SUPPORTED
-        resolved_vision_source = (
-            ModelCapabilitySource.UNKNOWN
-            if vision_state is VisionInputState.UNKNOWN
-            else (source if vision_source is None else vision_source)
-        )
+        if temperature is not _UNCHANGED and temperature is not None:
+            parameter_config = profile.model_parameter_config
+            if not parameter_config.temperature_supported:
+                raise ValueError("This supplier configuration does not support temperature")
+            if not parameter_config.temperature_min <= temperature <= parameter_config.temperature_max:
+                raise ValueError("Temperature is outside the supplier's supported range")
+        active_protocol = request_protocol or profile.request_protocol
+        if request_protocol is not None and (
+            profile.provider is not ModelProvider.OPENAI_COMPATIBLE
+            or request_protocol not in {RequestProtocol.CHAT_COMPLETIONS, RequestProtocol.RESPONSES}
+        ):
+            raise ValueError("An explicit reasoning protocol is only valid for OpenAI-compatible profiles")
+        known_levels = {option.id for option in profile.model_parameter_config.reasoning_levels}
+        protocol_key = active_protocol.value if active_protocol in {RequestProtocol.CHAT_COMPLETIONS, RequestProtocol.RESPONSES} else None
+        active_levels = profile.model_parameter_config.reasoning_levels_for_protocol(active_protocol)
+        known_active_levels = {option.id for option in active_levels}
+        if protocol_key:
+            known_levels = known_active_levels
+        if reasoning_level is not _UNCHANGED and reasoning_level is not None and reasoning_level not in known_levels:
+            raise ValueError("The selected reasoning level is not configured for this supplier protocol")
+        if reasoning_level_exclusions is not _UNCHANGED:
+            if not isinstance(reasoning_level_exclusions, list):
+                raise ValueError("Excluded reasoning levels must be a list")
+            if len(reasoning_level_exclusions) != len(set(reasoning_level_exclusions)):
+                raise ValueError("Excluded reasoning levels must be unique")
+            if not set(reasoning_level_exclusions).issubset(known_levels):
+                raise ValueError("An excluded reasoning level is not configured for this supplier")
         timestamp = now()
         existing = self.conn.execute(
-            "SELECT discovered_at FROM model_catalog WHERE profile_id = ? AND model_id = ?",
+            """SELECT context_window, vision_input, capability_source, vision_source,
+                      discovered_at, temperature, reasoning_level, reasoning_level_exclusions_json,
+                      reasoning_levels_by_protocol_json, reasoning_level_exclusions_by_protocol_json
+               FROM model_catalog WHERE profile_id = ? AND model_id = ?""",
             (profile_id, normalized_model_id),
         ).fetchone()
+        resolved_context_window = (
+            existing["context_window"] if context_window is _UNCHANGED and existing else
+            None if context_window is _UNCHANGED else context_window
+        )
+        resolved_source = (
+            ModelCapabilitySource(existing["capability_source"]) if context_window is _UNCHANGED and existing else
+            ModelCapabilitySource.UNKNOWN if context_window is _UNCHANGED else source
+        )
+        resolved_vision_input = (
+            bool(existing["vision_input"]) if vision_state is _UNCHANGED and existing else
+            False if vision_state is _UNCHANGED else vision_state is VisionInputState.SUPPORTED
+        )
+        resolved_vision_source = (
+            ModelCapabilitySource(existing["vision_source"]) if vision_state is _UNCHANGED and existing else
+            ModelCapabilitySource.UNKNOWN if vision_state is _UNCHANGED else
+            ModelCapabilitySource.UNKNOWN if vision_state is VisionInputState.UNKNOWN else
+            (source if vision_source is None else vision_source)
+        )
+        resolved_temperature = (
+            existing["temperature"] if temperature is _UNCHANGED and existing else
+            None if temperature is _UNCHANGED else temperature
+        )
+        resolved_reasoning_level = existing["reasoning_level"] if reasoning_level is _UNCHANGED and existing else None if reasoning_level is _UNCHANGED else reasoning_level
+        resolved_reasoning_level_exclusions = json.loads(existing["reasoning_level_exclusions_json"] or "[]") if reasoning_level_exclusions is _UNCHANGED and existing else [] if reasoning_level_exclusions is _UNCHANGED else reasoning_level_exclusions
+        resolved_levels_by_protocol = json.loads(existing["reasoning_levels_by_protocol_json"] or "{}") if existing else {}
+        resolved_exclusions_by_protocol = json.loads(existing["reasoning_level_exclusions_by_protocol_json"] or "{}") if existing else {}
+        if protocol_key:
+            if reasoning_level is not _UNCHANGED:
+                if reasoning_level is None:
+                    resolved_levels_by_protocol.pop(protocol_key, None)
+                else:
+                    resolved_levels_by_protocol[protocol_key] = reasoning_level
+                resolved_reasoning_level = None
+            if reasoning_level_exclusions is not _UNCHANGED:
+                resolved_exclusions_by_protocol[protocol_key] = reasoning_level_exclusions
+            active_exclusions = resolved_exclusions_by_protocol.get(protocol_key, [])
+            if reasoning_level is not _UNCHANGED and reasoning_level is not None and reasoning_level in active_exclusions:
+                raise ValueError("The selected reasoning level is excluded for this model")
+            if resolved_levels_by_protocol.get(protocol_key) not in known_active_levels:
+                resolved_levels_by_protocol.pop(protocol_key, None)
+            if resolved_levels_by_protocol.get(protocol_key) in active_exclusions:
+                resolved_levels_by_protocol.pop(protocol_key, None)
+            resolved_exclusions_by_protocol[protocol_key] = [item for item in active_exclusions if item in known_active_levels]
+        elif reasoning_level is not _UNCHANGED and reasoning_level is not None and reasoning_level in resolved_reasoning_level_exclusions:
+            raise ValueError("The selected reasoning level is excluded for this model")
+        if not protocol_key and (resolved_reasoning_level not in known_levels or resolved_reasoning_level in resolved_reasoning_level_exclusions):
+            resolved_reasoning_level = None
         with self.transaction() as conn:
             conn.execute(
                 """INSERT INTO model_catalog
-                   (profile_id, model_id, context_window, vision_input, capability_source, vision_source, discovered_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   (profile_id, model_id, context_window, vision_input, capability_source, vision_source, temperature, reasoning_level, reasoning_level_exclusions_json, reasoning_levels_by_protocol_json, reasoning_level_exclusions_by_protocol_json, discovered_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(profile_id, model_id) DO UPDATE SET
                      context_window = excluded.context_window,
                      vision_input = excluded.vision_input,
                      capability_source = excluded.capability_source,
                      vision_source = excluded.vision_source,
+                     temperature = excluded.temperature,
+                     reasoning_level = excluded.reasoning_level,
+                     reasoning_level_exclusions_json = excluded.reasoning_level_exclusions_json,
+                     reasoning_levels_by_protocol_json = excluded.reasoning_levels_by_protocol_json,
+                     reasoning_level_exclusions_by_protocol_json = excluded.reasoning_level_exclusions_by_protocol_json,
                      updated_at = excluded.updated_at""",
                 (
                     profile_id,
                     normalized_model_id,
-                    context_window,
-                    int(vision_input),
-                    source.value,
+                    resolved_context_window,
+                    int(resolved_vision_input),
+                    resolved_source.value,
                     resolved_vision_source.value,
+                    resolved_temperature,
+                    resolved_reasoning_level,
+                    json.dumps(resolved_reasoning_level_exclusions, ensure_ascii=False),
+                    json.dumps(resolved_levels_by_protocol, ensure_ascii=False),
+                    json.dumps(resolved_exclusions_by_protocol, ensure_ascii=False),
                     existing["discovered_at"] if existing else timestamp,
                     timestamp,
                 ),
@@ -4418,6 +4636,11 @@ class Store:
             model_id=r["model_id"],
             context_window=r["context_window"],
             vision_input=bool(r["vision_input"]),
+            temperature=r["temperature"],
+            reasoning_level=r["reasoning_level"],
+            reasoning_level_exclusions=json.loads(r["reasoning_level_exclusions_json"] or "[]"),
+            reasoning_levels_by_protocol=json.loads(r["reasoning_levels_by_protocol_json"] or "{}"),
+            reasoning_level_exclusions_by_protocol=json.loads(r["reasoning_level_exclusions_by_protocol_json"] or "{}"),
             source=r["capability_source"],
             vision_source=r["vision_source"],
             discovered_at=dt(r["discovered_at"]),
@@ -4442,6 +4665,7 @@ class Store:
             model=r["model"],
             api_key_env=r["api_key_env"],
             temperature=r["temperature"],
+            model_parameter_config=ModelParameterConfig.model_validate(json.loads(r["model_parameter_config_json"] or "{}")),
             request_protocol=r["request_protocol"],
             transport_mode=r["transport_mode"],
             proxy_url=r["proxy_url"],

@@ -4,6 +4,7 @@ from datetime import datetime
 from enum import StrEnum
 from math import isfinite
 import os
+import re
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -687,6 +688,63 @@ class ConversationDetail(BaseModel):
     artifacts: list[Artifact]
 
 
+class ReasoningLevelOption(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
+    label: str = Field(min_length=1, max_length=80)
+    parameters: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_parameters(self) -> "ReasoningLevelOption":
+        protected = {
+            "model", "api_key", "base_url", "temperature", "http_client", "timeout",
+            "model_provider", "use_responses_api", "stream_usage",
+        }
+        if protected.intersection(self.parameters):
+            raise ValueError("Reasoning level parameters cannot override model connection settings")
+        return self
+
+
+class ModelParameterConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    temperature_supported: bool = False
+    temperature_min: float = Field(default=0, ge=0, le=2)
+    temperature_max: float = Field(default=2, ge=0, le=2)
+    temperature_step: float = Field(default=0.1, gt=0, le=2)
+    reasoning_levels: list[ReasoningLevelOption] = Field(default_factory=list, max_length=32)
+    reasoning_levels_by_protocol: dict[str, list[ReasoningLevelOption]] = Field(default_factory=dict)
+
+    def reasoning_levels_for_protocol(self, protocol: RequestProtocol) -> list[ReasoningLevelOption]:
+        if protocol is RequestProtocol.CHAT_COMPLETIONS:
+            return self.reasoning_levels_by_protocol.get("chat_completions", [])
+        if protocol is RequestProtocol.RESPONSES:
+            return self.reasoning_levels_by_protocol.get("responses", [])
+        return self.reasoning_levels
+
+    def migrate_legacy_levels(self, protocol: RequestProtocol) -> "ModelParameterConfig":
+        if protocol not in {RequestProtocol.CHAT_COMPLETIONS, RequestProtocol.RESPONSES} or not self.reasoning_levels:
+            return self
+        protocol_levels = dict(self.reasoning_levels_by_protocol)
+        if protocol_levels.get(protocol.value):
+            return self
+        protocol_levels[protocol.value] = self.reasoning_levels
+        return self.model_copy(update={"reasoning_levels": [], "reasoning_levels_by_protocol": protocol_levels})
+
+    @model_validator(mode="after")
+    def validate_parameter_config(self) -> "ModelParameterConfig":
+        if self.temperature_min > self.temperature_max:
+            raise ValueError("Temperature minimum cannot exceed maximum")
+        if set(self.reasoning_levels_by_protocol) - {"chat_completions", "responses"}:
+            raise ValueError("Reasoning levels use an unsupported request protocol")
+        for levels in [self.reasoning_levels, *self.reasoning_levels_by_protocol.values()]:
+            level_ids = [level.id for level in levels]
+            if len(level_ids) != len(set(level_ids)):
+                raise ValueError("Reasoning level IDs must be unique within each protocol")
+        return self
+
+
 class ModelProfile(BaseModel):
     id: str
     name: str
@@ -695,6 +753,7 @@ class ModelProfile(BaseModel):
     model: str
     api_key_env: str = ""
     temperature: float = 0.2
+    model_parameter_config: ModelParameterConfig = Field(default_factory=ModelParameterConfig)
     request_protocol: RequestProtocol = RequestProtocol.CHAT_COMPLETIONS
     transport_mode: TransportMode = TransportMode.SYSTEM
     proxy_url: str = ""
@@ -709,6 +768,8 @@ class ModelProfile(BaseModel):
         self.base_url = normalize_profile_base_url(self.base_url)
         self.request_protocol = normalize_request_protocol_for_provider(self.provider, self.request_protocol)
         self.transport_mode, self.proxy_url = normalize_transport_settings(self.transport_mode, self.proxy_url)
+        if self.provider is ModelProvider.OPENAI_COMPATIBLE:
+            self.model_parameter_config = self.model_parameter_config.migrate_legacy_levels(self.request_protocol)
         if self.provider is not ModelProvider.OPENAI_COMPATIBLE:
             if not self.base_url:
                 self.base_url = official_base_url_for_provider(self.provider)
@@ -724,6 +785,11 @@ class ModelCapability(BaseModel):
     profile_id: str
     model_id: str
     context_window: int | None = Field(default=None, ge=1)
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    reasoning_level: str | None = Field(default=None, min_length=1, max_length=80)
+    reasoning_level_exclusions: list[str] = Field(default_factory=list, max_length=32)
+    reasoning_levels_by_protocol: dict[str, str] = Field(default_factory=dict)
+    reasoning_level_exclusions_by_protocol: dict[str, list[str]] = Field(default_factory=dict)
     vision_input: bool = False
     source: ModelCapabilitySource = ModelCapabilitySource.UNKNOWN
     vision_source: ModelCapabilitySource = ModelCapabilitySource.UNKNOWN
@@ -732,6 +798,15 @@ class ModelCapability(BaseModel):
     vision_state: VisionInputState = VisionInputState.UNKNOWN
     discovered_at: datetime
     updated_at: datetime
+
+    @field_validator("reasoning_level_exclusions")
+    @classmethod
+    def validate_reasoning_level_exclusions(cls, value: list[str]) -> list[str]:
+        if len(value) != len(set(value)):
+            raise ValueError("Excluded reasoning levels must be unique")
+        if any(not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", item) for item in value):
+            raise ValueError("Excluded reasoning level IDs are invalid")
+        return value
 
     @model_validator(mode="before")
     @classmethod

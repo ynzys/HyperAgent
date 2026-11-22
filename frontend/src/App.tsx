@@ -1,7 +1,7 @@
 import { WebPasswordRecovery } from "./WebPasswordRecovery";
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { api, type ApprovalDecision, type Conversation, type Detail, type ImBinding, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type Schedule, type VisionInputState, type WebAccount } from "./api";
+import { api, type ApprovalDecision, type Conversation, type Detail, type ImBinding, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type ReasoningLevelOption, type ReasoningProtocol, type Schedule, type VisionInputState, type WebAccount } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import { CreateProjectDialog } from "./CreateProjectDialog";
 import type { PendingDeletion } from "./DeleteDialog";
@@ -1110,6 +1110,17 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     ? state.conversation?.conversation.model_id || selectedProfile?.model || availableModelIds[0] || ""
     : selectedProfile?.model || availableModelIds[0] || "";
   const selectedModelCapability = state.catalogs[selectedProfileId]?.capabilities?.find((capability) => capability.model_id === selectedModelId);
+  const reasoningProtocol = selectedProfile?.request_protocol === "responses" || selectedProfile?.request_protocol === "chat_completions"
+    ? selectedProfile.request_protocol
+    : null;
+  const configuredReasoningLevels: ReasoningLevelOption[] = reasoningProtocol
+    ? selectedProfile?.model_parameter_config?.reasoning_levels_by_protocol?.[reasoningProtocol] || []
+    : selectedProfile?.model_parameter_config?.reasoning_levels || [];
+  const protocolExclusions = selectedModelCapability?.reasoning_level_exclusions_by_protocol || {};
+  const excludedReasoningLevels = reasoningProtocol
+    ? protocolExclusions[reasoningProtocol] || (Object.keys(protocolExclusions).length ? [] : selectedModelCapability?.reasoning_level_exclusions || [])
+    : selectedModelCapability?.reasoning_level_exclusions || [];
+  const reasoningLevels = configuredReasoningLevels.filter((level) => !excludedReasoningLevels.includes(level.id));
   const canRecognize = canRecognizeImages(selectedModelCapability?.vision_state ?? "unknown");
   const contextCapabilityKey = modelCapabilityVersionKey(selectedProfileId, selectedModelId, selectedModelCapability);
   const contextTail = state.conversation?.messages.at(-1);
@@ -1286,6 +1297,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         selectedProfileId,
         selectedModelId,
         selectedModelCapability,
+        reasoningLevels,
         contextCapabilityKey,
         modelSelectionDisabled: state.isLoadingConversation || isSelectedConversationRunning || Boolean(isArchivedConversation) || state.isChangingModel || isCompacting,
         onRefreshModelDirectory: IS_WEB_MODE ? refreshPickerModelDirectory : undefined,

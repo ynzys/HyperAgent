@@ -395,6 +395,78 @@
   line-height: 1.4;
 }
 
+.composer-reasoning-picker {
+  position: relative;
+  flex: 0 0 auto;
+  min-width: 0;
+  width: max-content;
+  max-width: min(180px, calc(100vw - 40px));
+  display: flex;
+  align-items: center;
+  color: var(--text-muted);
+}
+.composer-reasoning-trigger {
+  width: max-content;
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 7px;
+  display: grid;
+  grid-template-columns: auto minmax(0, max-content) auto;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--font-size-control);
+  text-align: left;
+  cursor: pointer;
+}
+.composer-reasoning-trigger span { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-reasoning-trigger:hover:not(:disabled),
+.composer-reasoning-trigger[aria-expanded="true"] { border-color: var(--border-control); background: var(--surface-hover-alt); color: var(--text-strong); }
+.composer-reasoning-trigger:focus-visible { outline: 2px solid var(--accent-muted); outline-offset: 2px; }
+.composer-reasoning-trigger:disabled { cursor: not-allowed; opacity: .5; }
+.composer-reasoning-menu {
+  width: max-content;
+  min-width: min(224px, calc(100vw - 40px));
+  max-width: min(280px, calc(100vw - 40px));
+  max-height: min(326px, calc(100vh - 120px));
+  position: absolute;
+  z-index: 35;
+  right: 0;
+  bottom: calc(100% + 8px);
+  padding: 5px;
+  display: grid;
+  gap: 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+  box-shadow: 0 14px 34px var(--shadow);
+}
+.composer-reasoning-menu button {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-control);
+  text-align: left;
+}
+.composer-reasoning-menu button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-reasoning-menu button:hover,
+.composer-reasoning-menu button.selected { background: var(--surface-hover); color: var(--text-strong); }
+
 .model-picker {
   position: relative;
   flex: 0 1 196px;

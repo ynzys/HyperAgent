@@ -19,7 +19,7 @@ from app.model_catalog import (
     model_http_client,
     probe_request_protocol,
 )
-from app.models import CapabilitySnapshotV1, ModelCapability, ModelCapabilitySource, ModelProvider, RequestProtocol, ToolRuntimeSnapshot, TransportMode, VisionInputState, official_base_url_for_provider
+from app.models import CapabilitySnapshotV1, ModelCapability, ModelCapabilitySource, ModelParameterConfig, ModelProvider, RequestProtocol, ToolRuntimeSnapshot, TransportMode, VisionInputState, official_base_url_for_provider
 from app.store import SCHEMA_VERSION, Store
 from app.product import env_name
 
@@ -32,10 +32,353 @@ def test_fresh_database_installs_the_current_schema(tmp_path: Path, monkeypatch)
 
     assert store.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     columns = {row["name"] for row in store.conn.execute("PRAGMA table_info(model_catalog)")}
-    assert {"context_window", "vision_input", "capability_source", "vision_source"} <= columns
+    assert {"context_window", "vision_input", "capability_source", "vision_source", "temperature", "reasoning_level", "reasoning_level_exclusions_json"} <= columns
+    profile_columns = {row["name"] for row in store.conn.execute("PRAGMA table_info(model_profiles)")}
+    assert "model_parameter_config_json" in profile_columns
     profile = store.save_profile({"name": "Relay", "model": "relay-model", "base_url": "https://relay.example.test/v1"})
+    assert profile.model_parameter_config.temperature_supported is False
     capability = store.save_model_capability(profile.id, "relay-model", context_window=1_000, vision_state=VisionInputState.SUPPORTED)
     assert capability.vision_source is ModelCapabilitySource.MANUAL
+
+
+def test_supplier_model_parameter_config_and_model_defaults_round_trip(tmp_path: Path):
+    path = tmp_path / "foundation.sqlite3"
+    store = Store(path)
+    profile = store.save_profile({
+        "name": "Reasoning gateway",
+        "model": "reasoning-model",
+        "temperature": 0.4,
+        "model_parameter_config": {
+            "temperature_supported": True,
+            "temperature_min": 0,
+            "temperature_max": 1,
+            "temperature_step": 0.05,
+            "reasoning_levels": [{
+                "id": "deep",
+                "label": "Deep",
+                "parameters": {"reasoning_effort": "high"},
+            }],
+        },
+    })
+    capability = store.save_model_capability(
+        profile.id,
+        "reasoning-model",
+        context_window=32_000,
+        temperature=0.7,
+        reasoning_level="deep",
+    )
+
+    assert profile.model_parameter_config.reasoning_levels_for_protocol(profile.request_protocol)[0].parameters == {"reasoning_effort": "high"}
+    assert capability.temperature == 0.7
+    assert capability.reasoning_levels_by_protocol["chat_completions"] == "deep"
+    store.close()
+
+    reopened = Store(path)
+    saved_profile = reopened.profile_or_raise(profile.id)
+    saved_capability = reopened.model_capability_for_profile(profile.id, "reasoning-model")
+    assert saved_profile.model_parameter_config.temperature_max == 1
+    assert saved_profile.model_parameter_config.reasoning_levels_for_protocol(saved_profile.request_protocol)[0].id == "deep"
+    assert saved_capability.temperature == 0.7
+    assert saved_capability.reasoning_levels_by_protocol["chat_completions"] == "deep"
+
+
+def test_connection_save_does_not_overwrite_separately_saved_provider_parameters(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({"name": "Gateway", "model": "model-a"})
+    parameters = ModelParameterConfig.model_validate({
+        "temperature_supported": True,
+        "temperature_min": 0,
+        "temperature_max": 1,
+        "temperature_step": 0.1,
+        "reasoning_levels": [{"id": "high", "label": "High", "parameters": {"reasoning_effort": "high"}}],
+    })
+
+    store.save_profile_model_parameters(profile.id, temperature=0.6, parameter_config=parameters)
+    updated = store.save_profile({"id": profile.id, "name": "Renamed gateway", "model": "model-b"})
+
+    assert updated.temperature == 0.6
+    assert updated.model_parameter_config.temperature_supported is True
+    assert updated.model_parameter_config.reasoning_levels == []
+    assert updated.model_parameter_config.reasoning_levels_by_protocol["chat_completions"] == parameters.reasoning_levels
+
+
+def test_profile_parameter_endpoint_is_independent_from_basic_profile_save(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+    created = client.post("/model-profiles", json={"name": "Gateway", "model": "model-a"})
+    assert created.status_code == 200
+    profile_id = created.json()["id"]
+    config = {
+        "temperature_supported": True,
+        "temperature_min": 0,
+        "temperature_max": 1,
+        "temperature_step": 0.1,
+        "reasoning_levels": [{"id": "high", "label": "High", "parameters": {"reasoning_effort": "high"}}],
+    }
+
+    saved_parameters = client.put(f"/model-profiles/{profile_id}/parameters", json={"temperature": 0.6, "model_parameter_config": config})
+    assert saved_parameters.status_code == 200
+    saved_capability = client.put(f"/model-profiles/{profile_id}/model-capabilities", json={
+        "model_id": "model-a",
+        "context_window": None,
+        "reasoning_level_exclusions": ["high"],
+    })
+    assert saved_capability.status_code == 200
+    assert saved_capability.json()["reasoning_level_exclusions"] == ["high"]
+    updated_basic = client.post("/model-profiles", json={"id": profile_id, "name": "Renamed", "model": "model-b"})
+    assert updated_basic.status_code == 200
+    saved_profile = client.get("/model-profiles").json()[0]
+
+    assert saved_profile["temperature"] == 0.6
+    assert saved_profile["model_parameter_config"]["reasoning_levels"] == []
+    assert saved_profile["model_parameter_config"]["reasoning_levels_by_protocol"]["chat_completions"] == config["reasoning_levels"]
+
+
+def test_model_parameter_defaults_survive_provider_catalog_refresh(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({
+        "name": "Reasoning gateway",
+        "model": "reasoning-model",
+        "model_parameter_config": {
+            "temperature_supported": True,
+            "reasoning_levels": [{"id": "high", "label": "High", "parameters": {"reasoning_effort": "high"}}],
+        },
+    })
+    store.save_model_capability(
+        profile.id,
+        "reasoning-model",
+        context_window=32_000,
+        temperature=0.6,
+        reasoning_level="high",
+        source=ModelCapabilitySource.PROVIDER,
+        vision_source=ModelCapabilitySource.PROVIDER,
+    )
+
+    store.replace_models_for_profile(profile.id, [DiscoveredModel(model_id="reasoning-model", context_window=64_000)])
+
+    capability = store.model_capability_for_profile(profile.id, "reasoning-model")
+    assert capability.context_window == 64_000
+    assert capability.temperature == 0.6
+    assert capability.reasoning_levels_by_protocol["chat_completions"] == "high"
+
+
+def test_saving_model_parameters_preserves_provider_owned_capabilities(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({
+        "name": "Gateway",
+        "model": "model-a",
+        "model_parameter_config": {"temperature_supported": True},
+    })
+    store.save_model_capability(
+        profile.id,
+        "model-a",
+        context_window=64_000,
+        vision_state=VisionInputState.SUPPORTED,
+        source=ModelCapabilitySource.PROVIDER,
+        vision_source=ModelCapabilitySource.PROVIDER,
+    )
+
+    updated = store.save_model_capability(
+        profile.id,
+        "model-a",
+        temperature=0.7,
+    )
+
+    assert updated.context_window == 64_000
+    assert updated.source is ModelCapabilitySource.PROVIDER
+    assert updated.vision_state is VisionInputState.SUPPORTED
+    assert updated.vision_source is ModelCapabilitySource.PROVIDER
+
+
+def test_model_reasoning_exclusions_persist_and_new_provider_levels_are_inherited(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({
+        "name": "Gateway",
+        "model": "model-a",
+        "model_parameter_config": {
+            "reasoning_levels": [
+                {"id": "low", "label": "Low", "parameters": {"reasoning_effort": "low"}},
+                {"id": "high", "label": "High", "parameters": {"reasoning_effort": "high"}},
+            ],
+        },
+    })
+    model_a = store.save_model_capability(
+        profile.id,
+        "model-a",
+        context_window=None,
+        reasoning_level="high",
+        reasoning_level_exclusions=["low"],
+    )
+    model_b = store.save_model_capability(profile.id, "model-b", context_window=None)
+
+    assert model_a.reasoning_level_exclusions_by_protocol["chat_completions"] == ["low"]
+    assert model_b.reasoning_level_exclusions_by_protocol["chat_completions"] == []
+
+    updated_config = ModelParameterConfig.model_validate({
+        "reasoning_levels_by_protocol": {"chat_completions": [
+            {"id": "low", "label": "Low", "parameters": {"reasoning_effort": "low"}},
+            {"id": "high", "label": "High", "parameters": {"reasoning_effort": "high"}},
+            {"id": "max", "label": "Max", "parameters": {"reasoning_effort": "max"}},
+        ]},
+    })
+    store.save_profile_model_parameters(profile.id, temperature=0.2, parameter_config=updated_config)
+
+    saved_profile = store.profile_or_raise(profile.id)
+    assert {level.id for level in saved_profile.model_parameter_config.reasoning_levels_for_protocol(saved_profile.request_protocol)} == {"low", "high", "max"}
+    assert store.model_capability_for_profile(profile.id, "model-a").reasoning_level_exclusions_by_protocol["chat_completions"] == ["low"]
+    assert store.model_capability_for_profile(profile.id, "model-b").reasoning_level_exclusions_by_protocol["chat_completions"] == []
+    store.replace_models_for_profile(profile.id, ["model-a", "model-b"])
+    assert store.model_capability_for_profile(profile.id, "model-a").reasoning_level_exclusions_by_protocol["chat_completions"] == ["low"]
+
+    selected_exclusion = store.save_model_capability(
+        profile.id,
+        "model-a",
+        context_window=None,
+        reasoning_level_exclusions=["high"],
+    )
+    assert selected_exclusion.reasoning_levels_by_protocol == {}
+    assert selected_exclusion.reasoning_level_exclusions_by_protocol["chat_completions"] == ["high"]
+
+    with pytest.raises(ValueError, match="excluded for this model"):
+        store.save_model_capability(
+            profile.id,
+            "model-a",
+            context_window=None,
+            reasoning_level="high",
+            reasoning_level_exclusions=["high"],
+        )
+
+
+def test_reasoning_levels_and_model_choices_are_isolated_by_openai_protocol(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({
+        "name": "OpenAI-compatible",
+        "provider": ModelProvider.OPENAI_COMPATIBLE,
+        "model": "model-a",
+        "request_protocol": RequestProtocol.CHAT_COMPLETIONS,
+        "model_parameter_config": {
+            "reasoning_levels_by_protocol": {
+                "chat_completions": [
+                    {"id": "high", "label": "High", "parameters": {"reasoning_effort": "high"}},
+                ],
+                "responses": [
+                    {"id": "high", "label": "High", "parameters": {"reasoning": {"effort": "high"}}},
+                ],
+            },
+        },
+    })
+    chat_capability = store.save_model_capability(profile.id, "model-a", context_window=None, reasoning_level="high")
+    assert chat_capability.reasoning_levels_by_protocol == {"chat_completions": "high"}
+
+    store.save_profile({"id": profile.id, "name": profile.name, "model": profile.model, "request_protocol": "responses"})
+    responses_profile = store.profile_or_raise(profile.id)
+    assert [item.parameters for item in responses_profile.model_parameter_config.reasoning_levels_for_protocol(responses_profile.request_protocol)] == [
+        {"reasoning": {"effort": "high"}},
+    ]
+    responses_capability = store.save_model_capability(profile.id, "model-a", context_window=None, reasoning_level="high")
+    assert responses_capability.reasoning_levels_by_protocol == {
+        "chat_completions": "high",
+        "responses": "high",
+    }
+
+
+def test_model_capability_can_be_saved_for_a_protocol_before_the_connection_switch_is_saved(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({
+        "name": "OpenAI-compatible",
+        "provider": ModelProvider.OPENAI_COMPATIBLE,
+        "model": "model-a",
+        "request_protocol": RequestProtocol.CHAT_COMPLETIONS,
+        "model_parameter_config": {
+            "reasoning_levels_by_protocol": {
+                "chat_completions": [
+                    {"id": "chat-high", "label": "Chat high", "parameters": {"reasoning_effort": "high"}},
+                ],
+                "responses": [
+                    {"id": "responses-high", "label": "Responses high", "parameters": {"reasoning": {"effort": "high"}}},
+                ],
+            },
+        },
+    })
+
+    saved = store.save_model_capability(
+        profile.id,
+        "model-a",
+        context_window=None,
+        reasoning_level="responses-high",
+        reasoning_level_exclusions=[],
+        request_protocol=RequestProtocol.RESPONSES,
+    )
+
+    assert saved.reasoning_levels_by_protocol == {"responses": "responses-high"}
+    assert saved.reasoning_level_exclusions_by_protocol == {"responses": []}
+    assert store.profile_or_raise(profile.id).request_protocol is RequestProtocol.CHAT_COMPLETIONS
+
+    with pytest.raises(ValueError, match="only valid for OpenAI-compatible"):
+        store.save_model_capability(
+            profile.id,
+            "model-a",
+            context_window=None,
+            request_protocol=RequestProtocol.PROVIDER_NATIVE,
+        )
+
+
+def test_protocol_reasoning_migration_clears_legacy_values_before_a_selection_is_removed(tmp_path: Path):
+    path = tmp_path / "foundation.sqlite3"
+    store = Store(path)
+    profile = store.save_profile({
+        "name": "OpenAI-compatible",
+        "provider": ModelProvider.OPENAI_COMPATIBLE,
+        "model": "model-a",
+        "request_protocol": RequestProtocol.RESPONSES,
+        "model_parameter_config": {
+            "reasoning_levels_by_protocol": {
+                "responses": [
+                    {"id": "high", "label": "High", "parameters": {"reasoning": {"effort": "high"}}},
+                ],
+            },
+        },
+    })
+    store.save_model_capability(profile.id, "model-a", context_window=None)
+    store.conn.execute(
+        """UPDATE model_catalog
+           SET reasoning_level = 'high', reasoning_level_exclusions_json = '[\"low\"]',
+               reasoning_levels_by_protocol_json = '{}', reasoning_level_exclusions_by_protocol_json = '{}'
+           WHERE profile_id = ? AND model_id = ?""",
+        (profile.id, "model-a"),
+    )
+    store.conn.execute("PRAGMA user_version = 34")
+    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 34
+    profile_row = store.conn.execute("SELECT provider, request_protocol FROM model_profiles WHERE id = ?", (profile.id,)).fetchone()
+    assert profile_row["provider"] == ModelProvider.OPENAI_COMPATIBLE.value
+    assert profile_row["request_protocol"] == "responses"
+    store.conn.commit()
+    store.close()
+
+    upgraded = Store(path)
+    migrated = upgraded.model_capability_for_profile(profile.id, "model-a")
+    assert migrated.reasoning_levels_by_protocol == {"responses": "high"}
+    assert migrated.reasoning_level_exclusions_by_protocol == {"responses": ["low"]}
+    row = upgraded.conn.execute(
+        "SELECT reasoning_level, reasoning_level_exclusions_json FROM model_catalog WHERE profile_id = ? AND model_id = ?",
+        (profile.id, "model-a"),
+    ).fetchone()
+    assert row["reasoning_level"] is None
+    assert row["reasoning_level_exclusions_json"] == "[]"
+
+    cleared = upgraded.save_model_capability(
+        profile.id,
+        "model-a",
+        context_window=None,
+        reasoning_level=None,
+        reasoning_level_exclusions=[],
+    )
+    assert cleared.reasoning_levels_by_protocol == {}
+    assert cleared.reasoning_level_exclusions_by_protocol["responses"] == []
+    upgraded.close()
 
 
 def test_vision_state_is_derived_from_the_stored_value_and_its_source(tmp_path: Path):
@@ -112,6 +455,9 @@ def test_upgrade_from_the_released_schema_adds_and_backfills_vision_source(tmp_p
     assert upgraded.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     columns = {row["name"] for row in upgraded.conn.execute("PRAGMA table_info(model_catalog)")}
     assert "vision_source" in columns
+    assert {"temperature", "reasoning_level"} <= columns
+    profile_columns = {row["name"] for row in upgraded.conn.execute("PRAGMA table_info(model_profiles)")}
+    assert "model_parameter_config_json" in profile_columns
     # Hand-saved visual input is attributed to the user, and a discovery-owned row
     # is left alone rather than being claimed as manual.
     assert upgraded.model_capability_for_profile(profile.id, "relay-model").vision_source is ModelCapabilitySource.MANUAL
@@ -171,24 +517,43 @@ def test_model_catalog_is_cached_per_profile(tmp_path: Path):
     store = Store(tmp_path / "foundation.sqlite3")
     profile = store.save_profile({"name": "Configured", "base_url": "https://example.test/v1", "model": "model-a"})
 
-    assert store.models_for_profile(profile.id) == ["model-a"]
+    assert store.models_for_profile(profile.id) == []
     assert store.replace_models_for_profile(profile.id, ["model-b", "model-a", "model-a"]) == ["model-a", "model-b"]
     assert store.replace_models_for_profile(profile.id, ["model-c"]) == ["model-c"]
 
 
-def test_saving_a_profile_seeds_its_default_model_catalog_entry(tmp_path: Path):
+def test_saving_a_profile_does_not_write_to_its_model_catalog(tmp_path: Path):
     store = Store(tmp_path / "foundation.sqlite3")
     profile = store.save_profile({"name": "Gemini", "provider": "google_genai", "model": " gemini-3.5-pro "})
 
     assert profile.model == "gemini-3.5-pro"
-    assert store.models_for_profile(profile.id) == ["gemini-3.5-pro"]
+    assert store.models_for_profile(profile.id) == []
     capability = store.model_capability_for_profile(profile.id, "gemini-3.5-pro")
     assert capability.source is ModelCapabilitySource.UNKNOWN
     assert capability.context_window is None
     assert capability.vision_input is False
 
 
-def test_saving_a_profile_persists_its_previewed_model_catalog(tmp_path: Path, monkeypatch):
+def test_saving_a_new_profile_and_its_discovered_catalog_is_atomic(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({
+        "name": "Configured",
+        "base_url": "https://example.test/v1",
+        "model": "model-a",
+        "discovered_models": [
+            DiscoveredModel(model_id="model-a", context_window=128_000, vision_input=True),
+            DiscoveredModel(model_id="model-b", context_window=None, vision_input=None),
+        ],
+    })
+
+    catalog = store.model_capabilities_for_profile(profile.id)
+    assert [item.model_id for item in catalog] == ["model-a", "model-b"]
+    assert catalog[0].context_window == 128_000
+    assert catalog[0].vision_state is VisionInputState.SUPPORTED
+    assert catalog[1].vision_state is VisionInputState.UNKNOWN
+
+
+def test_saving_a_profile_persists_its_previewed_model_catalog_in_one_request(tmp_path: Path, monkeypatch):
     monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
@@ -221,7 +586,7 @@ def test_saving_a_profile_persists_its_previewed_model_catalog(tmp_path: Path, m
     assert capabilities["model-b"]["source"] == "provider"
 
 
-def test_saving_a_profile_persists_the_discovered_vision_flags(tmp_path: Path, monkeypatch):
+def test_saving_a_profile_persists_discovered_vision_flags_in_one_request(tmp_path: Path, monkeypatch):
     """The previewed catalog is what the user approved, so its vision answers must be stored."""
 
     monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
@@ -241,7 +606,7 @@ def test_saving_a_profile_persists_the_discovered_vision_flags(tmp_path: Path, m
                 {"model_id": "model-c", "context_window": None, "vision_input": None},
             ],
         },
-    )
+        )
 
     assert saved.status_code == 200
     reloaded = importlib.reload(main)

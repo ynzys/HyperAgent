@@ -1022,12 +1022,16 @@ describe("MobileApp", () => {
     prepareApi();
     const deepseek: Profile = { id: "deepseek-profile", name: "DeepSeek", model: "deepseek-flash", is_default: true, provider: "openai_compatible", base_url: "", api_key_env: "", temperature: 0, api_key_configured: true };
     const gemini: Profile = { ...deepseek, id: "gemini-profile", name: "Gemini", model: "gemini-model", is_default: false, provider: "google_genai" };
+    let persistedModel = { model_profile_id: gemini.id, model_id: gemini.model };
     vi.mocked(api.profiles).mockResolvedValue([deepseek, gemini]);
     vi.mocked(api.webAuth.defaultModel).mockResolvedValue({ default_model: { model_profile_id: deepseek.id, model_id: deepseek.model } });
     vi.mocked(api.conversation).mockImplementation(async (id) => id === firstConversation.id
       ? baseDetail({ ...firstConversation, model_profile_id: deepseek.id, model_id: deepseek.model })
-      : baseDetail({ ...secondConversation, model_profile_id: gemini.id, model_id: gemini.model }));
-    const update = vi.spyOn(api, "setConversationModel").mockResolvedValue({ ...secondConversation, model_profile_id: deepseek.id, model_id: deepseek.model } as Conversation);
+      : baseDetail({ ...secondConversation, ...persistedModel }));
+    const update = vi.spyOn(api, "setConversationModel").mockImplementation(async (_id, model) => {
+      persistedModel = { model_profile_id: model.model_profile_id || gemini.id, model_id: model.model_id || gemini.model };
+      return { ...secondConversation, ...persistedModel } as Conversation;
+    });
     const saveDefault = vi.spyOn(api.webAuth, "saveDefaultModel");
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
@@ -1042,6 +1046,11 @@ describe("MobileApp", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Running chat/ }));
     await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
     expect(screen.getByRole("button", { name: "当前模型：deepseek-flash" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
+    await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    expect(screen.getByRole("button", { name: "当前模型：deepseek-flash" })).toBeInTheDocument();
   });
 
   it("does not check the global default when the account default cannot be read", async () => {

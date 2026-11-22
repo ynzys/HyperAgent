@@ -290,8 +290,9 @@ class AssistantResponseFilter:
         if reasoning:
             parts.append(AssistantTextPart("reasoning", reasoning))
         if getattr(message, "tool_calls", None) or getattr(message, "tool_call_chunks", None):
-            # A tool-call step carries no visible prose, but its reasoning is the
-            # very step the process disclosure explains, so it is kept.
+            # A tool-call message ends this model turn. Release visible prose
+            # buffered for split thinking markers before tool work begins.
+            parts.extend(self._drain(final=True))
             return parts
         self._pending += assistant_text(message)
         parts.extend(self._drain(final=False))
@@ -2816,10 +2817,15 @@ def _chat_model_options(request: RunRequest, api_key: str, http_client: Any) -> 
         "model": request.profile.model,
         "api_key": api_key,
         "base_url": request.profile.base_url or None,
-        "temperature": request.profile.temperature,
         "http_client": http_client,
         "timeout": 120.0,
     }
+    parameter_config = request.profile.model_parameter_config
+    if parameter_config.temperature_supported:
+        temperature = request.capability.temperature if request.capability and request.capability.temperature is not None else request.profile.temperature
+        if not parameter_config.temperature_min <= temperature <= parameter_config.temperature_max:
+            raise ValueError("Model temperature is outside the configured supplier range")
+        options["temperature"] = temperature
     options["use_responses_api"] = request.profile.request_protocol is RequestProtocol.RESPONSES
     return options
 
@@ -2898,9 +2904,14 @@ def _provider_chat_model_options(request: RunRequest, api_key: str, http_client:
         "model": request.profile.model,
         "model_provider": request.profile.provider.value,
         "api_key": api_key,
-        "temperature": request.profile.temperature,
         "timeout": 120.0,
     }
+    parameter_config = request.profile.model_parameter_config
+    if parameter_config.temperature_supported:
+        temperature = request.capability.temperature if request.capability and request.capability.temperature is not None else request.profile.temperature
+        if not parameter_config.temperature_min <= temperature <= parameter_config.temperature_max:
+            raise ValueError("Model temperature is outside the configured supplier range")
+        options["temperature"] = temperature
     if request.profile.base_url:
         options["base_url"] = _provider_runtime_base_url(request.profile.provider, request.profile.base_url)
     if request.profile.provider is ModelProvider.GOOGLE_GENAI:
@@ -2909,6 +2920,39 @@ def _provider_chat_model_options(request: RunRequest, api_key: str, http_client:
         elif request.profile.transport_mode is TransportMode.PROXY:
             options["client_args"] = {"proxy": request.profile.proxy_url, "trust_env": False}
     return options
+
+
+def _apply_reasoning_level(options: dict[str, Any], request: RunRequest) -> None:
+    capability = request.capability
+    if capability is None or request.profile is None:
+        return
+    protocol = request.profile.request_protocol
+    protocol_key = protocol.value if protocol in {RequestProtocol.CHAT_COMPLETIONS, RequestProtocol.RESPONSES} else None
+    selected_level = (
+        capability.reasoning_levels_by_protocol.get(protocol_key, capability.reasoning_level if not capability.reasoning_levels_by_protocol else None)
+        if protocol_key else capability.reasoning_level
+    )
+    if not selected_level:
+        return
+    excluded_levels = (
+        capability.reasoning_level_exclusions_by_protocol.get(protocol_key, capability.reasoning_level_exclusions if not capability.reasoning_level_exclusions_by_protocol else [])
+        if protocol_key else capability.reasoning_level_exclusions
+    )
+    option = next(
+        (item for item in request.profile.model_parameter_config.reasoning_levels_for_protocol(protocol) if item.id == selected_level),
+        None,
+    )
+    if option is None:
+        raise ValueError(f"Reasoning level {selected_level!r} is not configured for this Profile protocol")
+    if selected_level in excluded_levels:
+        raise ValueError(f"Reasoning level {capability.reasoning_level!r} is disabled for this model")
+    reserved = {
+        "model", "api_key", "base_url", "temperature", "http_client", "timeout",
+        "model_provider", "use_responses_api", "stream_usage",
+    }
+    if reserved.intersection(option.parameters):
+        raise ValueError("Reasoning level parameters cannot override model connection settings")
+    options.update(option.parameters)
 
 
 def _init_langchain_chat_model(**kwargs: Any) -> Any:
@@ -2922,6 +2966,7 @@ def _init_langchain_chat_model(**kwargs: Any) -> Any:
 def _build_chat_model(request: RunRequest, api_key: str, http_client: Any | None = None) -> Any:
     try:
         options = _provider_chat_model_options(request, api_key, http_client)
+        _apply_reasoning_level(options, request)
         if request.profile.provider is ModelProvider.OPENAI_COMPATIBLE and not isinstance(http_client, httpx.Client):
             # Test doubles may provide a sentinel transport; the production
             # Runtime always supplies the scoped httpx.Client.
@@ -5467,6 +5512,9 @@ class DeepAgentsAdapter:
                                 for event in flush_reasoning():
                                     yield event
                     elif kind == "runtime_event":
+                        if payload.kind == "tool.started":
+                            for event in flush_visible_text():
+                                yield event
                         if pending_delta:
                             yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
                             pending_delta = ""

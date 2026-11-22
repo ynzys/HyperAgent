@@ -324,19 +324,41 @@ export type ResourceContent = { path: string; name: string; media_type: string; 
 export type ModelProvider = "openai_compatible" | "anthropic" | "google_genai";
 export type TransportMode = "system" | "direct" | "proxy";
 export type RequestProtocol = "chat_completions" | "responses" | "provider_native";
-export type Profile = { id: string; name: string; provider: ModelProvider; model: string; base_url: string; api_key_env: string; temperature: number; request_protocol?: RequestProtocol; transport_mode?: TransportMode; proxy_url?: string; is_default: boolean; api_key_configured: boolean; api_key_length?: number };
+export type ReasoningLevelOption = { id: string; label: string; parameters: Record<string, unknown> };
+export type ReasoningProtocol = "chat_completions" | "responses";
+export type ModelParameterConfig = {
+  temperature_supported: boolean;
+  temperature_min: number;
+  temperature_max: number;
+  temperature_step: number;
+  reasoning_levels: ReasoningLevelOption[];
+  reasoning_levels_by_protocol?: Partial<Record<ReasoningProtocol, ReasoningLevelOption[]>>;
+};
+export const DEFAULT_MODEL_PARAMETER_CONFIG: ModelParameterConfig = {
+  temperature_supported: false,
+  temperature_min: 0,
+  temperature_max: 2,
+  temperature_step: 0.1,
+  reasoning_levels: [],
+};
+export type Profile = { id: string; name: string; provider: ModelProvider; model: string; base_url: string; api_key_env: string; temperature: number; model_parameter_config?: ModelParameterConfig; request_protocol?: RequestProtocol; transport_mode?: TransportMode; proxy_url?: string; is_default: boolean; api_key_configured: boolean; api_key_length?: number };
 export type ProfileInput = Partial<Profile> & {
   name: string;
   model: string;
   api_key?: string;
   clear_api_key?: boolean;
-  discovered_models?: Array<Pick<ModelCapability, "model_id" | "context_window">>;
+  discovered_models?: Array<Pick<ModelCapability, "model_id" | "context_window" | "vision_input">>;
 };
 export type ChooseProjectResult = { cancelled: boolean; project?: Project; conversations?: Conversation[] };
 export type CreateWebProjectResult = { project: Project; conversations: Conversation[] };
 export type ModelCapability = {
   model_id: string;
   context_window: number | null;
+  temperature?: number | null;
+  reasoning_level?: string | null;
+  reasoning_level_exclusions?: string[];
+  reasoning_levels_by_protocol?: Partial<Record<ReasoningProtocol, string>>;
+  reasoning_level_exclusions_by_protocol?: Partial<Record<ReasoningProtocol, string[]>>;
   // `null` means neither the endpoint nor the provider package reported it.
   vision_input: boolean | null;
   source: ModelCapabilitySource;
@@ -354,6 +376,12 @@ export type ModelCapabilityInput = {
   model_id: string;
   context_window?: number | null;
   vision_state?: VisionInputState;
+  temperature?: number | null;
+  reasoning_level?: string | null;
+  reasoning_level_exclusions?: string[];
+  request_protocol?: RequestProtocol;
+  reasoning_levels_by_protocol?: Partial<Record<ReasoningProtocol, string>>;
+  reasoning_level_exclusions_by_protocol?: Partial<Record<ReasoningProtocol, string[]>>;
 };
 export type ModelCatalog = { base_url: string; models: string[]; capabilities: ModelCapability[] };
 export type ProtocolProbeOutcome = "single" | "both" | "undetermined" | "unsupported";
@@ -1432,7 +1460,7 @@ async function chooseMcpFile(): Promise<string | null> {
   return typeof selectedPath === "string" ? selectedPath : null;
 }
 
-async function sendMessage(conversationId: string, content: string, capabilityRefs: string[] = [], attachmentIds: string[] = [], agentMode?: AgentMode, explicitAgent?: string): Promise<SendResult> {
+async function sendMessage(conversationId: string, content: string, capabilityRefs: string[] = [], attachmentIds: string[] = [], agentMode?: AgentMode, explicitAgent?: string, reasoningLevel?: string): Promise<SendResult> {
   const path = IS_WEB_MODE
     ? `/conversations/${encodeURIComponent(conversationId)}/messages`
     : `/conversations/${conversationId}/messages`;
@@ -1440,7 +1468,7 @@ async function sendMessage(conversationId: string, content: string, capabilityRe
   const result = await sendRequest(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content, capability_refs: capabilityRefs, attachment_ids: attachmentIds, ...(agentMode ? { agent_mode: agentMode } : {}), ...(explicitAgent ? { explicit_agent: explicitAgent } : {}) }),
+    body: JSON.stringify({ content, capability_refs: capabilityRefs, attachment_ids: attachmentIds, ...(agentMode ? { agent_mode: agentMode } : {}), ...(explicitAgent ? { explicit_agent: explicitAgent } : {}), ...(reasoningLevel ? { reasoning_level: reasoningLevel } : {}) }),
   });
   if (!result.message?.id || !result.run?.id || typeof result.queued !== "boolean") {
     throw new Error("The local Runtime returned an outdated message response. Restart the backend and try again.");
@@ -1789,6 +1817,12 @@ export const api = {
   saveProfile: (profile: ProfileInput) => IS_WEB_MODE
     ? webCatalogRequest<Profile>("/models", { method: "POST", body: JSON.stringify(profile) })
     : request<Profile>("/model-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
+  saveProfileModelParameters: (id: string, parameters: Pick<Profile, "temperature" | "model_parameter_config">) => IS_WEB_MODE
+    ? webCatalogRequest<Profile>(`/models/${encodeURIComponent(id)}/parameters`, { method: "PUT", body: JSON.stringify(parameters) })
+    : request<Profile>(`/model-profiles/${encodeURIComponent(id)}/parameters`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(parameters) }),
+  saveProfileModelCatalog: (id: string, models: Array<Pick<ModelCapability, "model_id" | "context_window" | "vision_input">>) => IS_WEB_MODE
+    ? webCatalogRequest<ModelCatalog>(`/models/${encodeURIComponent(id)}/catalog`, { method: "PUT", body: JSON.stringify({ models }) })
+    : request<ModelCatalog>(`/model-profiles/${encodeURIComponent(id)}/models`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ models }) }),
   setDefaultProfile: (id: string) => IS_WEB_MODE
     ? webCatalogRequest<Profile>(`/models/${encodeURIComponent(id)}/default`, { method: "POST", body: "{}" })
     : request<Profile>(`/model-profiles/${id}/default`, { method: "POST" }),

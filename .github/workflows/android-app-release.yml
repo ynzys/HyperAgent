@@ -83,6 +83,7 @@ jobs:
           name: hydroagent-android-release
           path: release-artifacts/*
           if-no-files-found: error
+          retention-days: 7
 
   publish:
     needs: build

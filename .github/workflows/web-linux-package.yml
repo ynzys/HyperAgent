@@ -124,3 +124,4 @@ jobs:
           name: hydroagent-web-linux-${{ matrix.architecture }}
           path: .build/web-release/hydroagent-web-*-linux-${{ matrix.architecture }}.tar.gz
           if-no-files-found: error
+          retention-days: 7

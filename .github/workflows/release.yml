@@ -530,6 +530,7 @@ jobs:
             frontend/src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
             frontend/src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi.sig
             frontend/src-tauri/target/${{ matrix.target }}/release/*.sig
+          retention-days: 7
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'release')

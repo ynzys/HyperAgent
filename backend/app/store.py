@@ -280,6 +280,15 @@ class Store:
               persist_im_bindings INTEGER NOT NULL DEFAULT 0 CHECK (persist_im_bindings IN (0, 1)),
               updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS reasoning_templates (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              provider TEXT NOT NULL,
+              request_protocol TEXT NOT NULL,
+              levels_json TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS conversations (
               id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL,
               lifecycle_state TEXT NOT NULL, model_profile_id TEXT REFERENCES model_profiles(id),
@@ -4063,7 +4072,17 @@ class Store:
             )
             protocol = profile.request_protocol
             protocol_key = protocol.value if protocol in {RequestProtocol.CHAT_COMPLETIONS, RequestProtocol.RESPONSES} else None
-            level_ids = [level.id for level in parameter_config.reasoning_levels_for_protocol(protocol)]
+            level_ids_by_protocol = {
+                RequestProtocol.CHAT_COMPLETIONS.value: {
+                    level.id for level in parameter_config.reasoning_levels_for_protocol(RequestProtocol.CHAT_COMPLETIONS)
+                },
+                RequestProtocol.RESPONSES.value: {
+                    level.id for level in parameter_config.reasoning_levels_for_protocol(RequestProtocol.RESPONSES)
+                },
+            }
+            level_ids = level_ids_by_protocol[protocol_key] if protocol_key else {
+                level.id for level in parameter_config.reasoning_levels_for_protocol(protocol)
+            }
             catalog_rows = conn.execute(
                 "SELECT model_id, reasoning_levels_by_protocol_json, reasoning_level_exclusions_by_protocol_json, reasoning_level, reasoning_level_exclusions_json FROM model_catalog WHERE profile_id = ?",
                 (profile.id,),
@@ -4072,9 +4091,12 @@ class Store:
                 if protocol_key:
                     level_map = json.loads(row["reasoning_levels_by_protocol_json"] or "{}")
                     exclusions_map = json.loads(row["reasoning_level_exclusions_by_protocol_json"] or "{}")
-                    if level_map.get(protocol_key) not in level_ids:
-                        level_map.pop(protocol_key, None)
-                    exclusions_map[protocol_key] = [item for item in exclusions_map.get(protocol_key, []) if item in level_ids]
+                    for key, protocol_level_ids in level_ids_by_protocol.items():
+                        if level_map.get(key) not in protocol_level_ids:
+                            level_map.pop(key, None)
+                        exclusions_map[key] = [
+                            item for item in exclusions_map.get(key, []) if item in protocol_level_ids
+                        ]
                     conn.execute(
                         "UPDATE model_catalog SET reasoning_levels_by_protocol_json = ?, reasoning_level_exclusions_by_protocol_json = ?, updated_at = ? WHERE profile_id = ? AND model_id = ?",
                         (json.dumps(level_map, ensure_ascii=False), json.dumps(exclusions_map, ensure_ascii=False), timestamp, profile.id, row["model_id"]),
@@ -4171,6 +4193,35 @@ class Store:
             persist_im_bindings=bool(row["persist_im_bindings"]),
         )
         return settings
+
+    def reasoning_templates(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT id, name, provider, request_protocol, levels_json FROM reasoning_templates ORDER BY created_at, id"
+        ).fetchall()
+        return [{
+            "id": row["id"],
+            "name": row["name"],
+            "provider": row["provider"],
+            "request_protocol": row["request_protocol"],
+            "levels": json.loads(row["levels_json"]),
+        } for row in rows]
+
+    def replace_reasoning_templates(self, templates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        timestamp = now()
+        with self.transaction() as conn:
+            existing = {row["id"]: row["created_at"] for row in conn.execute("SELECT id, created_at FROM reasoning_templates")}
+            conn.execute("DELETE FROM reasoning_templates")
+            for template in templates:
+                conn.execute(
+                    """INSERT INTO reasoning_templates
+                       (id, name, provider, request_protocol, levels_json, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        template["id"], template["name"], template["provider"], template["request_protocol"],
+                        json.dumps(template["levels"], ensure_ascii=False), existing.get(template["id"], timestamp), timestamp,
+                    ),
+                )
+        return self.reasoning_templates()
 
     def save_application_settings(
         self,

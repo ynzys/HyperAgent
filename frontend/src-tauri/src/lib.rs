@@ -15,6 +15,7 @@ use tauri::{
     WebviewBuilder, WebviewUrl,
 };
 use tauri_plugin_shell::process::CommandChild;
+use tauri_plugin_dialog::DialogExt;
 #[cfg(not(debug_assertions))]
 use tauri_plugin_shell::{process::CommandEvent, ShellExt};
 use tauri_plugin_updater::UpdaterExt;
@@ -819,6 +820,22 @@ async fn install_downloaded(app: AppHandle) -> Result<(), String> {
     install_pending_update(app).await
 }
 
+#[tauri::command]
+async fn export_json_file(app: AppHandle, file_name: String, title: String, content: String) -> Result<bool, String> {
+    let path = tauri::async_runtime::spawn_blocking(move || app.dialog()
+        .file()
+        .set_file_name(file_name)
+        .add_filter("JSON files", &["json"])
+        .set_title(title)
+        .blocking_save_file())
+        .await
+        .map_err(|error| format!("Unable to open the export dialog: {error}"))?;
+    let Some(path) = path else { return Ok(false); };
+    let path = path.into_path().map_err(|error| format!("Invalid export destination: {error}"))?;
+    fs::write(path, content).map_err(|error| format!("Unable to write export file: {error}"))?;
+    Ok(true)
+}
+
 fn stop_runtime_sidecar(app: &AppHandle) {
     if let Ok(mut sidecar) = app.state::<RuntimeSidecar>().0.lock() {
         if let Some(child) = sidecar.take() {
@@ -885,6 +902,7 @@ pub fn run() {
             get_pending_update,
             download_update,
             install_downloaded,
+            export_json_file,
         ])
         .setup(|app| {
             #[cfg(not(debug_assertions))]

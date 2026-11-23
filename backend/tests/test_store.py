@@ -40,6 +40,25 @@ def test_new_conversation_stores_the_requested_title(tmp_path: Path):
     assert conversation.title == "新对话"
 
 
+def test_shared_reasoning_templates_are_persisted_and_replaced_atomically(tmp_path: Path):
+    database = tmp_path / "state" / "templates.sqlite3"
+    store = Store(database)
+    templates = [{
+        "id": "template-1",
+        "name": "OpenAI Chat",
+        "provider": "openai_compatible",
+        "request_protocol": "chat_completions",
+        "levels": [{"id": "high", "label": "High", "parameters": {"reasoning_effort": "high"}}],
+    }]
+
+    assert store.replace_reasoning_templates(templates) == templates
+    store.close()
+
+    reopened = Store(database)
+    assert reopened.reasoning_templates() == templates
+    assert reopened.replace_reasoning_templates([]) == []
+
+
 def test_run_capability_snapshot_revision_is_persisted_and_updated(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

@@ -1,7 +1,8 @@
 import { FormEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, CalendarClock, Check, ChevronDown, ChevronRight, Code2, Download, Eye, File, Folder, FolderOpen, Hand, Keyboard, Mic, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, ShieldAlert, Square, Trash2, Upload, X } from "lucide-react";
-import { api, ApiError, type AgentDescriptor, type Conversation, type McpServerDescriptor, type MessageAttachment, type ModelCatalog, type PermissionPolicy, type Profile, type Project, type Schedule, type SkillDescriptor, type TreeItem, type VisionInputState, type WebAccount } from "./api";
+import { api, ApiError, type AgentDescriptor, type Conversation, type McpServerDescriptor, type MessageAttachment, type ModelCatalog, type PermissionPolicy, type Profile, type Project, type ReasoningLevelOption, type ReasoningProtocol, type Schedule, type SkillDescriptor, type TreeItem, type VisionInputState, type WebAccount } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { CpuAiIcon } from "./CpuAiIcon";
 import { MobileChatTranscript } from "./MobileChatTranscript";
 import { MobileProjectFilePreview, type MobileProjectFile } from "./MobileProjectFilePreview";
 import { ConversationAttachments, locateAttachmentMessage } from "./ConversationAttachments";
@@ -119,6 +120,7 @@ export function MobileApp() {
   const [resourceDeleteBusy, setResourceDeleteBusy] = useState(false);
   const fileRequestVersion = useRef(0);
   const [draft, setDraft] = useState("");
+  const [reasoningLevelOverride, setReasoningLevelOverride] = useState("");
   const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
@@ -293,10 +295,28 @@ export function MobileApp() {
   const activeProfile = profiles.find((item) => item.id === activeProfileId) ?? null;
   const activeModelId = detail?.conversation.model_id || (choice?.profileId === activeProfileId ? choice.modelId : "") || activeProfile?.model || "";
   const activeCapability = catalogs[activeProfileId]?.capabilities.find((item) => item.model_id === activeModelId);
+  const reasoningProtocol: ReasoningProtocol | null = activeProfile?.request_protocol === "responses" || activeProfile?.request_protocol === "chat_completions"
+    ? activeProfile.request_protocol
+    : null;
+  const configuredReasoningLevels: ReasoningLevelOption[] = reasoningProtocol
+    ? activeProfile?.model_parameter_config?.reasoning_levels_by_protocol?.[reasoningProtocol] || []
+    : activeProfile?.model_parameter_config?.reasoning_levels || [];
+  const protocolExclusions = activeCapability?.reasoning_level_exclusions_by_protocol || {};
+  const excludedReasoningLevels = reasoningProtocol
+    ? protocolExclusions[reasoningProtocol] || (Object.keys(protocolExclusions).length ? [] : activeCapability?.reasoning_level_exclusions || [])
+    : activeCapability?.reasoning_level_exclusions || [];
+  const reasoningLevels = configuredReasoningLevels.filter((level) => !excludedReasoningLevels.includes(level.id));
+  const configuredModelReasoningLevel = reasoningProtocol
+    ? activeCapability?.reasoning_levels_by_protocol?.[reasoningProtocol]
+      ?? (Object.keys(activeCapability?.reasoning_levels_by_protocol || {}).length ? null : activeCapability?.reasoning_level)
+    : activeCapability?.reasoning_level;
+  const modelDefaultReasoningLevel = reasoningLevels.find((level) => level.id === configuredModelReasoningLevel);
   const modelChoices = useMemo(() => profiles.flatMap((profile) => {
     const ids = [...new Set([profile.model, ...(catalogs[profile.id]?.models ?? [])].filter(Boolean))];
     return ids.map((modelId) => ({ profileId: profile.id, modelId }));
   }), [catalogs, profiles]);
+
+  useEffect(() => setReasoningLevelOverride(modelDefaultReasoningLevel?.id || ""), [detail?.conversation.id, activeProfileId, activeModelId, modelDefaultReasoningLevel?.id]);
 
   const showError = (reason: unknown) => setError(reason instanceof ApiError && reason.status === 401
     ? t("mobile.authenticationRequired")
@@ -655,7 +675,9 @@ export function MobileApp() {
     locatedConversationRef.current = null;
     setDraft(""); setError("");
     try {
-      const sent = await chat.send(prompt, refs, attachments, preferences.agent ? "direct" : undefined);
+      const sent = reasoningLevels.length
+        ? await chat.send(prompt, refs, attachments, preferences.agent ? "direct" : undefined, undefined, reasoningLevelOverride || undefined, !reasoningLevelOverride)
+        : await chat.send(prompt, refs, attachments, preferences.agent ? "direct" : undefined);
       if (sent) setAttachments((current) => current.filter((item) => !attachments.some((sentItem) => sentItem.id === item.id)));
     } catch (reason) {
       if (chat.isSelectedConversation(conversationId)) {
@@ -889,6 +911,13 @@ export function MobileApp() {
         <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} onClick={() => attachmentInputRef.current?.click()} disabled={running || uploading || voice.busy || realtimeVoice.phase !== "idle" || !detail}><Plus size={19} /></button>
         <RealtimeVoiceButton phase={realtimeVoice.phase} className="mobile-icon-button" disabled={!realtimeVoice.available || running || uploading || voice.busy || voice.voiceMode || !detail} unavailable={!realtimeVoice.available} start={realtimeVoice.start} stop={realtimeVoice.stop} />
         <button className="mobile-icon-button" type="button" aria-label={t(voice.voiceMode ? "chat.textInput" : "chat.voiceInput")} aria-pressed={voice.voiceMode} disabled={running || uploading || voice.busy || realtimeVoice.phase !== "idle" || !detail} onClick={() => voice.setVoiceMode(!voice.voiceMode)}>{voice.voiceMode ? <Keyboard size={18} /> : <Mic size={18} />}</button>
+        {reasoningLevels.length > 0 && <label className="mobile-reasoning-picker">
+          <CpuAiIcon size={16} aria-hidden="true" />
+          <select aria-label={t("chat.reasoningLevel")} value={reasoningLevelOverride} disabled={running || !detail} onChange={(event) => setReasoningLevelOverride(event.target.value)}>
+            <option value="">{t("chat.reasoningModelDefault")}</option>
+            {reasoningLevels.map((level) => <option key={level.id} value={level.id}>{level.label}</option>)}
+          </select>
+        </label>}
         <span className="mobile-composer-spacer" />
         {running ? <button className="mobile-send-button stop" type="button" aria-label={t("mobile.stopResponse")} onClick={() => void cancelRun()}><Square size={16} fill="currentColor" /></button> : <button className="mobile-send-button" type="submit" aria-label={t("mobile.sendMessage")} disabled={(!draft.trim() && !attachments.length) || uploading || voice.busy || realtimeVoice.phase !== "idle" || !detail}><Send size={18} /></button>}
         </div>

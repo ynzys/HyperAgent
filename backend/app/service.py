@@ -579,6 +579,7 @@ class RuntimeService:
         agent_mode: str | None = None,
         explicit_agent: str | None = None,
         reasoning_level: str | None = None,
+        use_model_default: bool = False,
         im_source: dict[str, Any] | None = None,
         billing_account_id: str | None = None,
         web_catalog_admin_id: str | None = None,
@@ -606,11 +607,13 @@ class RuntimeService:
                 raise ValueError("An explicit Agent is available only in delegate mode")
             if f"agent:{explicit_agent}" not in agent_refs:
                 raise ValueError("The explicit Agent must be selected for this Run")
+        if use_model_default and reasoning_level is not None:
+            raise ValueError("Choose a configured reasoning level or the model default, not both")
         if selected_agent_mode != "delegate" and len(agent_refs) > 1:
             raise ValueError("Only one explicit Agent capability may be selected for a Run")
         queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
         if queued_run:
-            if reasoning_level is not None:
+            if reasoning_level is not None or use_model_default:
                 queued_capability = queued_run.capability_snapshot.get("model_capability")
                 queued_profile = self._profile_for_run(queued_run)
                 if queued_profile is None:
@@ -626,7 +629,8 @@ class RuntimeService:
                     )
                 else:
                     queued_level = None
-                if queued_level != reasoning_level:
+                expected_level = None if use_model_default else reasoning_level
+                if queued_level != expected_level:
                     raise ValueError("The reasoning level cannot be changed after a Run is queued")
             if agent_refs:
                 existing_agent = queued_run.capability_snapshot.get("agent")
@@ -690,6 +694,7 @@ class RuntimeService:
             profile,
             permission_policy,
             reasoning_level=reasoning_level,
+            use_model_default=use_model_default,
         )
         skill_sources = self.skill_manager.sources_for_runtime(project)
         if agent_profiles:
@@ -741,6 +746,7 @@ class RuntimeService:
         agent_mode: str | None = None,
         explicit_agent: str | None = None,
         reasoning_level: str | None = None,
+        use_model_default: bool = False,
         im_source: dict[str, Any] | None = None,
         billing_account_id: str | None = None,
         web_catalog_admin_id: str | None = None,
@@ -759,6 +765,7 @@ class RuntimeService:
                 agent_mode=agent_mode,
                 explicit_agent=explicit_agent,
                 reasoning_level=reasoning_level,
+                use_model_default=use_model_default,
                 im_source=im_source,
                 billing_account_id=billing_account_id,
                 web_catalog_admin_id=web_catalog_admin_id,
@@ -1036,8 +1043,17 @@ class RuntimeService:
             snapshot["mode"] = "demo"
         return snapshot
 
-    def _capability_snapshot(self, profile, permission_policy=None, *, reasoning_level: str | None = None):
+    def _capability_snapshot(self, profile, permission_policy=None, *, reasoning_level: str | None = None, use_model_default: bool = False):
         capability = self.store.model_capability_for_profile(profile.id, profile.model) if profile else None
+        if use_model_default and capability is not None and profile is not None:
+            protocol = profile.request_protocol
+            protocol_key = protocol.value if protocol in {RequestProtocol.CHAT_COMPLETIONS, RequestProtocol.RESPONSES} else None
+            if protocol_key:
+                selected_levels = dict(capability.reasoning_levels_by_protocol)
+                selected_levels.pop(protocol_key, None)
+                capability = capability.model_copy(update={"reasoning_level": None, "reasoning_levels_by_protocol": selected_levels})
+            else:
+                capability = capability.model_copy(update={"reasoning_level": None})
         if reasoning_level is not None:
             if profile is None:
                 raise ValueError("A model profile is required to override reasoning level")

@@ -9,6 +9,7 @@ export type ComposerSessionState = {
   webSearchEnabled?: boolean;
   webResearchEnabled?: boolean;
   pendingImageAttachments?: MessageAttachment[];
+  reasoningLevelOverride?: string;
 };
 
 export type ComposerSessionUpdater = (updater: (current: ComposerSessionState) => ComposerSessionState) => void;

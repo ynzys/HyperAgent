@@ -366,6 +366,9 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
     client = TestClient(app)
     try:
         admin_id = _active_account(identity, client, login="admin", role="admin")
+        templates = client.get("/api/web/v1/reasoning-templates")
+        assert templates.status_code == 200
+        assert templates.json() == {"templates": []}
         csrf = {**_csrf(client), "x-hydroagent-runtime-token": "test-admin-token"}
         saved = client.post("/api/web/v1/models", headers=csrf, json={
             "name": "Primary", "provider": "openai_compatible", "base_url": "https://models.example/v1",
@@ -635,6 +638,21 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         assert saved_web.status_code == 200
         assert saved_web.json()["max_search_calls_per_run"] == 9
 
+        shared_templates = [{
+            "id": "template-1",
+            "name": "OpenAI Chat",
+            "provider": "openai_compatible",
+            "request_protocol": "chat_completions",
+            "levels": [{"id": "high", "label": "High", "parameters": {"reasoning_effort": "high"}}],
+        }]
+        saved_templates = client.put(
+            "/api/web/v1/admin/settings/reasoning-templates",
+            headers=_csrf(client), json={"templates": shared_templates},
+        )
+        assert saved_templates.status_code == 200
+        assert saved_templates.json() == {"templates": shared_templates}
+        assert client.get("/api/web/v1/reasoning-templates").json() == {"templates": shared_templates}
+
         monkeypatch.setenv("DEEPSEEK_API_KEY", "process-deepseek-secret")
         web_settings = client.get("/api/web/v1/admin/settings/web")
         assert web_settings.status_code == 200
@@ -750,6 +768,11 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         assert client.delete(f"/api/web/v1/admin/settings/ocr-profiles/{ocr_id}", headers=_csrf(client)).status_code == 200
 
         _active_account(identity, client, login="ordinary")
+        assert client.get("/api/web/v1/reasoning-templates").json() == {"templates": shared_templates}
+        assert client.put(
+            "/api/web/v1/admin/settings/reasoning-templates",
+            headers=_csrf(client), json={"templates": []},
+        ).status_code == 403
         assert client.get("/api/web/v1/admin/settings/application").status_code == 403
         assert client.get("/api/web/v1/admin/settings/audio-profiles").status_code == 403
         assert client.get("/api/web/v1/admin/settings/realtime-speech").status_code == 403

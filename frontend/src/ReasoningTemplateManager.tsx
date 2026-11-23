@@ -1,0 +1,464 @@
+import { useEffect, useRef, useState } from "react";
+import { Download, Plus, Trash2, Upload, X } from "lucide-react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { api, type ModelProvider, type ReasoningLevelOption, type RequestProtocol } from "./api";
+import { ModalShell } from "./Modal";
+import { IS_WEB_MODE, PRODUCT_SLUG } from "./product";
+import { ReasoningLevelEditor } from "./ReasoningLevelEditor";
+import { useI18n } from "./i18n";
+
+export type ReasoningTemplate = {
+  id: string;
+  name: string;
+  provider: ModelProvider;
+  request_protocol: RequestProtocol;
+  levels: ReasoningLevelOption[];
+};
+
+type ReasoningTemplateManagerProps = {
+  provider: ModelProvider;
+  requestProtocol: RequestProtocol;
+  initialLevels?: ReasoningLevelOption[];
+  initialName?: string;
+  onClose: () => void;
+};
+
+const TEMPLATE_STORAGE_KEY = PRODUCT_SLUG + ".reasoning-templates.v1";
+const TEMPLATE_FILE_FORMAT = "hydroagent.reasoning-template";
+const MAX_REASONING_LEVELS = 32;
+const PROTECTED_PARAMETERS = new Set([
+  "model", "api_key", "base_url", "temperature", "http_client", "timeout",
+  "model_provider", "use_responses_api", "stream_usage",
+]);
+
+function isProvider(value: unknown): value is ModelProvider {
+  return value === "openai_compatible" || value === "anthropic" || value === "google_genai";
+}
+
+function isProtocol(value: unknown): value is RequestProtocol {
+  return value === "chat_completions" || value === "responses" || value === "provider_native";
+}
+
+function isJsonValue(value: unknown): boolean {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (Array.isArray(value)) return value.every(isJsonValue);
+  if (typeof value !== "object") return false;
+  return Object.values(value).every(isJsonValue);
+}
+
+export function isValidReasoningLevels(value: unknown): value is ReasoningLevelOption[] {
+  if (!Array.isArray(value) || value.length > MAX_REASONING_LEVELS) return false;
+  const ids = new Set<string>();
+  return value.every((level) => {
+    if (!level || typeof level.id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(level.id)
+      || typeof level.label !== "string" || !level.label.trim() || level.label.length > 80
+      || !level.parameters || typeof level.parameters !== "object" || Array.isArray(level.parameters)) return false;
+    const id = level.id;
+    if (ids.has(id)) return false;
+    ids.add(id);
+    const entries = Object.entries(level.parameters);
+    return entries.length > 0 && entries.every(([key, parameter]) => key.trim().length > 0
+      && !PROTECTED_PARAMETERS.has(key.trim().toLowerCase()) && isJsonValue(parameter));
+  });
+}
+
+function isValidTemplate(template: Partial<ReasoningTemplate>): template is ReasoningTemplate {
+  if (!template.name?.trim() || !isProvider(template.provider) || !isProtocol(template.request_protocol)) return false;
+  if (template.provider === "openai_compatible" ? template.request_protocol === "provider_native" : template.request_protocol !== "provider_native") return false;
+  if (!Array.isArray(template.levels) || template.levels.length === 0 || template.levels.length > MAX_REASONING_LEVELS) return false;
+
+  return template.levels.length > 0 && isValidReasoningLevels(template.levels);
+}
+
+function isStoredTemplate(value: unknown): value is ReasoningTemplate {
+  if (!value || typeof value !== "object") return false;
+  const template = value as Partial<ReasoningTemplate>;
+  if (typeof template.id !== "string" || typeof template.name !== "string"
+    || !isProvider(template.provider) || !isProtocol(template.request_protocol)
+    || (template.provider === "openai_compatible" ? template.request_protocol === "provider_native" : template.request_protocol !== "provider_native")
+    || !Array.isArray(template.levels) || template.levels.length > 100) return false;
+
+  return template.levels.every((level) => Boolean(level
+    && typeof level.id === "string"
+    && typeof level.label === "string"
+    && level.parameters && typeof level.parameters === "object" && !Array.isArray(level.parameters)));
+}
+
+export function readReasoningTemplates(): ReasoningTemplate[] {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(TEMPLATE_STORAGE_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed.filter(isStoredTemplate) : [];
+  } catch {
+    return [];
+  }
+}
+
+let reasoningTemplateLoadPromise: Promise<ReasoningTemplate[]> | null = null;
+
+export function loadReasoningTemplates(): Promise<ReasoningTemplate[]> {
+  if (reasoningTemplateLoadPromise) return reasoningTemplateLoadPromise;
+
+  reasoningTemplateLoadPromise = (async () => {
+    const result = await api.reasoningTemplates();
+    const templates = result.templates.filter(isStoredTemplate);
+    if (IS_WEB_MODE) return templates;
+
+    const legacyTemplates = readReasoningTemplates();
+    if (!legacyTemplates.length) return templates;
+
+    const merged = [...templates];
+    const names = new Set(templates.map((template) => normalizeTemplateName(template.name)));
+    const unresolved: ReasoningTemplate[] = legacyTemplates.filter((template) => !isValidTemplate(template));
+    for (const legacyTemplate of legacyTemplates.filter(isValidTemplate)) {
+      const normalizedName = normalizeTemplateName(legacyTemplate.name);
+      const matchingId = merged.find((template) => template.id === legacyTemplate.id);
+      if (matchingId) {
+        const sameTemplate = matchingId.name === legacyTemplate.name
+          && matchingId.provider === legacyTemplate.provider
+          && matchingId.request_protocol === legacyTemplate.request_protocol
+          && JSON.stringify(matchingId.levels) === JSON.stringify(legacyTemplate.levels);
+        if (!sameTemplate) unresolved.push(legacyTemplate);
+        continue;
+      }
+      if (names.has(normalizedName)) {
+        const matchingName = merged.find((template) => normalizeTemplateName(template.name) === normalizedName);
+        const sameTemplate = Boolean(matchingName
+          && matchingName.provider === legacyTemplate.provider
+          && matchingName.request_protocol === legacyTemplate.request_protocol
+          && JSON.stringify(matchingName.levels) === JSON.stringify(legacyTemplate.levels));
+        if (!sameTemplate) unresolved.push(legacyTemplate);
+        continue;
+      }
+      merged.push(legacyTemplate);
+      names.add(normalizedName);
+    }
+    if (merged.length === templates.length) {
+      if (unresolved.length) window.localStorage.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(unresolved));
+      return templates;
+    }
+
+    const migrated = await api.saveReasoningTemplates(merged);
+    if (unresolved.length) window.localStorage.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(unresolved));
+    else window.localStorage.removeItem(TEMPLATE_STORAGE_KEY);
+    return migrated.templates.filter(isStoredTemplate);
+  })().finally(() => {
+    reasoningTemplateLoadPromise = null;
+  });
+
+  return reasoningTemplateLoadPromise;
+}
+
+function createTemplateId() {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : "template-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+}
+
+function normalizeTemplateName(name: string) {
+  return name.trim().normalize("NFKC").toLowerCase();
+}
+
+function hasDuplicateTemplateName(templates: ReasoningTemplate[], name: string, excludeId?: string) {
+  const normalizedName = normalizeTemplateName(name);
+  return templates.some((template) => template.id !== excludeId && normalizeTemplateName(template.name) === normalizedName);
+}
+
+function providerLabel(provider: ModelProvider, t: ReturnType<typeof useI18n>["t"]) {
+  if (provider === "openai_compatible") return t("settings.openAiCompatible");
+  if (provider === "anthropic") return t("settings.anthropic");
+  return t("settings.gemini");
+}
+
+function protocolLabel(protocol: RequestProtocol, t: ReturnType<typeof useI18n>["t"]) {
+  if (protocol === "chat_completions") return t("settings.chatCompletions");
+  if (protocol === "responses") return t("settings.responses");
+  return t("settings.providerNativeProtocol");
+}
+
+export function ReasoningTemplateManager({ provider, requestProtocol, initialLevels, initialName, onClose }: ReasoningTemplateManagerProps) {
+  const { t } = useI18n();
+  const [templates, setTemplates] = useState<ReasoningTemplate[]>([]);
+  const [draft, setDraft] = useState<ReasoningTemplate | null>(() => {
+    if (initialLevels !== undefined) {
+      return {
+        id: createTemplateId(),
+        name: initialName || "",
+        provider,
+        request_protocol: provider === "openai_compatible" ? requestProtocol : "provider_native",
+        levels: initialLevels.map((level) => ({ ...level, parameters: { ...level.parameters } })),
+      };
+    }
+    return templates[0] || {
+      id: createTemplateId(),
+      name: "",
+      provider,
+      request_protocol: provider === "openai_compatible" ? requestProtocol : "provider_native",
+      levels: [],
+    };
+  });
+  const [deleteConfirmationOpen, setDeleteConfirmationOpen] = useState(false);
+  const [error, setError] = useState("");
+  const [nameError, setNameError] = useState("");
+  const [templateLibraryLoaded, setTemplateLibraryLoaded] = useState(false);
+  const [reasoningParametersValid, setReasoningParametersValid] = useState(true);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const savedDraft = templates.find((template) => template.id === draft?.id);
+  const isSavedDraft = Boolean(savedDraft);
+
+  useEffect(() => {
+    let active = true;
+    void loadReasoningTemplates().then((loadedTemplates) => {
+      if (!active) return;
+      setTemplates(loadedTemplates);
+      setDraft((current) => current && !current.name && current.levels.length === 0 ? loadedTemplates[0] || current : current);
+      setTemplateLibraryLoaded(true);
+    }).catch((reason) => {
+      if (!active) return;
+      setError((reason as Error).message || t("settings.reasoningTemplateStorageError"));
+      setTemplateLibraryLoaded(true);
+    });
+    return () => { active = false; };
+  }, [t]);
+
+  async function persistTemplates(nextTemplates: ReasoningTemplate[]) {
+    try {
+      const result = await api.saveReasoningTemplates(nextTemplates);
+      setTemplates(result.templates.filter(isStoredTemplate));
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error && reason.message ? reason.message : t("settings.reasoningTemplateStorageError"));
+      return false;
+    }
+  }
+
+  function addTemplate() {
+    setDraft({
+      id: createTemplateId(),
+      name: "",
+      provider,
+      request_protocol: provider === "openai_compatible" ? requestProtocol : "provider_native",
+      levels: [],
+    });
+    setDeleteConfirmationOpen(false);
+    setError("");
+    setNameError("");
+  }
+
+  async function saveTemplate() {
+    if (!reasoningParametersValid) {
+      setError(t("settings.reasoningParameterJsonInvalid"));
+      return;
+    }
+    if (!draft?.name.trim()) {
+      setNameError(t("settings.reasoningTemplateNameRequired"));
+      return;
+    }
+    if (hasDuplicateTemplateName(templates, draft.name, draft.id)) {
+      setNameError(t("settings.reasoningTemplateNameDuplicate"));
+      return;
+    }
+    setNameError("");
+    if (!draft.levels.length) {
+      setError(t("settings.reasoningTemplateLevelsRequired"));
+      return;
+    }
+
+    if (!isValidTemplate(draft)) {
+      setError(t("settings.reasoningTemplateLevelsIncomplete"));
+      return;
+    }
+
+    const saved = {
+      ...draft,
+      name: draft.name.trim(),
+      levels: draft.levels.map((level) => ({ ...level, id: level.id.trim(), label: level.label.trim() })),
+    };
+    const nextTemplates = templates.some((template) => template.id === saved.id)
+      ? templates.map((template) => template.id === saved.id ? saved : template)
+      : [...templates, saved];
+    if (await persistTemplates(nextTemplates)) {
+      setDraft(saved);
+      setError("");
+      setNameError("");
+    }
+  }
+
+  async function exportTemplate() {
+    if (!draft) return;
+    if (!reasoningParametersValid) {
+      setError(t("settings.reasoningParameterJsonInvalid"));
+      return;
+    }
+    if (!draft.name.trim()) {
+      setNameError(t("settings.reasoningTemplateNameRequired"));
+      return;
+    }
+    if (!draft.levels.length) {
+      setError(t("settings.reasoningTemplateLevelsRequired"));
+      return;
+    }
+    if (!isValidTemplate(draft)) {
+      setError(t("settings.reasoningTemplateLevelsIncomplete"));
+      return;
+    }
+    const content = JSON.stringify({
+      format: TEMPLATE_FILE_FORMAT,
+      version: 1,
+      template: {
+        name: draft.name,
+        provider: draft.provider,
+        request_protocol: draft.request_protocol,
+        levels: draft.levels,
+      },
+    }, null, 2);
+    const fileName = (draft.name.trim().replace(/[^A-Za-z0-9_-]+/g, "-") || "reasoning-template") + ".json";
+    try {
+      if (!IS_WEB_MODE && isTauri()) {
+        const saved = await invoke<boolean>("export_json_file", {
+          fileName,
+          title: t("settings.exportReasoningTemplate"),
+          content,
+        });
+        if (!saved) return;
+      } else {
+        const url = URL.createObjectURL(new Blob([content], { type: "application/json" }));
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = fileName;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      setError("");
+    } catch (reason) {
+      setError((reason as Error).message || t("settings.reasoningTemplateExportFailed"));
+    }
+  }
+
+  async function importTemplate(file: File) {
+    setError("");
+    setNameError("");
+    try {
+      const parsed: unknown = JSON.parse(await file.text());
+      if (!parsed || typeof parsed !== "object") throw new Error("invalid");
+      const envelope = parsed as { format?: unknown; version?: unknown; template?: unknown };
+      if (envelope.format !== TEMPLATE_FILE_FORMAT || envelope.version !== 1 || !envelope.template || typeof envelope.template !== "object") {
+        throw new Error("invalid");
+      }
+      const imported = envelope.template as Partial<ReasoningTemplate>;
+      if (!isProvider(imported.provider) || !isProtocol(imported.request_protocol)) throw new Error("invalid");
+      const template: ReasoningTemplate = {
+        id: createTemplateId(),
+        name: typeof imported.name === "string" ? imported.name.trim() : "",
+        provider: imported.provider,
+        request_protocol: imported.request_protocol,
+        levels: Array.isArray(imported.levels) ? imported.levels as ReasoningLevelOption[] : [],
+      };
+      if (!isValidTemplate(template)) throw new Error("invalid");
+      if (hasDuplicateTemplateName(templates, template.name)) {
+        setDraft(template);
+        setDeleteConfirmationOpen(false);
+        setNameError(t("settings.reasoningTemplateNameDuplicate"));
+        return;
+      }
+      setDraft(template);
+      setDeleteConfirmationOpen(false);
+      setNameError("");
+    } catch {
+      setError(t("settings.reasoningTemplateFileInvalid"));
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  function deleteTemplate() {
+    if (!draft || !isSavedDraft) return;
+    const nextTemplates = templates.filter((template) => template.id !== draft.id);
+    void persistTemplates(nextTemplates).then((persisted) => {
+      if (!persisted) return;
+      setDraft(nextTemplates[0] || {
+        id: createTemplateId(),
+        name: "",
+        provider,
+        request_protocol: provider === "openai_compatible" ? requestProtocol : "provider_native",
+        levels: [],
+      });
+      setDeleteConfirmationOpen(false);
+      setError("");
+      setNameError("");
+    });
+  }
+
+  return <>
+  <ModalShell className="reasoning-template-manager-dialog" labelledBy="reasoning-template-manager-title" onClose={onClose}>
+    <header className="reasoning-template-manager-header">
+      <h2 id="reasoning-template-manager-title">{t("settings.reasoningTemplateManager")}</h2>
+      <button type="button" className="icon-button" aria-label={t("common.close")} onClick={onClose}><X size={18} aria-hidden="true" /></button>
+    </header>
+    <div className="reasoning-template-manager-body">
+      <aside className="reasoning-template-list" aria-label={t("settings.reasoningTemplates")}>
+        <button type="button" className="reasoning-template-add" onClick={addTemplate} disabled={!templateLibraryLoaded}><Plus size={16} aria-hidden="true" />{t("settings.addReasoningTemplate")}</button>
+        <input ref={fileInputRef} className="reasoning-template-file-input" type="file" accept=".json,application/json" disabled={!templateLibraryLoaded} onChange={(event) => { const file = event.target.files?.[0]; if (file) void importTemplate(file); }} />
+        <button type="button" className="reasoning-template-add" onClick={() => fileInputRef.current?.click()} disabled={!templateLibraryLoaded}><Upload size={16} aria-hidden="true" />{t("settings.importReasoningTemplate")}</button>
+        {templates.map((template) => <button type="button" key={template.id} className={"reasoning-template-list-item" + (draft?.id === template.id ? " selected" : "")} aria-pressed={draft?.id === template.id} onClick={() => { setDraft(template); setDeleteConfirmationOpen(false); setError(""); setNameError(""); }}>
+          <span>{template.name}</span>
+          <small>{providerLabel(template.provider, t)} · {protocolLabel(template.request_protocol, t)}</small>
+        </button>)}
+        {!templates.length && <p className="reasoning-template-empty">{t("settings.reasoningTemplateEmpty")}</p>}
+      </aside>
+      <div className="reasoning-template-editor">
+        {draft ? <>
+          <div className="reasoning-template-name-field">
+            <label htmlFor="reasoning-template-name">{t("settings.reasoningTemplateName")}</label>
+            <input
+              id="reasoning-template-name"
+              value={draft.name}
+              aria-invalid={Boolean(nameError)}
+              aria-describedby={nameError ? "reasoning-template-name-error" : undefined}
+              onChange={(event) => {
+                const name = event.target.value;
+                setDraft({ ...draft, name });
+                setError("");
+                setNameError(hasDuplicateTemplateName(templates, name, draft.id) ? t("settings.reasoningTemplateNameDuplicate") : "");
+              }}
+            />
+            {nameError && <span id="reasoning-template-name-error" className="form-error" role="alert">{nameError}</span>}
+          </div>
+          <label>{t("settings.reasoningTemplateProvider")}<select className="settings-select" value={draft.provider} onChange={(event) => {
+            const nextProvider = event.target.value as ModelProvider;
+            setDraft({ ...draft, provider: nextProvider, request_protocol: nextProvider === "openai_compatible" ? "chat_completions" : "provider_native" });
+          }}>
+            <option value="openai_compatible">{t("settings.openAiCompatible")}</option>
+            <option value="anthropic">{t("settings.anthropic")}</option>
+            <option value="google_genai">{t("settings.gemini")}</option>
+          </select></label>
+          {draft.provider === "openai_compatible" && <label>{t("settings.requestProtocol")}<select className="settings-select" value={draft.request_protocol} onChange={(event) => setDraft({ ...draft, request_protocol: event.target.value as RequestProtocol })}>
+            <option value="chat_completions">{t("settings.chatCompletions")}</option>
+            <option value="responses">{t("settings.responses")}</option>
+          </select></label>}
+          <ReasoningLevelEditor levels={draft.levels} onChange={(levels) => setDraft({ ...draft, levels })} onParameterValidityChange={setReasoningParametersValid} />
+        </> : <p className="reasoning-template-empty">{t("settings.reasoningTemplateSelect")}</p>}
+        {error && <div className="form-error" role="alert">{error}</div>}
+      </div>
+    </div>
+    {draft && <footer className="reasoning-template-manager-footer">
+      {!isSavedDraft && <p className="reasoning-template-save-hint">{t("settings.reasoningTemplateDraftSaveHint")}</p>}
+      <div className="reasoning-template-manager-actions">
+        {isSavedDraft && <button type="button" className="reasoning-template-delete" onClick={() => setDeleteConfirmationOpen(true)} disabled={deleteConfirmationOpen}><Trash2 size={16} aria-hidden="true" />{t("settings.deleteReasoningTemplate")}</button>}
+        {isSavedDraft && <button type="button" onClick={exportTemplate} disabled={!reasoningParametersValid}><Download size={16} aria-hidden="true" />{t("settings.exportReasoningTemplate")}</button>}
+        <button type="button" className="primary" onClick={saveTemplate} disabled={!templateLibraryLoaded || !reasoningParametersValid}>{t("settings.saveReasoningTemplate")}</button>
+      </div>
+    </footer>}
+  </ModalShell>
+  {deleteConfirmationOpen && draft && isSavedDraft && <ModalShell className="conversation-confirmation" role="alertdialog" labelledBy="delete-reasoning-template-title" onClose={() => setDeleteConfirmationOpen(false)}>
+    <div className="confirmation-heading"><h2 id="delete-reasoning-template-title">{t("settings.deleteReasoningTemplate")}</h2></div>
+    <p>{t("settings.confirmDeleteReasoningTemplate", { name: savedDraft?.name || draft.name })}</p>
+    <footer>
+      <button type="button" onClick={() => setDeleteConfirmationOpen(false)}>{t("common.cancel")}</button>
+      <button type="button" className="danger" onClick={deleteTemplate}>{t("common.delete")}</button>
+    </footer>
+  </ModalShell>}
+  </>;
+}

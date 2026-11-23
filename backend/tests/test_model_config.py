@@ -285,6 +285,64 @@ def test_reasoning_levels_and_model_choices_are_isolated_by_openai_protocol(tmp_
     }
 
 
+def test_removing_inactive_protocol_level_clears_only_that_protocol_model_choice(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({
+        "name": "OpenAI-compatible",
+        "provider": ModelProvider.OPENAI_COMPATIBLE,
+        "model": "model-a",
+        "request_protocol": RequestProtocol.CHAT_COMPLETIONS,
+        "model_parameter_config": {
+            "reasoning_levels_by_protocol": {
+                "chat_completions": [
+                    {"id": "chat-high", "label": "Chat high", "parameters": {"reasoning_effort": "high"}},
+                    {"id": "chat-low", "label": "Chat low", "parameters": {"reasoning_effort": "low"}},
+                ],
+                "responses": [
+                    {"id": "responses-high", "label": "Responses high", "parameters": {"reasoning": {"effort": "high"}}},
+                    {"id": "responses-low", "label": "Responses low", "parameters": {"reasoning": {"effort": "low"}}},
+                    {"id": "responses-disabled", "label": "Responses disabled", "parameters": {"reasoning": {"effort": "minimal"}}},
+                ],
+            },
+        },
+    })
+    store.save_model_capability(
+        profile.id,
+        "model-a",
+        context_window=None,
+        reasoning_level="chat-high",
+        reasoning_level_exclusions=["chat-low"],
+    )
+    store.save_model_capability(
+        profile.id,
+        "model-a",
+        context_window=None,
+        reasoning_level="responses-high",
+        reasoning_level_exclusions=["responses-low", "responses-disabled"],
+        request_protocol=RequestProtocol.RESPONSES,
+    )
+
+    updated_config = ModelParameterConfig.model_validate({
+        "reasoning_levels_by_protocol": {
+            "chat_completions": [
+                {"id": "chat-high", "label": "Chat high", "parameters": {"reasoning_effort": "high"}},
+                {"id": "chat-low", "label": "Chat low", "parameters": {"reasoning_effort": "low"}},
+            ],
+            "responses": [
+                {"id": "responses-low", "label": "Responses low", "parameters": {"reasoning": {"effort": "low"}}},
+            ],
+        },
+    })
+    store.save_profile_model_parameters(profile.id, temperature=0.2, parameter_config=updated_config)
+
+    capability = store.model_capability_for_profile(profile.id, "model-a")
+    assert capability.reasoning_levels_by_protocol == {"chat_completions": "chat-high"}
+    assert capability.reasoning_level_exclusions_by_protocol == {
+        "chat_completions": ["chat-low"],
+        "responses": ["responses-low"],
+    }
+
+
 def test_model_capability_can_be_saved_for_a_protocol_before_the_connection_switch_is_saved(tmp_path: Path):
     store = Store(tmp_path / "foundation.sqlite3")
     profile = store.save_profile({
@@ -1526,3 +1584,28 @@ def test_shared_api_key_environment_remains_referenced_after_one_profile_deletes
     store.delete_profile(first.id)
 
     assert store.api_key_env_is_referenced("SHARED_KEY")
+
+
+def test_desktop_reasoning_templates_api_persists_to_runtime_database(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    monkeypatch.setenv("HYDROAGENT_MODE", "desktop")
+    import app.main as main
+
+    main = importlib.reload(main)
+    template = {
+        "id": "openai-high",
+        "name": "OpenAI high",
+        "provider": "openai_compatible",
+        "request_protocol": "chat_completions",
+        "levels": [{"id": "high", "label": "High", "parameters": {"reasoning_effort": "high"}}],
+    }
+    headers = {main.RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}
+
+    with TestClient(main.app) as client:
+        saved = client.put("/reasoning-templates", headers=headers, json={"templates": [template]})
+        assert saved.status_code == 200
+        assert saved.json() == {"templates": [template]}
+        assert client.get("/reasoning-templates").json() == {"templates": [template]}
+
+    reopened = Store(tmp_path / "data" / "foundation.sqlite3")
+    assert reopened.reasoning_templates() == [template]

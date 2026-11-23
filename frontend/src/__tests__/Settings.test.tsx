@@ -49,9 +49,10 @@ const controlledPolicy: PermissionPolicy = {
 describe("Settings model capabilities", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  function renderSettings(activeProject?: Project, onModelCapabilitySaved?: (profileId: string, nextCapability: ModelCapability) => void, initialTab: "basic" | "provider" | "models" = "basic") {
+  function renderSettings(activeProject?: Project, onModelCapabilitySaved?: (profileId: string, nextCapability: ModelCapability) => void, initialTab: "basic" | "provider" | "models" = "basic", profiles: Profile[] = [profile], onSaved = vi.fn().mockResolvedValue(undefined)) {
     vi.spyOn(api, "publisherServiceStatus").mockResolvedValue({ state: "stopped", port: 8770 });
-    const view = render(<Settings profiles={[profile]} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onModelCapabilitySaved={onModelCapabilitySaved} onPermissionSaved={vi.fn()} />);
+    vi.spyOn(api, "reasoningTemplates").mockResolvedValue({ templates: [] });
+    const view = render(<Settings profiles={profiles} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onModelCapabilitySaved={onModelCapabilitySaved} onPermissionSaved={vi.fn()} />);
     if (initialTab !== "basic") fireEvent.click(screen.getByRole("tab", { name: initialTab === "models" ? "Model capabilities" : "Provider parameters" }));
     return view;
   }
@@ -356,32 +357,227 @@ describe("Settings model capabilities", () => {
     })));
   });
 
-  it("stores OpenAI-compatible reasoning levels separately for each request protocol", async () => {
+  it("blocks provider-parameter saves while a JSON value is invalid", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const saveParameters = vi.spyOn(api, "saveProfileModelParameters").mockResolvedValue(profile);
-    renderSettings();
+    const profileWithJsonLevel: Profile = {
+      ...profile,
+      model_parameter_config: {
+        temperature_supported: false,
+        temperature_min: 0,
+        temperature_max: 2,
+        temperature_step: 0.1,
+        reasoning_levels: [],
+        reasoning_levels_by_protocol: {
+          chat_completions: [{ id: "high", label: "High", parameters: { reasoning: { effort: "high" } } }],
+        },
+      },
+    };
+    renderSettings(undefined, undefined, "provider", [profileWithJsonLevel]);
+
+    fireEvent.change(await screen.findByLabelText("Parameter value"), { target: { value: "{ invalid" } });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter valid JSON before saving.");
+    expect(screen.getByRole("button", { name: "Save provider parameters" })).toBeDisabled();
+    expect(saveParameters).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Parameter value"), { target: { value: '{ "effort": "low" }' } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save provider parameters" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Save provider parameters" }));
+
+    await waitFor(() => expect(saveParameters).toHaveBeenCalledWith("profile-1", expect.objectContaining({
+      model_parameter_config: expect.objectContaining({
+        reasoning_levels_by_protocol: {
+          chat_completions: [{ id: "high", label: "High", parameters: { reasoning: { effort: "low" } } }],
+        },
+      }),
+    })));
+  });
+
+  it("blocks provider parameters that the backend cannot persist", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const saveParameters = vi.spyOn(api, "saveProfileModelParameters");
+    const profileWithLevels: Profile = {
+      ...profile,
+      model_parameter_config: {
+        temperature_supported: false,
+        temperature_min: 0,
+        temperature_max: 2,
+        temperature_step: 0.1,
+        reasoning_levels: [],
+        reasoning_levels_by_protocol: {
+          chat_completions: [{ id: "high", label: "High", parameters: { reasoning_effort: "high" } }],
+        },
+      },
+    };
+    renderSettings(undefined, undefined, "provider", [profileWithLevels]);
+
+    fireEvent.change(await screen.findByLabelText("ID"), { target: { value: "high level" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save provider parameters" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Each protocol supports up to 32 levels.");
+    expect(saveParameters).not.toHaveBeenCalled();
+  });
+
+  it("immediately persists a request protocol change for an existing connection", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const savedProfile = { ...profile, request_protocol: "responses" as const };
+    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue(savedProfile);
+    const onSaved = vi.fn().mockResolvedValue(undefined);
+    renderSettings(undefined, undefined, "basic", [profile], onSaved);
 
     fireEvent.change(await screen.findByLabelText("Request protocol"), { target: { value: "responses" } });
-    fireEvent.click(screen.getByRole("tab", { name: "Provider parameters" }));
-    fireEvent.click((await screen.findAllByRole("button", { name: "Add reasoning level" }))[0]);
-    fireEvent.change(screen.getAllByLabelText("ID").at(-1)!, { target: { value: "high" } });
-    fireEvent.change(screen.getAllByLabelText("Display name").at(-1)!, { target: { value: "High" } });
-    fireEvent.change(screen.getAllByLabelText("Provider parameter").at(-1)!, { target: { value: "reasoning" } });
-    fireEvent.change(screen.getAllByLabelText("Value type").at(-1)!, { target: { value: "json" } });
-    fireEvent.change(screen.getAllByLabelText("Parameter value").at(-1)!, { target: { value: '{"effort":"high"}' } });
 
-    fireEvent.click(screen.getByRole("tab", { name: "Chat Completions" }));
-    expect(screen.queryByLabelText("Provider parameter")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Responses" }));
-    expect(screen.getByLabelText("Provider parameter")).toHaveValue("reasoning");
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledWith({
+      id: profile.id,
+      name: profile.name,
+      provider: profile.provider,
+      model: profile.model,
+      base_url: profile.base_url,
+      request_protocol: "responses",
+      transport_mode: profile.transport_mode || "system",
+      proxy_url: profile.proxy_url || "",
+      is_default: profile.is_default,
+    }));
+    expect(onSaved).toHaveBeenCalledOnce();
+    expect(saveProfile.mock.calls[0][0]).not.toHaveProperty("api_key");
+    expect(saveProfile.mock.calls[0][0]).not.toHaveProperty("discovered_models");
+  });
+
+  it("persists the protocol selected by endpoint detection", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "detectProfileProtocol").mockResolvedValue({
+      base_url: profile.base_url,
+      request_protocol: "responses",
+      outcome: "single",
+    });
+    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue({ ...profile, request_protocol: "responses" });
+    renderSettings();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Detect" }));
+
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
+      id: profile.id,
+      request_protocol: "responses",
+      base_url: profile.base_url,
+    })));
+    expect(screen.getByLabelText("Request protocol")).toHaveValue("responses");
+    expect(screen.getByText("This endpoint supports Responses; it was selected.")).toBeInTheDocument();
+  });
+
+  it("keeps a new connection protocol in the draft until the connection is saved", async () => {
+    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue(profile);
+    renderSettings(undefined, undefined, "basic", []);
+
+    fireEvent.change(await screen.findByLabelText("Request protocol"), { target: { value: "responses" } });
+
+    expect(screen.getByLabelText("Request protocol")).toHaveValue("responses");
+    expect(saveProfile).not.toHaveBeenCalled();
+  });
+
+  it("does not persist a request protocol into an existing connection while its provider is being changed", async () => {
+    const anthropicProfile: Profile = {
+      ...profile,
+      provider: "anthropic",
+      base_url: "https://api.anthropic.com",
+      request_protocol: "provider_native",
+    };
+    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue(anthropicProfile);
+    renderSettings(undefined, undefined, "basic", [anthropicProfile]);
+
+    fireEvent.change(await screen.findByLabelText("Provider protocol"), { target: { value: "openai_compatible" } });
+    fireEvent.change(await screen.findByLabelText("Request protocol"), { target: { value: "responses" } });
+
+    expect(screen.getByLabelText("Request protocol")).toHaveValue("responses");
+    expect(saveProfile).not.toHaveBeenCalled();
+  });
+
+  it("shows the selected request protocol and preserves the other protocol levels", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const configuredProfile: Profile = {
+      ...profile,
+      request_protocol: "chat_completions",
+      model_parameter_config: {
+        temperature_supported: false,
+        temperature_min: 0,
+        temperature_max: 2,
+        temperature_step: 0.1,
+        reasoning_levels: [],
+        reasoning_levels_by_protocol: {
+          chat_completions: [{ id: "chat-low", label: "Chat low", parameters: { reasoning_effort: "low" } }],
+          responses: [{ id: "responses-high", label: "Responses high", parameters: { reasoning: { effort: "high" } } }],
+        },
+      },
+    };
+    const saveParameters = vi.spyOn(api, "saveProfileModelParameters").mockResolvedValue(configuredProfile);
+    vi.spyOn(api, "saveProfile").mockImplementation(async (input) => ({
+      ...configuredProfile,
+      request_protocol: input.request_protocol,
+    }));
+    renderSettings(undefined, undefined, "provider", [configuredProfile]);
+
+    expect((await screen.findByLabelText("ID") as HTMLInputElement).value).toBe("chat-low");
+    expect(screen.queryByRole("tab", { name: "Responses" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Basic configuration" }));
+    fireEvent.change(screen.getByLabelText("Request protocol"), { target: { value: "responses" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Provider parameters" }));
+    expect((await screen.findByLabelText("ID") as HTMLInputElement).value).toBe("responses-high");
+    fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "Responses high updated" } });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Basic configuration" }));
+    fireEvent.change(screen.getByLabelText("Request protocol"), { target: { value: "chat_completions" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Provider parameters" }));
+    expect((await screen.findByLabelText("ID") as HTMLInputElement).value).toBe("chat-low");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Basic configuration" }));
+    fireEvent.change(screen.getByLabelText("Request protocol"), { target: { value: "responses" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Provider parameters" }));
+    expect(screen.getByLabelText("Display name")).toHaveValue("Responses high updated");
 
     fireEvent.click(screen.getByRole("button", { name: "Save provider parameters" }));
     await waitFor(() => expect(saveParameters).toHaveBeenCalledWith("profile-1", expect.objectContaining({
       model_parameter_config: expect.objectContaining({
         reasoning_levels: [],
         reasoning_levels_by_protocol: {
-          responses: [{ id: "high", label: "High", parameters: { reasoning: { effort: "high" } } }],
+          chat_completions: [{ id: "chat-low", label: "Chat low", parameters: { reasoning_effort: "low" } }],
+          responses: [{ id: "responses-high", label: "Responses high updated", parameters: { reasoning: { effort: "high" } } }],
         },
+      }),
+    })));
+  });
+
+  it("moves provider reasoning levels and saves the selected order", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const levels = [
+      { id: "off", label: "Off", parameters: { reasoning_effort: "none" } },
+      { id: "low", label: "Low", parameters: { reasoning_effort: "low" } },
+      { id: "high", label: "High", parameters: { reasoning_effort: "high" } },
+    ];
+    const configuredProfile: Profile = {
+      ...profile,
+      request_protocol: "chat_completions",
+      model_parameter_config: {
+        temperature_supported: false,
+        temperature_min: 0,
+        temperature_max: 2,
+        temperature_step: 0.1,
+        reasoning_levels: [],
+        reasoning_levels_by_protocol: { chat_completions: levels },
+      },
+    };
+    const saveParameters = vi.spyOn(api, "saveProfileModelParameters").mockResolvedValue(configuredProfile);
+    renderSettings(undefined, undefined, "provider", [configuredProfile]);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Move reasoning level 3 up" }));
+    expect(screen.getAllByLabelText("ID").map((input) => (input as HTMLInputElement).value)).toEqual(["off", "high", "low"]);
+    expect(screen.getByRole("button", { name: "Move reasoning level 1 up" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move reasoning level 3 down" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save provider parameters" }));
+    await waitFor(() => expect(saveParameters).toHaveBeenCalledWith("profile-1", expect.objectContaining({
+      model_parameter_config: expect.objectContaining({
+        reasoning_levels_by_protocol: { chat_completions: [levels[0], levels[2], levels[1]] },
       }),
     })));
   });
@@ -666,6 +862,7 @@ describe("Settings model capabilities", () => {
 
   it("detects the request protocol independently from model refresh", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "saveProfile").mockImplementation(async (input) => ({ ...profile, request_protocol: input.request_protocol }));
     const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(catalog);
     const saveCatalog = vi.spyOn(api, "saveProfileModelCatalog").mockResolvedValue(catalog);
     const detectProfileProtocol = vi.spyOn(api, "detectProfileProtocol").mockResolvedValue({
@@ -699,6 +896,7 @@ describe("Settings model capabilities", () => {
 
   it.each(["profile", "profile round-trip", "URL", "manual protocol", "key", "route", "proxy", "provider", "new profile"])("ignores a stale protocol recommendation after changing %s", async (change) => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "saveProfile").mockResolvedValue(profile);
     type Probe = Awaited<ReturnType<typeof api.detectProfileProtocol>>;
     let resolve!: (result: Probe) => void;
     vi.spyOn(api, "detectProfileProtocol").mockReturnValue(new Promise((done) => { resolve = done; }));
@@ -739,6 +937,7 @@ describe("Settings model capabilities", () => {
 
   it.each(["error", "undetermined"])("ignores a stale %s result while a newer protocol probe is pending", async (outcome) => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "saveProfile").mockImplementation(async (input) => ({ ...profile, request_protocol: input.request_protocol }));
     type Probe = Awaited<ReturnType<typeof api.detectProfileProtocol>>;
     let resolveOld!: (result: Probe) => void;
     let rejectOld!: (reason: Error) => void;
@@ -765,6 +964,7 @@ describe("Settings model capabilities", () => {
 
   it("prefers Responses when the endpoint serves both request protocols", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "saveProfile").mockImplementation(async (input) => ({ ...profile, request_protocol: input.request_protocol }));
     vi.spyOn(api, "detectProfileProtocol").mockResolvedValue({
       base_url: profile.base_url,
       request_protocol: "responses",

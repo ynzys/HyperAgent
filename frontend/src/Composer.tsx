@@ -31,13 +31,14 @@ type ComposerProps = {
   selectedModelId: string;
   selectedModelCapability?: ModelCapability;
   reasoningLevels?: ReasoningLevelOption[];
+  modelDefaultReasoningLevel?: ReasoningLevelOption;
   contextCapabilityKey: string;
   modelSelectionDisabled: boolean;
   onRefreshModelDirectory?: () => Promise<ModelDirectorySnapshot>;
   conversationRevision: string;
   projectPolicyVersion: number;
   messageHistory?: string[];
-  onSend: (content: string, capabilityRefs?: string[], attachments?: MessageAttachment[], agentMode?: AgentMode, explicitAgent?: string, reasoningLevel?: string) => Promise<void>;
+  onSend: (content: string, capabilityRefs?: string[], attachments?: MessageAttachment[], agentMode?: AgentMode, explicitAgent?: string, reasoningLevel?: string, useModelDefault?: boolean) => Promise<void>;
   onCompact: () => Promise<void>;
   onCancel: () => void;
   onModelSelect: (profileId: string, modelId: string) => Promise<void>;
@@ -71,10 +72,9 @@ function fileNames(files: File[]) {
   return files.map((file) => file.name || "unnamed file").join(", ");
 }
 
-export function Composer({ conversationId, project, queueCount, archived, sendingDisabled = false, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, reasoningLevels = [], contextCapabilityKey, modelSelectionDisabled, onRefreshModelDirectory, conversationRevision, projectPolicyVersion, messageHistory = [], onSend, onCompact, onCancel, onModelSelect, onVisionStateChange, sessionState, onSessionStateChange }: ComposerProps) {
+export function Composer({ conversationId, project, queueCount, archived, sendingDisabled = false, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, reasoningLevels = [], modelDefaultReasoningLevel, contextCapabilityKey, modelSelectionDisabled, onRefreshModelDirectory, conversationRevision, projectPolicyVersion, messageHistory = [], onSend, onCompact, onCancel, onModelSelect, onVisionStateChange, sessionState, onSessionStateChange }: ComposerProps) {
   const { t } = useI18n();
   const [localSessionState, setLocalSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [] });
-  const [reasoningLevelOverride, setReasoningLevelOverride] = useState("");
   const [attachmentUploadCount, setAttachmentUploadCount] = useState(0);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [submissionId, setSubmissionId] = useState(0);
@@ -85,7 +85,7 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
   const realtimeShortcutDownRef = useRef(false);
   const usesExternalSessionState = sessionState !== undefined && onSessionStateChange !== undefined;
   const activeSessionState = usesExternalSessionState ? sessionState : localSessionState;
-  useEffect(() => setReasoningLevelOverride(""), [conversationId, selectedProfileId, selectedModelId]);
+  const reasoningLevelOverride = activeSessionState.reasoningLevelOverride ?? modelDefaultReasoningLevel?.id ?? "";
   const draft = activeSessionState.draft;
   const selectedAgents = activeSessionState.selectedAgents?.length ? activeSessionState.selectedAgents : (activeSessionState.selectedAgent ? [activeSessionState.selectedAgent] : []);
   const agentMode = activeSessionState.agentMode || "direct";
@@ -225,11 +225,9 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
     setSubmissionId((current) => current + 1);
     try {
       const sendWithReasoningLevel = (args: [string, string[]?, MessageAttachment[]?, AgentMode?, string?]) => {
-        if (reasoningLevelOverride) {
-          const [message, capabilityRefs, attachments, selectedAgentMode, explicitAgent] = args;
-          return onSend(message, capabilityRefs, attachments, selectedAgentMode, explicitAgent, reasoningLevelOverride);
-        }
-        return onSend(...args);
+        const [message, capabilityRefs, attachments, selectedAgentMode, explicitAgent] = args;
+        if (!reasoningLevels.length) return onSend(...args);
+        return onSend(message, capabilityRefs, attachments, selectedAgentMode, explicitAgent, reasoningLevelOverride || undefined, !reasoningLevelOverride);
       };
       if (attachments.length) {
         if (selectedAgents.length) {
@@ -242,7 +240,6 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
           else await sendWithReasoningLevel([content, refs, [], agentMode]);
         } else await sendWithReasoningLevel([content, refs]);
       } else await sendWithReasoningLevel([content]);
-      setReasoningLevelOverride("");
     } catch {
       updateSessionState((current) => ({ ...current, draft: current.draft || content, pendingImageAttachments: [...attachments, ...(current.pendingImageAttachments || [])].filter((attachment, index, all) => all.findIndex((candidate) => candidate.id === attachment.id) === index) }));
     }
@@ -318,7 +315,7 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
         <RealtimeVoiceButton phase={realtimeVoice.phase} disabled={archived || sendingDisabled || attachmentUploadCount > 0 || voice.busy} start={realtimeVoice.start} stop={realtimeVoice.stop} />
         <VoiceRecordButton key={conversationId} disabled={archived || sendingDisabled || attachmentUploadCount > 0 || realtimeVoice.phase !== "idle"} className="composer-btn" onFile={voice.transcribe} onError={setAttachmentError} onBusyChange={voice.onBusyChange} />
         <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onFocusDraft={() => textareaRef.current?.focus()} />
-          <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} reasoningLevels={reasoningLevels} reasoningLevelOverride={reasoningLevelOverride} onReasoningLevelChange={setReasoningLevelOverride} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop && !sendingDisabled} submitDisabled={sendingDisabled || (!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0 || voice.busy || realtimeVoice.phase !== "idle"} onCancel={onCancel} />
+          <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} reasoningLevels={reasoningLevels} modelDefaultReasoningLevel={modelDefaultReasoningLevel} reasoningLevelOverride={reasoningLevelOverride} onReasoningLevelChange={(level) => updateSessionState((current) => ({ ...current, reasoningLevelOverride: level }))} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop && !sendingDisabled} submitDisabled={sendingDisabled || (!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0 || voice.busy || realtimeVoice.phase !== "idle"} onCancel={onCancel} />
       </div>
     </div>
   </form>;

@@ -19,6 +19,7 @@ import { WebAuthGate } from "./WebAuthGate";
 import { WebAccountManagement } from "./WebAccountManagement";
 import { WebBillingSettings } from "./WebBillingSettings";
 import { ReasoningLevelEditor } from "./ReasoningLevelEditor";
+import { isValidReasoningLevels, loadReasoningTemplates, ReasoningTemplateManager, type ReasoningTemplate } from "./ReasoningTemplateManager";
 import { IS_WEB_MODE } from "./product";
 import { localeLabels, type LocalePreference, type MessageKey, SUPPORTED_LOCALES, useI18n } from "./i18n";
 import type { UpdateCheckInfo } from "./useStartupUpdateCheck";
@@ -186,6 +187,16 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     setSection("permissions");
   }, [canManageServiceSettings, onSectionChange, section]);
 
+  useEffect(() => {
+    let active = true;
+    void loadReasoningTemplates().then((templates) => {
+      if (active) setReasoningTemplates(templates);
+    }).catch(() => {
+      if (active) setReasoningTemplates([]);
+    });
+    return () => { active = false; };
+  }, [isWebAdmin, webAccount?.id]);
+
   useLayoutEffect(() => {
     if (settingsContentRef.current) settingsContentRef.current.scrollTop = 0;
   }, [section]);
@@ -200,9 +211,12 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [apiKeyCopied, setApiKeyCopied] = useState(false);
   const [profileTemperature, setProfileTemperature] = useState("0.2");
   const [modelParameterConfig, setModelParameterConfig] = useState<ModelParameterConfig>(DEFAULT_MODEL_PARAMETER_CONFIG);
+  const [reasoningParametersValid, setReasoningParametersValid] = useState(true);
   const [profileConfigTab, setProfileConfigTab] = useState<"basic" | "provider" | "models">("basic");
+  const [reasoningTemplateManagerOpen, setReasoningTemplateManagerOpen] = useState(false);
+  const [reasoningTemplateSeedLevels, setReasoningTemplateSeedLevels] = useState<ModelParameterConfig["reasoning_levels"]>();
+  const [reasoningTemplates, setReasoningTemplates] = useState<ReasoningTemplate[]>([]);
   const [requestProtocol, setRequestProtocol] = useState<RequestProtocol>("chat_completions");
-  const [reasoningProtocolTab, setReasoningProtocolTab] = useState<"chat_completions" | "responses">("chat_completions");
   const [protocolProbe, setProtocolProbe] = useState<{ protocol: RequestProtocol; outcome: ProtocolProbeOutcome } | null>(null);
   const [detectingProtocol, setDetectingProtocol] = useState(false);
   const [transportMode, setTransportMode] = useState<TransportMode>("system");
@@ -211,6 +225,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [catalogSyncToken, setCatalogSyncToken] = useState(0);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingRequestProtocol, setSavingRequestProtocol] = useState(false);
   const [savingProviderParameters, setSavingProviderParameters] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [newModelId, setNewModelId] = useState("");
@@ -270,6 +285,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const supplierParametersEditedRef = useRef(false);
   const modelCatalogDraftNeedsSaveRef = useRef(false);
   const protocolRequestGeneration = useRef(0);
+  const protocolSaveGeneration = useRef(0);
 
   useLayoutEffect(() => {
     setDetectingProtocol(false);
@@ -294,7 +310,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         ...current,
         reasoning_levels_by_protocol: {
           ...current.reasoning_levels_by_protocol,
-          [reasoningProtocolTab]: reasoningLevels,
+          [requestProtocol === "responses" ? "responses" : "chat_completions"]: reasoningLevels,
         },
       };
     });
@@ -320,7 +336,6 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       setModelParameterConfig(nextParameterConfig);
     }
     setRequestProtocol(selected?.request_protocol || "chat_completions");
-    setReasoningProtocolTab(selected?.request_protocol === "responses" ? "responses" : "chat_completions");
     setProtocolProbe(null);
     setTransportMode(selected?.transport_mode || "system");
     setProxyUrl(selected?.proxy_url || "");
@@ -465,6 +480,8 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   }, [project?.id, section]);
 
   function createProfile() {
+    protocolSaveGeneration.current += 1;
+    setSavingRequestProtocol(false);
     setSelectedId(null);
     setProfileConfigTab("basic");
     supplierParametersEditedRef.current = false;
@@ -490,6 +507,8 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   }
 
   function changeProvider(nextProvider: ModelProvider) {
+    protocolSaveGeneration.current += 1;
+    setSavingRequestProtocol(false);
     markFormEdited();
     setProvider(nextProvider);
     setCatalog(null);
@@ -508,6 +527,8 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
 
   function selectProfile(profileId: string) {
     if (profileId === selectedId) return;
+    protocolSaveGeneration.current += 1;
+    setSavingRequestProtocol(false);
     setProfileConfigTab("basic");
     supplierParametersEditedRef.current = false;
     modelCatalogDraftNeedsSaveRef.current = false;
@@ -595,7 +616,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       });
       if (generation !== protocolRequestGeneration.current) return;
       if (result.request_protocol) {
-        setRequestProtocol(result.request_protocol);
+        if (result.request_protocol !== requestProtocol && !await changeRequestProtocol(result.request_protocol)) return;
         setProtocolProbe({ protocol: result.request_protocol, outcome: result.outcome });
       } else {
         setProtocolProbe(null);
@@ -610,9 +631,49 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     }
   }
 
+  async function changeRequestProtocol(nextProtocol: RequestProtocol): Promise<boolean> {
+    setProtocolProbe(null);
+    if (nextProtocol === requestProtocol) return true;
+    setRequestProtocol(nextProtocol);
+    markFormEdited();
+    if (!selected || provider !== selected.provider || !isOpenAICompatible(selected.provider)) return true;
+
+    const previousProtocol = selected.request_protocol || "chat_completions";
+    const generation = ++protocolSaveGeneration.current;
+    setSavingRequestProtocol(true);
+    setError(null);
+    try {
+      await api.saveProfile({
+        id: selected.id,
+        name: selected.name,
+        provider: selected.provider,
+        model: selected.model,
+        base_url: selected.base_url,
+        request_protocol: nextProtocol,
+        transport_mode: selected.transport_mode || "system",
+        proxy_url: selected.proxy_url || "",
+        is_default: selected.is_default,
+      });
+      await onSaved();
+      return true;
+    } catch (reason) {
+      if (generation === protocolSaveGeneration.current) {
+        setRequestProtocol(previousProtocol);
+        setError((reason as Error).message);
+      }
+      return false;
+    } finally {
+      if (generation === protocolSaveGeneration.current) setSavingRequestProtocol(false);
+    }
+  }
+
   async function saveProviderParameters() {
     if (!selected) return;
     setError(null);
+    if (!reasoningParametersValid) {
+      setError(t("settings.reasoningParameterJsonInvalid"));
+      return;
+    }
     const temperatureValue = Number(profileTemperature);
     if (modelParameterConfig.temperature_supported && (!Number.isFinite(temperatureValue)
       || temperatureValue < modelParameterConfig.temperature_min
@@ -630,6 +691,10 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     }
     if (reasoningLevelSets.some((levels) => new Set(levels.map((level) => level.id.trim())).size !== levels.length)) {
       setError(t("settings.reasoningLevelDuplicateId"));
+      return;
+    }
+    if (reasoningLevelSets.some((levels) => !isValidReasoningLevels(levels))) {
+      setError(t("settings.reasoningLevelDefinitionInvalid"));
       return;
     }
 
@@ -968,6 +1033,10 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     : provider === "anthropic"
       ? { label: t("settings.anthropic"), eyebrow: t("settings.anthropic"), description: t("settings.anthropicDescription"), apiKeyPlaceholder: t("settings.pasteAnthropicKey"), modelPlaceholder: t("settings.enterClaudeModel"), endpointHelp: t("settings.anthropicEndpointHelp") }
       : { label: t("settings.gemini"), eyebrow: t("settings.gemini"), description: t("settings.geminiDescription"), apiKeyPlaceholder: t("settings.pasteGeminiKey"), modelPlaceholder: t("settings.enterGeminiModel"), endpointHelp: t("settings.geminiEndpointHelp") };
+  const reasoningTemplateProtocolName = provider === "openai_compatible"
+    ? t(requestProtocol === "responses" ? "settings.responses" : "settings.chatCompletions")
+    : t("settings.providerNativeProtocol");
+  const reasoningTemplateDefaultName = `${name.trim() || providerPresentation.label}-${reasoningTemplateProtocolName}`;
   const openAICompatible = isOpenAICompatible(provider);
   const hasApiKey = apiKeyMasked ? Boolean(selected?.api_key_configured) : Boolean(apiKey.trim());
   const canDetectProtocol = Boolean(baseUrl.trim()) && hasApiKey;
@@ -1136,6 +1205,9 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const modelControl = useModelSelect
     ? <select className="settings-select" value={model} onChange={(event) => { markFormEdited(); setModel(event.target.value); }} disabled={selected ? catalogLoading && !catalogModelIds.length : false}><option value="" disabled>{catalogLoading && !catalogModelIds.length ? t("settings.loadingModels") : t("settings.selectModel")}</option>{catalogModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select>
     : <input value={model} onChange={(event) => { markFormEdited(); setModel(event.target.value); }} placeholder={selected ? t("settings.enterModelId") : providerPresentation.modelPlaceholder} readOnly={!selected && openAICompatible} />;
+  const currentReasoningLevels = openAICompatible
+    ? modelParameterConfig.reasoning_levels_by_protocol?.[requestProtocol === "responses" ? "responses" : "chat_completions"] || []
+    : modelParameterConfig.reasoning_levels;
   const canSaveConfiguration = Boolean(model.trim()) && (selected || !openAICompatible || catalogModelIds.length > 0);
 
   return <main className="shell settings-shell" data-theme={resolvedTheme} data-accent={accent}>
@@ -1245,7 +1317,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
               <label>{t("settings.apiKey")}<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { markFormEdited(); setApiKey(event.target.value); setApiKeyMasked(false); invalidateModelDiscovery(); }} placeholder={selected?.api_key_configured ? t("settings.enterReplacementKey") : providerPresentation.apiKeyPlaceholder} />{<><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></>}</div></label>
               <label>{t("settings.connectionRoute")}<select className="settings-select" value={transportMode} onChange={(event) => { markFormEdited(); setTransportMode(event.target.value as TransportMode); invalidateModelDiscovery(); }}><option value="system">{t("settings.systemProxy")}</option><option value="direct">{t("settings.directConnection")}</option><option value="proxy">{t("settings.customProxy")}</option></select></label>
               {transportMode === "proxy" && <label>{t("settings.proxyUrl")}<input required type="url" value={proxyUrl} onChange={(event) => { markFormEdited(); setProxyUrl(event.target.value); invalidateModelDiscovery(); }} placeholder="http://127.0.0.1:7890" /></label>}
-              {openAICompatible && <div className="model-field"><label>{t("settings.requestProtocol")}<select className="settings-select" aria-label={t("settings.requestProtocol")} value={requestProtocol} onChange={(event) => { const protocol = event.target.value as RequestProtocol; markFormEdited(); setRequestProtocol(protocol); if (protocol === "chat_completions" || protocol === "responses") setReasoningProtocolTab(protocol); setProtocolProbe(null); }}><option value="chat_completions">{t("settings.chatCompletions")}</option><option value="responses">{t("settings.responses")}</option></select></label><button type="button" onClick={() => void detectProtocol()} disabled={detectingProtocol || !canDetectProtocol} title={!hasApiKey ? t("settings.protocolProbeNeedsKey") : undefined}>{detectingProtocol ? t("settings.detectingProtocol") : t("settings.detectProtocol")}</button></div>}
+              {openAICompatible && <div className="model-field"><label>{t("settings.requestProtocol")}<select className="settings-select" aria-label={t("settings.requestProtocol")} value={requestProtocol} disabled={savingRequestProtocol} onChange={(event) => void changeRequestProtocol(event.target.value as RequestProtocol)}><option value="chat_completions">{t("settings.chatCompletions")}</option><option value="responses">{t("settings.responses")}</option></select></label><button type="button" onClick={() => void detectProtocol()} disabled={detectingProtocol || !canDetectProtocol || savingRequestProtocol} title={!hasApiKey ? t("settings.protocolProbeNeedsKey") : undefined}>{detectingProtocol ? t("settings.detectingProtocol") : t("settings.detectProtocol")}</button></div>}
               {openAICompatible && protocolProbe && <small className="model-field-note">{protocolProbe.outcome === "both" ? t("settings.protocolBoth") : t("settings.protocolSingle", { protocol: protocolProbe.protocol === "responses" ? t("settings.responses") : t("settings.chatCompletions") })}</small>}
               <div className="model-field"><label><span>{t("settings.modelList")}{catalogModelIds.length > 0 && <><span> </span><small className="model-list-count">{t("settings.cachedModels", { count: catalogModelIds.length })}</small></>}</span><span>{modelControl}</span></label>{catalogModelIds.includes(model) && <button type="button" className="model-remove" onClick={() => void removeModelId(model)} title={t("settings.removeModelFromList")} aria-label={t("settings.removeModel")}>{t("settings.removeModel")}</button>}<button type="button" onClick={() => void refreshModels()} disabled={refreshing || !canRefreshModels} title={t("settings.refreshHint")}>{refreshing ? t("settings.loadingModels") : t("settings.refresh")}</button></div>
               <div className="model-add-field"><label>{t("settings.addModelManually")}<input value={newModelId} onChange={(event) => setNewModelId(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addModelId(); } }} placeholder={t("settings.enterModelIdExample")} /></label><button type="button" onClick={() => void addModelId()} disabled={!newModelId.trim()}>{t("settings.add")}</button></div>
@@ -1263,15 +1335,36 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
                   <label><span className="reasoning-levels-label">{t("settings.temperatureStep")}</span><input type="number" min="0.001" max="2" step="any" value={modelParameterConfig.temperature_step} onChange={(event) => changeModelParameterConfig("temperature_step", Number(event.target.value))} /></label>
                 </div>
                 <small className="temperature-range-hint">{t("settings.temperatureRangeHint")}</small>
-                {openAICompatible && <div className="profile-config-tabs reasoning-protocol-tabs" role="tablist" aria-label={t("settings.reasoningProtocolTabs")}>
-                  <button type="button" role="tab" aria-selected={reasoningProtocolTab === "chat_completions"} className={reasoningProtocolTab === "chat_completions" ? "selected" : ""} onClick={() => setReasoningProtocolTab("chat_completions")}>{t("settings.chatCompletions")}</button>
-                  <button type="button" role="tab" aria-selected={reasoningProtocolTab === "responses"} className={reasoningProtocolTab === "responses" ? "selected" : ""} onClick={() => setReasoningProtocolTab("responses")}>{t("settings.responses")}</button>
-                </div>}
-                <div className="reasoning-levels-field"><ReasoningLevelEditor levels={openAICompatible ? modelParameterConfig.reasoning_levels_by_protocol?.[reasoningProtocolTab] || [] : modelParameterConfig.reasoning_levels} onChange={changeReasoningLevels} /></div>
+                <div className="reasoning-levels-field"><ReasoningLevelEditor
+                  levels={currentReasoningLevels}
+                  onChange={changeReasoningLevels}
+                  onParameterValidityChange={setReasoningParametersValid}
+                  templateActions={{
+                    provider,
+                    requestProtocol: provider === "openai_compatible" ? requestProtocol : "provider_native",
+                    templates: reasoningTemplates,
+                    canManageTemplates: canManageModels,
+                    onImportTemplate: (template) => changeReasoningLevels(template.levels),
+                    onImportLevels: changeReasoningLevels,
+                    onManageTemplates: () => { setReasoningTemplateSeedLevels(undefined); setReasoningTemplateManagerOpen(true); },
+                    onSaveAsTemplate: () => { setReasoningTemplateSeedLevels(currentReasoningLevels); setReasoningTemplateManagerOpen(true); },
+                  }}
+                /></div>
+                {reasoningTemplateManagerOpen && <ReasoningTemplateManager
+                  provider={provider}
+                  requestProtocol={requestProtocol}
+                  initialLevels={reasoningTemplateSeedLevels}
+                  initialName={reasoningTemplateSeedLevels !== undefined ? reasoningTemplateDefaultName : undefined}
+                  onClose={() => {
+                    setReasoningTemplateManagerOpen(false);
+                    setReasoningTemplateSeedLevels(undefined);
+                    void loadReasoningTemplates().then(setReasoningTemplates).catch(() => setReasoningTemplates([]));
+                  }}
+                />}
               </section>
               {!selected && <p className="model-field-note">{t("settings.saveBasicBeforeProviderParameters")}</p>}
               {error && <div className="form-error" role="alert">{error}</div>}
-              <footer className="settings-save-footer"><button type="button" className="primary" disabled={!selected || savingProviderParameters} onClick={() => void saveProviderParameters()}>{savingProviderParameters ? t("common.saving") : t("settings.saveProviderParameters")}</button></footer>
+              <footer className="settings-save-footer"><button type="button" className="primary" disabled={!selected || savingProviderParameters || !reasoningParametersValid} onClick={() => void saveProviderParameters()}>{savingProviderParameters ? t("common.saving") : t("settings.saveProviderParameters")}</button></footer>
             </div>}
             {profileConfigTab === "models" && <div className="profile-config-panel" role="tabpanel">
               {error && <div className="form-error" role="alert">{error}</div>}

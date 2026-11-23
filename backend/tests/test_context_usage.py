@@ -208,6 +208,41 @@ def test_run_snapshot_applies_reasoning_level_override_without_changing_model_de
     assert saved_capability.reasoning_levels_by_protocol == {}
 
 
+def test_run_snapshot_uses_endpoint_default_when_requested(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({
+        "name": "Responses",
+        "model": "model-a",
+        "request_protocol": "responses",
+        "model_parameter_config": {
+            "reasoning_levels_by_protocol": {
+                "responses": [{"id": "high", "label": "High", "parameters": {"reasoning": {"effort": "high"}}}],
+            },
+        },
+    })
+    store.save_model_capability(profile.id, "model-a", context_window=10_000, reasoning_level="high")
+    service = RuntimeService(store)
+
+    snapshot = service._capability_snapshot(profile, use_model_default=True)
+    stored_capability = store.model_capability_for_profile(profile.id, "model-a")
+
+    assert "reasoning_level" not in snapshot["model_capability"]
+    assert "responses" not in snapshot["model_capability"]["reasoning_levels_by_protocol"]
+    assert snapshot["model_capability"]["context_window"] == 10_000
+    assert stored_capability.reasoning_levels_by_protocol == {"responses": "high"}
+
+
+def test_send_request_rejects_a_default_and_explicit_reasoning_level_together():
+    from app.main import SendMessageRequest
+
+    with pytest.raises(ValueError, match="Choose a configured reasoning level or the model default"):
+        SendMessageRequest(
+            content="hello",
+            reasoning_level="high",
+            use_model_default=True,
+        )
+
+
 def test_run_snapshot_rejects_excluded_reasoning_level_override(tmp_path: Path):
     store = Store(tmp_path / "foundation.sqlite3")
     profile = store.save_profile({

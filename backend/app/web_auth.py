@@ -18,6 +18,7 @@ import smtplib
 import tempfile
 import threading
 import time
+import unicodedata
 import uuid
 import psutil
 import socket
@@ -53,7 +54,7 @@ from .web_identity import (
 from .env_store import LocalEnvStore
 from .model_catalog import DiscoveredModel, fetch_provider_model_catalog, normalize_base_url, probe_request_protocol, PROBE_UNSUPPORTED
 from .models import (
-    ApprovalDecision, ModelCapabilitySource, ModelProvider, ProjectPermissionPreset, RequestProtocol, RunStatus, RunSummary,
+    ApprovalDecision, ModelCapabilitySource, ModelProvider, ProjectPermissionPreset, ReasoningLevelOption, RequestProtocol, RunStatus, RunSummary,
     ModelParameterConfig,
     TransportMode, VisionInputState, WebSearchProvider, MAX_WEB_SEARCH_MAX_CALLS_PER_RUN,
     is_openai_compatible_provider, normalize_model_provider, normalize_profile_base_url,
@@ -324,6 +325,49 @@ class WebContextSettingsBody(BaseModel):
     auto_compact_threshold: float = Field(gt=0, lt=1)
 
 
+class WebReasoningTemplate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=120)
+    provider: ModelProvider
+    request_protocol: RequestProtocol
+    levels: list[ReasoningLevelOption] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def validate_protocol_and_levels(self) -> "WebReasoningTemplate":
+        if not self.name.strip():
+            raise ValueError("Reasoning template names cannot be blank")
+        if self.provider is ModelProvider.OPENAI_COMPATIBLE:
+            if self.request_protocol not in {RequestProtocol.CHAT_COMPLETIONS, RequestProtocol.RESPONSES}:
+                raise ValueError("OpenAI-compatible reasoning templates require Chat Completions or Responses")
+        elif self.request_protocol is not RequestProtocol.PROVIDER_NATIVE:
+            raise ValueError("Native-provider reasoning templates require the provider native protocol")
+        level_ids = [level.id for level in self.levels]
+        if len(level_ids) != len(set(level_ids)):
+            raise ValueError("Reasoning level IDs must be unique within a template")
+        for level in self.levels:
+            if not level.label.strip() or not level.parameters:
+                raise ValueError("Reasoning levels require a display name and at least one parameter")
+            if any(not key.strip() for key in level.parameters):
+                raise ValueError("Reasoning level parameter names cannot be blank")
+        return self
+
+
+class WebReasoningTemplatesBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    templates: list[WebReasoningTemplate] = Field(max_length=500)
+
+    @model_validator(mode="after")
+    def validate_unique_templates(self) -> "WebReasoningTemplatesBody":
+        ids = [template.id for template in self.templates]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Reasoning template IDs must be unique")
+        names = [unicodedata.normalize("NFKC", template.name.strip()).casefold() for template in self.templates]
+        if len(names) != len(set(names)):
+            raise ValueError("Reasoning template names must be unique")
+        return self
+
+
 class WebApplicationSettingsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     default_web_url: str | None = None
@@ -547,12 +591,15 @@ class WebMessageBody(BaseModel):
     agent_mode: str | None = Field(default=None, pattern="^(direct|delegate)$")
     explicit_agent: str | None = Field(default=None, min_length=1, max_length=128)
     reasoning_level: str | None = Field(default=None, min_length=1, max_length=80)
+    use_model_default: bool = False
     business_context: str | None = Field(default=None, max_length=100_000)
 
     @model_validator(mode="after")
     def require_message_or_attachment(self) -> "WebMessageBody":
         if not self.content.strip() and not self.attachment_ids:
             raise ValueError("Enter a message or attach an image")
+        if self.use_model_default and self.reasoning_level is not None:
+            raise ValueError("Choose a configured reasoning level or the model default, not both")
         return self
 
 
@@ -2340,6 +2387,26 @@ def create_web_auth_router(
         if runtime_store is None:
             raise HTTPException(503, "Context settings are unavailable")
         return (await asyncio.to_thread(runtime_store.context_settings)).model_dump(mode="json")
+
+    @catalog_router.get("/reasoning-templates")
+    async def get_web_reasoning_templates(request: Request):
+        await _authenticated_account(request, store, session_cookie)
+        if runtime_store is None:
+            raise HTTPException(503, "Reasoning templates are unavailable")
+        return {"templates": await asyncio.to_thread(runtime_store.reasoning_templates)}
+
+    @catalog_router.put("/admin/settings/reasoning-templates")
+    async def save_web_reasoning_templates(body: WebReasoningTemplatesBody, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Reasoning templates are unavailable")
+        saved = await asyncio.to_thread(
+            runtime_store.replace_reasoning_templates,
+            [template.model_dump(mode="json") for template in body.templates],
+        )
+        return {"templates": saved}
 
     @catalog_router.put("/context-settings")
     async def save_web_context_settings(body: WebContextSettingsBody, request: Request):
@@ -4201,6 +4268,7 @@ def create_web_auth_router(
                     agent_mode=body.agent_mode,
                     explicit_agent=body.explicit_agent,
                     **({"reasoning_level": body.reasoning_level} if body.reasoning_level is not None else {}),
+                    use_model_default=body.use_model_default,
                     billing_account_id=account.id,
                     web_catalog_admin_id=web_catalog_admin_id,
                 )

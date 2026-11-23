@@ -1121,6 +1121,11 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     ? protocolExclusions[reasoningProtocol] || (Object.keys(protocolExclusions).length ? [] : selectedModelCapability?.reasoning_level_exclusions || [])
     : selectedModelCapability?.reasoning_level_exclusions || [];
   const reasoningLevels = configuredReasoningLevels.filter((level) => !excludedReasoningLevels.includes(level.id));
+  const configuredModelReasoningLevel = reasoningProtocol
+    ? selectedModelCapability?.reasoning_levels_by_protocol?.[reasoningProtocol]
+      ?? (Object.keys(selectedModelCapability?.reasoning_levels_by_protocol || {}).length ? null : selectedModelCapability?.reasoning_level)
+    : selectedModelCapability?.reasoning_level;
+  const modelDefaultReasoningLevel = reasoningLevels.find((level) => level.id === configuredModelReasoningLevel);
   const canRecognize = canRecognizeImages(selectedModelCapability?.vision_state ?? "unknown");
   const contextCapabilityKey = modelCapabilityVersionKey(selectedProfileId, selectedModelId, selectedModelCapability);
   const contextTail = state.conversation?.messages.at(-1);
@@ -1298,6 +1303,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         selectedModelId,
         selectedModelCapability,
         reasoningLevels,
+        modelDefaultReasoningLevel,
         contextCapabilityKey,
         modelSelectionDisabled: state.isLoadingConversation || isSelectedConversationRunning || Boolean(isArchivedConversation) || state.isChangingModel || isCompacting,
         onRefreshModelDirectory: IS_WEB_MODE ? refreshPickerModelDirectory : undefined,

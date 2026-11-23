@@ -1,7 +1,8 @@
-import { Brain, Check, ChevronDown, CircleArrowUp, CircleStop } from "lucide-react";
+import { Check, ChevronDown, CircleArrowUp, CircleStop } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ModelCapability, Profile, ReasoningLevelOption, VisionInputState } from "./api";
 import { ModelPicker, type ModelDirectorySnapshot } from "./ModelPicker";
+import { CpuAiIcon } from "./CpuAiIcon";
 import { focusFirstMenuItem, handleMenuKeyDown, restoreTriggerFocus } from "./menu-focus";
 import { usePopupClose } from "./usePopupClose";
 import { useI18n } from "./i18n";
@@ -14,6 +15,7 @@ type ComposerActionsProps = {
   selectedModelId: string;
   selectedModelCapability?: ModelCapability;
   reasoningLevels: ReasoningLevelOption[];
+  modelDefaultReasoningLevel?: ReasoningLevelOption;
   reasoningLevelOverride: string;
   onReasoningLevelChange: (level: string) => void;
   modelSelectionDisabled: boolean;
@@ -27,7 +29,7 @@ type ComposerActionsProps = {
   onCancel: () => void;
 };
 
-export function ComposerActions({ conversationId, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, reasoningLevels, reasoningLevelOverride, onReasoningLevelChange, modelSelectionDisabled, onRefreshModelDirectory, onModelSelect, onVisionStateChange, runActive, cancelling, canStop, submitDisabled, onCancel }: ComposerActionsProps) {
+export function ComposerActions({ conversationId, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, reasoningLevels, modelDefaultReasoningLevel, reasoningLevelOverride, onReasoningLevelChange, modelSelectionDisabled, onRefreshModelDirectory, onModelSelect, onVisionStateChange, runActive, cancelling, canStop, submitDisabled, onCancel }: ComposerActionsProps) {
   const { t } = useI18n();
   const [reasoningMenuOpen, setReasoningMenuOpen] = useState(false);
   const reasoningRootRef = useRef<HTMLDivElement>(null);
@@ -36,6 +38,7 @@ export function ComposerActions({ conversationId, profiles, modelIdsByProfile, s
   const selectedReasoningLevel = reasoningLevels.find((level) => level.id === reasoningLevelOverride);
   const defaultReasoningLabel = t("chat.reasoningModelDefault");
   const reasoningLabel = selectedReasoningLevel?.label || defaultReasoningLabel;
+  const defaultOptionLabel = defaultReasoningLabel;
 
   usePopupClose(reasoningRootRef, () => setReasoningMenuOpen(false), { active: reasoningMenuOpen, capture: true });
 
@@ -71,7 +74,7 @@ export function ComposerActions({ conversationId, profiles, modelIdsByProfile, s
           restoreTriggerFocus(reasoningTriggerRef);
         }}
       >
-        <Brain size={16} aria-hidden="true" />
+        <CpuAiIcon size={16} aria-hidden="true" />
         <span>{reasoningLabel}</span>
         <ChevronDown size={15} aria-hidden="true" />
       </button>
@@ -83,7 +86,7 @@ export function ComposerActions({ conversationId, profiles, modelIdsByProfile, s
         onKeyDown={(event) => handleMenuKeyDown(event, reasoningMenuRef.current, () => setReasoningMenuOpen(false), reasoningTriggerRef)}
       >
         <button type="button" role="menuitemradio" aria-checked={!reasoningLevelOverride} className={!reasoningLevelOverride ? "selected" : ""} onClick={() => selectReasoningLevel("")}>
-          <span>{defaultReasoningLabel}</span>
+          <span>{defaultOptionLabel}</span>
           {!reasoningLevelOverride && <Check size={16} aria-hidden="true" />}
         </button>
         {reasoningLevels.map((level) => <button key={level.id} type="button" role="menuitemradio" aria-checked={reasoningLevelOverride === level.id} className={reasoningLevelOverride === level.id ? "selected" : ""} onClick={() => selectReasoningLevel(level.id)}>

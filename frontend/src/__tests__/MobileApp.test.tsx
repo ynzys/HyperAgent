@@ -472,7 +472,60 @@ describe("MobileApp", () => {
     fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
     expect(send).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(send).toHaveBeenCalledWith(secondConversation.id, "中文", [], [], undefined, undefined);
+    expect(send).toHaveBeenCalledWith(secondConversation.id, "中文", [], [], undefined, undefined, undefined, false);
+  });
+
+  it("sends the selected reasoning level as a per-Run override", async () => {
+    prepareApi();
+    const profile: Profile = {
+      id: "reasoning-profile",
+      name: "OpenAI compatible",
+      provider: "openai_compatible",
+      model: "reasoning-model",
+      base_url: "https://models.example.test/v1",
+      api_key_env: "API_KEY",
+      temperature: 0.2,
+      request_protocol: "chat_completions",
+      model_parameter_config: {
+        temperature_supported: false,
+        temperature_min: 0,
+        temperature_max: 2,
+        temperature_step: 0.1,
+        reasoning_levels: [],
+        reasoning_levels_by_protocol: {
+          chat_completions: [
+            { id: "low", label: "Low", parameters: { reasoning_effort: "low" } },
+            { id: "high", label: "High", parameters: { reasoning_effort: "high" } },
+          ],
+        },
+      },
+      is_default: true,
+      api_key_configured: true,
+    };
+    const conversation = { ...secondConversation, model_profile_id: profile.id, model_id: profile.model };
+    vi.mocked(api.profiles).mockResolvedValue([profile]);
+    vi.mocked(api.webAuth.defaultModel).mockResolvedValue({ default_model: { model_profile_id: profile.id, model_id: profile.model } });
+    vi.mocked(api.profileModels).mockResolvedValue({
+      base_url: profile.base_url,
+      models: [profile.model],
+      capabilities: [{
+        model_id: profile.model,
+        reasoning_levels_by_protocol: { chat_completions: "low" },
+        reasoning_level_exclusions_by_protocol: {},
+      } as never],
+    });
+    vi.mocked(api.conversation).mockResolvedValue(baseDetail(conversation));
+    const send = vi.spyOn(api, "send").mockImplementation(() => new Promise(() => {}));
+
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
+    const reasoningPicker = await screen.findByRole("combobox", { name: "推理强度" });
+    expect(reasoningPicker).toHaveDisplayValue("Low");
+    fireEvent.change(reasoningPicker, { target: { value: "high" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "发送消息给HydroAgent" }), { target: { value: "Think carefully" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+
+    expect(send).toHaveBeenCalledWith(conversation.id, "Think carefully", [], [], undefined, undefined, "high", false);
   });
 
   it("keeps the previous folder and breadcrumb together when navigation fails", async () => {
@@ -564,7 +617,7 @@ describe("MobileApp", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("bad.txt");
     expect(screen.getByRole("alert")).toHaveTextContent("File rejected");
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
-    expect(api.send).toHaveBeenCalledWith(secondConversation.id, "", [], [attachment.id], undefined, undefined);
+    expect(api.send).toHaveBeenCalledWith(secondConversation.id, "", [], [attachment.id], undefined, undefined, undefined, false);
   });
 
   it("pauses transcript following while reading history and resumes when scrolled to the bottom", async () => {

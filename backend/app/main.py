@@ -112,6 +112,7 @@ from .web_identity import IdentityError, WebIdentityStore
 from .web_auth import (
     CSRF_COOKIE,
     SESSION_COOKIE,
+    WebReasoningTemplatesBody,
     create_web_auth_router,
 )
 from .publishing import get_local_publisher
@@ -1461,6 +1462,7 @@ async def restrict_local_preview_origin(request: Request, call_next):
 # Legacy path classification for authentication middleware. The Web gate
 # denies these desktop routes before routing; settings use /api/web/v1.
 _WEB_ADMIN_RUNTIME_PATH_PREFIXES = (
+    "/reasoning-templates",
     "/context-settings",
     "/application-settings",
     "/web-settings",
@@ -1502,6 +1504,7 @@ _WEB_DISABLED_RUNTIME_PATH_PREFIXES = (
     "/audio-transcription-profiles",
     "/video-understanding-profiles",
     "/model-profiles",
+    "/reasoning-templates",
     "/events",
 )
 
@@ -1617,6 +1620,7 @@ async def gate_web_profile_until_authorized(request: Request, call_next):
             "/api/web/v1/events",
             "/api/web/v1/models",
             "/api/web/v1/context-settings",
+            "/api/web/v1/reasoning-templates",
         )) or path in {
             "/api/web/v1/agents",
             "/api/web/v1/skills",
@@ -1765,11 +1769,14 @@ class SendMessageRequest(BaseModel):
     agent_mode: Literal["direct", "delegate"] | None = None
     explicit_agent: str | None = Field(default=None, min_length=1, max_length=128)
     reasoning_level: str | None = Field(default=None, min_length=1, max_length=80)
+    use_model_default: bool = False
 
     @model_validator(mode="after")
     def require_message_content_or_attachment(self) -> "SendMessageRequest":
         if not self.content.strip() and not self.attachment_ids:
             raise ValueError("Enter a message or attach an image")
+        if self.use_model_default and self.reasoning_level is not None:
+            raise ValueError("Choose a configured reasoning level or the model default, not both")
         return self
 
 
@@ -4126,6 +4133,7 @@ async def send_message(conversation_id: str, body: SendMessageRequest):
             agent_mode=body.agent_mode,
             explicit_agent=body.explicit_agent,
             **({"reasoning_level": body.reasoning_level} if body.reasoning_level is not None else {}),
+            use_model_default=body.use_model_default,
         )
         return {"message": message, "run": run_summary_response(run), "queued": queued}
     except KeyError as exc:
@@ -4829,6 +4837,23 @@ async def cancel_run(run_id: str):
 @app.get("/model-profiles")
 def profiles():
     return [profile_response(profile) for profile in store.model_profiles()]
+
+
+@app.get("/reasoning-templates")
+def reasoning_templates():
+    if WEB_MODE:
+        raise HTTPException(404, "Desktop Runtime API is unavailable in Web mode")
+    return {"templates": store.reasoning_templates()}
+
+
+@app.put("/reasoning-templates")
+def save_reasoning_templates(body: WebReasoningTemplatesBody):
+    if WEB_MODE:
+        raise HTTPException(404, "Desktop Runtime API is unavailable in Web mode")
+    saved = store.replace_reasoning_templates(
+        [template.model_dump(mode="json") for template in body.templates]
+    )
+    return {"templates": saved}
 
 
 def audio_transcription_profile_response(profile: dict[str, Any]) -> dict[str, Any]:

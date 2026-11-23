@@ -262,7 +262,7 @@ describe("App transcript scrolling", () => {
     fireEvent.change(editor, { target: { value: "Revised request" } });
     fireEvent.click(screen.getByRole("button", { name: "Send edited message" }));
 
-    await waitFor(() => expect(send).toHaveBeenCalledWith(conversation.id, "Revised request", [], [], undefined, undefined));
+    await waitFor(() => expect(send).toHaveBeenCalledWith(conversation.id, "Revised request", [], [], undefined, undefined, undefined, false));
     expect(screen.queryByRole("textbox", { name: "Edit message" })).not.toBeInTheDocument();
     await waitFor(() => expect(events).toHaveBeenCalledWith("run-2", expect.any(Function)));
   });

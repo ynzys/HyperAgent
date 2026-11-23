@@ -325,6 +325,13 @@ export type ModelProvider = "openai_compatible" | "anthropic" | "google_genai";
 export type TransportMode = "system" | "direct" | "proxy";
 export type RequestProtocol = "chat_completions" | "responses" | "provider_native";
 export type ReasoningLevelOption = { id: string; label: string; parameters: Record<string, unknown> };
+export type ReasoningTemplateRecord = {
+  id: string;
+  name: string;
+  provider: ModelProvider;
+  request_protocol: RequestProtocol;
+  levels: ReasoningLevelOption[];
+};
 export type ReasoningProtocol = "chat_completions" | "responses";
 export type ModelParameterConfig = {
   temperature_supported: boolean;
@@ -1460,7 +1467,7 @@ async function chooseMcpFile(): Promise<string | null> {
   return typeof selectedPath === "string" ? selectedPath : null;
 }
 
-async function sendMessage(conversationId: string, content: string, capabilityRefs: string[] = [], attachmentIds: string[] = [], agentMode?: AgentMode, explicitAgent?: string, reasoningLevel?: string): Promise<SendResult> {
+async function sendMessage(conversationId: string, content: string, capabilityRefs: string[] = [], attachmentIds: string[] = [], agentMode?: AgentMode, explicitAgent?: string, reasoningLevel?: string, useModelDefault = false): Promise<SendResult> {
   const path = IS_WEB_MODE
     ? `/conversations/${encodeURIComponent(conversationId)}/messages`
     : `/conversations/${conversationId}/messages`;
@@ -1468,7 +1475,7 @@ async function sendMessage(conversationId: string, content: string, capabilityRe
   const result = await sendRequest(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content, capability_refs: capabilityRefs, attachment_ids: attachmentIds, ...(agentMode ? { agent_mode: agentMode } : {}), ...(explicitAgent ? { explicit_agent: explicitAgent } : {}), ...(reasoningLevel ? { reasoning_level: reasoningLevel } : {}) }),
+    body: JSON.stringify({ content, capability_refs: capabilityRefs, attachment_ids: attachmentIds, ...(agentMode ? { agent_mode: agentMode } : {}), ...(explicitAgent ? { explicit_agent: explicitAgent } : {}), ...(reasoningLevel ? { reasoning_level: reasoningLevel } : {}), ...(useModelDefault ? { use_model_default: true } : {}) }),
   });
   if (!result.message?.id || !result.run?.id || typeof result.queued !== "boolean") {
     throw new Error("The local Runtime returned an outdated message response. Restart the backend and try again.");
@@ -1814,6 +1821,12 @@ export const api = {
     ? webCatalogRequest(`/runs/${encodeURIComponent(id)}/cancel`, { method: "POST", signal: AbortSignal.timeout(CANCEL_REQUEST_TIMEOUT_MS) })
     : request(`/runs/${id}/cancel`, { method: "POST", signal: AbortSignal.timeout(CANCEL_REQUEST_TIMEOUT_MS) }),
   profiles: () => IS_WEB_MODE ? webCatalogRequest<Profile[]>("/models") : request<Profile[]>("/model-profiles"),
+  reasoningTemplates: () => IS_WEB_MODE
+    ? webCatalogRequest<{ templates: ReasoningTemplateRecord[] }>("/reasoning-templates")
+    : request<{ templates: ReasoningTemplateRecord[] }>("/reasoning-templates"),
+  saveReasoningTemplates: (templates: ReasoningTemplateRecord[]) => IS_WEB_MODE
+    ? webCatalogRequest<{ templates: ReasoningTemplateRecord[] }>("/admin/settings/reasoning-templates", { method: "PUT", body: JSON.stringify({ templates }) })
+    : request<{ templates: ReasoningTemplateRecord[] }>("/reasoning-templates", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ templates }) }),
   saveProfile: (profile: ProfileInput) => IS_WEB_MODE
     ? webCatalogRequest<Profile>("/models", { method: "POST", body: JSON.stringify(profile) })
     : request<Profile>("/model-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),

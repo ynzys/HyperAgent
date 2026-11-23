@@ -92,6 +92,21 @@ describe("api.send", () => {
       expect.objectContaining({ body: JSON.stringify({ content: "Use low effort", capability_refs: [], attachment_ids: [], reasoning_level: "low" }) }),
     );
   });
+
+  it("marks API default explicitly so the server ignores saved model levels", async () => {
+    const sendResult = { message: { id: "message-1" }, run: { id: "run-1" }, queued: false };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(runtimeTokenResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify(sendResult), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.send("conversation-1", "Use the endpoint default", [], [], undefined, undefined, undefined, true);
+
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      "http://127.0.0.1:8765/conversations/conversation-1/messages",
+      expect.objectContaining({ body: JSON.stringify({ content: "Use the endpoint default", capability_refs: [], attachment_ids: [], use_model_default: true }) }),
+    );
+  });
 });
 
 describe("IM binding APIs", () => {
@@ -641,5 +656,35 @@ describe("api runtime request tokens", () => {
     await expect(api.saveApplicationSettings({ default_web_url: "https://example.com" })).resolves.toEqual({ default_web_url: "https://example.com" });
     expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8765/runtime/request-token");
     expect(new Headers((fetchMock.mock.calls[3][1] as RequestInit).headers).get(RUNTIME_WRITE_TOKEN_HEADER)).toBe("after-restart");
+  });
+});
+
+describe("api reasoning templates", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("loads and saves desktop templates through the Runtime API", async () => {
+    const templates = [{
+      id: "template-1",
+      name: "OpenAI Chat",
+      provider: "openai_compatible" as const,
+      request_protocol: "chat_completions" as const,
+      levels: [{ id: "high", label: "High", parameters: { reasoning_effort: "high" } }],
+    }];
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ templates }), { status: 200 }))
+      .mockResolvedValueOnce(runtimeTokenResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ templates }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.reasoningTemplates()).resolves.toEqual({ templates });
+    await expect(api.saveReasoningTemplates(templates)).resolves.toEqual({ templates });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/reasoning-templates", undefined);
+    expect(fetchMock).toHaveBeenNthCalledWith(3,
+      "http://127.0.0.1:8765/reasoning-templates",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ templates }) }),
+    );
+    expect(new Headers((fetchMock.mock.calls[2][1] as RequestInit).headers).get("Content-Type")).toBe("application/json");
+    expectRuntimeToken(fetchMock.mock.calls[2][1]);
   });
 });

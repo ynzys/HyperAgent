@@ -268,7 +268,7 @@ describe("Composer conversation tool permissions", () => {
 describe("Composer reasoning level override", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("sends the selected level as a one-run override", async () => {
+  it("shows the API default and retains a user-selected level across Runs", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     const onSend = vi.fn().mockResolvedValue(undefined);
     render(<Composer
@@ -289,6 +289,7 @@ describe("Composer reasoning level override", () => {
         { id: "low", label: "Low", parameters: { reasoning_effort: "low" } },
         { id: "high", label: "High", parameters: { reasoning_effort: "high" } },
       ]}
+      modelDefaultReasoningLevel={{ id: "low", label: "Low", parameters: { reasoning_effort: "low" } }}
       contextCapabilityKey=""
       modelSelectionDisabled={false}
       conversationRevision="0"
@@ -300,18 +301,104 @@ describe("Composer reasoning level override", () => {
     />);
 
     const selector = screen.getByRole("button", { name: "Reasoning effort" });
-    expect(selector).toHaveTextContent("Model default");
+    expect(selector).toHaveTextContent("Low");
     fireEvent.click(selector);
-    const defaultOption = screen.getByRole("menuitemradio", { name: "Model default" });
-    expect(defaultOption).toHaveAttribute("aria-checked", "true");
-    expect(defaultOption).toHaveClass("selected");
+    const defaultOption = screen.getByRole("menuitemradio", { name: "API default" });
+    expect(defaultOption).toHaveAttribute("aria-checked", "false");
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
     expect(selector).toHaveTextContent("Low");
+    fireEvent.click(selector);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "High" }));
+    expect(selector).toHaveTextContent("High");
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use low effort" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
 
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Use low effort", undefined, undefined, undefined, undefined, "low"));
-    await waitFor(() => expect(selector).toHaveTextContent("Model default"));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Use low effort", undefined, undefined, undefined, undefined, "high", false));
+    expect(selector).toHaveTextContent("High");
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use high effort again" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Use high effort again", undefined, undefined, undefined, undefined, "high", false));
+    expect(selector).toHaveTextContent("High");
+
+    fireEvent.click(selector);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "API default" }));
+    expect(selector).toHaveTextContent("API default");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use API default" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Use API default", undefined, undefined, undefined, undefined, undefined, true));
+  });
+
+  it("keeps the selected reasoning level with its conversation", () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+
+    function ConversationHarness() {
+      const [conversationId, setConversationId] = useState("conversation-1");
+      const [sessions, setSessions] = useState<Record<string, ComposerSessionState>>({});
+      const defaultSession: ComposerSessionState = { draft: "", selectedMcpRefs: [] };
+      const sessionState = sessions[conversationId] || defaultSession;
+      const modelDefaultReasoningLevel = conversationId === "conversation-1"
+        ? { id: "low", label: "Low", parameters: { reasoning_effort: "low" } }
+        : { id: "medium", label: "Medium", parameters: { reasoning_effort: "medium" } };
+
+      return <>
+        <button type="button" onClick={() => setConversationId((current) => current === "conversation-1" ? "conversation-2" : "conversation-1")}>Switch conversation</button>
+        <Composer
+          conversationId={conversationId}
+          project={null}
+          queueCount={0}
+          archived={false}
+          runActive={false}
+          compacting={false}
+          cancelling={false}
+          canStop={false}
+          profiles={[]}
+          modelIdsByProfile={{}}
+          selectedProfileId="profile-1"
+          selectedModelId="model-1"
+          selectedModelCapability={undefined}
+          reasoningLevels={[
+            { id: "low", label: "Low", parameters: { reasoning_effort: "low" } },
+            { id: "medium", label: "Medium", parameters: { reasoning_effort: "medium" } },
+            { id: "high", label: "High", parameters: { reasoning_effort: "high" } },
+          ]}
+          modelDefaultReasoningLevel={modelDefaultReasoningLevel}
+          contextCapabilityKey=""
+          modelSelectionDisabled={false}
+          conversationRevision="0"
+          projectPolicyVersion={0}
+          onSend={vi.fn().mockResolvedValue(undefined)}
+          onCompact={vi.fn().mockResolvedValue(undefined)}
+          onCancel={vi.fn()}
+          onModelSelect={vi.fn().mockResolvedValue(undefined)}
+          sessionState={sessionState}
+          onSessionStateChange={(updater) => setSessions((current) => ({
+            ...current,
+            [conversationId]: updater(current[conversationId] || defaultSession),
+          }))}
+        />
+      </>;
+    }
+
+    render(<ConversationHarness />);
+    const selector = screen.getByRole("button", { name: "Reasoning effort" });
+    expect(selector).toHaveTextContent("Low");
+
+    fireEvent.click(selector);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "High" }));
+    expect(selector).toHaveTextContent("High");
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch conversation" }));
+    expect(selector).toHaveTextContent("Medium");
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch conversation" }));
+    expect(selector).toHaveTextContent("High");
+
+    fireEvent.click(selector);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "API default" }));
+    fireEvent.click(screen.getByRole("button", { name: "Switch conversation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Switch conversation" }));
+    expect(selector).toHaveTextContent("API default");
   });
 });
 describe("Composer message history", () => {

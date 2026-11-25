@@ -25,6 +25,7 @@ function shouldShowRunTimeline(run: Run) {
   if (ACTIVE_RUN_STATUSES.has(run.status)) return true;
   if (RUN_TIMELINE_TERMINAL_VISIBLE_STATUSES.has(run.status)) return true;
   if (run.error_code || run.error_message) return true;
+  if ((run.reasoning_event_count ?? 0) > 0) return true;
   if (typeof run.side_effect_event_count !== "number") return true;
   return run.side_effect_event_count > 0;
 }
@@ -265,6 +266,7 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
       applyCorrection(transcript, correction);
       setFollowState(isPinnedToBottom(transcript));
     });
+    observer.observe(transcript);
     observer.observe(content);
     return () => observer.disconnect();
   }, [hidden, detail?.conversation.id]);
@@ -361,7 +363,11 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
           {visiblePendingApprovals.map((approval: Approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={onDecideApproval} />)}
           </div>
         </div>
-        {!atBottom && <button type="button" className="transcript-scroll-bottom" onClick={scrollTranscriptToBottom} title={t("chat.scrollToBottom")} aria-label={t("chat.scrollToBottom")}><ArrowDown size={16} aria-hidden="true" /></button>}
+        {!atBottom && <button type="button" className="transcript-scroll-bottom" onClick={scrollTranscriptToBottom} title={t("chat.scrollToBottom")} aria-label={t("chat.scrollToBottom")}>
+          {isRunning
+            ? <span className="transcript-scroll-dots" aria-hidden="true"><span /><span /><span /></span>
+            : <ArrowDown size={16} aria-hidden="true" />}
+        </button>}
       </div>
       <Composer {...composerProps} queueCount={queuedMessageCount} archived={archived} messageHistory={messageHistory} />
       {!hidden && attachmentsConversationId === detail.conversation.id && <ConversationAttachments key={detail.conversation.id} detail={detail} onClose={() => setAttachmentsConversationId(null)} onLocate={(messageId) => {

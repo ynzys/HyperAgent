@@ -1926,6 +1926,7 @@ class Store:
             RunSummary.from_run(
                 self._run(r),
                 side_effect_event_count=self.side_effect_event_count_for_run(r["id"]),
+                reasoning_event_count=self.reasoning_event_count_for_run(r["id"]),
             )
             for r in self.conn.execute("SELECT * FROM runs WHERE conversation_id = ? ORDER BY sequence DESC", (conversation_id,))
         ]
@@ -3223,6 +3224,13 @@ class Store:
         ).fetchone()
         return int(row["count"] if row else 0)
 
+    def reasoning_event_count_for_run(self, run_id: str) -> int:
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS count FROM events WHERE run_id = ? AND kind = 'assistant_reasoning'",
+            (run_id,),
+        ).fetchone()
+        return int(row["count"] if row else 0)
+
     def events_after(self, run_id: str, sequence: int) -> list[tuple[int, str, dict[str, Any]]]:
         rows = self.conn.execute(
             "SELECT sequence, kind, payload_json FROM events WHERE run_id = ? AND sequence > ? ORDER BY sequence",
@@ -4060,6 +4068,8 @@ class Store:
         profile = self._profile_or_raise(profile_id)
         if profile.provider is ModelProvider.OPENAI_COMPATIBLE:
             parameter_config = parameter_config.migrate_legacy_levels(profile.request_protocol)
+        elif profile.provider is ModelProvider.GOOGLE_GENAI:
+            parameter_config = parameter_config.migrate_google_shared_parameters()
         if parameter_config.temperature_supported and not parameter_config.temperature_min <= temperature <= parameter_config.temperature_max:
             raise ValueError("Temperature is outside the supplier's supported range")
         timestamp = now()

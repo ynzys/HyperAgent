@@ -642,9 +642,16 @@ class RunSummary(BaseModel):
     finished_at: datetime | None = None
     capability_summary: RunCapabilitySummary | None = None
     side_effect_event_count: int = 0
+    reasoning_event_count: int = 0
 
     @classmethod
-    def from_run(cls, run: Run, *, side_effect_event_count: int = 0) -> "RunSummary":
+    def from_run(
+        cls,
+        run: Run,
+        *,
+        side_effect_event_count: int = 0,
+        reasoning_event_count: int = 0,
+    ) -> "RunSummary":
         return cls(
             id=run.id,
             trigger_message_id=run.trigger_message_id,
@@ -656,6 +663,7 @@ class RunSummary(BaseModel):
             finished_at=run.finished_at,
             capability_summary=RunCapabilitySummary.from_run(run),
             side_effect_event_count=side_effect_event_count,
+            reasoning_event_count=reasoning_event_count,
         )
 
 
@@ -713,8 +721,39 @@ class ModelParameterConfig(BaseModel):
     temperature_min: float = Field(default=0, ge=0, le=2)
     temperature_max: float = Field(default=2, ge=0, le=2)
     temperature_step: float = Field(default=0.1, gt=0, le=2)
+    shared_parameters: dict[str, Any] = Field(default_factory=dict)
     reasoning_levels: list[ReasoningLevelOption] = Field(default_factory=list, max_length=32)
     reasoning_levels_by_protocol: dict[str, list[ReasoningLevelOption]] = Field(default_factory=dict)
+
+    def migrate_google_shared_parameters(self) -> "ModelParameterConfig":
+        """Move parameters common to every Gemini reasoning level into the shared section."""
+        levels = self.reasoning_levels
+        shared_parameters = dict(self.shared_parameters)
+        if len(levels) > 1:
+            common_names = set(levels[0].parameters)
+            for level in levels[1:]:
+                common_names.intersection_update(level.parameters)
+            for name in common_names:
+                values = [level.parameters[name] for level in levels]
+                if all(value == values[0] for value in values[1:]):
+                    shared_parameters.setdefault(name, values[0])
+
+        if not shared_parameters and all(not level.parameters for level in levels):
+            return self
+        migrated_levels = [
+            level.model_copy(update={
+                "parameters": {
+                    name: value
+                    for name, value in level.parameters.items()
+                    if name not in shared_parameters
+                },
+            })
+            for level in levels
+        ]
+        return self.model_copy(update={
+            "shared_parameters": shared_parameters,
+            "reasoning_levels": migrated_levels,
+        })
 
     def reasoning_levels_for_protocol(self, protocol: RequestProtocol) -> list[ReasoningLevelOption]:
         if protocol is RequestProtocol.CHAT_COMPLETIONS:
@@ -736,6 +775,14 @@ class ModelParameterConfig(BaseModel):
     def validate_parameter_config(self) -> "ModelParameterConfig":
         if self.temperature_min > self.temperature_max:
             raise ValueError("Temperature minimum cannot exceed maximum")
+        protected = {
+            "model", "api_key", "base_url", "temperature", "http_client", "timeout",
+            "model_provider", "use_responses_api", "stream_usage",
+        }
+        if any(not name.strip() for name in self.shared_parameters):
+            raise ValueError("Shared provider parameter names cannot be empty")
+        if protected.intersection(self.shared_parameters):
+            raise ValueError("Shared provider parameters cannot override model connection settings")
         if set(self.reasoning_levels_by_protocol) - {"chat_completions", "responses"}:
             raise ValueError("Reasoning levels use an unsupported request protocol")
         for levels in [self.reasoning_levels, *self.reasoning_levels_by_protocol.values()]:
@@ -770,6 +817,8 @@ class ModelProfile(BaseModel):
         self.transport_mode, self.proxy_url = normalize_transport_settings(self.transport_mode, self.proxy_url)
         if self.provider is ModelProvider.OPENAI_COMPATIBLE:
             self.model_parameter_config = self.model_parameter_config.migrate_legacy_levels(self.request_protocol)
+        elif self.provider is ModelProvider.GOOGLE_GENAI:
+            self.model_parameter_config = self.model_parameter_config.migrate_google_shared_parameters()
         if self.provider is not ModelProvider.OPENAI_COMPATIBLE:
             if not self.base_url:
                 self.base_url = official_base_url_for_provider(self.provider)

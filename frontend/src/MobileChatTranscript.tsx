@@ -27,7 +27,7 @@ export function MobileChatTranscript({ detail, modelLabel, sending, formatTime, 
   const [preview, setPreview] = useState<{ conversationId: string; attachment: MessageAttachment } | null>(null);
   const runs = [...detail.runs].sort((a, b) => a.sequence - b.sequence);
   const messageIds = new Set(detail.messages.map((message) => message.id));
-  const showRun = (run: Run) => ACTIVE.has(run.status) || run.side_effect_event_count > 0 || ["failed", "cancelled", "interrupted"].includes(run.status) || Boolean(run.error_message);
+  const showRun = (run: Run) => ACTIVE.has(run.status) || run.side_effect_event_count > 0 || (run.reasoning_event_count ?? 0) > 0 || ["failed", "cancelled", "interrupted"].includes(run.status) || Boolean(run.error_message);
   const renderRun = (run: Run) => {
     if (!showRun(run)) return null;
     return <Fragment key={run.id}>

@@ -528,6 +528,69 @@ describe("MobileApp", () => {
     expect(send).toHaveBeenCalledWith(conversation.id, "Think carefully", [], [], undefined, undefined, "high", false);
   });
 
+  it("keeps the reasoning selection with its conversation on mobile", async () => {
+    prepareApi();
+    const profile: Profile = {
+      id: "reasoning-profile",
+      name: "OpenAI compatible",
+      provider: "openai_compatible",
+      model: "reasoning-model",
+      base_url: "https://models.example.test/v1",
+      api_key_env: "API_KEY",
+      temperature: 0.2,
+      request_protocol: "chat_completions",
+      model_parameter_config: {
+        temperature_supported: false,
+        temperature_min: 0,
+        temperature_max: 2,
+        temperature_step: 0.1,
+        reasoning_levels: [],
+        reasoning_levels_by_protocol: {
+          chat_completions: [
+            { id: "low", label: "Low", parameters: { reasoning_effort: "low" } },
+            { id: "high", label: "High", parameters: { reasoning_effort: "high" } },
+          ],
+        },
+      },
+      is_default: true,
+      api_key_configured: true,
+    };
+    const readyConversation = { ...secondConversation, model_profile_id: profile.id, model_id: profile.model };
+    const otherConversation = { ...secondConversation, id: "chat-3", title: "Other chat", model_profile_id: profile.id, model_id: profile.model };
+    vi.mocked(api.profiles).mockResolvedValue([profile]);
+    vi.mocked(api.webAuth.defaultModel).mockResolvedValue({ default_model: { model_profile_id: profile.id, model_id: profile.model } });
+    vi.mocked(api.profileModels).mockResolvedValue({
+      base_url: profile.base_url,
+      models: [profile.model],
+      capabilities: [{ model_id: profile.model, reasoning_levels_by_protocol: { chat_completions: "low" }, reasoning_level_exclusions_by_protocol: {} } as never],
+    });
+    vi.mocked(api.conversations).mockResolvedValue([readyConversation, otherConversation]);
+    vi.mocked(api.conversation).mockImplementation(async (id) => baseDetail(id === otherConversation.id ? otherConversation : readyConversation));
+    const send = vi.spyOn(api, "send").mockImplementation(() => new Promise(() => {}));
+
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
+    const reasoningPicker = await screen.findByRole("combobox", { name: "推理强度" });
+    expect(reasoningPicker).toHaveDisplayValue("Low");
+    fireEvent.change(reasoningPicker, { target: { value: "high" } });
+    expect(reasoningPicker).toHaveDisplayValue("High");
+
+    fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Other chat/ }));
+    expect(await screen.findByRole("combobox", { name: "推理强度" })).toHaveDisplayValue("Low");
+
+    fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
+    expect(await screen.findByRole("combobox", { name: "推理强度" })).toHaveDisplayValue("High");
+
+    const currentReasoningPicker = screen.getByRole("combobox", { name: "推理强度" });
+    fireEvent.change(currentReasoningPicker, { target: { value: "" } });
+    expect(currentReasoningPicker).toHaveDisplayValue("接口默认");
+    fireEvent.change(screen.getByRole("textbox", { name: "发送消息给HydroAgent" }), { target: { value: "Use API default" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+    expect(send).toHaveBeenCalledWith(readyConversation.id, "Use API default", [], [], undefined, undefined, undefined, true);
+  });
+
   it("keeps the previous folder and breadcrumb together when navigation fails", async () => {
     prepareApi();
     vi.spyOn(api, "tree").mockResolvedValueOnce({ items: [{ name: "folder", path: "folder", kind: "directory" }, { name: "root.txt", path: "root.txt", kind: "file" }] } as never)

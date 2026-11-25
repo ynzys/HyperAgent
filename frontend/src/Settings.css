@@ -658,6 +658,22 @@
   gap: 10px;
 }
 
+.reasoning-shared-parameters {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.reasoning-shared-parameters-heading {
+  display: grid;
+  gap: 4px;
+}
+
+.reasoning-shared-parameters-heading small {
+  color: var(--text-muted);
+  font-size: var(--font-size-help);
+}
+
 .reasoning-level-row {
   display: grid;
   gap: 12px;
@@ -774,9 +790,15 @@
   outline-offset: 2px;
 }
 
-.reasoning-parameter-boolean {
-  min-height: var(--control-height);
-  grid-template-columns: 16px 1fr;
+.reasoning-parameter-row .reasoning-parameter-boolean {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+}
+
+.reasoning-parameter-boolean-heading {
+  min-height: 20px;
+  display: flex;
   align-items: center;
   gap: 8px;
 }
@@ -785,6 +807,21 @@
   width: 16px;
   height: 16px;
   min-height: 0;
+  margin: 0;
+}
+
+.reasoning-parameter-boolean-value {
+  min-height: var(--control-height);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  padding: 0 9px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-md);
+  background: var(--canvas);
+  color: var(--text-strong);
+  font-size: var(--font-size-control);
+  line-height: 1.4;
 }
 
 .reasoning-parameter-row textarea {

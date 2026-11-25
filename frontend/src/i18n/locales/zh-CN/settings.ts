@@ -285,6 +285,8 @@ export const settings = {
   "settings.moveReasoningLevelDown": "下移推理等级 {number}",
   "settings.removeReasoningLevel": "删除此推理等级",
   "settings.addReasoningLevel": "添加推理等级",
+  "settings.sharedProviderParameters": "Gemini 公共参数",
+  "settings.sharedProviderParametersHint": "此处参数会与各推理等级一同发送；同名参数以公共参数为准。",
   "settings.reasoningParameterName": "供应商参数名",
   "settings.reasoningParameterNameDuplicate": "参数名不能重复。",
   "settings.reasoningParameterType": "值类型",

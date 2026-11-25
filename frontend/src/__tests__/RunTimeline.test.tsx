@@ -81,6 +81,21 @@ describe("RunTimeline", () => {
     expect(screen.queryByRole("button", { name: /event log/i })).not.toBeInTheDocument();
   });
 
+  it("loads and displays saved reasoning for a settled Run without tool events", async () => {
+    const runEventLog = vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "assistant_reasoning", sequence: 1, payload: { text: "Checking the permutation constraints" } },
+      { kind: "assistant_delta", sequence: 2, payload: { text: "There are two solutions." } },
+      { kind: "completed", sequence: 3, payload: {} },
+    ] });
+
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 0, reasoning_event_count: 1 }} approvals={[]} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+
+    expect(await screen.findAllByText("Checking the permutation constraints")).toHaveLength(2);
+    expect(runEventLog).toHaveBeenCalledWith(run.id);
+  });
+
   it("hides the process disclosure for a Run without recorded activity", async () => {    const runEventLog = vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
       { kind: "runtime", sequence: 1, payload: { phase: "building" } },
     ] });
@@ -139,6 +154,15 @@ describe("RunTimeline", () => {
     render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} activity="thinking" />);
 
     expect(screen.getByRole("status")).toHaveTextContent("Thinking");
+  });
+
+  it("does not repeat the capability summary under an active status row", () => {
+    vi.spyOn(api, "events").mockReturnValue({ close: vi.fn() });
+
+    render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} activity="thinking" />);
+
+    expect(screen.getAllByText("Controlled · Filesystem · qwen")).toHaveLength(1);
+    expect(screen.getByText("Read: Ask")).toBeInTheDocument();
   });
 
   it("keeps the process collapsed in compact density until the reader asks", async () => {

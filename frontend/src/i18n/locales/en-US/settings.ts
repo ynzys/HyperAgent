@@ -285,6 +285,8 @@ export const settings = {
   "settings.moveReasoningLevelDown": "Move reasoning level {number} down",
   "settings.removeReasoningLevel": "Remove this reasoning level",
   "settings.addReasoningLevel": "Add reasoning level",
+  "settings.sharedProviderParameters": "Gemini shared parameters",
+  "settings.sharedProviderParametersHint": "These parameters are sent with every reasoning level. Shared values take precedence when names overlap.",
   "settings.reasoningParameterName": "Provider parameter",
   "settings.reasoningParameterNameDuplicate": "Parameter names must be unique.",
   "settings.reasoningParameterType": "Value type",

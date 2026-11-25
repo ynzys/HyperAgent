@@ -1067,6 +1067,21 @@ def test_assistant_response_filter_reads_provider_reasoning_fields():
     ]
 
 
+def test_assistant_response_filter_can_skip_provider_fields_and_keep_inline_thinking():
+    response_filter = runtime.AssistantResponseFilter(include_provider_reasoning=False)
+
+    parts = response_filter.feed(AIMessageChunk(
+        content="Visible <think>inline thought</think>",
+        additional_kwargs={"reasoning_content": "provider thought"},
+    ))
+    parts.extend(response_filter.finish())
+
+    assert [(part.kind, part.text) for part in parts] == [
+        ("visible", "Visible "),
+        ("reasoning", "inline thought"),
+    ]
+
+
 def test_assistant_response_filter_reads_reasoning_blocks_and_metadata():
     response_filter = runtime.AssistantResponseFilter()
 
@@ -1604,6 +1619,57 @@ def test_provider_native_chat_model_uses_langchain_provider_boundary(tmp_path: P
         "temperature": 0.2,
         "timeout": 120.0,
     }
+
+
+@pytest.mark.parametrize("selected_level", [None, "high"])
+def test_google_genai_shared_parameters_apply_with_or_without_selected_level(tmp_path: Path, monkeypatch, selected_level: str | None):
+    now = datetime.now(timezone.utc)
+    captured: dict[str, Any] = {}
+
+    def fake_init_chat_model(**kwargs: Any):
+        captured.update(kwargs)
+        return SimpleNamespace(profile=None)
+
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", fake_init_chat_model)
+    profile = ModelProfile(
+        id="profile-1",
+        name="Gemini",
+        provider=ModelProvider.GOOGLE_GENAI,
+        model="gemini-4-neon",
+        api_key_env="HYDROAGENT_TEST_API_KEY",
+        model_parameter_config=ModelParameterConfig(
+            shared_parameters={"include_thoughts": True},
+            reasoning_levels=[
+                ReasoningLevelOption(id="low", label="Low", parameters={"thinking_level": "low", "include_thoughts": False}),
+                ReasoningLevelOption(id="high", label="High", parameters={"thinking_level": "high", "include_thoughts": False}),
+            ],
+        ),
+        created_at=now,
+        updated_at=now,
+    )
+    capability = ModelCapability(
+        profile_id=profile.id,
+        model_id=profile.model,
+        reasoning_level=selected_level,
+        discovered_at=now,
+        updated_at=now,
+    ) if selected_level else None
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=profile,
+        capability=capability,
+    )
+
+    runtime._build_chat_model(request, "test-key")
+
+    assert captured["include_thoughts"] is True
+    if selected_level:
+        assert captured["thinking_level"] == "high"
+    else:
+        assert "thinking_level" not in captured
 
 
 def test_openai_compatible_chat_model_uses_langchain_provider_boundary(tmp_path: Path, monkeypatch):

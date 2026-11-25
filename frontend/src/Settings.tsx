@@ -1338,6 +1338,10 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
                 <div className="reasoning-levels-field"><ReasoningLevelEditor
                   levels={currentReasoningLevels}
                   onChange={changeReasoningLevels}
+                  sharedParameters={provider === "google_genai" ? modelParameterConfig.shared_parameters || {} : undefined}
+                  onSharedParametersChange={provider === "google_genai" ? (sharedParameters) => changeModelParameterConfig("shared_parameters", sharedParameters) : undefined}
+                  sharedParametersLabel={provider === "google_genai" ? t("settings.sharedProviderParameters") : undefined}
+                  sharedParametersHint={provider === "google_genai" ? t("settings.sharedProviderParametersHint") : undefined}
                   onParameterValidityChange={setReasoningParametersValid}
                   templateActions={{
                     provider,

@@ -756,7 +756,7 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, onOpenPat
   }, [toolRows, noteEvents, reasoningList]);
   const hasProcessContent = toolRows.length > 0 || noteEvents.length > 0 || reasoningList.length > 0;
   const streamingReasoningKey = active ? reasoningList.at(-1)?.key ?? null : null;
-  const mayHaveProcess = active || hasProcessContent || processOpen || (!loaded && run.side_effect_event_count > 0);
+  const mayHaveProcess = active || hasProcessContent || processOpen || (!loaded && (run.side_effect_event_count > 0 || (run.reasoning_event_count ?? 0) > 0));
   const runningTool = toolRows.filter((row) => row.status === "running").at(-1);
   const completedToolCount = toolRows.filter((row) => row.status === "completed").length;
   const activityLabel = !active || !activity ? null
@@ -775,14 +775,13 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, onOpenPat
         {pendingApproval && <span className="run-timeline-badge">{t("chat.approvalNeeded")}</span>}
       </div>
       {activity && completedToolCount > 0 && <span className="run-timeline-detail-line">{t("chat.completedTools", { count: completedToolCount })}</span>}
-      {((showCapabilitySummary && ACTIVE_RUN_STATUSES.has(run.status)) || run.error_message) && <span className="run-timeline-detail-line">{showCapabilitySummary && capabilitySummary(run, t)}{run.error_message ? `${showCapabilitySummary ? " · " : ""}${run.error_message}` : ""}</span>}
+      {(showCapabilitySummary || run.error_message) && <span className="run-timeline-detail-line">{showCapabilitySummary && capabilitySummary(run, t)}{run.error_message ? `${showCapabilitySummary ? " · " : ""}${run.error_message}` : ""}</span>}
     </div>
     {mayHaveProcess && <button type="button" className="run-timeline-toggle" aria-expanded={processOpen} onClick={() => setProcessOpen((value) => !value)}>
       {processOpen ? t("chat.hideProcess", { count: processItems.length }) : t("chat.showProcess")}
     </button>}
     {processOpen && <div className="run-timeline-process">
       {(permissions.length > 0 || run.error_message) && <div className="run-timeline-process-meta">
-        {capabilitySummary(run, t)}
         {permissions.length > 0 && <span className="run-timeline-permissions" aria-label={t("chat.permissions")}>
           {permissions.map((permission) => <span key={permission.id} className={`run-timeline-permission ${permission.decision}`}>
             {toolPermissionName(permission.id, t)}: {permissionDecisionLabel(permission.decision, t)}

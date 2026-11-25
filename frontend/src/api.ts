@@ -311,6 +311,7 @@ export type Run = {
   finished_at?: string | null;
   capability_summary: RunCapabilitySummary | null;
   side_effect_event_count: number;
+  reasoning_event_count?: number;
 };
 export type ApprovalDecision = "approve" | "reject";
 export type Approval = { id: string; run_id: string; status: "pending" | "approved" | "rejected"; action_kind: string; action_payload: Record<string, unknown>; decision?: string | null; requested_at: string; decided_at?: string | null };
@@ -338,6 +339,7 @@ export type ModelParameterConfig = {
   temperature_min: number;
   temperature_max: number;
   temperature_step: number;
+  shared_parameters?: Record<string, unknown>;
   reasoning_levels: ReasoningLevelOption[];
   reasoning_levels_by_protocol?: Partial<Record<ReasoningProtocol, ReasoningLevelOption[]>>;
 };
@@ -346,6 +348,7 @@ export const DEFAULT_MODEL_PARAMETER_CONFIG: ModelParameterConfig = {
   temperature_min: 0,
   temperature_max: 2,
   temperature_step: 0.1,
+  shared_parameters: {},
   reasoning_levels: [],
 };
 export type Profile = { id: string; name: string; provider: ModelProvider; model: string; base_url: string; api_key_env: string; temperature: number; model_parameter_config?: ModelParameterConfig; request_protocol?: RequestProtocol; transport_mode?: TransportMode; proxy_url?: string; is_default: boolean; api_key_configured: boolean; api_key_length?: number };
@@ -1028,6 +1031,7 @@ function validateRun(value: unknown, label = "run response"): Run {
     finished_at: optionalString(record, "finished_at", label),
     capability_summary: validateRunCapabilitySummary(record.capability_summary, `${label} capability_summary`),
     side_effect_event_count: optionalNumber(record, "side_effect_event_count", label) ?? 0,
+    reasoning_event_count: optionalNumber(record, "reasoning_event_count", label) ?? 0,
   };
 }
 
@@ -1301,7 +1305,7 @@ function webDetailAsDesktopDetail(value: unknown): Detail {
   const conversation = webConversationAsDesktopConversation(detail.conversation as WebConversationSummary);
   const runs = expectArray(detail.runs, "web conversation runs", (item, label) => {
     const run = expectRecord(item, label);
-    return { id: expectString(run, "id", label), trigger_message_id: expectString(run, "trigger_message_id", label), sequence: expectNumber(run, "sequence", label), status: expectString(run, "status", label), error_code: optionalString(run, "error_code", label), error_message: optionalString(run, "error_message", label), started_at: optionalString(run, "started_at", label), finished_at: optionalString(run, "finished_at", label), capability_summary: validateRunCapabilitySummary(run.capability_summary, `${label} capability_summary`), side_effect_event_count: optionalNumber(run, "side_effect_event_count", label) ?? 0 };
+    return { id: expectString(run, "id", label), trigger_message_id: expectString(run, "trigger_message_id", label), sequence: expectNumber(run, "sequence", label), status: expectString(run, "status", label), error_code: optionalString(run, "error_code", label), error_message: optionalString(run, "error_message", label), started_at: optionalString(run, "started_at", label), finished_at: optionalString(run, "finished_at", label), capability_summary: validateRunCapabilitySummary(run.capability_summary, `${label} capability_summary`), side_effect_event_count: optionalNumber(run, "side_effect_event_count", label) ?? 0, reasoning_event_count: optionalNumber(run, "reasoning_event_count", label) ?? 0 };
   });
   const approvals = expectArray(detail.approvals, "web conversation approvals", (item, label) => {
     const approval = expectRecord(item, label);

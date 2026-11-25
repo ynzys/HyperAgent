@@ -8,6 +8,10 @@ import { ReasoningLevelActionsMenu } from "./ReasoningLevelActionsMenu";
 type ReasoningLevelEditorProps = {
   levels: ReasoningLevelOption[];
   onChange: (levels: ReasoningLevelOption[]) => void;
+  sharedParameters?: Record<string, unknown>;
+  onSharedParametersChange?: (parameters: Record<string, unknown>) => void;
+  sharedParametersLabel?: string;
+  sharedParametersHint?: string;
   onParameterValidityChange?: (valid: boolean) => void;
   templateActions?: {
     provider: ReasoningTemplate["provider"];
@@ -34,7 +38,7 @@ function updateLevel(levels: ReasoningLevelOption[], index: number, update: (lev
   return levels.map((level, currentIndex) => currentIndex === index ? update(level) : level);
 }
 
-export function ReasoningLevelEditor({ levels, onChange, onParameterValidityChange, templateActions }: ReasoningLevelEditorProps) {
+export function ReasoningLevelEditor({ levels, onChange, sharedParameters, onSharedParametersChange, sharedParametersLabel, sharedParametersHint, onParameterValidityChange, templateActions }: ReasoningLevelEditorProps) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(true);
   const invalidParameterRows = useRef(new Set<string>());
@@ -86,7 +90,48 @@ export function ReasoningLevelEditor({ levels, onChange, onParameterValidityChan
     }));
   }
 
+  function updateSharedParameter(oldKey: string, key: string, value: unknown) {
+    const parameters = sharedParameters || {};
+    if (key !== oldKey && Object.prototype.hasOwnProperty.call(parameters, key)) return false;
+    const next = { ...parameters };
+    if (key !== oldKey) delete next[oldKey];
+    next[key] = value;
+    onSharedParametersChange?.(next);
+    return true;
+  }
+
+  function removeSharedParameter(key: string) {
+    const next = { ...(sharedParameters || {}) };
+    delete next[key];
+    onSharedParametersChange?.(next);
+  }
+
+  function addSharedParameter() {
+    const parameters = sharedParameters || {};
+    if (Object.keys(parameters).some((key) => !key.trim())) return;
+    onSharedParametersChange?.({ ...parameters, "": "" });
+  }
+
   return <div className="reasoning-level-editor">
+    {sharedParameters && onSharedParametersChange && <section className="reasoning-shared-parameters" aria-label={sharedParametersLabel}>
+      <div className="reasoning-shared-parameters-heading">
+        <strong>{sharedParametersLabel}</strong>
+        {sharedParametersHint && <small>{sharedParametersHint}</small>}
+      </div>
+      <div className="reasoning-parameter-list">
+        {Object.entries(sharedParameters).map(([key, value], index) => <ParameterRow
+          key={`shared-${index}`}
+          name={key}
+          value={value}
+          rowId={`shared-${index}`}
+          canRemove
+          onChange={(nextKey, nextValue) => updateSharedParameter(key, nextKey, nextValue)}
+          onValidityChange={reportParameterValidity}
+          onRemove={() => removeSharedParameter(key)}
+        />)}
+        <button type="button" className="reasoning-add-parameter" onClick={addSharedParameter} disabled={Object.keys(sharedParameters).some((key) => !key.trim())}><Plus size={14} aria-hidden="true" />{t("settings.addReasoningParameter")}</button>
+      </div>
+    </section>}
     <div className="reasoning-levels-toolbar">
       <button type="button" className="reasoning-levels-toggle" aria-expanded={expanded} onClick={() => setExpanded((current) => !current)}>
         {expanded ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
@@ -203,7 +248,13 @@ function ParameterRow({ name, value, rowId, canRemove, onChange, onValidityChang
       <option value="boolean">{t("settings.parameterTypeBoolean")}</option>
       <option value="json">{t("settings.parameterTypeJson")}</option>
     </select></label>
-    {kind === "boolean" ? <label className="reasoning-parameter-boolean"><input type="checkbox" checked={value as boolean} onChange={(event) => onChange(name, event.target.checked)} /><span>{t("settings.parameterValue")}</span></label>
+    {kind === "boolean" ? <label className="reasoning-parameter-boolean">
+      <span className="reasoning-parameter-boolean-heading">
+        <input type="checkbox" aria-label={t("settings.parameterValue")} checked={value as boolean} onChange={(event) => onChange(name, event.target.checked)} />
+        <span>{t("settings.parameterValue")}</span>
+      </span>
+      <span className="reasoning-parameter-boolean-value" aria-label={t("settings.parameterValue")}>{String(value)}</span>
+    </label>
       : kind === "json" ? <label className="reasoning-parameter-value">{t("settings.parameterValue")}<textarea aria-label={t("settings.parameterValue")} rows={2} value={jsonDraft} onChange={(event) => {
         const next = event.target.value;
         setJsonDraft(next);

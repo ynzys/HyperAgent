@@ -120,7 +120,7 @@ export function MobileApp() {
   const [resourceDeleteBusy, setResourceDeleteBusy] = useState(false);
   const fileRequestVersion = useRef(0);
   const [draft, setDraft] = useState("");
-  const [reasoningLevelOverride, setReasoningLevelOverride] = useState("");
+  const [reasoningLevelOverrides, setReasoningLevelOverrides] = useState<Record<string, string>>({});
   const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
@@ -311,12 +311,14 @@ export function MobileApp() {
       ?? (Object.keys(activeCapability?.reasoning_levels_by_protocol || {}).length ? null : activeCapability?.reasoning_level)
     : activeCapability?.reasoning_level;
   const modelDefaultReasoningLevel = reasoningLevels.find((level) => level.id === configuredModelReasoningLevel);
+  const activeConversationId = detail?.conversation.id;
+  const reasoningLevelOverride = (activeConversationId ? reasoningLevelOverrides[activeConversationId] : undefined)
+    ?? modelDefaultReasoningLevel?.id
+    ?? "";
   const modelChoices = useMemo(() => profiles.flatMap((profile) => {
     const ids = [...new Set([profile.model, ...(catalogs[profile.id]?.models ?? [])].filter(Boolean))];
     return ids.map((modelId) => ({ profileId: profile.id, modelId }));
   }), [catalogs, profiles]);
-
-  useEffect(() => setReasoningLevelOverride(modelDefaultReasoningLevel?.id || ""), [detail?.conversation.id, activeProfileId, activeModelId, modelDefaultReasoningLevel?.id]);
 
   const showError = (reason: unknown) => setError(reason instanceof ApiError && reason.status === 401
     ? t("mobile.authenticationRequired")
@@ -913,7 +915,11 @@ export function MobileApp() {
         <button className="mobile-icon-button" type="button" aria-label={t(voice.voiceMode ? "chat.textInput" : "chat.voiceInput")} aria-pressed={voice.voiceMode} disabled={running || uploading || voice.busy || realtimeVoice.phase !== "idle" || !detail} onClick={() => voice.setVoiceMode(!voice.voiceMode)}>{voice.voiceMode ? <Keyboard size={18} /> : <Mic size={18} />}</button>
         {reasoningLevels.length > 0 && <label className="mobile-reasoning-picker">
           <CpuAiIcon size={16} aria-hidden="true" />
-          <select aria-label={t("chat.reasoningLevel")} value={reasoningLevelOverride} disabled={running || !detail} onChange={(event) => setReasoningLevelOverride(event.target.value)}>
+          <select aria-label={t("chat.reasoningLevel")} value={reasoningLevelOverride} disabled={running || !detail} onChange={(event) => {
+            if (!activeConversationId) return;
+            const selectedLevel = event.target.value;
+            setReasoningLevelOverrides((current) => ({ ...current, [activeConversationId]: selectedLevel }));
+          }}>
             <option value="">{t("chat.reasoningModelDefault")}</option>
             {reasoningLevels.map((level) => <option key={level.id} value={level.id}>{level.label}</option>)}
           </select>

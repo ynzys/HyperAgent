@@ -523,6 +523,91 @@ describe("App transcript scrolling", () => {
     expect(scrolledTo).toHaveBeenCalledWith(3000);
   });
 
+  it.each(["Enter", "send button"])("keeps the transcript at the latest message after submitting with %s", async (submitMethod) => {
+    const scrollWrites: number[] = [];
+    Object.defineProperties(HTMLDivElement.prototype, {
+      scrollHeight: { configurable: true, get: () => 900 },
+      clientHeight: { configurable: true, get: () => 400 },
+      scrollTop: { configurable: true, get: () => 0, set: (value: number) => { scrollWrites.push(value); } },
+    });
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(detail);
+    vi.spyOn(api, "events").mockImplementation(() => ({ close: vi.fn() }));
+    const send = vi.spyOn(api, "send").mockResolvedValue({
+      message: { id: "message-user-2", run_id: "run-2", role: "user", content: "Follow the latest reply", state: "complete", created_at: "2026-07-29T00:00:02Z" },
+      run: { id: "run-2", trigger_message_id: "message-user-2", status: "queued", sequence: 2, capability_summary: null, side_effect_event_count: 0 },
+      queued: true,
+    });
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("Existing response");
+    scrollWrites.length = 0;
+
+    const input = screen.getByPlaceholderText("Ask about this project...");
+    fireEvent.change(input, { target: { value: "Follow the latest reply" } });
+    if (submitMethod === "Enter") fireEvent.keyDown(input, { key: "Enter" });
+    else fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await waitFor(() => expect(scrollWrites).toContain(900));
+    expect(screen.queryByRole("button", { name: "Go to the latest" })).not.toBeInTheDocument();
+
+    const transcript = document.querySelector<HTMLDivElement>(".transcript")!;
+    fireEvent.scroll(transcript);
+    const runningJump = await screen.findByRole("button", { name: "Go to the latest" });
+    expect(runningJump.querySelector("svg")).toBeNull();
+    expect(runningJump.querySelectorAll(".transcript-scroll-dots > span")).toHaveLength(3);
+  });
+
+  it("keeps following the bottom when the composer resizes the transcript viewport", async () => {
+    const scrollWrites: number[] = [];
+    const observedTargets = new Set<Element>();
+    const resizeCallbacks: ResizeObserverCallback[] = [];
+    Object.defineProperties(HTMLDivElement.prototype, {
+      scrollHeight: { configurable: true, get: () => 900 },
+      clientHeight: { configurable: true, get: () => 400 },
+      scrollTop: { configurable: true, get: () => 0, set: (value: number) => { scrollWrites.push(value); } },
+    });
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) { resizeCallbacks.push(callback); }
+      observe(target: Element) { observedTargets.add(target); }
+      disconnect() {}
+      unobserve() {}
+    });
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(detail);
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("Existing response");
+    scrollWrites.length = 0;
+
+    const transcript = document.querySelector<HTMLDivElement>(".transcript")!;
+    expect(observedTargets.has(transcript)).toBe(true);
+    for (const callback of resizeCallbacks) callback([], {} as ResizeObserver);
+
+    expect(scrollWrites).toContain(900);
+  });
+
   it("starts a session with the configured network capabilities already on", async () => {
     localStorage.clear();
     vi.spyOn(api, "projects").mockResolvedValue([project]);

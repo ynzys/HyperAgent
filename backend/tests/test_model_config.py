@@ -2,6 +2,7 @@ import importlib
 import os
 import sqlite3
 from pathlib import Path
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -19,7 +20,7 @@ from app.model_catalog import (
     model_http_client,
     probe_request_protocol,
 )
-from app.models import CapabilitySnapshotV1, ModelCapability, ModelCapabilitySource, ModelParameterConfig, ModelProvider, RequestProtocol, ToolRuntimeSnapshot, TransportMode, VisionInputState, official_base_url_for_provider
+from app.models import CapabilitySnapshotV1, ModelCapability, ModelCapabilitySource, ModelParameterConfig, ModelProfile, ModelProvider, ReasoningLevelOption, RequestProtocol, ToolRuntimeSnapshot, TransportMode, VisionInputState, official_base_url_for_provider
 from app.store import SCHEMA_VERSION, Store
 from app.product import env_name
 
@@ -53,6 +54,7 @@ def test_supplier_model_parameter_config_and_model_defaults_round_trip(tmp_path:
             "temperature_min": 0,
             "temperature_max": 1,
             "temperature_step": 0.05,
+            "shared_parameters": {"include_thoughts": True},
             "reasoning_levels": [{
                 "id": "deep",
                 "label": "Deep",
@@ -77,9 +79,51 @@ def test_supplier_model_parameter_config_and_model_defaults_round_trip(tmp_path:
     saved_profile = reopened.profile_or_raise(profile.id)
     saved_capability = reopened.model_capability_for_profile(profile.id, "reasoning-model")
     assert saved_profile.model_parameter_config.temperature_max == 1
+    assert saved_profile.model_parameter_config.shared_parameters == {"include_thoughts": True}
     assert saved_profile.model_parameter_config.reasoning_levels_for_protocol(saved_profile.request_protocol)[0].id == "deep"
     assert saved_capability.temperature == 0.7
     assert saved_capability.reasoning_levels_by_protocol["chat_completions"] == "deep"
+
+
+def test_model_parameter_config_defaults_shared_parameters_for_legacy_profiles():
+    config = ModelParameterConfig.model_validate({
+        "reasoning_levels": [{"id": "high", "label": "High", "parameters": {"thinking_level": "high"}}],
+    })
+
+    assert config.shared_parameters == {}
+
+
+def test_google_profile_migrates_common_thought_setting_to_shared_parameters():
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="gemini-profile",
+        name="Gemini",
+        provider=ModelProvider.GOOGLE_GENAI,
+        model="gemini-3.6-flash",
+        api_key_env="GEMINI_KEY",
+        model_parameter_config=ModelParameterConfig(reasoning_levels=[
+            ReasoningLevelOption(id="low", label="Low", parameters={"thinking_level": "low", "include_thoughts": True}),
+            ReasoningLevelOption(id="high", label="High", parameters={"thinking_level": "high", "include_thoughts": True}),
+        ]),
+        created_at=now,
+        updated_at=now,
+    )
+
+    assert profile.model_parameter_config.shared_parameters == {"include_thoughts": True}
+    assert [level.parameters for level in profile.model_parameter_config.reasoning_levels] == [
+        {"thinking_level": "low"},
+        {"thinking_level": "high"},
+    ]
+
+
+@pytest.mark.parametrize("shared_parameters", [
+    {"": True},
+    {"model": "other-model"},
+    {"temperature": 0.5},
+])
+def test_model_parameter_config_rejects_invalid_shared_parameters(shared_parameters):
+    with pytest.raises(ValueError):
+        ModelParameterConfig.model_validate({"shared_parameters": shared_parameters})
 
 
 def test_connection_save_does_not_overwrite_separately_saved_provider_parameters(tmp_path: Path):

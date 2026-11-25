@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Settings } from "../Settings";
 import { SkillSettings } from "../SkillSettings";
@@ -354,6 +354,44 @@ describe("Settings model capabilities", () => {
           chat_completions: [{ id: "high", label: "High", parameters: { reasoning_effort: "high" } }],
         },
       }),
+    })));
+  });
+
+  it("shows the boolean parameter value in a read-only field below its checkbox heading", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const saveParameters = vi.spyOn(api, "saveProfileModelParameters").mockResolvedValue(profile);
+    const profileWithGemini: Profile = {
+      ...profile,
+      provider: "google_genai",
+      request_protocol: "provider_native",
+      model_parameter_config: {
+        temperature_supported: false,
+        temperature_min: 0,
+        temperature_max: 2,
+        temperature_step: 0.1,
+        shared_parameters: { include_thoughts: true },
+        reasoning_levels: [],
+      },
+    };
+    renderSettings(undefined, undefined, "provider", [profileWithGemini]);
+
+    expect(await screen.findByText("Gemini shared parameters")).toBeInTheDocument();
+    const sharedParameters = screen.getByRole("region", { name: "Gemini shared parameters" });
+    const valueCheckbox = within(sharedParameters).getByRole("checkbox");
+    expect(valueCheckbox).toBeChecked();
+    const booleanValue = within(sharedParameters).getByText("true");
+    expect(booleanValue).toHaveClass("reasoning-parameter-boolean-value");
+    expect(booleanValue.tagName).toBe("SPAN");
+    expect(valueCheckbox.closest(".reasoning-parameter-boolean-heading")).toHaveTextContent("Parameter value");
+
+    fireEvent.click(valueCheckbox);
+
+    expect(valueCheckbox).not.toBeChecked();
+    expect(within(sharedParameters).getByText("false")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save provider parameters" }));
+
+    await waitFor(() => expect(saveParameters).toHaveBeenCalledWith("profile-1", expect.objectContaining({
+      model_parameter_config: expect.objectContaining({ shared_parameters: { include_thoughts: false } }),
     })));
   });
 

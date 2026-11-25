@@ -273,20 +273,22 @@ class AssistantResponseFilter:
     """Split a mixed LangGraph message stream into visible text and reasoning.
 
     Reasoning is kept in document order beside the visible text instead of being
-    discarded, so the Chat surface can disclose it; callers decide whether the
-    reasoning reaches the model history (it must not).
+    discarded, so the Chat surface can disclose it. Callers can disable parsing
+    provider fields when the HTTP wire tap is the canonical source; inline
+    ``<think>`` tags are still parsed. Reasoning never reaches model history.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, include_provider_reasoning: bool = True) -> None:
         self._pending = ""
         self._thinking = False
+        self._include_provider_reasoning = include_provider_reasoning
 
     def feed(self, message: Any) -> list[AssistantTextPart]:
         message_type = getattr(message, "type", None)
         if message_type is not None and message_type not in {"ai", "AIMessage", "AIMessageChunk"}:
             return []
         parts: list[AssistantTextPart] = []
-        reasoning = assistant_reasoning_text(message)
+        reasoning = assistant_reasoning_text(message) if self._include_provider_reasoning else ""
         if reasoning:
             parts.append(AssistantTextPart("reasoning", reasoning))
         if getattr(message, "tool_calls", None) or getattr(message, "tool_call_chunks", None):
@@ -2967,6 +2969,16 @@ def _build_chat_model(request: RunRequest, api_key: str, http_client: Any | None
     try:
         options = _provider_chat_model_options(request, api_key, http_client)
         _apply_reasoning_level(options, request)
+        if request.profile.provider is ModelProvider.GOOGLE_GENAI:
+            options.update(request.profile.model_parameter_config.shared_parameters)
+        if request.profile.provider is ModelProvider.GOOGLE_GENAI:
+            logger.info(
+                "Google GenAI request options run=%s model=%s thinking_level=%s include_thoughts=%s",
+                request.run_id,
+                request.profile.model,
+                options.get("thinking_level"),
+                options.get("include_thoughts"),
+            )
         if request.profile.provider is ModelProvider.OPENAI_COMPATIBLE and not isinstance(http_client, httpx.Client):
             # Test doubles may provide a sentinel transport; the production
             # Runtime always supplies the scoped httpx.Client.
@@ -4813,7 +4825,10 @@ class DeepAgentsAdapter:
 
                     # langchain-openai drops provider reasoning fields while
                     # parsing, so the wire bytes are tapped as they stream.
-                    reasoning_tap = ReasoningTap(lambda text: publish("reasoning", text))
+                    reasoning_tap = ReasoningTap(
+                        lambda text: publish("reasoning", text),
+                        run_id=request.run_id,
+                    )
 
                     with self._thread_lock(request.thread_id):
                         if request.cancel_event and request.cancel_event.is_set():
@@ -5325,7 +5340,16 @@ class DeepAgentsAdapter:
                                         log_timing("agent_ready")
                                         first_chunk_received = False
                                         response_parts: list[str] = []
-                                        response_filter = AssistantResponseFilter()
+                                        # HTTP-backed providers publish structured reasoning from each
+                                        # response's own SSE parser. The message filter still handles
+                                        # inline <think> tags, without consulting run-global capture state.
+                                        response_filter = AssistantResponseFilter(include_provider_reasoning=http_client is None)
+                                        google_stream_diagnostics = {
+                                            "message_chunks": 0,
+                                            "content_block_types": set(),
+                                            "thinking_blocks": 0,
+                                            "thinking_text_characters": 0,
+                                        }
 
                                         from langgraph.types import Command
                                         invocation = Command(resume=request.resume) if request.resume else {"messages": [{"role": "user", "content": agent_prompt}]}
@@ -5357,29 +5381,52 @@ class DeepAgentsAdapter:
                                                         # step. The checkpoint fingerprint below is the authoritative signal
                                                         # that a new compaction actually occurred in this Run.
                                                         continue
+                                                    if request.profile.provider is ModelProvider.GOOGLE_GENAI:
+                                                        google_stream_diagnostics["message_chunks"] += 1
+                                                        content = getattr(message, "content", None)
+                                                        if isinstance(content, list):
+                                                            for block in content:
+                                                                if not isinstance(block, dict):
+                                                                    continue
+                                                                block_type = block.get("type")
+                                                                if isinstance(block_type, str):
+                                                                    google_stream_diagnostics["content_block_types"].add(block_type)
+                                                                if block_type in {"thinking", "reasoning", "reasoning_content"}:
+                                                                    google_stream_diagnostics["thinking_blocks"] += 1
+                                                                    for field in ("thinking", "reasoning", "reasoning_content", "text"):
+                                                                        value = block.get(field)
+                                                                        if isinstance(value, str):
+                                                                            google_stream_diagnostics["thinking_text_characters"] += len(value)
                                                     parts = response_filter.feed(message)
                                                     for part in parts:
                                                         if part.kind == "reasoning":
-                                                            if not reasoning_tap.captured:
-                                                                publish("reasoning", part.text)
+                                                            publish("reasoning", part.text)
                                                         else:
                                                             response_parts.append(part.text)
                                                             publish("chunk", (part.text, {}))
                                                 for part in response_filter.finish():
                                                     if part.kind == "reasoning":
-                                                        if not reasoning_tap.captured:
-                                                            publish("reasoning", part.text)
+                                                        publish("reasoning", part.text)
                                                     else:
                                                         response_parts.append(part.text)
                                                         publish("chunk", (part.text, {}))
+                                                if request.profile.provider is ModelProvider.GOOGLE_GENAI:
+                                                    logger.info(
+                                                        "Google GenAI response shape run=%s model=%s message_chunks=%s content_block_types=%s thinking_blocks=%s thinking_text_characters=%s",
+                                                        request.run_id,
+                                                        request.profile.model,
+                                                        google_stream_diagnostics["message_chunks"],
+                                                        sorted(google_stream_diagnostics["content_block_types"]),
+                                                        google_stream_diagnostics["thinking_blocks"],
+                                                        google_stream_diagnostics["thinking_text_characters"],
+                                                    )
                                             except Exception:
                                                 restore_checkpoint = True
                                                 # Flush any assistant text the filter still holds before
                                                 # reporting the worker error so the tail is not lost (R-8).
                                                 for part in response_filter.finish():
                                                     if part.kind == "reasoning":
-                                                        if not reasoning_tap.captured:
-                                                            publish("reasoning", part.text)
+                                                        publish("reasoning", part.text)
                                                     else:
                                                         response_parts.append(part.text)
                                                         publish("chunk", (part.text, {}))

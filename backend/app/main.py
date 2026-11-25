@@ -191,7 +191,11 @@ def api_error(code: str, detail: str) -> dict[str, str]:
 
 
 def run_summary_response(run: "Run") -> RunSummary:
-    return RunSummary.from_run(run, side_effect_event_count=store.side_effect_event_count_for_run(run.id))
+    return RunSummary.from_run(
+        run,
+        side_effect_event_count=store.side_effect_event_count_for_run(run.id),
+        reasoning_event_count=store.reasoning_event_count_for_run(run.id),
+    )
 
 
 class AgentServiceSessionRequest(BaseModel):
@@ -5205,7 +5209,13 @@ def profile_response(profile):
 
 
 def model_catalog_response(profile):
-    capabilities = store.model_capabilities_for_profile(profile.id)
+    capabilities_by_model = {
+        capability.model_id: capability
+        for capability in store.model_capabilities_for_profile(profile.id)
+    }
+    if profile.model and profile.model not in capabilities_by_model:
+        capabilities_by_model[profile.model] = store.model_capability_for_profile(profile.id, profile.model)
+    capabilities = [capabilities_by_model[model_id] for model_id in sorted(capabilities_by_model)]
     return {
         "base_url": normalize_base_url(profile.base_url),
         "models": [capability.model_id for capability in capabilities],

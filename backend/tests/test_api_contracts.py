@@ -369,6 +369,7 @@ def assert_public_run_summary(payload):
     assert payload["id"]
     assert payload["trigger_message_id"]
     assert isinstance(payload["side_effect_event_count"], int)
+    assert isinstance(payload["reasoning_event_count"], int)
     assert "model_snapshot" not in payload
     assert "capability_snapshot" not in payload
     assert "permission_policy" not in payload
@@ -412,6 +413,7 @@ def test_agent_catalog_exposes_distribution_profile(main_app):
 def test_conversation_detail_returns_public_run_summaries(main_app, tmp_path):
     conversation, run = _project_conversation_run(main_app, tmp_path)
     main_app.store.add_event(run.id, "approval_required", {"version": "run_event.v1"})
+    main_app.store.add_event(run.id, "assistant_reasoning", {"text": "Checking the constraints"})
     client = TestClient(main_app.app)
 
     response = client.get(f"/conversations/{conversation.id}")
@@ -420,6 +422,20 @@ def test_conversation_detail_returns_public_run_summaries(main_app, tmp_path):
     payload = response.json()["runs"][0]
     assert_public_run_summary(payload)
     assert payload["side_effect_event_count"] == 1
+    assert payload["reasoning_event_count"] == 1
+
+
+def test_reasoning_only_run_is_available_to_the_historical_process_timeline(main_app, tmp_path):
+    conversation, run = _project_conversation_run(main_app, tmp_path)
+    main_app.store.add_event(run.id, "assistant_reasoning", {"text": "Checking constraints"})
+    client = TestClient(main_app.app)
+
+    response = client.get(f"/conversations/{conversation.id}")
+
+    assert response.status_code == 200
+    summary = response.json()["runs"][0]
+    assert summary["side_effect_event_count"] == 0
+    assert summary["reasoning_event_count"] == 1
 
 
 def test_reserved_capability_snapshot_event_is_not_a_current_side_effect(main_app, tmp_path):

@@ -1020,7 +1020,7 @@ def create_web_auth_router(
             capability_summary = getattr(item, "capability_summary", None)
             runs.append({
                 key: getattr(item, key, None)
-                for key in ("id", "trigger_message_id", "sequence", "status", "error_code", "error_message", "started_at", "finished_at", "side_effect_event_count")
+                for key in ("id", "trigger_message_id", "sequence", "status", "error_code", "error_message", "started_at", "finished_at", "side_effect_event_count", "reasoning_event_count")
             } | {
                 "capability_summary": capability_summary.model_dump(mode="json") if capability_summary is not None else None,
             })
@@ -4112,6 +4112,7 @@ def create_web_auth_router(
         return {"approval": safe_approval, "run": RunSummary.from_run(
             updated_run,
             side_effect_event_count=await asyncio.to_thread(runtime_store.side_effect_event_count_for_run, updated_run.id),
+            reasoning_event_count=await asyncio.to_thread(runtime_store.reasoning_event_count_for_run, updated_run.id),
         ).model_dump(mode="json")}
 
     async def start_owned_message(
@@ -4293,6 +4294,7 @@ def create_web_auth_router(
             "run": RunSummary.from_run(
                 run,
                 side_effect_event_count=await asyncio.to_thread(runtime_store.side_effect_event_count_for_run, run.id),
+                reasoning_event_count=await asyncio.to_thread(runtime_store.reasoning_event_count_for_run, run.id),
             ).model_dump(mode="json"),
             "queued": queued,
         }

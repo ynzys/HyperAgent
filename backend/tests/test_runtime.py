@@ -1672,6 +1672,105 @@ def test_google_genai_shared_parameters_apply_with_or_without_selected_level(tmp
         assert "thinking_level" not in captured
 
 
+@pytest.mark.parametrize("selected_level", [None, "low"])
+def test_anthropic_shared_thinking_parameter_applies_with_or_without_selected_level(tmp_path: Path, monkeypatch, selected_level: str | None):
+    now = datetime.now(timezone.utc)
+    captured: dict[str, Any] = {}
+
+    def fake_init_chat_model(**kwargs: Any):
+        captured.update(kwargs)
+        return SimpleNamespace(profile=None)
+
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", fake_init_chat_model)
+    profile = ModelProfile(
+        id="anthropic-profile",
+        name="Anthropic",
+        provider=ModelProvider.ANTHROPIC,
+        model="claude-sonnet-5-5",
+        api_key_env="HYDROAGENT_TEST_API_KEY",
+        model_parameter_config=ModelParameterConfig(
+            shared_parameters={"include_thoughts": True},
+            anthropic_shared_parameters={
+                "thinking": {"type": "adaptive", "display": "summarized"},
+            },
+            reasoning_levels=[
+                ReasoningLevelOption(id="low", label="Low", parameters={"output_config": {"effort": "low"}}),
+                ReasoningLevelOption(id="high", label="High", parameters={"output_config": {"effort": "high"}}),
+            ],
+        ),
+        created_at=now,
+        updated_at=now,
+    )
+    capability = ModelCapability(
+        profile_id=profile.id,
+        model_id=profile.model,
+        reasoning_level=selected_level,
+        discovered_at=now,
+        updated_at=now,
+    ) if selected_level else None
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=profile,
+        capability=capability,
+    )
+
+    runtime._build_chat_model(request, "test-key")
+
+    assert captured["thinking"] == {"type": "adaptive", "display": "summarized"}
+    assert "include_thoughts" not in captured
+    if selected_level:
+        assert captured["output_config"] == {"effort": "low"}
+    else:
+        assert "output_config" not in captured
+
+
+@pytest.mark.parametrize(("model_id", "thinking_expected"), [
+    ("claude-sonnet-5-5", True),
+    ("claude-opus-5-6-latest", True),
+    ("claude-sonnet-4-5-20250929", False),
+    ("claude-fable-5-2", False),
+])
+def test_anthropic_shared_thinking_is_limited_to_claude_5_5_and_newer(tmp_path: Path, monkeypatch, model_id: str, thinking_expected: bool):
+    now = datetime.now(timezone.utc)
+    captured: dict[str, Any] = {}
+
+    def fake_init_chat_model(**kwargs: Any):
+        captured.update(kwargs)
+        return SimpleNamespace(profile=None)
+
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", fake_init_chat_model)
+    profile = ModelProfile(
+        id="anthropic-profile",
+        name="Anthropic",
+        provider=ModelProvider.ANTHROPIC,
+        model=model_id,
+        api_key_env="HYDROAGENT_TEST_API_KEY",
+        model_parameter_config=ModelParameterConfig(
+            anthropic_shared_parameters={
+                "thinking": {"type": "adaptive", "display": "summarized"},
+                "custom_flag": True,
+            },
+        ),
+        created_at=now,
+        updated_at=now,
+    )
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=profile,
+    )
+
+    runtime._build_chat_model(request, "test-key")
+
+    assert ("thinking" in captured) is thinking_expected
+    assert captured["custom_flag"] is True
+
+
 def test_openai_compatible_chat_model_uses_langchain_provider_boundary(tmp_path: Path, monkeypatch):
     import httpx
 
@@ -1724,12 +1823,12 @@ def test_openai_compatible_chat_model_uses_langchain_provider_boundary(tmp_path:
     }
 
 
-@pytest.mark.parametrize(("provider", "parameter"), [
-    (ModelProvider.OPENAI_COMPATIBLE, {"reasoning_effort": "high"}),
-    (ModelProvider.ANTHROPIC, {"thinking": {"type": "enabled", "budget_tokens": 2048}}),
-    (ModelProvider.GOOGLE_GENAI, {"thinking_budget": 2048}),
+@pytest.mark.parametrize(("provider", "parameter", "temperature_expected"), [
+    (ModelProvider.OPENAI_COMPATIBLE, {"reasoning_effort": "high"}, True),
+    (ModelProvider.ANTHROPIC, {"thinking": {"type": "enabled", "budget_tokens": 2048}}, False),
+    (ModelProvider.GOOGLE_GENAI, {"thinking_budget": 2048}, True),
 ])
-def test_model_specific_reasoning_level_and_temperature_are_applied(tmp_path: Path, provider, parameter):
+def test_model_specific_reasoning_level_and_temperature_are_applied(tmp_path: Path, provider, parameter, temperature_expected):
     now = datetime.now(timezone.utc)
     profile = ModelProfile(
         id="profile-1",
@@ -1769,8 +1868,42 @@ def test_model_specific_reasoning_level_and_temperature_are_applied(tmp_path: Pa
     options = runtime._provider_chat_model_options(request, "test-key", object() if provider is ModelProvider.OPENAI_COMPATIBLE else None)
     runtime._apply_reasoning_level(options, request)
 
-    assert options["temperature"] == 0.65
-    assert {key: options[key] for key in parameter} == parameter
+    if temperature_expected:
+        assert options["temperature"] == 0.65
+    else:
+        assert "temperature" not in options
+    if provider is ModelProvider.ANTHROPIC:
+        assert profile.model_parameter_config.anthropic_shared_parameters == parameter
+        assert "thinking" not in options
+    else:
+        assert {key: options[key] for key in parameter} == parameter
+
+
+def test_anthropic_omits_legacy_custom_temperature_from_request_options(tmp_path: Path):
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="Anthropic",
+        provider=ModelProvider.ANTHROPIC,
+        model="claude-sonnet-5-5",
+        api_key_env="TEST_KEY",
+        model_parameter_config=ModelParameterConfig(temperature_supported=False),
+        created_at=now,
+        updated_at=now,
+    ).model_copy(update={
+        "model_parameter_config": ModelParameterConfig(temperature_supported=True),
+    })
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=profile,
+    )
+
+    options = runtime._provider_chat_model_options(request, "test-key")
+
+    assert "temperature" not in options
 
 
 def test_excluded_model_reasoning_level_is_rejected_at_runtime(tmp_path: Path):

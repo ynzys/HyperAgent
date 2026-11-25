@@ -121,8 +121,9 @@ def _reasoning_from_event(event: Any) -> str:
         parts.append(_text_of(event.get("text") or event.get("summary") or event.get("delta")))
     if event_type == "content_block_delta":
         delta = event.get("delta")
-        if isinstance(delta, dict) and delta.get("type") in ANTHROPIC_THINKING_DELTA_TYPES:
-            parts.append(_text_of(delta.get("thinking") or delta.get("reasoning") or delta.get("text")))
+        if isinstance(delta, dict):
+            if delta.get("type") in ANTHROPIC_THINKING_DELTA_TYPES or "thinking" in delta:
+                parts.append(_text_of(delta.get("thinking") or delta.get("reasoning") or delta.get("text")))
     parts.append(_reasoning_blocks(event.get("content")))
     for field in REASONING_FIELDS:
         text = _text_of(event.get(field))
@@ -155,6 +156,11 @@ class ReasoningStreamParser:
         self._responses_reasoning: dict[str, str] = {}
         self._event_counts: Counter[str] = Counter()
         self._event_shapes: dict[str, set[str]] = {}
+        self._anthropic_delta_types: Counter[str] = Counter()
+        self._anthropic_thinking_value_shapes: Counter[str] = Counter()
+        self._anthropic_thinking_characters = 0
+        self._anthropic_content_block_thinking_shapes: Counter[str] = Counter()
+        self._anthropic_content_block_thinking_characters = 0
         self._parsed_events = 0
         self._invalid_json_events = 0
         self._reasoning_fragments_published = 0
@@ -186,6 +192,11 @@ class ReasoningStreamParser:
                 event_type: sorted(paths)
                 for event_type, paths in sorted(self._event_shapes.items())
             },
+            "anthropic_delta_types": dict(sorted(self._anthropic_delta_types.items())),
+            "anthropic_thinking_value_shapes": dict(sorted(self._anthropic_thinking_value_shapes.items())),
+            "anthropic_thinking_characters": self._anthropic_thinking_characters,
+            "anthropic_content_block_thinking_shapes": dict(sorted(self._anthropic_content_block_thinking_shapes.items())),
+            "anthropic_content_block_thinking_characters": self._anthropic_content_block_thinking_characters,
             "reasoning_fragments_published": self._reasoning_fragments_published,
             "reasoning_characters_published": self._reasoning_characters_published,
         }
@@ -245,6 +256,33 @@ class ReasoningStreamParser:
         else:
             raw_event_type = event.get("type")
             event_type = raw_event_type[:120] if isinstance(raw_event_type, str) else "<missing-type>"
+            if event_type == "content_block_delta":
+                delta = event.get("delta")
+                if isinstance(delta, dict):
+                    delta_type = delta.get("type")
+                    self._anthropic_delta_types[str(delta_type)[:120] if delta_type is not None else "<missing-type>"] += 1
+                    if "thinking" in delta:
+                        value = delta["thinking"]
+                        if isinstance(value, str):
+                            shape = "string_nonempty" if value else "string_empty"
+                            self._anthropic_thinking_characters += len(value)
+                        elif value is None:
+                            shape = "null"
+                        else:
+                            shape = type(value).__name__
+                        self._anthropic_thinking_value_shapes[shape] += 1
+            elif event_type == "content_block_start":
+                content_block = event.get("content_block")
+                if isinstance(content_block, dict) and "thinking" in content_block:
+                    value = content_block["thinking"]
+                    if isinstance(value, str):
+                        shape = "string_nonempty" if value else "string_empty"
+                        self._anthropic_content_block_thinking_characters += len(value)
+                    elif value is None:
+                        shape = "null"
+                    else:
+                        shape = type(value).__name__
+                    self._anthropic_content_block_thinking_shapes[shape] += 1
         if event_type not in self._event_counts and len(self._event_counts) >= _MAX_DIAGNOSTIC_EVENT_TYPES:
             event_type = "<other-event-types>"
         self._event_counts[event_type] += 1

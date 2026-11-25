@@ -395,6 +395,40 @@ describe("Settings model capabilities", () => {
     })));
   });
 
+  it("edits Anthropic thinking as one shared JSON parameter", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const saveParameters = vi.spyOn(api, "saveProfileModelParameters").mockResolvedValue(profile);
+    const anthropicProfile: Profile = {
+      ...profile,
+      provider: "anthropic",
+      request_protocol: "provider_native",
+      model: "claude-sonnet-5-5",
+      model_parameter_config: {
+        temperature_supported: false,
+        temperature_min: 0,
+        temperature_max: 1,
+        temperature_step: 0.1,
+        anthropic_shared_parameters: {
+          thinking: { type: "adaptive", display: "summarized" },
+        },
+        reasoning_levels: [{ id: "low", label: "Low", parameters: { output_config: { effort: "low" } } }],
+      },
+    };
+    renderSettings(undefined, undefined, "provider", [anthropicProfile]);
+
+    const sharedParameters = await screen.findByRole("region", { name: "Anthropic shared parameters" });
+    expect(within(sharedParameters).getByLabelText("Provider parameter")).toHaveValue("thinking");
+    expect(within(sharedParameters).getByLabelText("Value type")).toHaveValue("json");
+    expect(within(sharedParameters).getByLabelText("Parameter value")).toHaveValue(JSON.stringify({ type: "adaptive", display: "summarized" }, null, 2));
+
+    fireEvent.click(screen.getByRole("button", { name: "Save provider parameters" }));
+    await waitFor(() => expect(saveParameters).toHaveBeenCalledWith("profile-1", expect.objectContaining({
+      model_parameter_config: expect.objectContaining({
+        anthropic_shared_parameters: { thinking: { type: "adaptive", display: "summarized" } },
+      }),
+    })));
+  });
+
   it("blocks provider-parameter saves while a JSON value is invalid", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const saveParameters = vi.spyOn(api, "saveProfileModelParameters").mockResolvedValue(profile);
@@ -632,6 +666,29 @@ describe("Settings model capabilities", () => {
     expect(temperatureFields).toHaveClass("supplier-temperature-fields");
     expect(temperatureFields.querySelectorAll("label")).toHaveLength(4);
     expect(screen.getByText("The minimum and maximum limit the provider and model-specific temperature values.")).toBeInTheDocument();
+  });
+
+  it("keeps Anthropic temperature disabled and explains that the API default is used", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const anthropicProfile: Profile = {
+      ...profile,
+      provider: "anthropic",
+      model: "claude-sonnet-5-5",
+      model_parameter_config: {
+        temperature_supported: true,
+        temperature_min: 0,
+        temperature_max: 1,
+        temperature_step: 0.1,
+        reasoning_levels: [],
+      },
+    };
+    renderSettings(undefined, undefined, "provider", [anthropicProfile]);
+
+    const temperatureToggle = await screen.findByLabelText("Enable custom temperature");
+    expect(temperatureToggle).not.toBeChecked();
+    expect(temperatureToggle).toBeDisabled();
+    expect(screen.getByText("Anthropic endpoints use the API's default temperature. Custom temperature is unavailable.")).toBeInTheDocument();
+    expect(screen.queryByText("Provider default temperature")).not.toBeInTheDocument();
   });
 
   it("collapses reasoning level details and expands when adding a level", async () => {

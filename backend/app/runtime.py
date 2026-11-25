@@ -2909,7 +2909,7 @@ def _provider_chat_model_options(request: RunRequest, api_key: str, http_client:
         "timeout": 120.0,
     }
     parameter_config = request.profile.model_parameter_config
-    if parameter_config.temperature_supported:
+    if parameter_config.temperature_supported and request.profile.provider is not ModelProvider.ANTHROPIC:
         temperature = request.capability.temperature if request.capability and request.capability.temperature is not None else request.profile.temperature
         if not parameter_config.temperature_min <= temperature <= parameter_config.temperature_max:
             raise ValueError("Model temperature is outside the configured supplier range")
@@ -2922,6 +2922,13 @@ def _provider_chat_model_options(request: RunRequest, api_key: str, http_client:
         elif request.profile.transport_mode is TransportMode.PROXY:
             options["client_args"] = {"proxy": request.profile.proxy_url, "trust_env": False}
     return options
+
+
+def _anthropic_adaptive_thinking_supported(model_id: str) -> bool:
+    match = re.search(r"claude-[a-z]+-(\d+)[.-](\d+)(?:[-.]|$)", model_id.lower())
+    if match is None:
+        return False
+    return (int(match.group(1)), int(match.group(2))) >= (5, 5)
 
 
 def _apply_reasoning_level(options: dict[str, Any], request: RunRequest) -> None:
@@ -2971,6 +2978,11 @@ def _build_chat_model(request: RunRequest, api_key: str, http_client: Any | None
         _apply_reasoning_level(options, request)
         if request.profile.provider is ModelProvider.GOOGLE_GENAI:
             options.update(request.profile.model_parameter_config.shared_parameters)
+        elif request.profile.provider is ModelProvider.ANTHROPIC:
+            shared_parameters = dict(request.profile.model_parameter_config.anthropic_shared_parameters)
+            if not _anthropic_adaptive_thinking_supported(request.profile.model):
+                shared_parameters.pop("thinking", None)
+            options.update(shared_parameters)
         if request.profile.provider is ModelProvider.GOOGLE_GENAI:
             logger.info(
                 "Google GenAI request options run=%s model=%s thinking_level=%s include_thoughts=%s",

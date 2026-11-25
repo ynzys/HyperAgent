@@ -1,6 +1,6 @@
 # HydroAgent 推理输出开关设计
 
-Status: 推理读取与推理等级配置已实现；桌面/Web 与移动端均在前端运行期间按会话 ID 保持选择，尚未写入持久化会话字段。2026-11-25。
+Status: 推理读取与推理等级配置已实现；Anthropic 公共思考参数已验证，限定 Claude 5.5 及更新型号；桌面/Web 与移动端均在前端运行期间按会话 ID 保持选择，尚未写入持久化会话字段。2026-11-25。
 
 本文件记录推理输出（reasoning / thinking）的读取链路、推理等级配置与各协议验证状态。当前代码事实优先于早期方案设想。
 
@@ -17,7 +17,7 @@ Status: 推理读取与推理等级配置已实现；桌面/Web 与移动端均�
 | --- | --- | --- | --- |
 | openai `chat_completions` | `choices[].delta.reasoning_content` | SSE 旁路（`backend/app/reasoning_tap.py`） | 实测抓到 934 字符 |
 | openai `responses` | `{"type":"response.reasoning_text.delta","delta":"..."}` | SSE 旁路 | 实测抓到 618 字符 |
-| anthropic | `content_block_delta` + `thinking_delta` | langchain 内容块 + 旁路兜底 | 形状已覆盖，待能开启推理的模型实测 |
+| anthropic | `content_block_delta` + `thinking_delta` | SSE 旁路捕获可读摘要，LangChain 内容块作为补充 | Claude Sonnet 5.5 配置 `display: summarized` 后已实测显示摘要；默认 omitted 时思考字段为空 |
 | gemini | 内容块 `{"type":"reasoning","reasoning":"..."}` | langchain 内容块 | 形状已实测确认可读 |
 
 旁路只读字节、不改写请求，解析失败只丢推理行，不影响正文与工具调用。同一推理若两条通道都能解析，旁路已捕获时抑制 langchain 侧，避免重复。
@@ -52,6 +52,8 @@ Profile 中的 `ModelParameterConfig` 保存可选等级定义。每个定义包
 | 其他协议 | 从 `reasoning_levels` 读取等级定义，并透传其 `parameters`。 |
 | Gemini 公共参数 | Profile 的 `shared_parameters` 与各等级独立，所有等级及「接口默认」请求都会合并这些参数。同名项以公共参数为准；例如 `include_thoughts: true` 可统一请求返回思考摘要，而 `thinking_level` 仍由所选等级分别提供。 |
 | Gemini「接口默认」 | 不发送已配置的 `thinking_level` 等等级参数，仍发送配置的 `shared_parameters`，由 Gemini 模型选择默认思考策略。 |
+| Anthropic 公共思考参数 | Profile 的 `anthropic_shared_parameters` 独立保存 `thinking` JSON，对各推理等级及「接口默认」请求生效；等级仍分别设置 `output_config.effort`。公共参数在等级参数之后合并。 |
+| Anthropic 模型世代 | `thinking: {"type":"adaptive","display":"summarized"}` 仅发送给模型 ID 中版本为 5.5 及更新的 Claude 型号；更早型号不接收该公共 `thinking` 对象。等级中其他 `parameters` 仍按配置透传；旧世代的模型参数兼容性不在当前范围内。 |
 | DeepSeek 等 OpenAI 兼容端点 | 如端点支持 `reasoning_effort`，就在等级参数中配置该字段和值；`thinking`、`extra_body` 等特殊参数也须按端点文档自行配置，不会由等级名称自动补齐。 |
 | 没有配置等级的模型 | 不显示推理等级选择器，运行时不添加推理等级参数。 |
 
@@ -60,6 +62,7 @@ Profile 中的 `ModelParameterConfig` 保存可选等级定义。每个定义包
 ## 5. 当前 UI 行为
 
 - **设置中的模型参数**：模型 Profile 编辑页的推理等级编辑器配置等级 ID、显示文案和参数，可按 OpenAI 兼容协议分别设置；可使用匹配供应商与协议的模板，也可导入或导出等级 JSON。
+- **Anthropic 思考显示**：在 Anthropic 公共参数中将 `thinking` 设为 JSON `{"type":"adaptive","display":"summarized"}`。这会请求可读思考摘要，不返回原始完整思维链。公共参数不随 `low`、`medium`、`high` 等等级重复配置。
 - **模型能力中的默认等级**：在模型目录中选择默认等级，并可按模型排除不适用的等级。Composer 的初始值取所选模型、当前协议对应的默认等级。
 - **聊天输入框**：仅在当前协议配置了推理等级时显示选择器。菜单含已配置等级和「接口默认」；桌面/Web 与移动端的选择状态在应用运行期间均按 conversation ID 保存，不因发送消息或切换会话而清空。
 - **「接口默认」含义**：本次请求不使用 HydroAgent 在模型能力中设置的推理等级，交由供应商接口决定。它不是“模型默认等级”。
@@ -77,8 +80,9 @@ Profile 中的 `ModelParameterConfig` 保存可选等级定义。每个定义包
 
 - [ ] Gemini：`thinking_budget` 取 `-1` / `0` / 具体值的行为；`include_thoughts` 是否必需；与工具调用组合。
 - [ ] DashScope `qwen3.8-max`：`enable_thinking` 开/关；思考模式与 function calling 是否可共存；配额恢复后执行。
-- [ ] Anthropic 旧世代：`thinking` 预算档位与最小/最大限制。
-- [ ] Anthropic `claude-opus-5`：`output_config.effort` 的合法取值与默认值。
+- [x] Anthropic Claude 5.5：公共 `thinking.display=summarized` 返回可读思考摘要；各推理等级继续通过 `output_config.effort` 设置强度。
+- [ ] Anthropic 5.5 以前的模型：当前不发送公共 adaptive `thinking` 参数；等级中其他 `parameters` 仍按配置透传，需由调用者确认与旧型号兼容。手动思考预算不在当前范围内。
+- [ ] Anthropic 其他 5.5+ 型号：逐一核对 `output_config.effort` 的支持等级与默认值。
 - [ ] OpenAI 兼容 o 系（`OpenAI-Cat` / `gpt-5.6-terra`）：按具体模型核对 `reasoning_effort` 合法值、与工具调用的兼容性及加密推理下的事件形态。
 - [ ] DeepSeek：核对接口默认行为及配置 `reasoning_effort` 等级参数后的行为，覆盖所用请求协议和工具调用。
 - [ ] 通用：每档强度对首字延迟与用量的影响，记录到本文档。
@@ -103,3 +107,4 @@ Profile 中的 `ModelParameterConfig` 保存可选等级定义。每个定义包
 - 应用实际调用 DeepSeek 走 `responses` 协议，事件类型统计中出现 `response.reasoning_text.delta` 161 次、`reasoning_content` 0 次 —— 这是旁路必须同时支持两种线上格式的依据。
 - Gemini `gemini-3.6-flash`：`thinking_budget=1024` + `include_thoughts=True` 时返回 `content_blocks: ['reasoning']`，字段为 `{"type":"reasoning","reasoning":"..."}`。
 - `claude-opus-5`：传 `thinking={"type":"enabled","budget_tokens":1024}` 直接报错，要求改用自适应思考与 `output_config.effort`。
+- Claude Sonnet 5.5：最近一次 Run 有 reasoning token 用量，但默认 `thinking.display` 为 `omitted`，SSE 中 `thinking_delta` 的文本为空。改为公共参数 `{"type":"adaptive","display":"summarized"}` 后，思考摘要流式显示成功。

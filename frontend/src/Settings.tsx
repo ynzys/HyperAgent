@@ -1327,21 +1327,42 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             </div>}
             {profileConfigTab === "provider" && <div className="profile-config-panel" role="tabpanel">
               <section className="supplier-model-parameter-config" aria-label={t("settings.profileProviderParametersTab")}>
-                <label className="supplier-temperature-support"><input type="checkbox" checked={modelParameterConfig.temperature_supported} onChange={(event) => changeModelParameterConfig("temperature_supported", event.target.checked)} /><span>{t("settings.temperatureSupported")}</span></label>
-                <div className="supplier-temperature-fields">
-                  <label><span className="reasoning-levels-label">{t("settings.supplierDefaultTemperature")}</span><input type="number" min={modelParameterConfig.temperature_min} max={modelParameterConfig.temperature_max} step={modelParameterConfig.temperature_step} inputMode="decimal" value={profileTemperature} disabled={!modelParameterConfig.temperature_supported} onChange={(event) => setProfileTemperature(event.target.value)} /></label>
-                  <label><span className="reasoning-levels-label">{t("settings.temperatureMinimum")}</span><input type="number" min="0" max="2" step="any" value={modelParameterConfig.temperature_min} onChange={(event) => changeModelParameterConfig("temperature_min", Number(event.target.value))} /></label>
-                  <label><span className="reasoning-levels-label">{t("settings.temperatureMaximum")}</span><input type="number" min="0" max="2" step="any" value={modelParameterConfig.temperature_max} onChange={(event) => changeModelParameterConfig("temperature_max", Number(event.target.value))} /></label>
-                  <label><span className="reasoning-levels-label">{t("settings.temperatureStep")}</span><input type="number" min="0.001" max="2" step="any" value={modelParameterConfig.temperature_step} onChange={(event) => changeModelParameterConfig("temperature_step", Number(event.target.value))} /></label>
-                </div>
-                <small className="temperature-range-hint">{t("settings.temperatureRangeHint")}</small>
+                {provider === "anthropic" ? <>
+                  <label className="supplier-temperature-support"><input type="checkbox" checked={false} disabled /><span>{t("settings.temperatureSupported")}</span></label>
+                  <small className="temperature-range-hint">{t("settings.anthropicTemperatureUnavailable")}</small>
+                </> : <>
+                  <label className="supplier-temperature-support"><input type="checkbox" checked={modelParameterConfig.temperature_supported} onChange={(event) => changeModelParameterConfig("temperature_supported", event.target.checked)} /><span>{t("settings.temperatureSupported")}</span></label>
+                  <div className="supplier-temperature-fields">
+                    <label><span className="reasoning-levels-label">{t("settings.supplierDefaultTemperature")}</span><input type="number" min={modelParameterConfig.temperature_min} max={modelParameterConfig.temperature_max} step={modelParameterConfig.temperature_step} inputMode="decimal" value={profileTemperature} disabled={!modelParameterConfig.temperature_supported} onChange={(event) => setProfileTemperature(event.target.value)} /></label>
+                    <label><span className="reasoning-levels-label">{t("settings.temperatureMinimum")}</span><input type="number" min="0" max="2" step="any" value={modelParameterConfig.temperature_min} onChange={(event) => changeModelParameterConfig("temperature_min", Number(event.target.value))} /></label>
+                    <label><span className="reasoning-levels-label">{t("settings.temperatureMaximum")}</span><input type="number" min="0" max="2" step="any" value={modelParameterConfig.temperature_max} onChange={(event) => changeModelParameterConfig("temperature_max", Number(event.target.value))} /></label>
+                    <label><span className="reasoning-levels-label">{t("settings.temperatureStep")}</span><input type="number" min="0.001" max="2" step="any" value={modelParameterConfig.temperature_step} onChange={(event) => changeModelParameterConfig("temperature_step", Number(event.target.value))} /></label>
+                  </div>
+                  <small className="temperature-range-hint">{t("settings.temperatureRangeHint")}</small>
+                </>}
                 <div className="reasoning-levels-field"><ReasoningLevelEditor
                   levels={currentReasoningLevels}
                   onChange={changeReasoningLevels}
-                  sharedParameters={provider === "google_genai" ? modelParameterConfig.shared_parameters || {} : undefined}
-                  onSharedParametersChange={provider === "google_genai" ? (sharedParameters) => changeModelParameterConfig("shared_parameters", sharedParameters) : undefined}
-                  sharedParametersLabel={provider === "google_genai" ? t("settings.sharedProviderParameters") : undefined}
-                  sharedParametersHint={provider === "google_genai" ? t("settings.sharedProviderParametersHint") : undefined}
+                  sharedParameters={provider === "google_genai"
+                    ? modelParameterConfig.shared_parameters || {}
+                    : provider === "anthropic"
+                      ? modelParameterConfig.anthropic_shared_parameters || {}
+                      : undefined}
+                  onSharedParametersChange={provider === "google_genai"
+                    ? (sharedParameters) => changeModelParameterConfig("shared_parameters", sharedParameters)
+                    : provider === "anthropic"
+                      ? (sharedParameters) => changeModelParameterConfig("anthropic_shared_parameters", sharedParameters)
+                      : undefined}
+                  sharedParametersLabel={provider === "google_genai"
+                    ? t("settings.sharedProviderParameters")
+                    : provider === "anthropic"
+                      ? t("settings.anthropicSharedParameters")
+                      : undefined}
+                  sharedParametersHint={provider === "google_genai"
+                    ? t("settings.sharedProviderParametersHint")
+                    : provider === "anthropic"
+                      ? t("settings.anthropicSharedParametersHint")
+                      : undefined}
                   onParameterValidityChange={setReasoningParametersValid}
                   templateActions={{
                     provider,

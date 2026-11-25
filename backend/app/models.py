@@ -722,6 +722,7 @@ class ModelParameterConfig(BaseModel):
     temperature_max: float = Field(default=2, ge=0, le=2)
     temperature_step: float = Field(default=0.1, gt=0, le=2)
     shared_parameters: dict[str, Any] = Field(default_factory=dict)
+    anthropic_shared_parameters: dict[str, Any] = Field(default_factory=dict)
     reasoning_levels: list[ReasoningLevelOption] = Field(default_factory=list, max_length=32)
     reasoning_levels_by_protocol: dict[str, list[ReasoningLevelOption]] = Field(default_factory=dict)
 
@@ -755,6 +756,37 @@ class ModelParameterConfig(BaseModel):
             "reasoning_levels": migrated_levels,
         })
 
+    def migrate_anthropic_shared_thinking(self) -> "ModelParameterConfig":
+        """Move one common Anthropic thinking object out of reasoning levels."""
+        levels = [*self.reasoning_levels, *(level for options in self.reasoning_levels_by_protocol.values() for level in options)]
+        thinking_values = [level.parameters["thinking"] for level in levels if "thinking" in level.parameters]
+        shared_parameters = dict(self.anthropic_shared_parameters)
+
+        if "thinking" not in shared_parameters and thinking_values:
+            first_value = thinking_values[0]
+            if not all(value == first_value for value in thinking_values[1:]):
+                return self
+            shared_parameters["thinking"] = first_value
+        if "thinking" not in shared_parameters:
+            return self
+
+        def remove_level_thinking(levels_to_update: list[ReasoningLevelOption]) -> list[ReasoningLevelOption]:
+            return [
+                level.model_copy(update={"parameters": {key: value for key, value in level.parameters.items() if key != "thinking"}})
+                if "thinking" in level.parameters
+                else level
+                for level in levels_to_update
+            ]
+
+        return self.model_copy(update={
+            "anthropic_shared_parameters": shared_parameters,
+            "reasoning_levels": remove_level_thinking(self.reasoning_levels),
+            "reasoning_levels_by_protocol": {
+                protocol: remove_level_thinking(options)
+                for protocol, options in self.reasoning_levels_by_protocol.items()
+            },
+        })
+
     def reasoning_levels_for_protocol(self, protocol: RequestProtocol) -> list[ReasoningLevelOption]:
         if protocol is RequestProtocol.CHAT_COMPLETIONS:
             return self.reasoning_levels_by_protocol.get("chat_completions", [])
@@ -779,10 +811,11 @@ class ModelParameterConfig(BaseModel):
             "model", "api_key", "base_url", "temperature", "http_client", "timeout",
             "model_provider", "use_responses_api", "stream_usage",
         }
-        if any(not name.strip() for name in self.shared_parameters):
-            raise ValueError("Shared provider parameter names cannot be empty")
-        if protected.intersection(self.shared_parameters):
-            raise ValueError("Shared provider parameters cannot override model connection settings")
+        for shared_parameters in (self.shared_parameters, self.anthropic_shared_parameters):
+            if any(not name.strip() for name in shared_parameters):
+                raise ValueError("Shared provider parameter names cannot be empty")
+            if protected.intersection(shared_parameters):
+                raise ValueError("Shared provider parameters cannot override model connection settings")
         if set(self.reasoning_levels_by_protocol) - {"chat_completions", "responses"}:
             raise ValueError("Reasoning levels use an unsupported request protocol")
         for levels in [self.reasoning_levels, *self.reasoning_levels_by_protocol.values()]:
@@ -819,6 +852,10 @@ class ModelProfile(BaseModel):
             self.model_parameter_config = self.model_parameter_config.migrate_legacy_levels(self.request_protocol)
         elif self.provider is ModelProvider.GOOGLE_GENAI:
             self.model_parameter_config = self.model_parameter_config.migrate_google_shared_parameters()
+        elif self.provider is ModelProvider.ANTHROPIC:
+            self.model_parameter_config = self.model_parameter_config.migrate_anthropic_shared_thinking()
+            if self.model_parameter_config.temperature_supported:
+                self.model_parameter_config = self.model_parameter_config.model_copy(update={"temperature_supported": False})
         if self.provider is not ModelProvider.OPENAI_COMPATIBLE:
             if not self.base_url:
                 self.base_url = official_base_url_for_provider(self.provider)

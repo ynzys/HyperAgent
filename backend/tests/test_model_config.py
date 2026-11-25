@@ -1,4 +1,5 @@
 import importlib
+import json
 import os
 import sqlite3
 from pathlib import Path
@@ -91,6 +92,67 @@ def test_model_parameter_config_defaults_shared_parameters_for_legacy_profiles()
     })
 
     assert config.shared_parameters == {}
+    assert config.anthropic_shared_parameters == {}
+
+
+def test_anthropic_shared_parameters_persist_independently_from_gemini_parameters(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({
+        "name": "Anthropic",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5-5",
+        "model_parameter_config": {
+            "shared_parameters": {"include_thoughts": True},
+            "anthropic_shared_parameters": {
+                "thinking": {"type": "adaptive", "display": "summarized"},
+            },
+        },
+    })
+
+    assert profile.model_parameter_config.shared_parameters == {"include_thoughts": True}
+    assert profile.model_parameter_config.anthropic_shared_parameters == {
+        "thinking": {"type": "adaptive", "display": "summarized"},
+    }
+    store.close()
+
+    reopened = Store(tmp_path / "foundation.sqlite3")
+    saved_profile = reopened.profile_or_raise(profile.id)
+    assert saved_profile.model_parameter_config.anthropic_shared_parameters == {
+        "thinking": {"type": "adaptive", "display": "summarized"},
+    }
+    reopened.close()
+
+
+def test_anthropic_shared_parameters_reject_connection_overrides():
+    with pytest.raises(ValueError):
+        ModelParameterConfig.model_validate({
+            "anthropic_shared_parameters": {"temperature": 0.2},
+        })
+
+
+def test_anthropic_profile_moves_existing_thinking_setting_out_of_reasoning_levels(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    thinking = {"type": "adaptive", "display": "summarized"}
+    profile = store.save_profile({
+        "name": "Anthropic",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5-5",
+        "model_parameter_config": {
+            "reasoning_levels": [
+                {"id": "low", "label": "Low", "parameters": {"output_config": {"effort": "low"}}},
+                {"id": "medium", "label": "Medium", "parameters": {
+                    "thinking": thinking,
+                    "output_config": {"effort": "medium"},
+                }},
+            ],
+        },
+    })
+
+    assert profile.model_parameter_config.anthropic_shared_parameters == {"thinking": thinking}
+    assert [level.parameters for level in profile.model_parameter_config.reasoning_levels] == [
+        {"output_config": {"effort": "low"}},
+        {"output_config": {"effort": "medium"}},
+    ]
 
 
 def test_google_profile_migrates_common_thought_setting_to_shared_parameters():
@@ -114,6 +176,36 @@ def test_google_profile_migrates_common_thought_setting_to_shared_parameters():
         {"thinking_level": "low"},
         {"thinking_level": "high"},
     ]
+
+
+def test_anthropic_profiles_disable_custom_temperature_even_in_saved_parameters(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({
+        "name": "Anthropic",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5-5",
+        "model_parameter_config": {"temperature_supported": True},
+    })
+
+    assert profile.model_parameter_config.temperature_supported is False
+    stored_config = json.loads(store.conn.execute(
+        "SELECT model_parameter_config_json FROM model_profiles WHERE id = ?",
+        (profile.id,),
+    ).fetchone()["model_parameter_config_json"])
+    assert stored_config["temperature_supported"] is False
+
+    updated = store.save_profile_model_parameters(
+        profile.id,
+        temperature=0.2,
+        parameter_config=ModelParameterConfig(temperature_supported=True),
+    )
+
+    assert updated.model_parameter_config.temperature_supported is False
+    stored_config = json.loads(store.conn.execute(
+        "SELECT model_parameter_config_json FROM model_profiles WHERE id = ?",
+        (profile.id,),
+    ).fetchone()["model_parameter_config_json"])
+    assert stored_config["temperature_supported"] is False
 
 
 @pytest.mark.parametrize("shared_parameters", [

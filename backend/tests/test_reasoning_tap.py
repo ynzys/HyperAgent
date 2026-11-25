@@ -78,6 +78,25 @@ def test_diagnostic_summary_records_event_shapes_without_text():
     assert "visible answer text" not in serialized
 
 
+def test_diagnostic_summary_reports_anthropic_thinking_shapes_without_text():
+    parser = ReasoningStreamParser(lambda _text: None)
+    parser.feed(sse(
+        {"type": "content_block_start", "content_block": {"type": "thinking", "thinking": "initial private text"}},
+        {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "streamed private text"}},
+        {"type": "content_block_delta", "delta": {"type": "vendor_thinking_delta", "thinking": ""}},
+    ))
+
+    summary = parser.diagnostic_summary()
+    serialized = json.dumps(summary)
+
+    assert summary["anthropic_delta_types"] == {"thinking_delta": 1, "vendor_thinking_delta": 1}
+    assert summary["anthropic_thinking_value_shapes"] == {"string_empty": 1, "string_nonempty": 1}
+    assert summary["anthropic_thinking_characters"] == len("streamed private text")
+    assert summary["anthropic_content_block_thinking_shapes"] == {"string_nonempty": 1}
+    assert summary["anthropic_content_block_thinking_characters"] == len("initial private text")
+    assert "private text" not in serialized
+
+
 def test_tap_reads_nested_and_alternative_reasoning_shapes():
     captured: list[str] = []
     tap = ReasoningStreamParser(captured.append)
@@ -115,6 +134,18 @@ def test_tap_reads_anthropic_thinking_deltas():
     ))
 
     assert "".join(captured) == "weighing the options"
+
+
+def test_tap_reads_anthropic_thinking_field_with_unrecognized_delta_type():
+    captured: list[str] = []
+    tap = ReasoningStreamParser(captured.append)
+
+    tap.feed(sse({
+        "type": "content_block_delta",
+        "delta": {"type": "thinking_text_delta", "thinking": "thinking from gateway"},
+    }))
+
+    assert captured == ["thinking from gateway"]
 
 
 def test_tap_reads_responses_api_reasoning_deltas():

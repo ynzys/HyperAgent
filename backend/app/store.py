@@ -4022,6 +4022,10 @@ class Store:
         parameter_config = ModelParameterConfig.model_validate(raw_parameter_config or {})
         if provider is ModelProvider.OPENAI_COMPATIBLE:
             parameter_config = parameter_config.migrate_legacy_levels(request_protocol)
+        elif provider is ModelProvider.ANTHROPIC:
+            parameter_config = parameter_config.migrate_anthropic_shared_thinking()
+            if parameter_config.temperature_supported:
+                parameter_config = parameter_config.model_copy(update={"temperature_supported": False})
         if provider is ModelProvider.OPENAI_COMPATIBLE:
             parameter_config = parameter_config.migrate_legacy_levels(request_protocol)
         with self.transaction() as conn:
@@ -4070,6 +4074,10 @@ class Store:
             parameter_config = parameter_config.migrate_legacy_levels(profile.request_protocol)
         elif profile.provider is ModelProvider.GOOGLE_GENAI:
             parameter_config = parameter_config.migrate_google_shared_parameters()
+        elif profile.provider is ModelProvider.ANTHROPIC:
+            parameter_config = parameter_config.migrate_anthropic_shared_thinking()
+            if parameter_config.temperature_supported:
+                parameter_config = parameter_config.model_copy(update={"temperature_supported": False})
         if parameter_config.temperature_supported and not parameter_config.temperature_min <= temperature <= parameter_config.temperature_max:
             raise ValueError("Temperature is outside the supplier's supported range")
         timestamp = now()

@@ -340,6 +340,7 @@ export type ModelParameterConfig = {
   temperature_max: number;
   temperature_step: number;
   shared_parameters?: Record<string, unknown>;
+  anthropic_shared_parameters?: Record<string, unknown>;
   reasoning_levels: ReasoningLevelOption[];
   reasoning_levels_by_protocol?: Partial<Record<ReasoningProtocol, ReasoningLevelOption[]>>;
 };
@@ -349,6 +350,7 @@ export const DEFAULT_MODEL_PARAMETER_CONFIG: ModelParameterConfig = {
   temperature_max: 2,
   temperature_step: 0.1,
   shared_parameters: {},
+  anthropic_shared_parameters: {},
   reasoning_levels: [],
 };
 export type Profile = { id: string; name: string; provider: ModelProvider; model: string; base_url: string; api_key_env: string; temperature: number; model_parameter_config?: ModelParameterConfig; request_protocol?: RequestProtocol; transport_mode?: TransportMode; proxy_url?: string; is_default: boolean; api_key_configured: boolean; api_key_length?: number };

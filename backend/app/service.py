@@ -1660,6 +1660,17 @@ class RuntimeService:
                             get_local_publisher(self.store.path.parent),
                             Path(project.canonical_path), project.id,
                         ) if agent_mode != "direct" or inherits_parent else ToolBundle(),
+                        create_attachment_tool_bundle(
+                            attachment_service=self.attachments,
+                            attachments=attachments,
+                            project=project,
+                            permission_policy=permission_policy,
+                            billing_meter=billing_meter,
+                        ) if (
+                            project is not None
+                            and ATTACHMENT_CAPABILITY not in builtin_capability_refs
+                            and ATTACHMENT_CAPABILITY not in agent_builtin_capability_refs
+                        ) else ToolBundle(),
                         self.builtin_tool_catalog.resolve(
                             builtin_capability_refs,
                             project=project,
@@ -1674,6 +1685,7 @@ class RuntimeService:
                             cancel_event=cancel_event,
                             attachment_service=self.attachments,
                             attachments=attachments,
+                            permission_policy=permission_policy,
                             billing_meter=billing_meter,
                         )
                         if builtin_capability_refs
@@ -1695,6 +1707,7 @@ class RuntimeService:
                             billing_meter=billing_meter,
                             attachment_service=self.attachments,
                             attachments=attachments,
+                            permission_policy=permission_policy,
                         )
                         if agent_mode == "delegate" and agent_builtin_capability_refs
                         else None

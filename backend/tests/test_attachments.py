@@ -11,6 +11,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 from PIL import Image
+from pypdf import PdfWriter
 
 from app.attachments.service import AttachmentService
 from app.attachments.tools import create_attachment_tool_bundle
@@ -20,6 +21,7 @@ from app.attachments.vision import attachment_marker, convert_image_to_png, imag
 from app.attachments import transcription
 from app.attachments.transcription import TranscriptionResult
 from app.attachments.video import extract_video_audio
+from app.models import PermissionDecision, PermissionPolicy
 from app.service import RuntimeService
 from app.store import Store
 
@@ -219,6 +221,223 @@ def test_attachment_summary_is_explicitly_a_preview(tmp_path: Path, monkeypatch)
     assert result["is_preview"] is True
     assert result["preview"].replace("\r\n", "\n") == "first line\nsecond line"
     assert "summary" not in result
+
+
+def test_project_file_tool_uses_existing_extractor_without_creating_attachment(tmp_path: Path):
+    store, project, conversation, attachments = attachment_context(tmp_path)
+    source = Path(project.canonical_path) / "notes.txt"
+    source.write_text("Project file content", encoding="utf-8")
+    bundle = create_attachment_tool_bundle(
+        attachment_service=attachments,
+        project=project,
+        permission_policy=PermissionPolicy(filesystem_read=PermissionDecision.ALLOW),
+    )
+
+    tool = next(item for item in bundle.tools if item.name == "understand_project_file")
+    result = tool.invoke({"path": "notes.txt"})
+
+    assert result["ok"] is True
+    assert result["text"] == "Project file content"
+    assert store.attachments_for_conversation(conversation.id) == []
+    assert "understand_project_file" in bundle.base_chat_tool_names
+    assert "Do not inspect supported document contents first" in " ".join(bundle.system_prompt_instructions)
+    assert "first content-reading tool" in tool.description
+
+
+def test_project_file_extraction_cache_persists_and_invalidates_changed_content(tmp_path: Path):
+    store, project, _conversation, attachments = attachment_context(tmp_path)
+    calls = 0
+
+    def produce():
+        nonlocal calls
+        calls += 1
+        return {"ok": True, "text": f"parsed-{calls}"}
+
+    first = attachments.cached_project_file_extraction(project.id, "notes.txt", "sha-old", "pipeline-v1", produce)
+    reopened = AttachmentService(store, tmp_path / "state" / "runtime")
+    cached = reopened.cached_project_file_extraction(project.id, "notes.txt", "sha-old", "pipeline-v1", produce)
+    changed = reopened.cached_project_file_extraction(project.id, "notes.txt", "sha-new", "pipeline-v1", produce)
+    reconfigured = reopened.cached_project_file_extraction(project.id, "notes.txt", "sha-new", "pipeline-v2", produce)
+
+    assert first == {"ok": True, "text": "parsed-1"}
+    assert cached == first
+    assert changed == {"ok": True, "text": "parsed-2"}
+    assert reconfigured == {"ok": True, "text": "parsed-3"}
+    assert calls == 3
+
+
+def test_project_file_tool_reuses_cached_parse_until_file_content_changes(tmp_path: Path, monkeypatch):
+    _store, project, _conversation, attachments = attachment_context(tmp_path)
+    source = Path(project.canonical_path) / "notes.txt"
+    source.write_text("first version", encoding="utf-8")
+    original_extract = attachments.extract_document_content
+    calls = 0
+
+    def counted_extract(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original_extract(*args, **kwargs)
+
+    monkeypatch.setattr(attachments, "extract_document_content", counted_extract)
+    bundle = create_attachment_tool_bundle(
+        attachment_service=attachments,
+        project=project,
+        permission_policy=PermissionPolicy(filesystem_read=PermissionDecision.ALLOW),
+    )
+    tool = next(item for item in bundle.tools if item.name == "understand_project_file")
+
+    first = tool.invoke({"path": "notes.txt"})
+    cached = tool.invoke({"path": "notes.txt"})
+    source.write_text("second version", encoding="utf-8")
+    refreshed = tool.invoke({"path": "notes.txt"})
+
+    assert first["text"] == cached["text"] == "first version"
+    assert refreshed["text"] == "second version"
+    assert calls == 2
+
+
+def test_project_audio_cache_is_invalidated_when_credentials_change(tmp_path: Path, monkeypatch):
+    _store, project, _conversation, attachments = attachment_context(tmp_path)
+    source = Path(project.canonical_path) / "voice.mp3"
+    source.write_bytes(b"audio bytes")
+    profile = attachments.store.save_audio_transcription_profile({
+        "name": "Test ASR", "base_url": "https://asr.example/v1", "model": "whisper-1",
+        "api_key_env": "TEST_PROJECT_AUDIO_KEY", "is_active": True,
+    })
+    monkeypatch.setattr("app.attachments.tools.validate_audio_video", lambda *_args: ("audio/mpeg", 11))
+    calls: list[str] = []
+
+    def transcribe(_filename, _media_type, _content, _profile, api_key, **_kwargs):
+        calls.append(api_key)
+        return SimpleNamespace(text="spoken words")
+
+    monkeypatch.setattr(attachments, "transcribe_audio_content", transcribe)
+    bundle = create_attachment_tool_bundle(
+        attachment_service=attachments,
+        project=project,
+        permission_policy=PermissionPolicy(filesystem_read=PermissionDecision.ALLOW),
+    )
+    tool = next(item for item in bundle.tools if item.name == "understand_project_file")
+
+    monkeypatch.setenv(profile["api_key_env"], "first-key")
+    first = tool.invoke({"path": "voice.mp3"})
+    cached = tool.invoke({"path": "voice.mp3"})
+    monkeypatch.setenv(profile["api_key_env"], "rotated-key")
+    refreshed = tool.invoke({"path": "voice.mp3"})
+
+    assert first["text"] == cached["text"] == refreshed["text"] == "spoken words"
+    assert calls == ["first-key", "rotated-key"]
+
+
+def test_project_file_tool_rejects_paths_outside_project(tmp_path: Path):
+    _store, project, _conversation, attachments = attachment_context(tmp_path)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("private", encoding="utf-8")
+    bundle = create_attachment_tool_bundle(
+        attachment_service=attachments,
+        project=project,
+        permission_policy=PermissionPolicy(filesystem_read=PermissionDecision.ALLOW),
+    )
+
+    tool = next(item for item in bundle.tools if item.name == "understand_project_file")
+    result = tool.invoke({"path": str(outside)})
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "path_outside_project"
+
+
+def test_project_file_tool_returns_project_image_as_model_input(tmp_path: Path):
+    _store, project, _conversation, attachments = attachment_context(tmp_path)
+    source = Path(project.canonical_path) / "diagram.png"
+    source.write_bytes(png_bytes())
+    bundle = create_attachment_tool_bundle(
+        attachment_service=attachments,
+        project=project,
+        permission_policy=PermissionPolicy(filesystem_read=PermissionDecision.ALLOW),
+    )
+
+    tool = next(item for item in bundle.tools if item.name == "understand_project_file")
+    result = tool.invoke({"path": "diagram.png"})
+
+    assert result[0]["type"] == "text"
+    assert result[1]["type"] == "image"
+    assert result[1]["mime_type"] == "image/png"
+
+
+def test_project_scanned_pdf_uses_configured_attachment_ocr(tmp_path: Path, monkeypatch):
+    store, project, _conversation, attachments = attachment_context(tmp_path)
+    source = Path(project.canonical_path) / "scan.pdf"
+    output = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    writer.write(output)
+    source.write_bytes(output.getvalue())
+    profile = store.save_ocr_profile({
+        "name": "Test OCR", "base_url": "https://example.test/v1", "model": "test-ocr",
+        "api_key_env": "TEST_PROJECT_OCR_KEY", "is_active": True,
+    })
+    monkeypatch.setenv(profile["api_key_env"], "test-key")
+    monkeypatch.setattr(
+        "app.attachments.service.extract_pdf_with_qwen_ocr",
+        lambda **_kwargs: ("[page 1]\nScanned invoice text", 1, None),
+    )
+    bundle = create_attachment_tool_bundle(
+        attachment_service=attachments,
+        project=project,
+        permission_policy=PermissionPolicy(filesystem_read=PermissionDecision.ALLOW),
+    )
+
+    tool = next(item for item in bundle.tools if item.name == "understand_project_file")
+    result = tool.invoke({"path": "scan.pdf"})
+
+    assert result["ok"] is True
+    assert result["extractor_id"] == "qwen3.5-ocr"
+    assert "Scanned invoice text" in result["text"]
+
+
+def test_video_content_understanding_combines_shared_audio_transcript(tmp_path: Path, monkeypatch):
+    _store, _project, _conversation, attachments = attachment_context(tmp_path)
+    transcribed: list[tuple[str, dict[str, object] | None]] = []
+    understood: list[str] = []
+
+    def transcribe(content, filename, profile, api_key, **kwargs):
+        transcribed.append((filename, profile))
+        return {"ok": True, "text": "The presenter says hello.", "segments": [], "model": "asr"}
+
+    def understand_video(**kwargs):
+        understood.append(kwargs["audio_transcript"])
+        return {"text": "The presenter waves.", "frame_count": 1}
+
+    monkeypatch.setattr(attachments, "transcribe_video_audio_content", transcribe)
+    monkeypatch.setattr("app.attachments.service.understand_video", understand_video)
+
+    result = attachments.understand_video_content(
+        b"video bytes", "clip.mp4", {"base_url": "https://example.test", "model": "vision", "api_key_env": "VIDEO_KEY"},
+        "video-key", prompt="Describe this clip.",
+    )
+
+    assert result["ok"] is True
+    assert result["text"] == "The presenter waves."
+    assert transcribed[0][0] == "clip.mp4"
+    assert understood == ["The presenter says hello."]
+    assert result["audio_status"]["ok"] is True
+
+
+def test_project_file_tool_obeys_filesystem_read_permission(tmp_path: Path):
+    _store, project, _conversation, attachments = attachment_context(tmp_path)
+    interrupted = create_attachment_tool_bundle(
+        attachment_service=attachments,
+        project=project,
+        permission_policy=PermissionPolicy(filesystem_read=PermissionDecision.INTERRUPT),
+    )
+    denied = create_attachment_tool_bundle(
+        attachment_service=attachments,
+        project=project,
+        permission_policy=PermissionPolicy(filesystem_read=PermissionDecision.DENY),
+    )
+
+    assert "understand_project_file" in interrupted.approval_tool_names
+    assert "understand_project_file" not in {tool.name for tool in denied.tools}
 
 
 def test_search_attachments_finds_content_without_a_selected_attachment(tmp_path: Path, monkeypatch):

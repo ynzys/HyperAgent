@@ -3,12 +3,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { ReactElement } from "react";
 import { api } from "../api";
-import { ReasoningTemplateManager } from "../ReasoningTemplateManager";
+import { ReasoningTemplateManager, type ReasoningTemplate } from "../ReasoningTemplateManager";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: vi.fn(() => false) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
 
 const storageKey = "hydroagent.reasoning-templates.v1";
+const builtInTemplates: ReasoningTemplate[] = [
+  { id: "builtin-deepseek-chat-completions", name: "DeepSeek Chat Completions", provider: "openai_compatible", request_protocol: "chat_completions", is_builtin: true, levels: ["none", "low", "high", "max"].map((effort) => ({ id: effort, label: effort, parameters: { reasoning_effort: effort } })) },
+  { id: "builtin-deepseek-responses", name: "DeepSeek Responses", provider: "openai_compatible", request_protocol: "responses", is_builtin: true, levels: ["none", "low", "high", "max"].map((effort) => ({ id: effort, label: effort, parameters: { reasoning: { effort } } })) },
+  { id: "builtin-gpt-chat-completions", name: "GPT Chat Completions", provider: "openai_compatible", request_protocol: "chat_completions", is_builtin: true, levels: ["none", "low", "medium", "high", "xhigh"].map((effort) => ({ id: effort, label: effort, parameters: { reasoning_effort: effort } })) },
+  { id: "builtin-gpt-responses", name: "GPT Responses", provider: "openai_compatible", request_protocol: "responses", is_builtin: true, levels: ["none", "low", "medium", "high", "xhigh"].map((effort) => ({ id: effort, label: effort, parameters: { reasoning: { effort } } })) },
+  { id: "builtin-gemini", name: "Gemini", provider: "google_genai", request_protocol: "provider_native", is_builtin: true, shared_parameters: { include_thoughts: true }, levels: ["minimal", "low", "medium", "high", "xhigh"].map((thinking_level) => ({ id: thinking_level, label: thinking_level, parameters: { thinking_level } })) },
+  { id: "builtin-claude", name: "Claude", provider: "anthropic", request_protocol: "provider_native", is_builtin: true, shared_parameters: { thinking: { type: "adaptive", display: "summarized" } }, levels: ["low", "medium", "high", "xhigh", "max"].map((effort) => ({ id: effort, label: effort, parameters: { output_config: { effort } } })) },
+];
 
 function templateFile(template: unknown) {
   const file = new File([""], "reasoning-template.json", { type: "application/json" });
@@ -40,6 +48,189 @@ describe("ReasoningTemplateManager", () => {
     vi.clearAllMocks();
     vi.mocked(isTauri).mockReturnValue(false);
     vi.restoreAllMocks();
+  });
+
+  it("shows read-only built-in presets separately from saved custom templates", async () => {
+    const customTemplate = {
+      id: "custom-deepseek",
+      name: "DeepSeekV4-Responses",
+      provider: "openai_compatible" as const,
+      request_protocol: "responses" as const,
+      levels: [{ id: "high", label: "High", parameters: { reasoning: { effort: "high" } } }],
+    };
+    vi.mocked(api.reasoningTemplates).mockResolvedValue({ templates: [...builtInTemplates, customTemplate] });
+
+    await renderManager(<ReasoningTemplateManager provider="openai_compatible" requestProtocol="responses" onClose={vi.fn()} />);
+
+    const library = screen.getByRole("complementary", { name: "Reasoning templates" });
+    expect(within(library).getByRole("heading", { name: "Built-in presets" })).toBeInTheDocument();
+    expect(within(library).getByText("DeepSeek · Responses")).toBeInTheDocument();
+    expect(within(library).getByText("GPT · Responses")).toBeInTheDocument();
+    expect(within(library).getByText("DeepSeekV4-Responses")).toBeInTheDocument();
+    expect(within(library).queryByText("Built-in", { exact: true })).not.toBeInTheDocument();
+    expect(within(library).queryByText("No templates yet. Create one or import a JSON file.")).not.toBeInTheDocument();
+    const responsesPreset = within(library).getByText("DeepSeek · Responses").closest(".reasoning-template-builtin-item");
+    expect(responsesPreset).not.toBeNull();
+    expect(within(responsesPreset as HTMLElement).getByRole("button", { name: "DeepSeek · Responses" })).toBeInTheDocument();
+    expect(within(responsesPreset as HTMLElement).queryByRole("button", { name: "View preset" })).not.toBeInTheDocument();
+    expect(within(responsesPreset as HTMLElement).getByRole("button", { name: "Copy and edit" }).querySelector("svg.lucide-copy-plus")).not.toBeNull();
+    expect(within(library).getAllByText("Custom", { exact: false }).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("opens a read-only preview when viewing a built-in preset", async () => {
+    vi.mocked(api.reasoningTemplates).mockResolvedValue({ templates: [...builtInTemplates] });
+    await renderManager(<ReasoningTemplateManager provider="openai_compatible" requestProtocol="chat_completions" onClose={vi.fn()} />);
+
+    const deepseekPreset = screen.getByText("DeepSeek · Chat Completions").closest(".reasoning-template-builtin-item");
+    expect(deepseekPreset).not.toBeNull();
+    fireEvent.click(within(deepseekPreset as HTMLElement).getByRole("button", { name: "DeepSeek · Chat Completions" }));
+
+    expect(screen.getByRole("heading", { name: "DeepSeek · Chat Completions" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Reasoning levels.*4/ })).toBeDisabled();
+    const highLevel = screen.getByRole("region", { name: "Reasoning level 3" });
+    expect(within(highLevel).getByLabelText("Provider parameter")).toHaveValue("reasoning_effort");
+    expect(within(highLevel).getByLabelText("Parameter value")).toHaveValue("high");
+    const presetPreview = document.querySelector(".reasoning-template-preview");
+    expect(presetPreview).not.toBeNull();
+    expect(within(presetPreview as HTMLElement).queryByRole("button", { name: "Copy and edit" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Template name")).toBeDisabled();
+    expect(screen.getAllByLabelText("ID")).toHaveLength(4);
+    screen.getAllByLabelText("ID").forEach((input) => expect(input).toBeDisabled());
+    expect(screen.queryByRole("button", { name: "Save template" })).not.toBeInTheDocument();
+  });
+
+  it("shows shared parameters in a built-in preset preview", async () => {
+    vi.mocked(api.reasoningTemplates).mockResolvedValue({ templates: [...builtInTemplates] });
+    await renderManager(<ReasoningTemplateManager provider="google_genai" requestProtocol="provider_native" onClose={vi.fn()} />);
+
+    const geminiPreset = screen.getAllByText("Gemini", { exact: true })[0].closest(".reasoning-template-builtin-item");
+    expect(geminiPreset).not.toBeNull();
+    fireEvent.click(within(geminiPreset as HTMLElement).getByRole("button", { name: "Gemini" }));
+
+    expect(screen.getByText("Gemini shared parameters")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Parameter value" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Parameter value" })).toBeDisabled();
+  });
+
+  it("keeps an empty Gemini shared-parameter section editable after reopening a preset", async () => {
+    const templatesWithoutGeminiSharedParameters = builtInTemplates.map((template) => template.id === "builtin-gemini"
+      ? { ...template, shared_parameters: undefined }
+      : template);
+    vi.mocked(api.reasoningTemplates).mockResolvedValue({ templates: templatesWithoutGeminiSharedParameters });
+    await renderManager(<ReasoningTemplateManager provider="google_genai" requestProtocol="provider_native" onClose={vi.fn()} />);
+
+    const geminiPreset = screen.getAllByText("Gemini", { exact: true })[0].closest(".reasoning-template-builtin-item");
+    expect(geminiPreset).not.toBeNull();
+    fireEvent.click(within(geminiPreset as HTMLElement).getByRole("button", { name: "Edit preset" }));
+
+    const parameters = screen.getByRole("region", { name: "Gemini shared parameters" });
+    expect(within(parameters).getByRole("button", { name: "Add parameter" })).toBeEnabled();
+    fireEvent.click(within(parameters).getByRole("button", { name: "Add parameter" }));
+    expect(within(parameters).getByLabelText("Provider parameter")).toBeInTheDocument();
+  });
+
+  it("persists deleting the last Gemini shared parameter and allows adding it again after reopening", async () => {
+    const removeEmptySharedParameters = (templates: ReasoningTemplate[]) => templates.map((template) => {
+      if (template.shared_parameters && Object.keys(template.shared_parameters).length === 0) {
+        const { shared_parameters: _sharedParameters, ...withoutSharedParameters } = template;
+        return withoutSharedParameters;
+      }
+      return template;
+    });
+    vi.mocked(api.reasoningTemplates).mockImplementation(async () => ({
+      templates: JSON.parse(localStorage.getItem(storageKey) || "null") || builtInTemplates,
+    }));
+    vi.mocked(api.saveReasoningTemplates).mockImplementation(async (templates) => {
+      const storedTemplates = removeEmptySharedParameters(templates);
+      localStorage.setItem(storageKey, JSON.stringify(storedTemplates));
+      return { templates: storedTemplates };
+    });
+
+    const firstView = await renderManager(<ReasoningTemplateManager provider="google_genai" requestProtocol="provider_native" onClose={vi.fn()} />);
+    const geminiPreset = screen.getAllByText("Gemini", { exact: true })[0].closest(".reasoning-template-builtin-item");
+    expect(geminiPreset).not.toBeNull();
+    fireEvent.click(within(geminiPreset as HTMLElement).getByRole("button", { name: "Edit preset" }));
+    const sharedParameters = screen.getByRole("region", { name: "Gemini shared parameters" });
+    fireEvent.click(within(sharedParameters).getByRole("button", { name: "Remove this parameter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save template" }));
+
+    await waitFor(() => expect(api.saveReasoningTemplates).toHaveBeenCalledOnce());
+    expect(vi.mocked(api.saveReasoningTemplates).mock.calls[0][0].find(({ id }) => id === "builtin-gemini")?.shared_parameters).toEqual({});
+    await screen.findByRole("status");
+    firstView.unmount();
+
+    await renderManager(<ReasoningTemplateManager provider="google_genai" requestProtocol="provider_native" onClose={vi.fn()} />);
+    const reopenedGemini = screen.getAllByText("Gemini", { exact: true })[0].closest(".reasoning-template-builtin-item");
+    expect(reopenedGemini).not.toBeNull();
+    fireEvent.click(within(reopenedGemini as HTMLElement).getByRole("button", { name: "Edit preset" }));
+    const reopenedParameters = screen.getByRole("region", { name: "Gemini shared parameters" });
+    expect(within(reopenedParameters).getByRole("button", { name: "Add parameter" })).toBeEnabled();
+  });
+
+  it("keeps only the active built-in preset highlighted when switching from preview to edit", async () => {
+    vi.mocked(api.reasoningTemplates).mockResolvedValue({ templates: [...builtInTemplates] });
+    await renderManager(<ReasoningTemplateManager provider="openai_compatible" requestProtocol="responses" onClose={vi.fn()} />);
+
+    const claudePreset = screen.getByText("Claude").closest(".reasoning-template-builtin-item");
+    const deepseekResponsesPreset = screen.getByText("DeepSeek · Responses").closest(".reasoning-template-builtin-item");
+    expect(claudePreset).not.toBeNull();
+    expect(deepseekResponsesPreset).not.toBeNull();
+
+    fireEvent.click(within(claudePreset as HTMLElement).getByRole("button", { name: "Claude" }));
+    fireEvent.click(within(deepseekResponsesPreset as HTMLElement).getByRole("button", { name: "Edit preset" }));
+
+    expect(claudePreset).not.toHaveClass("selected");
+    expect(deepseekResponsesPreset).toHaveClass("selected");
+    expect(screen.getByLabelText("Template name")).toHaveValue("DeepSeek Responses");
+  });
+
+  it("moves the highlight when opening another preset from an unsaved edit draft", async () => {
+    vi.mocked(api.reasoningTemplates).mockResolvedValue({ templates: [...builtInTemplates] });
+    await renderManager(<ReasoningTemplateManager provider="openai_compatible" requestProtocol="chat_completions" onClose={vi.fn()} />);
+
+    const claudePreset = screen.getByText("Claude").closest(".reasoning-template-builtin-item");
+    const deepseekPreset = screen.getByText("DeepSeek · Responses").closest(".reasoning-template-builtin-item");
+    expect(claudePreset).not.toBeNull();
+    expect(deepseekPreset).not.toBeNull();
+    fireEvent.click(within(claudePreset as HTMLElement).getByRole("button", { name: "Edit preset" }));
+    fireEvent.click(within(deepseekPreset as HTMLElement).getByRole("button", { name: "DeepSeek · Responses" }));
+
+    expect(claudePreset).not.toHaveClass("selected");
+    expect(deepseekPreset).toHaveClass("selected");
+  });
+
+  it("copies a built-in preset into an editable custom draft", async () => {
+    vi.mocked(api.reasoningTemplates).mockResolvedValue({ templates: [...builtInTemplates] });
+    await renderManager(<ReasoningTemplateManager provider="openai_compatible" requestProtocol="responses" onClose={vi.fn()} />);
+
+    const gptResponsesPreset = screen.getByText("GPT · Responses").closest(".reasoning-template-builtin-item");
+    expect(gptResponsesPreset).not.toBeNull();
+    fireEvent.click(within(gptResponsesPreset as HTMLElement).getByRole("button", { name: "Copy and edit" }));
+
+    expect(await screen.findByLabelText("Template name")).toHaveValue("GPT · Responses (custom)");
+    expect(screen.getAllByLabelText("ID")).toHaveLength(5);
+    expect(screen.getByRole("button", { name: "Save template" })).toBeEnabled();
+    expect(api.saveReasoningTemplates).not.toHaveBeenCalled();
+  });
+
+  it("edits and saves a built-in preset without changing its built-in identity", async () => {
+    vi.mocked(api.reasoningTemplates).mockResolvedValue({ templates: [...builtInTemplates] });
+    await renderManager(<ReasoningTemplateManager provider="openai_compatible" requestProtocol="chat_completions" onClose={vi.fn()} />);
+
+    const deepseekPreset = screen.getByText("DeepSeek · Chat Completions").closest(".reasoning-template-builtin-item");
+    expect(deepseekPreset).not.toBeNull();
+    fireEvent.click(within(deepseekPreset as HTMLElement).getByRole("button", { name: "Edit preset" }));
+    fireEvent.change(screen.getAllByLabelText("Parameter value")[0], { target: { value: "high" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save template" }));
+
+    await waitFor(() => expect(api.saveReasoningTemplates).toHaveBeenCalledOnce());
+    const savedTemplates = vi.mocked(api.saveReasoningTemplates).mock.calls[0][0];
+    const savedBuiltIn = savedTemplates.find(({ id }) => id === "builtin-deepseek-chat-completions");
+    expect(savedBuiltIn?.is_builtin).toBe(true);
+    expect(savedBuiltIn?.levels).toHaveLength(4);
+    expect(savedBuiltIn?.levels[0].parameters).toEqual({ reasoning_effort: "high" });
+    expect(await screen.findByRole("status")).toHaveTextContent("Template saved.");
+    expect(screen.getByRole("button", { name: "Save template" })).toBeEnabled();
   });
 
   it("imports, persists, and exports a valid template with protocol and level order intact", async () => {

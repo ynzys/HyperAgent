@@ -368,7 +368,8 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
         admin_id = _active_account(identity, client, login="admin", role="admin")
         templates = client.get("/api/web/v1/reasoning-templates")
         assert templates.status_code == 200
-        assert templates.json() == {"templates": []}
+        assert len(templates.json()["templates"]) == 6
+        assert all(template["is_builtin"] for template in templates.json()["templates"])
         csrf = {**_csrf(client), "x-hydroagent-runtime-token": "test-admin-token"}
         saved = client.post("/api/web/v1/models", headers=csrf, json={
             "name": "Primary", "provider": "openai_compatible", "base_url": "https://models.example/v1",
@@ -638,7 +639,9 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         assert saved_web.status_code == 200
         assert saved_web.json()["max_search_calls_per_run"] == 9
 
-        shared_templates = [{
+        gemini_template = next(template for template in runtime.reasoning_templates() if template["id"] == "builtin-gemini")
+        gemini_template["shared_parameters"] = {"include_thoughts": False}
+        shared_templates = [gemini_template, {
             "id": "template-1",
             "name": "OpenAI Chat",
             "provider": "openai_compatible",
@@ -650,8 +653,13 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
             headers=_csrf(client), json={"templates": shared_templates},
         )
         assert saved_templates.status_code == 200
-        assert saved_templates.json() == {"templates": shared_templates}
-        assert client.get("/api/web/v1/reasoning-templates").json() == {"templates": shared_templates}
+        persisted_templates = saved_templates.json()["templates"]
+        assert len(persisted_templates) == 7
+        assert next(template for template in persisted_templates if template["id"] == "template-1") == shared_templates[1]
+        saved_gemini = next(template for template in persisted_templates if template["id"] == "builtin-gemini")
+        assert saved_gemini["shared_parameters"] == {"include_thoughts": False}
+        assert saved_gemini["builtin_modified"] is True
+        assert client.get("/api/web/v1/reasoning-templates").json() == {"templates": persisted_templates}
 
         monkeypatch.setenv("DEEPSEEK_API_KEY", "process-deepseek-secret")
         web_settings = client.get("/api/web/v1/admin/settings/web")
@@ -768,7 +776,7 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         assert client.delete(f"/api/web/v1/admin/settings/ocr-profiles/{ocr_id}", headers=_csrf(client)).status_code == 200
 
         _active_account(identity, client, login="ordinary")
-        assert client.get("/api/web/v1/reasoning-templates").json() == {"templates": shared_templates}
+        assert client.get("/api/web/v1/reasoning-templates").json() == {"templates": persisted_templates}
         assert client.put(
             "/api/web/v1/admin/settings/reasoning-templates",
             headers=_csrf(client), json={"templates": []},

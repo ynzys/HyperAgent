@@ -53,7 +53,9 @@ Profile 中的 `ModelParameterConfig` 保存可选等级定义。每个定义包
 | Gemini 公共参数 | Profile 的 `shared_parameters` 与各等级独立，所有等级及「接口默认」请求都会合并这些参数。同名项以公共参数为准；例如 `include_thoughts: true` 可统一请求返回思考摘要，而 `thinking_level` 仍由所选等级分别提供。 |
 | Gemini「接口默认」 | 不发送已配置的 `thinking_level` 等等级参数，仍发送配置的 `shared_parameters`，由 Gemini 模型选择默认思考策略。 |
 | Anthropic 公共思考参数 | Profile 的 `anthropic_shared_parameters` 独立保存 `thinking` JSON，对各推理等级及「接口默认」请求生效；等级仍分别设置 `output_config.effort`。公共参数在等级参数之后合并。 |
+| Gemini / Claude 公共参数默认值 | 打开现有 Profile 时，如果缺少 Gemini 的 `include_thoughts` 或 Claude 的 `thinking`，设置页会预填当前默认值；已有值保留。保存供应商参数后写入 Profile。 |
 | Anthropic 模型世代 | `thinking: {"type":"adaptive","display":"summarized"}` 仅发送给模型 ID 中版本为 5.5 及更新的 Claude 型号；更早型号不接收该公共 `thinking` 对象。等级中其他 `parameters` 仍按配置透传；旧世代的模型参数兼容性不在当前范围内。 |
+| 内置模板 | 等级导入菜单提供 DeepSeek Chat Completions / Responses、GPT Chat Completions / Responses、Gemini、Claude 六个程序内置模板。Gemini 和 Claude 模板分别初始化 `include_thoughts: true` 与 `thinking: {"type":"adaptive","display":"summarized"}` 公共参数。 |
 | DeepSeek 等 OpenAI 兼容端点 | 如端点支持 `reasoning_effort`，就在等级参数中配置该字段和值；`thinking`、`extra_body` 等特殊参数也须按端点文档自行配置，不会由等级名称自动补齐。 |
 | 没有配置等级的模型 | 不显示推理等级选择器，运行时不添加推理等级参数。 |
 
@@ -61,8 +63,8 @@ Profile 中的 `ModelParameterConfig` 保存可选等级定义。每个定义包
 
 ## 5. 当前 UI 行为
 
-- **设置中的模型参数**：模型 Profile 编辑页的推理等级编辑器配置等级 ID、显示文案和参数，可按 OpenAI 兼容协议分别设置；可使用匹配供应商与协议的模板，也可导入或导出等级 JSON。
-- **Anthropic 思考显示**：在 Anthropic 公共参数中将 `thinking` 设为 JSON `{"type":"adaptive","display":"summarized"}`。这会请求可读思考摘要，不返回原始完整思维链。公共参数不随 `low`、`medium`、`high` 等等级重复配置。
+- **设置中的模型参数**：模型 Profile 编辑页的推理等级编辑器可从六个内置模板快速导入供应商等级和参数；Gemini / Claude 模板同时初始化对应公共参数。仍可保存自定义模板，或导入、导出等级 JSON。
+- **Anthropic 思考显示**：Anthropic 公共参数默认预填 `thinking` JSON `{"type":"adaptive","display":"summarized"}`。这会请求可读思考摘要，不返回原始完整思维链。公共参数不随 `low`、`medium`、`high` 等等级重复配置。
 - **模型能力中的默认等级**：在模型目录中选择默认等级，并可按模型排除不适用的等级。Composer 的初始值取所选模型、当前协议对应的默认等级。
 - **聊天输入框**：仅在当前协议配置了推理等级时显示选择器。菜单含已配置等级和「接口默认」；桌面/Web 与移动端的选择状态在应用运行期间均按 conversation ID 保存，不因发送消息或切换会话而清空。
 - **「接口默认」含义**：本次请求不使用 HydroAgent 在模型能力中设置的推理等级，交由供应商接口决定。它不是“模型默认等级”。

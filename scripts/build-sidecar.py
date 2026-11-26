@@ -53,6 +53,8 @@ def main() -> int:
         "--add-data",
         f"{ROOT / 'backend' / 'app' / 'agents'}{os.pathsep}app/agents",
         "--add-data",
+        f"{ROOT / 'backend' / 'app' / 'data' / 'reasoning_templates.json'}{os.pathsep}app/data",
+        "--add-data",
         f"{ROOT / 'product.config.json'}{os.pathsep}.",
         "--distpath",
         str(dist_dir),

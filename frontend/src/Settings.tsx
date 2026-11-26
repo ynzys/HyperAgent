@@ -75,6 +75,26 @@ function isOpenAICompatible(provider: ModelProvider) {
   return provider === "openai_compatible";
 }
 
+function withDefaultPublicParameters(provider: ModelProvider, config: ModelParameterConfig): ModelParameterConfig {
+  if (provider === "google_genai") {
+    const sharedParameters = config.shared_parameters || {};
+    if (Object.hasOwn(sharedParameters, "include_thoughts")) return config;
+    return { ...config, shared_parameters: { ...sharedParameters, include_thoughts: true } };
+  }
+  if (provider === "anthropic") {
+    const sharedParameters = config.anthropic_shared_parameters || {};
+    if (Object.hasOwn(sharedParameters, "thinking")) return config;
+    return {
+      ...config,
+      anthropic_shared_parameters: {
+        ...sharedParameters,
+        thinking: { type: "adaptive", display: "summarized" },
+      },
+    };
+  }
+  return config;
+}
+
 function defaultBaseUrl(provider: ModelProvider) {
   return providerOption(provider).defaultBaseUrl;
 }
@@ -332,7 +352,10 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     setApiKeyVisible(false);
     if (!supplierParametersEditedRef.current) {
       setProfileTemperature(String(selected?.temperature ?? 0.2));
-      const nextParameterConfig = selected?.model_parameter_config || DEFAULT_MODEL_PARAMETER_CONFIG;
+      const nextParameterConfig = withDefaultPublicParameters(
+        nextProvider,
+        selected?.model_parameter_config || DEFAULT_MODEL_PARAMETER_CONFIG,
+      );
       setModelParameterConfig(nextParameterConfig);
     }
     setRequestProtocol(selected?.request_protocol || "chat_completions");
@@ -511,6 +534,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     setSavingRequestProtocol(false);
     markFormEdited();
     setProvider(nextProvider);
+    setModelParameterConfig((current) => withDefaultPublicParameters(nextProvider, current));
     setCatalog(null);
     setCatalogLoading(false);
     setBaseUrl(defaultBaseUrl(nextProvider));
@@ -1369,7 +1393,14 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
                     requestProtocol: provider === "openai_compatible" ? requestProtocol : "provider_native",
                     templates: reasoningTemplates,
                     canManageTemplates: canManageModels,
-                    onImportTemplate: (template) => changeReasoningLevels(template.levels),
+                    onImportTemplate: (template) => {
+                      changeReasoningLevels(template.levels);
+                      if (template.shared_parameters && template.provider === "google_genai") {
+                        changeModelParameterConfig("shared_parameters", template.shared_parameters);
+                      } else if (template.shared_parameters && template.provider === "anthropic") {
+                        changeModelParameterConfig("anthropic_shared_parameters", template.shared_parameters);
+                      }
+                    },
                     onImportLevels: changeReasoningLevels,
                     onManageTemplates: () => { setReasoningTemplateSeedLevels(undefined); setReasoningTemplateManagerOpen(true); },
                     onSaveAsTemplate: () => { setReasoningTemplateSeedLevels(currentReasoningLevels); setReasoningTemplateManagerOpen(true); },

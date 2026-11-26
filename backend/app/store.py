@@ -72,7 +72,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 35
+SCHEMA_VERSION = 36
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 _UNCHANGED = object()
 
@@ -147,6 +147,7 @@ class Store:
         self._connections.conn = self._connect()
 
         self.migrate()
+        self.seed_builtin_reasoning_templates()
 
     def migrate_legacy_api_key_env(self) -> None:
         rows = self.conn.execute("SELECT id, api_key_env FROM model_profiles").fetchall()
@@ -286,6 +287,10 @@ class Store:
               provider TEXT NOT NULL,
               request_protocol TEXT NOT NULL,
               levels_json TEXT NOT NULL,
+              shared_parameters_json TEXT NOT NULL DEFAULT '{}',
+              is_builtin INTEGER NOT NULL DEFAULT 0 CHECK (is_builtin IN (0, 1)),
+              builtin_modified INTEGER NOT NULL DEFAULT 0 CHECK (builtin_modified IN (0, 1)),
+              builtin_order INTEGER NOT NULL DEFAULT 0,
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL
             );
@@ -564,6 +569,16 @@ class Store:
             self.conn.execute("ALTER TABLE agent_service_apps ADD COLUMN manage_integration INTEGER NOT NULL DEFAULT 0")
         if "billing_account_id" not in app_columns:
             self.conn.execute("ALTER TABLE agent_service_apps ADD COLUMN billing_account_id TEXT")
+        reasoning_template_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(reasoning_templates)")}
+        reasoning_template_additions = {
+            "shared_parameters_json": "TEXT NOT NULL DEFAULT '{}'",
+            "is_builtin": "INTEGER NOT NULL DEFAULT 0 CHECK (is_builtin IN (0, 1))",
+            "builtin_modified": "INTEGER NOT NULL DEFAULT 0 CHECK (builtin_modified IN (0, 1))",
+            "builtin_order": "INTEGER NOT NULL DEFAULT 0",
+        }
+        for name, definition in reasoning_template_additions.items():
+            if name not in reasoning_template_columns:
+                self.conn.execute(f"ALTER TABLE reasoning_templates ADD COLUMN {name} {definition}")
         if version < 2:
             self._migrate_model_profiles_to_provider_registry()
         if version < 3:
@@ -1315,6 +1330,10 @@ class Store:
                 "singleton", "default_web_url", "default_project_permission_preset",
                 "web_search_max_calls_per_run", "web_search_provider",
                 "enable_general_purpose_subagent", "persist_im_bindings", "updated_at",
+            },
+            "reasoning_templates": {
+                "id", "name", "provider", "request_protocol", "levels_json", "shared_parameters_json",
+                "is_builtin", "builtin_modified", "builtin_order", "created_at", "updated_at",
             },
             "conversations": {
                 "id", "project_id", "title", "lifecycle_state", "model_profile_id", "model_id",
@@ -4212,31 +4231,152 @@ class Store:
         )
         return settings
 
+    def _builtin_reasoning_template_defaults(self) -> list[dict[str, Any]]:
+        defaults_path = Path(__file__).resolve().parent / "data" / "reasoning_templates.json"
+        with defaults_path.open(encoding="utf-8") as stream:
+            defaults = json.load(stream)
+        if not isinstance(defaults, list):
+            raise RuntimeError("Built-in reasoning templates must be a JSON array")
+        for template in defaults:
+            if not isinstance(template, dict) or not isinstance(template.get("id"), str):
+                raise RuntimeError("A built-in reasoning template has an invalid definition")
+        return defaults
+
+    def seed_builtin_reasoning_templates(self) -> None:
+        timestamp = now()
+        with self.transaction() as conn:
+            for builtin_order, template in enumerate(self._builtin_reasoning_template_defaults()):
+                existing = conn.execute(
+                    "SELECT * FROM reasoning_templates WHERE id = ?",
+                    (template["id"],),
+                ).fetchone()
+                values = (
+                    template["name"],
+                    template["provider"],
+                    template["request_protocol"],
+                    json.dumps(template["levels"], ensure_ascii=False),
+                    json.dumps(template.get("shared_parameters", {}), ensure_ascii=False),
+                )
+                if existing is None:
+                    conn.execute(
+                        """INSERT INTO reasoning_templates
+                           (id, name, provider, request_protocol, levels_json, shared_parameters_json,
+                            is_builtin, builtin_modified, builtin_order, created_at, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?)""",
+                        (template["id"], *values, builtin_order, timestamp, timestamp),
+                    )
+                    continue
+                if not existing["is_builtin"]:
+                    raise RuntimeError(f"Built-in reasoning template ID conflicts with a custom template: {template['id']}")
+                if existing["builtin_modified"]:
+                    continue
+                current_values = (
+                    existing["name"],
+                    existing["provider"],
+                    existing["request_protocol"],
+                    existing["levels_json"],
+                    existing["shared_parameters_json"],
+                )
+                if current_values != values:
+                    conn.execute(
+                        """UPDATE reasoning_templates
+                           SET name = ?, provider = ?, request_protocol = ?, levels_json = ?,
+                               shared_parameters_json = ?, builtin_order = ?, updated_at = ?
+                           WHERE id = ?""",
+                        (*values, builtin_order, timestamp, template["id"]),
+                    )
+
     def reasoning_templates(self) -> list[dict[str, Any]]:
         rows = self.conn.execute(
-            "SELECT id, name, provider, request_protocol, levels_json FROM reasoning_templates ORDER BY created_at, id"
+            """SELECT id, name, provider, request_protocol, levels_json, shared_parameters_json,
+                      is_builtin, builtin_modified
+               FROM reasoning_templates ORDER BY is_builtin DESC, builtin_order, created_at, id"""
         ).fetchall()
-        return [{
-            "id": row["id"],
-            "name": row["name"],
-            "provider": row["provider"],
-            "request_protocol": row["request_protocol"],
-            "levels": json.loads(row["levels_json"]),
-        } for row in rows]
+        templates = []
+        for row in rows:
+            template = {
+                "id": row["id"],
+                "name": row["name"],
+                "provider": row["provider"],
+                "request_protocol": row["request_protocol"],
+                "levels": json.loads(row["levels_json"]),
+            }
+            shared_parameters = json.loads(row["shared_parameters_json"])
+            if shared_parameters or row["provider"] in {"google_genai", "anthropic"}:
+                template["shared_parameters"] = shared_parameters
+            if row["is_builtin"]:
+                template["is_builtin"] = True
+                template["builtin_modified"] = bool(row["builtin_modified"])
+            templates.append(template)
+        return templates
 
     def replace_reasoning_templates(self, templates: list[dict[str, Any]]) -> list[dict[str, Any]]:
         timestamp = now()
+        builtin_defaults = {
+            template["id"]: template
+            for template in self._builtin_reasoning_template_defaults()
+        }
         with self.transaction() as conn:
-            existing = {row["id"]: row["created_at"] for row in conn.execute("SELECT id, created_at FROM reasoning_templates")}
+            existing = {row["id"]: row for row in conn.execute("SELECT * FROM reasoning_templates")}
+            incoming = {template["id"]: dict(template) for template in templates}
+            for template_id, row in existing.items():
+                if row["is_builtin"] and template_id not in incoming:
+                    incoming[template_id] = {
+                        "id": row["id"],
+                        "name": row["name"],
+                        "provider": row["provider"],
+                        "request_protocol": row["request_protocol"],
+                        "levels": json.loads(row["levels_json"]),
+                        "shared_parameters": json.loads(row["shared_parameters_json"]),
+                        "builtin_order": row["builtin_order"],
+                    }
             conn.execute("DELETE FROM reasoning_templates")
-            for template in templates:
+            for template in incoming.values():
+                previous = existing.get(template["id"])
+                is_builtin = bool(previous and previous["is_builtin"])
+                builtin_modified = False
+                shared_parameters = template.get("shared_parameters")
+                if shared_parameters is None and is_builtin:
+                    shared_parameters = json.loads(previous["shared_parameters_json"])
+                if is_builtin:
+                    next_content = (
+                        template["name"],
+                        template["provider"],
+                        template["request_protocol"],
+                        json.dumps(template["levels"], ensure_ascii=False),
+                        json.dumps(shared_parameters or {}, ensure_ascii=False),
+                    )
+                    default = builtin_defaults.get(template["id"])
+                    if default is not None:
+                        comparison_content = (
+                            default["name"],
+                            default["provider"],
+                            default["request_protocol"],
+                            json.dumps(default["levels"], ensure_ascii=False),
+                            json.dumps(default.get("shared_parameters", {}), ensure_ascii=False),
+                        )
+                    else:
+                        comparison_content = (
+                            previous["name"],
+                            previous["provider"],
+                            previous["request_protocol"],
+                            previous["levels_json"],
+                            previous["shared_parameters_json"],
+                        )
+                        builtin_modified = bool(previous["builtin_modified"])
+                    builtin_modified = builtin_modified or next_content != comparison_content
                 conn.execute(
                     """INSERT INTO reasoning_templates
-                       (id, name, provider, request_protocol, levels_json, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                       (id, name, provider, request_protocol, levels_json, shared_parameters_json,
+                        is_builtin, builtin_modified, builtin_order, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         template["id"], template["name"], template["provider"], template["request_protocol"],
-                        json.dumps(template["levels"], ensure_ascii=False), existing.get(template["id"], timestamp), timestamp,
+                        json.dumps(template["levels"], ensure_ascii=False),
+                        json.dumps(shared_parameters or {}, ensure_ascii=False),
+                        int(is_builtin), int(builtin_modified),
+                        previous["builtin_order"] if previous and is_builtin else 0,
+                        previous["created_at"] if previous else timestamp, timestamp,
                     ),
                 )
         return self.reasoning_templates()

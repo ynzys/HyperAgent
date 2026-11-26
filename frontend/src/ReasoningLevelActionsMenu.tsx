@@ -3,7 +3,7 @@ import { ArrowLeft, Bookmark, BookmarkPlus, Download, FileUp, MoreHorizontal, Up
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { IS_WEB_MODE, viteEnvName } from "./product";
 import type { ModelProvider, ReasoningLevelOption, RequestProtocol } from "./api";
-import { isValidReasoningLevels, type ReasoningTemplate } from "./ReasoningTemplateManager";
+import { BUILT_IN_TEMPLATE_NAME_KEYS, isValidReasoningLevels, isBuiltInReasoningTemplate, type ReasoningTemplate } from "./ReasoningTemplateManager";
 import { useI18n } from "./i18n";
 
 type ReasoningLevelActionsMenuProps = {
@@ -20,7 +20,6 @@ type ReasoningLevelActionsMenuProps = {
 
 const LEVELS_FILE_FORMAT = "hydroagent.reasoning-levels";
 const IS_MOBILE_APP = import.meta.env[viteEnvName("MOBILE_APP")] === "true";
-
 export function ReasoningLevelActionsMenu({ levels, provider, requestProtocol, templates, canManageTemplates, onImportTemplate, onImportLevels, onManageTemplates, onSaveAsTemplate }: ReasoningLevelActionsMenuProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -156,11 +155,14 @@ export function ReasoningLevelActionsMenu({ levels, provider, requestProtocol, t
     {open && <div className={"reasoning-level-actions-popover" + (opensUp ? " opens-up" : "")} role="menu" aria-label={showTemplates ? t("settings.reasoningTemplates") : t("settings.reasoningLevelActions")} onKeyDown={handleMenuKeyDown}>
       {showTemplates ? <>
         <button type="button" role="menuitem" className="reasoning-level-menu-back" onClick={() => setShowTemplates(false)}><ArrowLeft size={15} aria-hidden="true" />{t("settings.backToReasoningActions")}</button>
-        {compatibleTemplates.length ? compatibleTemplates.map((template) => <button key={template.id} type="button" role="menuitem" className="reasoning-level-template-option" onClick={() => { onImportTemplate(template); closeMenu(); }}>
-          <span>{template.name}</span><small>{t("settings.reasoningTemplateLevelCount", { count: template.levels.length })}</small>
-        </button>) : <div className="reasoning-level-menu-empty">{t("settings.noCompatibleReasoningTemplates")}</div>}
+        {compatibleTemplates.length ? compatibleTemplates.map((template) => {
+          const builtInNameKey = BUILT_IN_TEMPLATE_NAME_KEYS[template.id as keyof typeof BUILT_IN_TEMPLATE_NAME_KEYS];
+          return <button key={template.id} type="button" role="menuitem" className="reasoning-level-template-option" onClick={() => { onImportTemplate(template); closeMenu(); }}>
+            <span>{builtInNameKey ? t(builtInNameKey) : template.name}</span><small>{t(isBuiltInReasoningTemplate(template) ? "settings.builtInTemplateBadge" : "settings.customTemplateBadge")} · {t("settings.reasoningTemplateLevelCount", { count: template.levels.length })}</small>
+          </button>;
+        }) : <div className="reasoning-level-menu-empty">{t("settings.noCompatibleReasoningTemplates")}</div>}
       </> : <>
-        {canManageTemplates && !IS_MOBILE_APP && <button type="button" role="menuitem" onClick={() => { closeMenu(); onManageTemplates(); }}><Bookmark size={15} aria-hidden="true" />{t(templates.length ? "settings.manageReasoningTemplates" : "settings.addReasoningTemplate")}</button>}
+        {canManageTemplates && !IS_MOBILE_APP && <button type="button" role="menuitem" onClick={() => { closeMenu(); onManageTemplates(); }}><Bookmark size={15} aria-hidden="true" />{t(compatibleTemplates.length ? "settings.manageReasoningTemplates" : "settings.addReasoningTemplate")}</button>}
         <button type="button" role="menuitem" onClick={() => setShowTemplates(true)}><Upload size={15} aria-hidden="true" />{t("settings.importReasoningTemplateToProfile")}</button>
         {canManageTemplates && !IS_MOBILE_APP && <>
           <button type="button" role="menuitem" onClick={() => { closeMenu(); onSaveAsTemplate(); }} disabled={!levels.length}><BookmarkPlus size={15} aria-hidden="true" />{t("settings.saveReasoningLevelsAsTemplate")}</button>

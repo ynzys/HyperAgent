@@ -1,0 +1,80 @@
+[
+  {
+    "id": "builtin-deepseek-chat-completions",
+    "name": "DeepSeek Chat Completions",
+    "provider": "openai_compatible",
+    "request_protocol": "chat_completions",
+    "levels": [
+      { "id": "none", "label": "none", "parameters": { "reasoning_effort": "none" } },
+      { "id": "low", "label": "low", "parameters": { "reasoning_effort": "low" } },
+      { "id": "high", "label": "high", "parameters": { "reasoning_effort": "high" } },
+      { "id": "max", "label": "max", "parameters": { "reasoning_effort": "max" } }
+    ]
+  },
+  {
+    "id": "builtin-deepseek-responses",
+    "name": "DeepSeek Responses",
+    "provider": "openai_compatible",
+    "request_protocol": "responses",
+    "levels": [
+      { "id": "none", "label": "none", "parameters": { "reasoning": { "effort": "none" } } },
+      { "id": "low", "label": "low", "parameters": { "reasoning": { "effort": "low" } } },
+      { "id": "high", "label": "high", "parameters": { "reasoning": { "effort": "high" } } },
+      { "id": "max", "label": "max", "parameters": { "reasoning": { "effort": "max" } } }
+    ]
+  },
+  {
+    "id": "builtin-gpt-chat-completions",
+    "name": "GPT Chat Completions",
+    "provider": "openai_compatible",
+    "request_protocol": "chat_completions",
+    "levels": [
+      { "id": "none", "label": "none", "parameters": { "reasoning_effort": "none" } },
+      { "id": "low", "label": "low", "parameters": { "reasoning_effort": "low" } },
+      { "id": "medium", "label": "medium", "parameters": { "reasoning_effort": "medium" } },
+      { "id": "high", "label": "high", "parameters": { "reasoning_effort": "high" } },
+      { "id": "xhigh", "label": "xhigh", "parameters": { "reasoning_effort": "xhigh" } }
+    ]
+  },
+  {
+    "id": "builtin-gpt-responses",
+    "name": "GPT Responses",
+    "provider": "openai_compatible",
+    "request_protocol": "responses",
+    "levels": [
+      { "id": "none", "label": "none", "parameters": { "reasoning": { "effort": "none" } } },
+      { "id": "low", "label": "low", "parameters": { "reasoning": { "effort": "low" } } },
+      { "id": "medium", "label": "medium", "parameters": { "reasoning": { "effort": "medium" } } },
+      { "id": "high", "label": "high", "parameters": { "reasoning": { "effort": "high" } } },
+      { "id": "xhigh", "label": "xhigh", "parameters": { "reasoning": { "effort": "xhigh" } } }
+    ]
+  },
+  {
+    "id": "builtin-gemini",
+    "name": "Gemini",
+    "provider": "google_genai",
+    "request_protocol": "provider_native",
+    "shared_parameters": { "include_thoughts": true },
+    "levels": [
+      { "id": "minimal", "label": "minimal", "parameters": { "thinking_level": "minimal" } },
+      { "id": "low", "label": "low", "parameters": { "thinking_level": "low" } },
+      { "id": "medium", "label": "medium", "parameters": { "thinking_level": "medium" } },
+      { "id": "high", "label": "high", "parameters": { "thinking_level": "high" } },
+      { "id": "xhigh", "label": "xhigh", "parameters": { "thinking_level": "xhigh" } }
+    ]
+  },
+  {
+    "id": "builtin-claude",
+    "name": "Claude",
+    "provider": "anthropic",
+    "request_protocol": "provider_native",
+    "shared_parameters": { "thinking": { "type": "adaptive", "display": "summarized" } },
+    "levels": [
+      { "id": "low", "label": "low", "parameters": { "output_config": { "effort": "low" } } },
+      { "id": "medium", "label": "medium", "parameters": { "output_config": { "effort": "medium" } } },
+      { "id": "high", "label": "high", "parameters": { "output_config": { "effort": "high" } } },
+      { "id": "xhigh", "label": "xhigh", "parameters": { "output_config": { "effort": "xhigh" } } },
+      { "id": "max", "label": "max", "parameters": { "output_config": { "effort": "max" } } }
+    ]
+  }
+]

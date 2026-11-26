@@ -30,7 +30,7 @@ from email.message import EmailMessage
 from email.utils import formataddr
 from pathlib import Path
 from smtplib import SMTP, SMTP_SSL
-from typing import Callable, Literal
+from typing import Any, Callable, Literal
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -332,6 +332,9 @@ class WebReasoningTemplate(BaseModel):
     provider: ModelProvider
     request_protocol: RequestProtocol
     levels: list[ReasoningLevelOption] = Field(min_length=1, max_length=100)
+    shared_parameters: dict[str, Any] | None = None
+    is_builtin: bool = False
+    builtin_modified: bool = False
 
     @model_validator(mode="after")
     def validate_protocol_and_levels(self) -> "WebReasoningTemplate":

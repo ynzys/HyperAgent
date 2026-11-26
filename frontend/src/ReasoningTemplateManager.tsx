@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, Plus, Trash2, Upload, X } from "lucide-react";
+import { CopyPlus, Download, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { api, type ModelProvider, type ReasoningLevelOption, type RequestProtocol } from "./api";
 import { ModalShell } from "./Modal";
@@ -13,7 +13,23 @@ export type ReasoningTemplate = {
   provider: ModelProvider;
   request_protocol: RequestProtocol;
   levels: ReasoningLevelOption[];
+  shared_parameters?: Record<string, unknown>;
+  is_builtin?: boolean;
+  builtin_modified?: boolean;
 };
+
+export const BUILT_IN_TEMPLATE_NAME_KEYS = {
+  "builtin-deepseek-chat-completions": "settings.builtinDeepseekChatTemplate",
+  "builtin-deepseek-responses": "settings.builtinDeepseekResponsesTemplate",
+  "builtin-gpt-chat-completions": "settings.builtinGptChatTemplate",
+  "builtin-gpt-responses": "settings.builtinGptResponsesTemplate",
+  "builtin-gemini": "settings.builtinGeminiTemplate",
+  "builtin-claude": "settings.builtinClaudeTemplate",
+} as const;
+
+export function isBuiltInReasoningTemplate(template: ReasoningTemplate) {
+  return template.is_builtin === true;
+}
 
 type ReasoningTemplateManagerProps = {
   provider: ModelProvider;
@@ -66,6 +82,9 @@ export function isValidReasoningLevels(value: unknown): value is ReasoningLevelO
 function isValidTemplate(template: Partial<ReasoningTemplate>): template is ReasoningTemplate {
   if (!template.name?.trim() || !isProvider(template.provider) || !isProtocol(template.request_protocol)) return false;
   if (template.provider === "openai_compatible" ? template.request_protocol === "provider_native" : template.request_protocol !== "provider_native") return false;
+  if (template.shared_parameters !== undefined
+    && (!template.shared_parameters || typeof template.shared_parameters !== "object" || Array.isArray(template.shared_parameters)
+      || !Object.values(template.shared_parameters).every(isJsonValue))) return false;
   if (!Array.isArray(template.levels) || template.levels.length === 0 || template.levels.length > MAX_REASONING_LEVELS) return false;
 
   return template.levels.length > 0 && isValidReasoningLevels(template.levels);
@@ -77,7 +96,10 @@ function isStoredTemplate(value: unknown): value is ReasoningTemplate {
   if (typeof template.id !== "string" || typeof template.name !== "string"
     || !isProvider(template.provider) || !isProtocol(template.request_protocol)
     || (template.provider === "openai_compatible" ? template.request_protocol === "provider_native" : template.request_protocol !== "provider_native")
-    || !Array.isArray(template.levels) || template.levels.length > 100) return false;
+    || !Array.isArray(template.levels) || template.levels.length > 100
+    || (template.shared_parameters !== undefined
+      && (!template.shared_parameters || typeof template.shared_parameters !== "object" || Array.isArray(template.shared_parameters)
+        || !Object.values(template.shared_parameters).every(isJsonValue)))) return false;
 
   return template.levels.every((level) => Boolean(level
     && typeof level.id === "string"
@@ -176,9 +198,20 @@ function protocolLabel(protocol: RequestProtocol, t: ReturnType<typeof useI18n>[
   return t("settings.providerNativeProtocol");
 }
 
+function supportsSharedReasoningParameters(provider: ModelProvider) {
+  return provider === "google_genai" || provider === "anthropic";
+}
+
+function builtInTemplateLabel(template: ReasoningTemplate, t: ReturnType<typeof useI18n>["t"]) {
+  const nameKey = BUILT_IN_TEMPLATE_NAME_KEYS[template.id as keyof typeof BUILT_IN_TEMPLATE_NAME_KEYS];
+  return nameKey ? t(nameKey) : template.name;
+}
+
 export function ReasoningTemplateManager({ provider, requestProtocol, initialLevels, initialName, onClose }: ReasoningTemplateManagerProps) {
   const { t } = useI18n();
   const [templates, setTemplates] = useState<ReasoningTemplate[]>([]);
+  const builtInTemplates = templates.filter(isBuiltInReasoningTemplate);
+  const customTemplates = templates.filter((template) => !isBuiltInReasoningTemplate(template));
   const [draft, setDraft] = useState<ReasoningTemplate | null>(() => {
     if (initialLevels !== undefined) {
       return {
@@ -197,21 +230,28 @@ export function ReasoningTemplateManager({ provider, requestProtocol, initialLev
       levels: [],
     };
   });
+  const [selectedBuiltInTemplate, setSelectedBuiltInTemplate] = useState<ReasoningTemplate | null>(null);
   const [deleteConfirmationOpen, setDeleteConfirmationOpen] = useState(false);
   const [error, setError] = useState("");
   const [nameError, setNameError] = useState("");
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [templateSaveSucceeded, setTemplateSaveSucceeded] = useState(false);
   const [templateLibraryLoaded, setTemplateLibraryLoaded] = useState(false);
   const [reasoningParametersValid, setReasoningParametersValid] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const savedDraft = templates.find((template) => template.id === draft?.id);
   const isSavedDraft = Boolean(savedDraft);
+  const isBuiltInDraft = Boolean(draft && isBuiltInReasoningTemplate(draft));
+  const activeBuiltInTemplateId = selectedBuiltInTemplate?.id ?? (isBuiltInDraft ? draft?.id : undefined);
 
   useEffect(() => {
     let active = true;
     void loadReasoningTemplates().then((loadedTemplates) => {
       if (!active) return;
       setTemplates(loadedTemplates);
-      setDraft((current) => current && !current.name && current.levels.length === 0 ? loadedTemplates[0] || current : current);
+      setDraft((current) => current && !current.name && current.levels.length === 0
+        ? loadedTemplates.find((template) => !isBuiltInReasoningTemplate(template)) || current
+        : current);
       setTemplateLibraryLoaded(true);
     }).catch((reason) => {
       if (!active) return;
@@ -233,12 +273,44 @@ export function ReasoningTemplateManager({ provider, requestProtocol, initialLev
   }
 
   function addTemplate() {
+    setSelectedBuiltInTemplate(null);
+    setTemplateSaveSucceeded(false);
     setDraft({
       id: createTemplateId(),
       name: "",
       provider,
       request_protocol: provider === "openai_compatible" ? requestProtocol : "provider_native",
       levels: [],
+    });
+    setDeleteConfirmationOpen(false);
+    setError("");
+    setNameError("");
+  }
+
+  function copyBuiltInTemplate(template: ReasoningTemplate) {
+    setSelectedBuiltInTemplate(null);
+    setTemplateSaveSucceeded(false);
+    setDraft({
+      ...template,
+      id: createTemplateId(),
+      name: t("settings.reasoningTemplateCopyName", { name: builtInTemplateLabel(template, t) }),
+      levels: template.levels.map((level) => ({ ...level, parameters: { ...level.parameters } })),
+      shared_parameters: template.shared_parameters ? structuredClone(template.shared_parameters) : undefined,
+      is_builtin: false,
+      builtin_modified: false,
+    });
+    setDeleteConfirmationOpen(false);
+    setError("");
+    setNameError("");
+  }
+
+  function editBuiltInTemplate(template: ReasoningTemplate) {
+    setSelectedBuiltInTemplate(null);
+    setTemplateSaveSucceeded(false);
+    setDraft({
+      ...template,
+      levels: template.levels.map((level) => ({ ...level, parameters: { ...level.parameters } })),
+      shared_parameters: template.shared_parameters ? structuredClone(template.shared_parameters) : undefined,
     });
     setDeleteConfirmationOpen(false);
     setError("");
@@ -277,10 +349,17 @@ export function ReasoningTemplateManager({ provider, requestProtocol, initialLev
     const nextTemplates = templates.some((template) => template.id === saved.id)
       ? templates.map((template) => template.id === saved.id ? saved : template)
       : [...templates, saved];
-    if (await persistTemplates(nextTemplates)) {
-      setDraft(saved);
-      setError("");
-      setNameError("");
+    setSavingTemplate(true);
+    setTemplateSaveSucceeded(false);
+    try {
+      if (await persistTemplates(nextTemplates)) {
+        setDraft(saved);
+        setError("");
+        setNameError("");
+        setTemplateSaveSucceeded(true);
+      }
+    } finally {
+      setSavingTemplate(false);
     }
   }
 
@@ -309,6 +388,7 @@ export function ReasoningTemplateManager({ provider, requestProtocol, initialLev
         name: draft.name,
         provider: draft.provider,
         request_protocol: draft.request_protocol,
+        shared_parameters: draft.shared_parameters,
         levels: draft.levels,
       },
     }, null, 2);
@@ -354,6 +434,9 @@ export function ReasoningTemplateManager({ provider, requestProtocol, initialLev
         name: typeof imported.name === "string" ? imported.name.trim() : "",
         provider: imported.provider,
         request_protocol: imported.request_protocol,
+        shared_parameters: imported.shared_parameters && typeof imported.shared_parameters === "object" && !Array.isArray(imported.shared_parameters)
+          ? imported.shared_parameters as Record<string, unknown>
+          : undefined,
         levels: Array.isArray(imported.levels) ? imported.levels as ReasoningLevelOption[] : [],
       };
       if (!isValidTemplate(template)) throw new Error("invalid");
@@ -366,6 +449,7 @@ export function ReasoningTemplateManager({ provider, requestProtocol, initialLev
       setDraft(template);
       setDeleteConfirmationOpen(false);
       setNameError("");
+      setTemplateSaveSucceeded(false);
     } catch {
       setError(t("settings.reasoningTemplateFileInvalid"));
     } finally {
@@ -402,53 +486,127 @@ export function ReasoningTemplateManager({ provider, requestProtocol, initialLev
         <button type="button" className="reasoning-template-add" onClick={addTemplate} disabled={!templateLibraryLoaded}><Plus size={16} aria-hidden="true" />{t("settings.addReasoningTemplate")}</button>
         <input ref={fileInputRef} className="reasoning-template-file-input" type="file" accept=".json,application/json" disabled={!templateLibraryLoaded} onChange={(event) => { const file = event.target.files?.[0]; if (file) void importTemplate(file); }} />
         <button type="button" className="reasoning-template-add" onClick={() => fileInputRef.current?.click()} disabled={!templateLibraryLoaded}><Upload size={16} aria-hidden="true" />{t("settings.importReasoningTemplate")}</button>
-        {templates.map((template) => <button type="button" key={template.id} className={"reasoning-template-list-item" + (draft?.id === template.id ? " selected" : "")} aria-pressed={draft?.id === template.id} onClick={() => { setDraft(template); setDeleteConfirmationOpen(false); setError(""); setNameError(""); }}>
+        <section className="reasoning-template-builtin-section" aria-label={t("settings.builtInReasoningTemplates")}>
+          <h3>{t("settings.builtInReasoningTemplates")}</h3>
+          {builtInTemplates.map((template) => <div className={"reasoning-template-builtin-item" + (activeBuiltInTemplateId === template.id ? " selected" : "")} key={template.id}>
+            <button type="button" className="reasoning-template-builtin-title" aria-pressed={activeBuiltInTemplateId === template.id} onClick={() => { setSelectedBuiltInTemplate(template); setDeleteConfirmationOpen(false); setError(""); setNameError(""); }}>
+              <span>{builtInTemplateLabel(template, t)}</span>
+            </button>
+            <div className="reasoning-template-builtin-actions">
+              <button type="button" className="reasoning-template-icon-action" aria-label={t("settings.editBuiltInTemplate")} title={t("settings.editBuiltInTemplate")} aria-pressed={!selectedBuiltInTemplate && draft?.id === template.id} onClick={() => editBuiltInTemplate(template)}><Pencil size={16} aria-hidden="true" /></button>
+              <button type="button" className="reasoning-template-icon-action" aria-label={t("settings.copyBuiltInTemplate")} title={t("settings.copyBuiltInTemplate")} onClick={() => copyBuiltInTemplate(template)} disabled={!templateLibraryLoaded}><CopyPlus size={16} aria-hidden="true" /></button>
+            </div>
+          </div>)}
+        </section>
+        {customTemplates.map((template) => <button type="button" key={template.id} className={"reasoning-template-list-item" + (!selectedBuiltInTemplate && draft?.id === template.id ? " selected" : "")} aria-pressed={!selectedBuiltInTemplate && draft?.id === template.id} onClick={() => { setSelectedBuiltInTemplate(null); setDraft(template); setDeleteConfirmationOpen(false); setError(""); setNameError(""); }}>
           <span>{template.name}</span>
-          <small>{providerLabel(template.provider, t)} · {protocolLabel(template.request_protocol, t)}</small>
+          <small>{t("settings.customTemplateBadge")} · {providerLabel(template.provider, t)} · {protocolLabel(template.request_protocol, t)} · {t("settings.reasoningTemplateLevelCount", { count: template.levels.length })}</small>
         </button>)}
-        {!templates.length && <p className="reasoning-template-empty">{t("settings.reasoningTemplateEmpty")}</p>}
       </aside>
       <div className="reasoning-template-editor">
-        {draft ? <>
+        {selectedBuiltInTemplate ? <div className="reasoning-template-preview">
+          <header className="reasoning-template-preview-header">
+            <div>
+              <h3>{builtInTemplateLabel(selectedBuiltInTemplate, t)}</h3>
+              <small>{t("settings.builtInTemplateBadge")} · {providerLabel(selectedBuiltInTemplate.provider, t)} · {protocolLabel(selectedBuiltInTemplate.request_protocol, t)}</small>
+            </div>
+          </header>
+          <p className="reasoning-template-preview-hint">{t("settings.builtInTemplateReadOnlyHint")}</p>
+          <fieldset className="reasoning-template-readonly-fields" disabled>
+            <div className="reasoning-template-name-field">
+              <label htmlFor="reasoning-template-preview-name">{t("settings.reasoningTemplateName")}</label>
+              <input id="reasoning-template-preview-name" value={builtInTemplateLabel(selectedBuiltInTemplate, t)} readOnly />
+            </div>
+            <label>{t("settings.reasoningTemplateProvider")}<select className="settings-select" defaultValue={selectedBuiltInTemplate.provider}>
+              <option value="openai_compatible">{t("settings.openAiCompatible")}</option>
+              <option value="anthropic">{t("settings.anthropic")}</option>
+              <option value="google_genai">{t("settings.gemini")}</option>
+            </select></label>
+            {selectedBuiltInTemplate.provider === "openai_compatible" && <label>{t("settings.requestProtocol")}<select className="settings-select" defaultValue={selectedBuiltInTemplate.request_protocol}>
+              <option value="chat_completions">{t("settings.chatCompletions")}</option>
+              <option value="responses">{t("settings.responses")}</option>
+            </select></label>}
+            <ReasoningLevelEditor
+              levels={selectedBuiltInTemplate.levels}
+              onChange={() => undefined}
+              sharedParameters={supportsSharedReasoningParameters(selectedBuiltInTemplate.provider)
+                ? selectedBuiltInTemplate.shared_parameters || {}
+                : undefined}
+              onSharedParametersChange={() => undefined}
+              sharedParametersLabel={selectedBuiltInTemplate.provider === "google_genai"
+                ? t("settings.sharedProviderParameters")
+                : selectedBuiltInTemplate.provider === "anthropic"
+                  ? t("settings.anthropicSharedParameters")
+                  : undefined}
+              sharedParametersHint={selectedBuiltInTemplate.provider === "google_genai"
+                ? t("settings.sharedProviderParametersHint")
+                : selectedBuiltInTemplate.provider === "anthropic"
+                  ? t("settings.anthropicSharedParametersHint")
+                  : undefined}
+            />
+          </fieldset>
+        </div> : draft ? <>
           <div className="reasoning-template-name-field">
             <label htmlFor="reasoning-template-name">{t("settings.reasoningTemplateName")}</label>
-            <input
+              <input
               id="reasoning-template-name"
               value={draft.name}
+                readOnly={isBuiltInDraft}
               aria-invalid={Boolean(nameError)}
               aria-describedby={nameError ? "reasoning-template-name-error" : undefined}
               onChange={(event) => {
                 const name = event.target.value;
                 setDraft({ ...draft, name });
                 setError("");
+                setTemplateSaveSucceeded(false);
                 setNameError(hasDuplicateTemplateName(templates, name, draft.id) ? t("settings.reasoningTemplateNameDuplicate") : "");
               }}
             />
             {nameError && <span id="reasoning-template-name-error" className="form-error" role="alert">{nameError}</span>}
           </div>
-          <label>{t("settings.reasoningTemplateProvider")}<select className="settings-select" value={draft.provider} onChange={(event) => {
+          <label>{t("settings.reasoningTemplateProvider")}<select className="settings-select" value={draft.provider} disabled={isBuiltInDraft} onChange={(event) => {
             const nextProvider = event.target.value as ModelProvider;
             setDraft({ ...draft, provider: nextProvider, request_protocol: nextProvider === "openai_compatible" ? "chat_completions" : "provider_native" });
+            setTemplateSaveSucceeded(false);
           }}>
             <option value="openai_compatible">{t("settings.openAiCompatible")}</option>
             <option value="anthropic">{t("settings.anthropic")}</option>
             <option value="google_genai">{t("settings.gemini")}</option>
           </select></label>
-          {draft.provider === "openai_compatible" && <label>{t("settings.requestProtocol")}<select className="settings-select" value={draft.request_protocol} onChange={(event) => setDraft({ ...draft, request_protocol: event.target.value as RequestProtocol })}>
+          {draft.provider === "openai_compatible" && <label>{t("settings.requestProtocol")}<select className="settings-select" value={draft.request_protocol} disabled={isBuiltInDraft} onChange={(event) => { setDraft({ ...draft, request_protocol: event.target.value as RequestProtocol }); setTemplateSaveSucceeded(false); }}>
             <option value="chat_completions">{t("settings.chatCompletions")}</option>
             <option value="responses">{t("settings.responses")}</option>
           </select></label>}
-          <ReasoningLevelEditor levels={draft.levels} onChange={(levels) => setDraft({ ...draft, levels })} onParameterValidityChange={setReasoningParametersValid} />
+          <ReasoningLevelEditor
+            levels={draft.levels}
+            onChange={(levels) => { setDraft({ ...draft, levels }); setTemplateSaveSucceeded(false); }}
+            sharedParameters={supportsSharedReasoningParameters(draft.provider)
+              ? draft.shared_parameters || {}
+              : undefined}
+            onSharedParametersChange={(sharedParameters) => { setDraft({ ...draft, shared_parameters: sharedParameters }); setTemplateSaveSucceeded(false); }}
+            sharedParametersLabel={draft.provider === "google_genai"
+              ? t("settings.sharedProviderParameters")
+              : draft.provider === "anthropic"
+                ? t("settings.anthropicSharedParameters")
+                : undefined}
+            sharedParametersHint={draft.provider === "google_genai"
+              ? t("settings.sharedProviderParametersHint")
+              : draft.provider === "anthropic"
+                ? t("settings.anthropicSharedParametersHint")
+                : undefined}
+            onParameterValidityChange={setReasoningParametersValid}
+          />
         </> : <p className="reasoning-template-empty">{t("settings.reasoningTemplateSelect")}</p>}
         {error && <div className="form-error" role="alert">{error}</div>}
       </div>
     </div>
-    {draft && <footer className="reasoning-template-manager-footer">
+    {draft && !selectedBuiltInTemplate && <footer className="reasoning-template-manager-footer">
       {!isSavedDraft && <p className="reasoning-template-save-hint">{t("settings.reasoningTemplateDraftSaveHint")}</p>}
+      {templateSaveSucceeded && <p className="settings-form-success" role="status">{t("settings.reasoningTemplateSaved")}</p>}
       <div className="reasoning-template-manager-actions">
-        {isSavedDraft && <button type="button" className="reasoning-template-delete" onClick={() => setDeleteConfirmationOpen(true)} disabled={deleteConfirmationOpen}><Trash2 size={16} aria-hidden="true" />{t("settings.deleteReasoningTemplate")}</button>}
+        {isSavedDraft && !isBuiltInDraft && <button type="button" className="reasoning-template-delete" onClick={() => setDeleteConfirmationOpen(true)} disabled={deleteConfirmationOpen}><Trash2 size={16} aria-hidden="true" />{t("settings.deleteReasoningTemplate")}</button>}
         {isSavedDraft && <button type="button" onClick={exportTemplate} disabled={!reasoningParametersValid}><Download size={16} aria-hidden="true" />{t("settings.exportReasoningTemplate")}</button>}
-        <button type="button" className="primary" onClick={saveTemplate} disabled={!templateLibraryLoaded || !reasoningParametersValid}>{t("settings.saveReasoningTemplate")}</button>
+        <button type="button" className="primary" onClick={saveTemplate} disabled={!templateLibraryLoaded || !reasoningParametersValid || savingTemplate}>{savingTemplate ? t("common.saving") : t("settings.saveReasoningTemplate")}</button>
       </div>
     </footer>}
   </ModalShell>

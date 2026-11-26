@@ -1740,8 +1740,12 @@ def test_desktop_reasoning_templates_api_persists_to_runtime_database(tmp_path: 
     with TestClient(main.app) as client:
         saved = client.put("/reasoning-templates", headers=headers, json={"templates": [template]})
         assert saved.status_code == 200
-        assert saved.json() == {"templates": [template]}
-        assert client.get("/reasoning-templates").json() == {"templates": [template]}
+        saved_templates = saved.json()["templates"]
+        assert next(item for item in saved_templates if item["id"] == template["id"]) == template
+        assert len(saved_templates) == 7
+        assert client.get("/reasoning-templates").json() == {"templates": saved_templates}
 
     reopened = Store(tmp_path / "data" / "foundation.sqlite3")
-    assert reopened.reasoning_templates() == [template]
+    persisted = reopened.reasoning_templates()
+    assert next(item for item in persisted if item["id"] == template["id"]) == template
+    assert len(persisted) == 7

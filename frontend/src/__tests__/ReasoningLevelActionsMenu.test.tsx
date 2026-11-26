@@ -9,6 +9,22 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
 
 const templates: ReasoningTemplate[] = [
   {
+    id: "builtin-deepseek-chat-completions",
+    name: "DeepSeek Chat Completions",
+    provider: "openai_compatible",
+    request_protocol: "chat_completions",
+    levels: [{ id: "high", label: "High", parameters: { reasoning_effort: "high" } }],
+    is_builtin: true,
+  },
+  {
+    id: "builtin-gpt-chat-completions",
+    name: "GPT Chat Completions",
+    provider: "openai_compatible",
+    request_protocol: "chat_completions",
+    levels: [{ id: "high", label: "High", parameters: { reasoning_effort: "high" } }],
+    is_builtin: true,
+  },
+  {
     id: "chat-template",
     name: "Chat levels",
     provider: "openai_compatible",
@@ -52,11 +68,14 @@ describe("ReasoningLevelActionsMenu", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Import from template" }));
 
     expect(screen.getByRole("menuitem", { name: /Chat levels/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /DeepSeek · Chat Completions/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /GPT · Chat Completions/ })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /Responses levels/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /DeepSeek · Responses/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /Anthropic levels/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("menuitem", { name: /Chat levels/ }));
 
-    expect(onImportTemplate).toHaveBeenCalledWith(templates[0]);
+    expect(onImportTemplate).toHaveBeenCalledWith(templates.find(({ id }) => id === "chat-template"));
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
@@ -116,13 +135,13 @@ describe("ReasoningLevelActionsMenu", () => {
     });
   });
 
-  it("offers to create a template when the template library is empty", () => {
+  it("offers template management when built-in templates are available", () => {
     const onManageTemplates = vi.fn();
     render(<ReasoningLevelActionsMenu
       levels={[]}
       provider="openai_compatible"
       requestProtocol="chat_completions"
-      templates={[]}
+      templates={[templates[0]]}
       canManageTemplates
       onImportTemplate={vi.fn()}
       onImportLevels={vi.fn()}
@@ -131,7 +150,7 @@ describe("ReasoningLevelActionsMenu", () => {
     />);
 
     fireEvent.click(screen.getByRole("button", { name: "Reasoning level actions" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "New template" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Manage templates" }));
 
     expect(onManageTemplates).toHaveBeenCalledOnce();
   });

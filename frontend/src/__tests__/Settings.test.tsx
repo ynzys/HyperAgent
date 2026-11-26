@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Settings } from "../Settings";
 import { SkillSettings } from "../SkillSettings";
-import { ADMIN_ACTION_FEEDBACK_EVENT, api, ApiError, type ModelCatalog, type ModelCapability, type PermissionPolicy, type Profile, type Project, type SkillCatalog } from "../api";
+import { ADMIN_ACTION_FEEDBACK_EVENT, api, ApiError, type ModelCatalog, type ModelCapability, type PermissionPolicy, type Profile, type Project, type ReasoningTemplateRecord, type SkillCatalog } from "../api";
 
 const profile: Profile = {
   id: "profile-1",
@@ -46,12 +46,41 @@ const controlledPolicy: PermissionPolicy = {
   execute: "interrupt",
 };
 
+const builtInTemplates: ReasoningTemplateRecord[] = [
+  {
+    id: "builtin-gemini",
+    name: "Gemini",
+    provider: "google_genai",
+    request_protocol: "provider_native",
+    is_builtin: true,
+    shared_parameters: { include_thoughts: true },
+    levels: ["minimal", "low", "medium", "high", "xhigh"].map((level) => ({
+      id: level,
+      label: level,
+      parameters: { thinking_level: level },
+    })),
+  },
+  {
+    id: "builtin-claude",
+    name: "Claude",
+    provider: "anthropic",
+    request_protocol: "provider_native",
+    is_builtin: true,
+    shared_parameters: { thinking: { type: "adaptive", display: "summarized" } },
+    levels: ["low", "medium", "high", "xhigh", "max"].map((effort) => ({
+      id: effort,
+      label: effort,
+      parameters: { output_config: { effort } },
+    })),
+  },
+];
+
 describe("Settings model capabilities", () => {
   afterEach(() => vi.restoreAllMocks());
 
   function renderSettings(activeProject?: Project, onModelCapabilitySaved?: (profileId: string, nextCapability: ModelCapability) => void, initialTab: "basic" | "provider" | "models" = "basic", profiles: Profile[] = [profile], onSaved = vi.fn().mockResolvedValue(undefined)) {
     vi.spyOn(api, "publisherServiceStatus").mockResolvedValue({ state: "stopped", port: 8770 });
-    vi.spyOn(api, "reasoningTemplates").mockResolvedValue({ templates: [] });
+    vi.spyOn(api, "reasoningTemplates").mockResolvedValue({ templates: builtInTemplates });
     const view = render(<Settings profiles={profiles} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onModelCapabilitySaved={onModelCapabilitySaved} onPermissionSaved={vi.fn()} />);
     if (initialTab !== "basic") fireEvent.click(screen.getByRole("tab", { name: initialTab === "models" ? "Model capabilities" : "Provider parameters" }));
     return view;
@@ -429,6 +458,98 @@ describe("Settings model capabilities", () => {
     })));
   });
 
+  it.each([
+    {
+      provider: "google_genai" as const,
+      model: "gemini-4-neon",
+      regionName: "Gemini shared parameters",
+      parameterName: "include_thoughts",
+      parameterValue: true,
+      configKey: "shared_parameters" as const,
+    },
+    {
+      provider: "anthropic" as const,
+      model: "claude-sonnet-5-5",
+      regionName: "Anthropic shared parameters",
+      parameterName: "thinking",
+      parameterValue: { type: "adaptive", display: "summarized" },
+      configKey: "anthropic_shared_parameters" as const,
+    },
+  ])("prepopulates $regionName on existing profiles with no public parameters", async ({ provider, model, regionName, parameterName, parameterValue, configKey }) => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const saveParameters = vi.spyOn(api, "saveProfileModelParameters").mockResolvedValue(profile);
+    const profileWithoutSharedParameters: Profile = {
+      ...profile,
+      provider,
+      request_protocol: "provider_native",
+      model,
+      model_parameter_config: {
+        temperature_supported: false,
+        temperature_min: 0,
+        temperature_max: 2,
+        temperature_step: 0.1,
+        reasoning_levels: [],
+      },
+    };
+    renderSettings(undefined, undefined, "provider", [profileWithoutSharedParameters]);
+
+    const publicParameters = await screen.findByRole("region", { name: regionName });
+    expect(within(publicParameters).getByLabelText("Provider parameter")).toHaveValue(parameterName);
+    fireEvent.click(screen.getByRole("button", { name: "Save provider parameters" }));
+
+    await waitFor(() => expect(saveParameters).toHaveBeenCalledWith("profile-1", expect.objectContaining({
+      model_parameter_config: expect.objectContaining({
+        [configKey]: { [parameterName]: parameterValue },
+      }),
+    })));
+  });
+
+  it.each([
+    {
+      provider: "google_genai" as const,
+      templateName: "Gemini",
+      shared: { include_thoughts: true },
+      profileParametersKey: "shared_parameters" as const,
+      levels: ["minimal", "low", "medium", "high", "xhigh"],
+    },
+    {
+      provider: "anthropic" as const,
+      templateName: "Claude",
+      shared: { thinking: { type: "adaptive", display: "summarized" } },
+      profileParametersKey: "anthropic_shared_parameters" as const,
+      levels: ["low", "medium", "high", "xhigh", "max"],
+    },
+  ])("imports $templateName built-in levels and public parameters", async ({ provider, templateName, shared, profileParametersKey, levels }) => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const saveParameters = vi.spyOn(api, "saveProfileModelParameters").mockResolvedValue(profile);
+    const configuredProfile: Profile = {
+      ...profile,
+      provider,
+      request_protocol: "provider_native",
+      model: provider === "google_genai" ? "gemini-4-neon" : "claude-sonnet-5-5",
+      model_parameter_config: {
+        temperature_supported: false,
+        temperature_min: 0,
+        temperature_max: 2,
+        temperature_step: 0.1,
+        reasoning_levels: [],
+      },
+    };
+    renderSettings(undefined, undefined, "provider", [configuredProfile]);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Reasoning level actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Import from template" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(templateName) }));
+    fireEvent.click(screen.getByRole("button", { name: "Save provider parameters" }));
+
+    await waitFor(() => expect(saveParameters).toHaveBeenCalledWith("profile-1", expect.objectContaining({
+      model_parameter_config: expect.objectContaining({
+        [profileParametersKey]: shared,
+        reasoning_levels: levels.map((id) => expect.objectContaining({ id })),
+      }),
+    })));
+  });
+
   it("blocks provider-parameter saves while a JSON value is invalid", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const saveParameters = vi.spyOn(api, "saveProfileModelParameters").mockResolvedValue(profile);
@@ -697,12 +818,12 @@ describe("Settings model capabilities", () => {
 
     const toggle = await screen.findByRole("button", { name: "Reasoning levels" });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Add levels for this provider and set the matching parameter names and values.")).toBeInTheDocument();
+    expect(screen.getByText("Click “…” to import a template, or select “Add reasoning level” to add one manually.")).toBeInTheDocument();
 
     fireEvent.click(toggle);
 
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Add levels for this provider and set the matching parameter names and values.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Click “…” to import a template, or select “Add reasoning level” to add one manually.")).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "Add reasoning level" })[0]);
 
     expect(screen.getByRole("button", { name: /Reasoning levels \(1\)/ })).toHaveAttribute("aria-expanded", "true");

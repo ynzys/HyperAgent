@@ -332,6 +332,9 @@ export type ReasoningTemplateRecord = {
   provider: ModelProvider;
   request_protocol: RequestProtocol;
   levels: ReasoningLevelOption[];
+  shared_parameters?: Record<string, unknown>;
+  is_builtin?: boolean;
+  builtin_modified?: boolean;
 };
 export type ReasoningProtocol = "chat_completions" | "responses";
 export type ModelParameterConfig = {

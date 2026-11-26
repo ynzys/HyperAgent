@@ -43,6 +43,12 @@ def test_new_conversation_stores_the_requested_title(tmp_path: Path):
 def test_shared_reasoning_templates_are_persisted_and_replaced_atomically(tmp_path: Path):
     database = tmp_path / "state" / "templates.sqlite3"
     store = Store(database)
+    built_in_templates = store.reasoning_templates()
+    assert len(built_in_templates) == 6
+    assert all(template["is_builtin"] for template in built_in_templates)
+    assert next(template for template in built_in_templates if template["id"] == "builtin-gemini")["shared_parameters"] == {
+        "include_thoughts": True,
+    }
     templates = [{
         "id": "template-1",
         "name": "OpenAI Chat",
@@ -51,12 +57,79 @@ def test_shared_reasoning_templates_are_persisted_and_replaced_atomically(tmp_pa
         "levels": [{"id": "high", "label": "High", "parameters": {"reasoning_effort": "high"}}],
     }]
 
-    assert store.replace_reasoning_templates(templates) == templates
+    saved = store.replace_reasoning_templates(templates)
+    assert next(template for template in saved if template["id"] == "template-1") == templates[0]
+    assert len(saved) == 7
     store.close()
 
     reopened = Store(database)
-    assert reopened.reasoning_templates() == templates
-    assert reopened.replace_reasoning_templates([]) == []
+    persisted = reopened.reasoning_templates()
+    assert next(template for template in persisted if template["id"] == "template-1") == templates[0]
+    assert len(persisted) == 7
+    assert len(reopened.replace_reasoning_templates([])) == 6
+
+
+def test_builtin_reasoning_templates_seed_once_preserve_edits_and_accept_new_defaults(tmp_path: Path):
+    database = tmp_path / "state" / "templates.sqlite3"
+    store = Store(database)
+    defaults = store._builtin_reasoning_template_defaults()
+    gemini = next(template for template in store.reasoning_templates() if template["id"] == "builtin-gemini")
+    custom = {
+        "id": "custom-template",
+        "name": "My custom template",
+        "provider": "openai_compatible",
+        "request_protocol": "chat_completions",
+        "levels": [{"id": "high", "label": "High", "parameters": {"reasoning_effort": "high"}}],
+    }
+    gemini["shared_parameters"] = {}
+    store.replace_reasoning_templates([gemini, custom])
+
+    changed_default = dict(defaults[0])
+    changed_default["name"] = "Updated DeepSeek default"
+    defaults[0] = changed_default
+    changed_gemini_default = dict(next(template for template in defaults if template["id"] == "builtin-gemini"))
+    changed_gemini_default["shared_parameters"] = {"include_thoughts": True}
+    defaults = [changed_default if item["id"] == changed_default["id"] else changed_gemini_default if item["id"] == "builtin-gemini" else item for item in defaults]
+    store._builtin_reasoning_template_defaults = lambda: defaults
+    store.seed_builtin_reasoning_templates()
+
+    seeded = store.reasoning_templates()
+    assert len(seeded) == 7
+    assert next(template for template in seeded if template["id"] == "builtin-deepseek-chat-completions")["name"] == "Updated DeepSeek default"
+    persisted_gemini = next(template for template in seeded if template["id"] == "builtin-gemini")
+    assert persisted_gemini["shared_parameters"] == {}
+    assert persisted_gemini["builtin_modified"] is True
+    assert next(template for template in seeded if template["id"] == "custom-template") == custom
+
+    store.close()
+    reopened = Store(database)
+    assert len(reopened.reasoning_templates()) == 7
+    assert next(template for template in reopened.reasoning_templates() if template["id"] == "builtin-gemini")["shared_parameters"] == {}
+
+
+def test_saving_templates_after_builtin_default_is_retired_does_not_fail(tmp_path: Path):
+    database = tmp_path / "state" / "templates.sqlite3"
+    store = Store(database)
+    templates = store.reasoning_templates()
+    retired_template = next(template for template in templates if template["id"] == "builtin-gemini")
+    remaining_defaults = [template for template in store._builtin_reasoning_template_defaults()
+                          if template["id"] != retired_template["id"]]
+    store._builtin_reasoning_template_defaults = lambda: remaining_defaults
+    store.seed_builtin_reasoning_templates()
+
+    saved = store.replace_reasoning_templates(templates)
+    persisted_retired_template = next(template for template in saved if template["id"] == retired_template["id"])
+    assert persisted_retired_template["shared_parameters"] == retired_template["shared_parameters"]
+    assert persisted_retired_template["is_builtin"] is True
+
+    edited_retired_template = {**persisted_retired_template, "shared_parameters": {}}
+    saved_again = store.replace_reasoning_templates([
+        edited_retired_template if template["id"] == retired_template["id"] else template
+        for template in saved
+    ])
+    persisted_again = next(template for template in saved_again if template["id"] == retired_template["id"])
+    assert persisted_again["shared_parameters"] == {}
+    assert persisted_again["builtin_modified"] is True
 
 
 def test_run_capability_snapshot_revision_is_persisted_and_updated(tmp_path: Path):

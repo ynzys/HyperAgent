@@ -7,11 +7,11 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.
 - 当前桌面/Web 源码版本：`0.2.83`
 - 当前 Android App 版本：`0.2.84`
 - 当前官网版本：`0.1.5`（官网发布流程生成 Windows/macOS 独立下载页和安装帮助页；GitHub Release、Docker 冒烟与 OSS 产物核验完成）。
-- 发布基线提交：`6d0a3996012c2794e095d6f3ae94cac20e6fad68`（内置推理模板可编辑持久化及模型授权修复）
-- 本次桌面发布 tag：`v0.2.83`（待发布；CI 与产物待核验）。
-- 本次 Web 发布 tag：`web-v0.2.83`（待发布；与桌面版使用同一发布提交，CI 与产物待核验）。
-- 桌面 tag：`v0.2.82`（提交 `6d0a3996012c2794e095d6f3ae94cac20e6fad68`；CI run [45739029977](https://github.com/ynzys/HydroAgent/actions/runs/45739029977) 正在构建，产物待核验）。
-- Web tag：`web-v0.2.82`（同一提交；CI run [45739029956](https://github.com/ynzys/HydroAgent/actions/runs/45739029956) 在前端功能测试失败，尚未发布产物；修复纳入 `0.2.83`）。
+- 发布提交：`37fc55d56b5ab7cf53539be32765edb957201a25`（Web Run 时间线事件订阅测试修复）。
+- 桌面发布 tag：`v0.2.83`（发布提交与桌面 CI run [45740030461](https://github.com/ynzys/HydroAgent/actions/runs/45740030461) 成功；Windows x64、macOS Apple Silicon 与 Intel 安装包及更新包已发布）。
+- Web 发布 tag：`web-v0.2.83`（同一提交；Web CI run [45740030602](https://github.com/ynzys/HydroAgent/actions/runs/45740030602) 成功；Linux x86_64 与 aarch64 包、GitHub Release 和 OSS `latest.json` 已核验）。
+- 桌面 tag：`v0.2.82`（提交 `6d0a3996012c2794e095d6f3ae94cac20e6fad68`；CI run [45739029977](https://github.com/ynzys/HydroAgent/actions/runs/45739029977) 已取消，未创建 GitHub Release；后续由全端 `0.2.83` 取代）。
+- Web tag：`web-v0.2.82`（同一提交；CI run [45739029956](https://github.com/ynzys/HydroAgent/actions/runs/45739029956) 在前端功能测试失败，未创建 GitHub Release；修复纳入 `0.2.83`）。
 - 桌面发布 tag：`v0.2.81`（提交 `b1b45cc4f91f226070e2d2d011a1c337153fa398`；CI run [44756623884](https://github.com/ynzys/HydroAgent/actions/runs/44756623884) 成功，Windows x64、macOS Apple Silicon 与 Intel 产物已发布）。
 - Web 发布 tag：`web-v0.2.81`（同一提交；CI run [44756623093](https://github.com/ynzys/HydroAgent/actions/runs/44756623093) 成功，Linux x86_64 与 aarch64 产物及 `latest.json` 已发布）。
 - 桌面发布 tag：`v0.2.80`（提交 `81ab0a382cb3fd60736c3569a8c19da944a77ed9`；CI run [44687953562](https://github.com/ynzys/HydroAgent/actions/runs/44687953562) 成功，Windows x64、macOS Apple Silicon 与 Intel 产物已发布）。

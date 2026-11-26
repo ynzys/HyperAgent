@@ -886,7 +886,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "projects").mockResolvedValue([project]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
-    vi.spyOn(api, "events").mockImplementation((_runId, _handler) => ({ close: vi.fn() }));
+    const events = vi.spyOn(api, "events").mockImplementation((_runId, _handler) => ({ close: vi.fn() }));
     vi.spyOn(api, "conversation").mockResolvedValue({
       ...detail,
       messages: [
@@ -899,6 +899,7 @@ describe("App transcript scrolling", () => {
     await screen.findByText("Existing chat");
     fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
     await screen.findByText("Just chat normally");
+    await waitFor(() => expect(events).toHaveBeenCalledWith("run-1", expect.any(Function)));
 
     expect(screen.getByText("Thinking")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Hide process (0)" })).toBeInTheDocument();

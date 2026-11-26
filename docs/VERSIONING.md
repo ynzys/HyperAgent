@@ -1,15 +1,17 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.2.82` 是 `0.2.0` 运行时基线上的补丁版本；Android App 使用独立标签版本 `0.2.84`。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.2.83` 是 `0.2.0` 运行时基线上的补丁版本；Android App 使用独立标签版本 `0.2.84`。
 
 ## 当前基线
 
-- 当前桌面/Web 源码版本：`0.2.82`
+- 当前桌面/Web 源码版本：`0.2.83`
 - 当前 Android App 版本：`0.2.84`
 - 当前官网版本：`0.1.5`（官网发布流程生成 Windows/macOS 独立下载页和安装帮助页；GitHub Release、Docker 冒烟与 OSS 产物核验完成）。
-- 发布基线提交：`95622a1434a1d367a8ddda7fa76c677b032ac747`（内置推理模板可编辑持久化）
-- 本次桌面发布 tag：`v0.2.82`（待发布；CI 与产物待核验）。
-- 本次 Web 发布 tag：`web-v0.2.82`（待发布；与桌面版使用同一发布提交，CI 与产物待核验）。
+- 发布基线提交：`6d0a3996012c2794e095d6f3ae94cac20e6fad68`（内置推理模板可编辑持久化及模型授权修复）
+- 本次桌面发布 tag：`v0.2.83`（待发布；CI 与产物待核验）。
+- 本次 Web 发布 tag：`web-v0.2.83`（待发布；与桌面版使用同一发布提交，CI 与产物待核验）。
+- 桌面 tag：`v0.2.82`（提交 `6d0a3996012c2794e095d6f3ae94cac20e6fad68`；CI run [45739029977](https://github.com/ynzys/HydroAgent/actions/runs/45739029977) 正在构建，产物待核验）。
+- Web tag：`web-v0.2.82`（同一提交；CI run [45739029956](https://github.com/ynzys/HydroAgent/actions/runs/45739029956) 在前端功能测试失败，尚未发布产物；修复纳入 `0.2.83`）。
 - 桌面发布 tag：`v0.2.81`（提交 `b1b45cc4f91f226070e2d2d011a1c337153fa398`；CI run [44756623884](https://github.com/ynzys/HydroAgent/actions/runs/44756623884) 成功，Windows x64、macOS Apple Silicon 与 Intel 产物已发布）。
 - Web 发布 tag：`web-v0.2.81`（同一提交；CI run [44756623093](https://github.com/ynzys/HydroAgent/actions/runs/44756623093) 成功，Linux x86_64 与 aarch64 产物及 `latest.json` 已发布）。
 - 桌面发布 tag：`v0.2.80`（提交 `81ab0a382cb3fd60736c3569a8c19da944a77ed9`；CI run [44687953562](https://github.com/ynzys/HydroAgent/actions/runs/44687953562) 成功，Windows x64、macOS Apple Silicon 与 Intel 产物已发布）。
@@ -21,7 +23,8 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.
 - 官网 `0.1.3`：统一首页与下载页的视觉布局，补充公司联系二维码和联系信息，优化区块高度与状态标签，并增加回到顶部按钮。
 - 官网 `0.1.4`：首页与下载页 CSS 缓存标记同步到官网版本 `0.1.4`；已完成 Docker 镜像冒烟、GitHub Release 与 OSS 核验。
 - 官网 `0.1.5`：官网发布流程从桌面发行清单生成 Windows/macOS 独立下载页与安装帮助页，并打包进官网 Docker 镜像；GitHub Release、Docker 冒烟与 OSS 产物核验完成。
-- 桌面/Web `0.2.82`：新增 Qwen 实时语音输入及移动端支持；完善推理等级和 Anthropic thinking 摘要；六个内置推理模板改为可持久化定义并允许编辑；修复聊天草稿预览路径插入。
+- 桌面/Web `0.2.83`：修复 Web Run 时间线测试中的异步事件订阅时序。
+- 桌面/Web `0.2.82`：新增 Qwen 实时语音输入及移动端支持；完善推理等级和 Anthropic thinking 摘要；六个内置推理模板改为可持久化定义并允许编辑；修复聊天草稿预览路径插入，并修复普通用户模型授权对配置档主模型的识别。
 - 桌面/Web `0.2.81`：新增 Agent、Skill 与 MCP 配置助手，强化资源包校验、整包更新与同名冲突处理，并支持受项目边界约束的本地包导入。
 - 桌面/Web `0.2.80`：新会话标题在创建时本地化并持久化；新增 Agent 资源管理与来源校验；改进运行取消、工作区布局和预览宽度，并统一界面图标与主题样式。
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)

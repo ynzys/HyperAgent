@@ -39,7 +39,9 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
   const pickerProfiles = directory?.profiles ?? profiles;
   const pickerModelIdsByProfile = directory?.modelIdsByProfile ?? modelIdsByProfile;
   const pendingProfile = pickerProfiles.find((profile) => profile.id === pendingProfileId);
-  const pendingModels = pendingProfile ? pickerModelIdsByProfile[pendingProfile.id] || [] : [];
+  const pendingModels = pendingProfile
+    ? [...new Set([pendingProfile.model, ...(pickerModelIdsByProfile[pendingProfile.id] || [])].filter(Boolean))]
+    : [];
   const isDisabled = disabled || (!pickerProfiles.length && !onRefreshDirectory) || submitting || visionSaving;
   const visionDisabled = disabled || submitting || visionSaving || !selectedProfileId || !selectedModelId || !onVisionStateChange;
   const label = selectedModelId || t("chat.chooseModel");

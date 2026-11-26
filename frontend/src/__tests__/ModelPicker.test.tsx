@@ -35,7 +35,7 @@ describe("ModelPicker", () => {
   it("refreshes Web-authorized profiles before showing the profile menu", async () => {
     const onRefreshDirectory = vi.fn().mockResolvedValue({
       profiles: [profiles[0]],
-      modelIdsByProfile: { deepseek: ["deepseek-v4-flash", "deepseek-v4-pro"] },
+      modelIdsByProfile: { deepseek: ["deepseek-v4-pro", "deepseek-v4-flash"] },
     });
     render(<ModelPicker
       conversationId="conversation-1"
@@ -54,6 +54,10 @@ describe("ModelPicker", () => {
     expect(onRefreshDirectory).toHaveBeenCalledOnce();
     expect(screen.queryByRole("menuitem", { name: "Qwen" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("menuitem", { name: "DeepSeek V4" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "deepseek-v4-flash",
+      "deepseek-v4-pro",
+    ]);
     expect(screen.getByRole("menuitem", { name: "deepseek-v4-pro" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "qwen-2.5-coder" })).not.toBeInTheDocument();
   });

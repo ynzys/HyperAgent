@@ -130,6 +130,7 @@ def main() -> int:
     parser.add_argument("--base-url", required=True, help="Public base URL for installer artifacts")
     parser.add_argument("--out", required=True, type=Path, help="Output download.html path")
     parser.add_argument("--platform", choices=("all", "macos", "windows"), default="all")
+    parser.add_argument("--brand-href", help="Optional destination for the HydroAgent header link")
     args = parser.parse_args()
 
     manifests = [load_manifest(path) for path in args.manifest]
@@ -190,6 +191,7 @@ def main() -> int:
         description=description,
         content=content,
         footer=f"{PRODUCT_NAME} · signed releases · updater-managed",
+        brand_href=args.brand_href,
     )
     args.out.write_text(page, encoding="utf-8")
     print(f"wrote {args.out} for {len(releases)} retained release(s)")

@@ -73,6 +73,8 @@ def test_install_help_uses_shared_release_page_design(tmp_path: Path) -> None:
         str(source),
         "--platform",
         "macos",
+        "--brand-href",
+        "../index.html",
         "--out",
         str(output),
     ]
@@ -89,6 +91,7 @@ def test_install_help_uses_shared_release_page_design(tmp_path: Path) -> None:
     assert ":root { color-scheme: light; --ink:#17242c" in page
     assert 'type="image/svg+xml"' in page
     assert "data:image/svg+xml;base64," in page
+    assert '<a class="brand" href="../index.html" aria-label="HydroAgent 首页">' in page
 
 
 def test_website_release_generates_and_packages_desktop_pages() -> None:
@@ -102,6 +105,7 @@ def test_website_release_generates_and_packages_desktop_pages() -> None:
     assert generation < packaging < docker_build
     assert "gh release download \"$tag\"" in workflow
     assert "--platform \"$platform\"" in workflow
+    assert "--brand-href ../index.html" in workflow
     assert "desktop/ /usr/share/nginx/html/desktop/" in dockerfile
     assert 'href="desktop/windows-download.html"' in download_page
     assert 'href="desktop/macos-download.html"' in download_page
@@ -226,6 +230,8 @@ def test_download_page_offers_install_help_above_the_installers(tmp_path: Path) 
         str(tmp_path),
         "--base-url",
         "https://updates.example.test/hydroagent/releases",
+        "--brand-href",
+        "../index.html",
         "--out",
         str(out),
     ]
@@ -239,6 +245,7 @@ def test_download_page_offers_install_help_above_the_installers(tmp_path: Path) 
     assert page.index('href="macos-install.html"') < releases
     assert page.index('href="windows-install.html"') < releases
     assert page.index("桌面版下载") < page.index('href="macos-install.html"')
+    assert '<a class="brand" href="../index.html" aria-label="HydroAgent 首页">' in page
 
 
 def test_download_page_keeps_long_badge_labels_on_one_line(tmp_path: Path) -> None:

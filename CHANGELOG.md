@@ -6,6 +6,14 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-11-26（官网）
+
+- 官网桌面下载子页与安装帮助页的 HydroAgent 品牌标识可返回官网首页，并随新官网包收录当前桌面版本。
+
+## [0.2.85] - 2026-11-26（Android App）
+
+- 新增 Qwen 实时语音输入，并同步移动端推理等级控制与文件预览改进。
+
 ## [0.2.83] - 2026-11-26（桌面/Web）
 
 - 修复 Web Run 时间线测试中的事件订阅时序，确保发布前功能测试稳定完成。

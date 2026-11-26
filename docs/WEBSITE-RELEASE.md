@@ -26,6 +26,8 @@
 
 官网 `0.1.5` 已完成发布：tag `website-v0.1.5` 指向提交 `1d67d15e163bf01f4b8c9453e39afab302822a7c`，CI run [44710935267](https://github.com/ynzys/HydroAgent/actions/runs/44710935267) 成功，页面生成、Docker 构建与冒烟、OSS 上传、GitHub Release 发布及保留策略清理均通过。官网包 URL 为 `https://hdupdate.myseek.fun/hydroagent/website/releases/website-v0.1.5/HydroAgent-website-0.1.5.zip`，SHA-256 为 `21ca75d546f2de1e2abf8d57a233633b36748acef4aa520b5ef2ee23718c7e6f`，大小为 253,958 字节；ZIP 内包含桌面总览、Windows/macOS 独立下载页和对应安装帮助页，GitHub Release 与 OSS `latest.json` 的 URL、SHA-256 和大小一致。
 
+官网 `0.1.6` 待发布：更新官网生成的桌面下载页与安装帮助页，使页头 HydroAgent 品牌链接返回官网首页；发行页收录桌面 `0.2.83` 及之前保留版本。
+
 ## 发布步骤
 
 1. 检查工作区、目标标签和待发布差异；官网发布只包含官网与官网发布流程所需文件。

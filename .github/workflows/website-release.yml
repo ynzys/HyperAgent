@@ -58,10 +58,11 @@ jobs:
               --dist release-artifacts \
               --base-url "$UPDATE_BASE_URL" \
               --platform "$platform" \
+              --brand-href ../index.html \
               --out "website/desktop/$output"
           done
-          python scripts/make-install-help.py --source scripts/macos-install.html --platform macos --out website/desktop/macos-install.html
-          python scripts/make-install-help.py --source scripts/windows-install.html --platform windows --out website/desktop/windows-install.html
+          python scripts/make-install-help.py --source scripts/macos-install.html --platform macos --brand-href ../index.html --out website/desktop/macos-install.html
+          python scripts/make-install-help.py --source scripts/windows-install.html --platform windows --brand-href ../index.html --out website/desktop/windows-install.html
 
       - name: Validate release tag and prepare package
         shell: bash

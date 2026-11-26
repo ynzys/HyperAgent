@@ -92,6 +92,7 @@ def render_release_page(
     content: str,
     lang: str = "zh-CN",
     footer: str = "HydroAgent · 官方发行渠道",
+    brand_href: str | None = None,
 ) -> str:
     safe_title = html.escape(title)
     safe_lang = html.escape(lang, quote=True)
@@ -99,6 +100,11 @@ def render_release_page(
     safe_heading = html.escape(heading)
     safe_description = html.escape(description)
     safe_footer = html.escape(footer)
+    brand = (
+        f'<a class="brand" href="{html.escape(brand_href, quote=True)}" aria-label="HydroAgent 首页"><span class="brand-mark" aria-hidden="true">H</span><span>HydroAgent</span></a>'
+        if brand_href is not None
+        else '<div class="brand"><span class="brand-mark" aria-hidden="true">H</span><span>HydroAgent</span></div>'
+    )
     return f"""<!doctype html>
 <html lang="{safe_lang}">
 <head>
@@ -111,7 +117,7 @@ def render_release_page(
   <style>{STYLES}</style>
 </head>
 <body>
-  <header class="topbar"><div class="brand"><span class="brand-mark" aria-hidden="true">H</span><span>HydroAgent</span></div><span class="channel">OFFICIAL RELEASES</span></header>
+  <header class="topbar">{brand}<span class="channel">OFFICIAL RELEASES</span></header>
   <section class="hero"><div class="hero-inner"><p class="eyebrow">{safe_eyebrow}</p><h1>{safe_heading}</h1><p>{safe_description}</p></div></section>
   <main>
 {content}

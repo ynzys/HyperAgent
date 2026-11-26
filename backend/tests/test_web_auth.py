@@ -252,6 +252,9 @@ class _ProjectCatalog:
     def side_effect_event_count_for_run(self, _run_id):
         return 0
 
+    def reasoning_event_count_for_run(self, _run_id):
+        return 0
+
     def events_after(self, run_id, sequence):
         return [(1, "completed", {"ok": True})] if run_id == "run-a" else []
 

@@ -1059,10 +1059,12 @@ def create_web_auth_router(
         if runtime_store is None:
             return set(), {}
         profiles = await asyncio.to_thread(runtime_store.model_profiles)
-        models_by_profile = {
-            profile.id: set(await asyncio.to_thread(runtime_store.models_for_profile, profile.id))
-            for profile in profiles
-        }
+        models_by_profile = {}
+        for profile in profiles:
+            model_ids = set(await asyncio.to_thread(runtime_store.models_for_profile, profile.id))
+            if profile.model:
+                model_ids.add(profile.model)
+            models_by_profile[profile.id] = model_ids
         return (
             {model_scope_key(profile_id, model_id) for profile_id, model_ids in models_by_profile.items() for model_id in model_ids},
             models_by_profile,
@@ -1114,10 +1116,12 @@ def create_web_auth_router(
         if runtime_store is None:
             return None
         profiles = await asyncio.to_thread(runtime_store.model_profiles)
-        profile_models = {
-            profile.id: set(await asyncio.to_thread(runtime_store.models_for_profile, profile.id))
-            for profile in profiles
-        }
+        profile_models = {}
+        for profile in profiles:
+            model_ids = set(await asyncio.to_thread(runtime_store.models_for_profile, profile.id))
+            if profile.model:
+                model_ids.add(profile.model)
+            profile_models[profile.id] = model_ids
         saved = await asyncio.to_thread(store.default_model, account_id)
         if saved:
             profile_id, model_id = saved

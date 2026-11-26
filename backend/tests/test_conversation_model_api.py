@@ -116,7 +116,7 @@ def test_model_profile_transport_is_validated_and_used_for_model_discovery(tmp_p
     refreshed = client.post(f"/model-profiles/{profile['id']}/models/refresh")
 
     assert refreshed.status_code == 200
-    assert refreshed.json()["models"] == ["model-a", "model-b"]
+    assert refreshed.json()["models"] == ["model", "model-a", "model-b"]
     assert received == {
         "provider": "openai_compatible",
         "base_url": "https://api.example.test/v1",

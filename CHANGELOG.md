@@ -6,6 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.82] - 2026-11-26（桌面/Web）
+
+- 新增 Qwen 实时语音输入及移动端支持，完善语音计费、取消与订阅清理。
+- 完善推理等级配置和会话级选择行为，支持 Anthropic thinking 摘要。
+- 六个内置推理模板改为可持久化定义，支持编辑并保留用户修改。
+- 修复聊天草稿中预览路径插入行为，并调整发布产物保留策略。
+
 ## [0.2.81] - 2026-11-20（桌面/Web）
 
 - 新增受显式能力授权的 Agent、Skill 与 MCP 配置助手，强化 Skill 和 Agent 包清单及资源文件校验。

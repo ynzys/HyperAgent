@@ -36,6 +36,8 @@ git push origin android-vX.Y.Z
 
 The workflow builds a release APK, verifies its signature, publishes a GitHub Release, and uploads the versioned APK plus `latest.apk`, `latest.json`, and `download.html` to OSS. Android `versionCode` is derived from the numeric version as `MAJOR * 1000000 + MINOR * 10000 + PATCH`.
 
+Android `0.2.85` is published from commit `4275f5e1d8f09790e63e0a4efe254753ce48b297`; CI run [45745054780](https://github.com/ynzys/HydroAgent/actions/runs/45745054780) built and verified the signed APK and uploaded the GitHub Release and OSS download assets. APK SHA-256: `59d89b6fbf2b82dc8702b8eef18e29c072237c22a3d36e5d99cbc47dcb0a8159`.
+
 ## In-App Update
 
 The Android app shows its installed version and a manual update check in Account settings. It reads the Android `latest.json` manifest, compares the numeric `versionCode`, and offers the newer release when one is available. The app downloads the APK over HTTPS, verifies its declared size and SHA-256, then opens Android's package installer. Android may first ask the user to allow HydroAgent to install unknown apps, and the user must confirm installation in the system installer.

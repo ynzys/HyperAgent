@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const nativeUpdate = vi.hoisted(() => {
@@ -125,6 +125,66 @@ describe("update ready state", () => {
     fireEvent.click(screen.getByRole("button", { name: "Restart to finish" }));
     await waitFor(() => expect(nativeUpdate.invoke).toHaveBeenCalledWith("install_downloaded"));
     expect(nativeUpdate.relaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not show an install error when the app exits during the updater command", async () => {
+    nativeUpdate.invoke.mockImplementation((command: string) => {
+      if (command === "get_pending_update") {
+        return Promise.resolve({ version: "0.2.21", body: null });
+      }
+      if (command === "install_downloaded") return Promise.reject("IPC closed during app exit");
+      return Promise.resolve(undefined);
+    });
+    render(<UpdateSettings
+      initialUpdate={{ available: true, version: "0.2.21", currentVersion: "0.2.20", body: null }}
+    />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Restart to finish" }));
+    await act(async () => {
+      await Promise.resolve();
+      window.dispatchEvent(new Event("pagehide"));
+    });
+
+    expect(screen.queryByText("Unable to install the downloaded update")).not.toBeInTheDocument();
+  });
+
+  it("does not show an install error when relaunch closes the app", async () => {
+    nativeUpdate.invoke.mockImplementation((command: string) => {
+      if (command === "get_pending_update") {
+        return Promise.resolve({ version: "0.2.21", body: null });
+      }
+      return Promise.resolve(undefined);
+    });
+    nativeUpdate.relaunch.mockRejectedValue("IPC closed during app restart");
+    render(<UpdateSettings
+      initialUpdate={{ available: true, version: "0.2.21", currentVersion: "0.2.20", body: null }}
+    />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Restart to finish" }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      window.dispatchEvent(new Event("pagehide"));
+    });
+
+    expect(screen.queryByText("Unable to install the downloaded update")).not.toBeInTheDocument();
+  });
+
+  it("preserves the original string when update installation fails", async () => {
+    nativeUpdate.invoke.mockImplementation((command: string) => {
+      if (command === "get_pending_update") {
+        return Promise.resolve({ version: "0.2.21", body: null });
+      }
+      if (command === "install_downloaded") return Promise.reject("Signature verification failed");
+      return Promise.resolve(undefined);
+    });
+    render(<UpdateSettings
+      initialUpdate={{ available: true, version: "0.2.21", currentVersion: "0.2.20", body: null }}
+    />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Restart to finish" }));
+
+    expect(await screen.findByText("Signature verification failed", {}, { timeout: 3000 })).toBeInTheDocument();
   });
 
   it("starts update details collapsed", () => {

@@ -47,10 +47,31 @@ export function useUpdateReadyReload(): {
       clearUpdateProgress();
       await relaunch();
     } catch (reason) {
+      const appIsExiting = await new Promise<boolean>((resolve) => {
+        const timeout = window.setTimeout(() => {
+          window.removeEventListener("pagehide", handlePageHide);
+          resolve(false);
+        }, 1500);
+        function handlePageHide() {
+          window.clearTimeout(timeout);
+          resolve(true);
+        }
+        window.addEventListener("pagehide", handlePageHide, { once: true });
+      });
+      if (appIsExiting) return;
+
       const pending = await getPendingUpdate().catch(() => null);
       setUpdate(pending);
       if (!pending) clearUpdateInstalling();
-      throw new Error((reason as Error).message || "Unable to install the downloaded update");
+      let message = "Unable to install the downloaded update";
+      if (reason instanceof Error) {
+        message = reason.message || message;
+      } else if (typeof reason === "string") {
+        message = reason || message;
+      } else if (typeof reason === "object" && reason !== null && "message" in reason && typeof reason.message === "string") {
+        message = reason.message || message;
+      }
+      throw new Error(message || "Unable to install the downloaded update");
     }
   }
 

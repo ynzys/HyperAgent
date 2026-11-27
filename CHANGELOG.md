@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-11-27（官网）
+
+- 官网下载页同步桌面版 `0.2.84`，更新 Windows 与 macOS 安装包地址并保留最近三个桌面版本。
+
 ## [0.2.84] - 2026-11-27（桌面/Web）
 
 - 新增项目文件理解流水线，扩展附件解析和音频、视频内容处理能力。

@@ -870,7 +870,7 @@ export function MobileApp() {
         </div>}
       </div></header>
       <section className="mobile-transcript" ref={transcriptRef} aria-label={t("mobile.projectMessages")} onScroll={(event) => { const node = event.currentTarget; followTranscriptRef.current = node.scrollHeight - node.clientHeight - node.scrollTop < 48; if (followTranscriptRef.current) locatedConversationRef.current = null; }}>
-        {detail && <MobileChatTranscript detail={detail} modelLabel={activeProfile?.name || PRODUCT_NAME} sending={chat.sending} formatTime={(value) => formatTime(value, locale)} decidingApprovalId={chat.decidingApprovalId} onDecideApproval={(id, decision) => void chat.decideApproval(id, decision)} />}
+        {detail && <MobileChatTranscript detail={detail} modelLabel={activeProfile?.name || PRODUCT_NAME} sending={chat.sending} formatTime={(value) => formatTime(value, locale)} decidingApprovalId={chat.decidingApprovalId} onDecideApproval={(id, decision, fullAccessForRun) => void chat.decideApproval(id, decision, fullAccessForRun)} />}
         {!detail?.messages.length && !running && <div className="mobile-chat-empty"><span className="mobile-chat-empty-mark">{PRODUCT_NAME.slice(0, 1)}</span><strong>{t("mobile.whatToWorkOn")}</strong><small>{t("mobile.connectedService")}</small></div>}
       </section>
       {detail && attachmentsConversationId === detail.conversation.id && <ConversationAttachments key={detail.conversation.id} detail={detail} onClose={() => setAttachmentsConversationId(null)} onLocate={(messageId) => {

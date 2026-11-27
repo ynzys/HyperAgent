@@ -31,4 +31,24 @@ describe("ApprovalCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     expect(onDecide).toHaveBeenCalledWith("approval-1", "approve");
   });
+
+  it("approves and enables full access for the remainder of the Run", () => {
+    const onDecide = vi.fn();
+    render(<ApprovalCard
+      deciding={false}
+      onDecide={onDecide}
+      approval={{
+        id: "approval-1",
+        run_id: "run-1",
+        status: "pending",
+        action_kind: "deepagents.tool-interrupt",
+        action_payload: { tools: [{ name: "read_file", args: { file_path: "/README.md" } }] },
+        requested_at: "2026-08-04T00:00:00Z",
+      }}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve with full access for this Run" }));
+
+    expect(onDecide).toHaveBeenCalledWith("approval-1", "approve", true);
+  });
 });

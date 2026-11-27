@@ -1570,6 +1570,11 @@ class Store:
                 raise KeyError("Conversation not found")
         return policy
 
+    def full_access_permission_policy(self) -> PermissionPolicy:
+        if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
+            return web_permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
+        return permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
+
     def projects(self, state: str = "active") -> list[Project]:
         predicates = {
             "active": "archived_at IS NULL AND removed_at IS NULL",
@@ -3964,12 +3969,27 @@ class Store:
             conn.execute("INSERT INTO approvals VALUES (?, ?, ?, ?, ?, NULL, ?, NULL)", (approval_id, run_id, ApprovalStatus.PENDING, action_kind, json.dumps(payload), timestamp))
         return self.approval(approval_id)
 
-    def decide_approval(self, approval_id: str, approved: bool, decision: str | None = None) -> Approval:
+    def decide_approval(
+        self,
+        approval_id: str,
+        approved: bool,
+        decision: str | None = None,
+        *,
+        run_permission_policy: PermissionPolicy | None = None,
+    ) -> Approval:
         with self.transaction() as conn:
             cursor = conn.execute(
                 "UPDATE approvals SET status = ?, decision = ?, decided_at = ? WHERE id = ? AND status = 'pending'",
                 (ApprovalStatus.APPROVED if approved else ApprovalStatus.REJECTED, decision or ('approved' if approved else 'rejected'), now(), approval_id),
             )
+            if cursor.rowcount == 1 and run_permission_policy is not None:
+                approval = conn.execute("SELECT run_id FROM approvals WHERE id = ?", (approval_id,)).fetchone()
+                updated_run = conn.execute(
+                    "UPDATE runs SET permission_policy_json = ? WHERE id = ? AND status = ?",
+                    (run_permission_policy.model_dump_json(), approval["run_id"], RunStatus.WAITING_APPROVAL),
+                )
+                if updated_run.rowcount != 1:
+                    raise RuntimeError("Run is no longer waiting for approval")
         if cursor.rowcount != 1:
             raise RuntimeError("Approval is no longer pending")
         return self.approval(approval_id)

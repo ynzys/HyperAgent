@@ -99,6 +99,7 @@ export const chat = {
   "chat.toolApprovalRequested": "工具调用请求审批",
   "chat.toolCall": "工具调用",
   "chat.approve": "批准",
+  "chat.approveAndFullAccessRun": "批准并允许本轮完全访问",
   "chat.reject": "拒绝",
   "chat.unavailable": "不可用",
   "chat.contextEstimate": "预估 {prompt} / {limit} 上下文{ratio}",

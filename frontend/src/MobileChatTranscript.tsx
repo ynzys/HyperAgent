@@ -18,7 +18,7 @@ type Props = {
   sending: boolean;
   formatTime: (value: string) => string;
   decidingApprovalId: string | null;
-  onDecideApproval: (id: string, decision: ApprovalDecision) => void;
+  onDecideApproval: (id: string, decision: ApprovalDecision, fullAccessForRun?: boolean) => void;
 };
 
 /** Mobile layout; event parsing and approval controls stay shared with Web. */

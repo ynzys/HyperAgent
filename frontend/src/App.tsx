@@ -1066,13 +1066,15 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     return () => window.clearInterval(timer);
   }, [state.selectedConversationId, selectedConversationHasSchedule]);
 
-  async function decideApproval(approvalId: string, decision: ApprovalDecision) {
+  async function decideApproval(approvalId: string, decision: ApprovalDecision, fullAccessForRun = false) {
     if (!state.conversation) return;
     const conversationId = state.conversation.conversation.id;
     const projectId = state.conversation.conversation.project_id;
     setDecidingApprovalId(approvalId);
     try {
-      const result = await api.decideApproval(approvalId, decision);
+      const result = fullAccessForRun
+        ? await api.decideApproval(approvalId, decision, true)
+        : await api.decideApproval(approvalId, decision);
       applyApprovalUpdate(conversationId, result.approval);
       dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {
         if (current.conversation.id !== conversationId) return current;
@@ -1321,7 +1323,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       onOpenProject={() => IS_WEB_MODE ? setCreateProjectDialogOpen(true) : void workspace.openProject()}
       onPreviewImage={previewMessageImageStable}
       onOpenReference={openMessageReferenceStable}
-      onDecideApproval={(approvalId, decision) => void decideApproval(approvalId, decision)}
+      onDecideApproval={(approvalId, decision, fullAccessForRun) => void decideApproval(approvalId, decision, fullAccessForRun)}
       onToggleSidebar={toggleSidebarCollapse}
       onTogglePreview={() => void workspace.togglePreview()}
       onTogglePreviewMaximized={togglePreviewMaximized}

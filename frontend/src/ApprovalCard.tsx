@@ -6,7 +6,7 @@ import "./ApprovalCard.css";
 type ApprovalCardProps = {
   approval: Approval;
   deciding: boolean;
-  onDecide: (approvalId: string, decision: ApprovalDecision) => void;
+  onDecide: (approvalId: string, decision: ApprovalDecision, fullAccessForRun?: boolean) => void;
 };
 
 export function ApprovalCard({ approval, deciding, onDecide }: ApprovalCardProps) {
@@ -35,6 +35,7 @@ export function ApprovalCard({ approval, deciding, onDecide }: ApprovalCardProps
     </div>
     <div className="approval-card-actions">
       <button type="button" onClick={() => onDecide(approval.id, "approve")} disabled={deciding}>{t("chat.approve")}</button>
+      <button type="button" className="approval-full-access" onClick={() => onDecide(approval.id, "approve", true)} disabled={deciding}>{t("chat.approveAndFullAccessRun")}</button>
       <button type="button" className="approval-reject" onClick={() => onDecide(approval.id, "reject")} disabled={deciding}>{t("chat.reject")}</button>
     </div>
   </section>;

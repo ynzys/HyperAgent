@@ -57,11 +57,13 @@ describe("Web attachment API", () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-compact" }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ compacted: true, summarized_message_count: 4 }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ approval: {}, run: {} }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ approval: {}, run: {} }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(api.compactConversation("chat/1")).resolves.toEqual({ compacted: true, summarized_message_count: 4 });
     await expect(api.decideApproval("approval/1", "approve")).resolves.toEqual({ approval: {}, run: {} });
+    await expect(api.decideApproval("approval/2", "approve", true)).resolves.toEqual({ approval: {}, run: {} });
 
     expect(fetchMock).toHaveBeenNthCalledWith(2,
       `${window.location.origin}/api/web/v1/conversations/chat%2F1/compact`,
@@ -70,6 +72,10 @@ describe("Web attachment API", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(3,
       `${window.location.origin}/api/web/v1/approvals/approval%2F1/decision`,
       expect.objectContaining({ credentials: "include", method: "POST", body: JSON.stringify({ decision: "approve" }) }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(4,
+      `${window.location.origin}/api/web/v1/approvals/approval%2F2/decision`,
+      expect.objectContaining({ credentials: "include", method: "POST", body: JSON.stringify({ decision: "approve", full_access_for_run: true }) }),
     );
     expect(new Headers((fetchMock.mock.calls[2][1] as RequestInit).headers).get("X-HydroAgent-CSRF")).toBe("csrf-compact");
   });

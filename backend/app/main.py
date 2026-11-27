@@ -1797,6 +1797,7 @@ class ApprovalDecisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     decision: ApprovalDecision
+    full_access_for_run: bool = False
 
 
 class ImBindingRequest(BaseModel):
@@ -4780,7 +4781,11 @@ def open_attachment_externally(attachment_id: str):
 @app.post("/approvals/{approval_id}/decision")
 async def decide_approval(approval_id: str, body: ApprovalDecisionRequest):
     try:
-        approval, run = await service.decide_approval(approval_id, body.decision)
+        approval, run = await service.decide_approval(
+            approval_id,
+            body.decision,
+            full_access_for_run=body.full_access_for_run,
+        )
         await im_gateway.update_approval_cards(approval_id, body.decision.value)
         return {"approval": approval, "run": run_summary_response(run)}
     except KeyError as exc:

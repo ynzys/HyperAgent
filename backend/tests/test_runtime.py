@@ -5012,6 +5012,89 @@ def test_deep_agents_controlled_local_shell_read_resumes_the_real_tool_call(tmp_
     assert "The file was read after approval." in "".join(event.payload.get("text", "") for event in resumed)
 
 
+def test_deep_agents_run_full_access_after_approval_does_not_interrupt_next_tool(tmp_path: Path, monkeypatch):
+    import langchain_openai
+
+    (tmp_path / "README.md").write_text("native interrupt test", encoding="utf-8")
+    responses = iter([
+        AIMessage(
+            content="",
+            additional_kwargs={
+                "tool_calls": [{
+                    "id": "call-1",
+                    "type": "function",
+                    "function": {"name": "read_file", "arguments": '{"file_path":"/README.md"}'},
+                }],
+            },
+        ),
+        AIMessage(
+            content="",
+            additional_kwargs={
+                "tool_calls": [{
+                    "id": "call-2",
+                    "type": "function",
+                    "function": {"name": "read_file", "arguments": '{"file_path":"/README.md"}'},
+                }],
+            },
+        ),
+        AIMessage(content="The remaining Run continued with full access."),
+    ])
+
+    def build_model(**_kwargs: Any) -> _ToolBindingFakeModel:
+        return _ToolBindingFakeModel(messages=responses)
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="Test profile",
+        model="test-model",
+        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_configured=True,
+        created_at=now,
+        updated_at=now,
+    )
+    controlled_policy = permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
+    full_access_policy = permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+
+    first = asyncio.run(_collect_runtime_events(adapter, RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="Read the README twice",
+        profile=profile,
+        permission_policy=controlled_policy,
+    )))
+
+    assert [event.kind for event in first] == ["runtime", "tool_interrupt"]
+
+    resumed = asyncio.run(_collect_runtime_events(adapter, RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="",
+        profile=profile,
+        permission_policy=full_access_policy,
+        resume={"decisions": [{"type": "approve"}]},
+    )))
+
+    assert not any(event.kind == "tool_interrupt" for event in resumed)
+    assert sum(event.kind == "tool.completed" for event in resumed) == 2, [
+        (event.kind, event.payload) for event in resumed
+    ]
+    assert resumed[-1].kind == "completed"
+    assert "The remaining Run continued with full access." in "".join(
+        event.payload.get("text", "") for event in resumed
+    )
+
+
 def test_deep_agents_local_shell_interrupt_executes_only_after_approval(tmp_path: Path, monkeypatch):
     import langchain_openai
 

@@ -941,8 +941,8 @@ def test_web_approval_decision_and_compaction_use_owner_scoped_routes(tmp_path):
                 model_dump=lambda mode="json": {"conversation_id": conversation_id, "draft": draft},
             )
 
-        async def decide_approval(self, approval_id, decision):
-            decisions.append((approval_id, decision.value))
+        async def decide_approval(self, approval_id, decision, *, full_access_for_run=False):
+            decisions.append((approval_id, decision.value, full_access_for_run))
             approval = catalog.approval(approval_id)
             decided = SimpleNamespace(**(vars(approval) | {"status": "approved", "decision": decision.value}))
             run = Run(id="run-a", conversation_id="chat-a", trigger_message_id="message-a", sequence=1,
@@ -969,12 +969,16 @@ def test_web_approval_decision_and_compaction_use_owner_scoped_routes(tmp_path):
         store.set_token_price_fen_per_million(100, actor_account_id=alice_id)
         store.adjust_account_balance(alice_id, 100, actor_account_id=alice_id, note="test credit")
         headers = _csrf(client)
-        approved = client.post("/api/web/v1/approvals/approval-a/decision", headers=headers, json={"decision": "approve"})
+        approved = client.post(
+            "/api/web/v1/approvals/approval-a/decision",
+            headers=headers,
+            json={"decision": "approve", "full_access_for_run": True},
+        )
         assert approved.status_code == 200
         assert approved.json()["approval"]["status"] == "approved"
         assert approved.json()["run"]["status"] == "queued"
         assert "never expose" not in approved.text
-        assert decisions == [("approval-a", "approve")]
+        assert decisions == [("approval-a", "approve", True)]
 
         compacted_response = client.post("/api/web/v1/conversations/chat-a/compact", headers=headers)
         assert compacted_response.status_code == 200
@@ -994,7 +998,7 @@ def test_web_approval_decision_and_compaction_use_owner_scoped_routes(tmp_path):
         foreign_compaction = client.post("/api/web/v1/conversations/chat-a/compact", headers=_csrf(client))
         assert foreign_approval.status_code == 404
         assert foreign_compaction.status_code == 404
-        assert decisions == [("approval-a", "approve")]
+        assert decisions == [("approval-a", "approve", True)]
         assert compacted == ["chat-a"]
     finally:
         client.close()

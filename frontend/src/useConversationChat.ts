@@ -113,7 +113,7 @@ export function useConversationChat(sessionKey: string | null, projectId: string
     dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === id ? update(current) : current });
   }
 
-  async function decideApproval(approvalId: string, decision: ApprovalDecision) {
+  async function decideApproval(approvalId: string, decision: ApprovalDecision, fullAccessForRun = false) {
     const id = selectedConversationIdRef.current;
     const approval = state.conversation?.approvals.find((item) => item.id === approvalId && item.status === "pending");
     if (!id || !approval || decidingRef.current) return;
@@ -121,7 +121,9 @@ export function useConversationChat(sessionKey: string | null, projectId: string
     decidingRef.current = approvalId;
     setDecidingApprovalId(approvalId);
     try {
-      const result = await api.decideApproval(approvalId, decision);
+      const result = fullAccessForRun
+        ? await api.decideApproval(approvalId, decision, true)
+        : await api.decideApproval(approvalId, decision);
       if (generation !== lifetime.current) return;
       lifecycle.applyApprovalUpdate(id, result.approval);
       updateDetail(id, (current) => ({

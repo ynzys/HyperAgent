@@ -219,6 +219,7 @@ class WebConversationRenameBody(BaseModel):
 class WebApprovalDecisionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: str = Field(pattern="^(approve|reject)$")
+    full_access_for_run: bool = False
 
 
 class WebConversationOrderBody(BaseModel):
@@ -4204,7 +4205,11 @@ def create_web_auth_router(
             if platform_agent_names and not grant.all_agents and not platform_agent_names.issubset(set(grant.allowed_agents)):
                 raise HTTPException(403, "Run Agent is outside the current authorized scope")
         try:
-            decided, updated_run = await runtime_service.decide_approval(approval_id, ApprovalDecision(body.decision))
+            decided, updated_run = await runtime_service.decide_approval(
+                approval_id,
+                ApprovalDecision(body.decision),
+                full_access_for_run=body.full_access_for_run,
+            )
         except (KeyError, ValueError) as exc:
             raise HTTPException(404, "Approval not found") from exc
         except RuntimeError as exc:

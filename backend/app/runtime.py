@@ -1946,6 +1946,18 @@ def _native_interrupts(policy: PermissionPolicy, *, local_shell: bool) -> dict[s
     return interrupts
 
 
+def _non_interrupting_configs(tool_names: set[str]) -> dict[str, dict[str, Any]]:
+    """Keep the HITL middleware in a resumed graph while auto-approving later tools."""
+
+    def should_interrupt(_request: Any) -> bool:
+        return False
+
+    return {
+        name: {"allowed_decisions": ["approve"], "when": should_interrupt}
+        for name in tool_names
+    }
+
+
 def _external_tool_interrupts(policy: PermissionPolicy, tools: ToolBundle) -> dict[str, bool]:
     """Require approval for selected external tools outside Full access."""
 
@@ -4775,6 +4787,24 @@ class DeepAgentsAdapter:
                         else ()
                     )
                     local_shell = not base_chat
+                    full_access_resume = bool(
+                        request.resume is not None
+                        and policy is not None
+                        and policy.filesystem_read is PermissionDecision.ALLOW
+                        and policy.filesystem_write is PermissionDecision.ALLOW
+                        and (
+                            (
+                                policy.execution_backend.value == "local_shell"
+                                and policy.execute is PermissionDecision.ALLOW
+                            )
+                            or (
+                                policy.execution_backend.value == "filesystem"
+                                and policy.execute is PermissionDecision.DENY
+                                and policy.task is PermissionDecision.ALLOW
+                                and policy.run_agent_script is PermissionDecision.ALLOW
+                            )
+                        )
+                    )
                     parent_skills_enabled = bool(
                         request.skill_sources
                         and request.skill_sources.enabled
@@ -5109,6 +5139,14 @@ class DeepAgentsAdapter:
                                 interrupts = _native_interrupts(policy, local_shell=local_shell) if policy is not None and not base_chat else {}
                                 if policy is not None and not base_chat:
                                     interrupts.update(_external_tool_interrupts(policy, tool_bundle))
+                                if full_access_resume:
+                                    interrupts = _non_interrupting_configs({
+                                        "ls", "read_file", "glob", "grep",
+                                        "write_file", "edit_file", "delete", "delete_file",
+                                        "execute", "task", "run_agent_script",
+                                        *tool_bundle.tool_sources.keys(),
+                                        *agent_tool_bundle.tool_sources.keys(),
+                                    })
                                 if delegate_agent:
                                     delegated_agent_configs: list[dict[str, Any]] = []
                                     subagents = []
@@ -5241,6 +5279,10 @@ class DeepAgentsAdapter:
                                             if isinstance((name := getattr(tool, "name", None)), str)
                                         }
                                         delegated_native_tool_names = frozenset({*delegated_native_tools, *child_tool_names})
+                                        if full_access_resume:
+                                            child_interrupts = _non_interrupting_configs(
+                                                set(delegated_native_tool_names) | set(child_native_names)
+                                            )
                                         agent_middleware: list[Any] = [
                                             _tool_argument_repair_policy(AgentMiddleware),
                                             _portable_history_policy(

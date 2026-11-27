@@ -406,6 +406,58 @@ def test_approval_decision_is_idempotent_after_conversation_permission_changes(t
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    ("mode", "expected_execute"),
+    [("desktop", PermissionDecision.ALLOW), ("web", PermissionDecision.DENY)],
+)
+def test_approval_can_enable_full_access_for_current_run_only(tmp_path: Path, monkeypatch, mode, expected_execute):
+    monkeypatch.setenv("HYDROAGENT_MODE", mode)
+
+    async def scenario() -> None:
+        service, store, _project, conversation, adapter = tool_runtime(tmp_path)
+        original_conversation_policy = store.conversation_permission_policy(conversation.id)
+        _message, run, _queued = await service.start(conversation.id, "Read the project")
+        await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
+        approval = store.conversation_detail(conversation.id).approvals[0]
+
+        decided, resumed = await service.decide_approval(
+            approval.id,
+            ApprovalDecision.APPROVE,
+            full_access_for_run=True,
+        )
+        await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
+
+        full_access_policy = store.full_access_permission_policy()
+        current_run = store.run(run.id)
+        assert decided.status.value == "approved"
+        assert resumed.permission_policy == full_access_policy
+        assert current_run.permission_policy == full_access_policy
+        assert current_run.permission_policy.execute is expected_execute
+        assert store.conversation_permission_policy(conversation.id) == original_conversation_policy
+        assert adapter.requests[-1].permission_policy == full_access_policy
+
+    asyncio.run(scenario())
+
+
+def test_full_access_cannot_be_added_after_an_approval_was_already_decided(tmp_path: Path):
+    async def scenario() -> None:
+        service, store, _project, conversation, _adapter = tool_runtime(tmp_path)
+        _message, run, _queued = await service.start(conversation.id, "Read the project")
+        await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
+        approval = store.conversation_detail(conversation.id).approvals[0]
+
+        await service.decide_approval(approval.id, ApprovalDecision.APPROVE)
+        with pytest.raises(RuntimeError, match="already decided without enabling full access"):
+            await service.decide_approval(
+                approval.id,
+                ApprovalDecision.APPROVE,
+                full_access_for_run=True,
+            )
+        await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
+
+    asyncio.run(scenario())
+
+
 def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(tmp_path: Path):
     async def scenario() -> None:
         service, store, _project, conversation, adapter = tool_runtime(tmp_path)

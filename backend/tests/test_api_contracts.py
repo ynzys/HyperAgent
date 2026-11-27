@@ -633,9 +633,10 @@ def test_decide_approval_returns_public_run_summary(main_app, tmp_path, monkeypa
     _conversation, run = _project_conversation_run(main_app, tmp_path)
     approval = main_app.store.create_approval(run.id, "deepagents.tool-interrupt", {"interrupt": {"action_requests": [{"name": "read_file"}]}})
 
-    async def fake_decide_approval(approval_id, decision):
+    async def fake_decide_approval(approval_id, decision, *, full_access_for_run=False):
         assert approval_id == approval.id
         assert decision.value == "approve"
+        assert full_access_for_run is True
         return approval, run
 
     synced: list[tuple[str, str]] = []
@@ -647,7 +648,10 @@ def test_decide_approval_returns_public_run_summary(main_app, tmp_path, monkeypa
     monkeypatch.setattr(main_app.im_gateway, "update_approval_cards", fake_update_cards)
     client = TestClient(main_app.app)
 
-    response = client.post(f"/approvals/{approval.id}/decision", json={"decision": "approve"})
+    response = client.post(
+        f"/approvals/{approval.id}/decision",
+        json={"decision": "approve", "full_access_for_run": True},
+    )
 
     assert response.status_code == 200
     assert_public_run_summary(response.json()["run"])

@@ -99,6 +99,7 @@ export const chat = {
   "chat.toolApprovalRequested": "Tool approval requested",
   "chat.toolCall": "Tool call",
   "chat.approve": "Approve",
+  "chat.approveAndFullAccessRun": "Approve with full access for this Run",
   "chat.reject": "Reject",
   "chat.unavailable": "Unavailable",
   "chat.contextEstimate": "Est. {prompt} / {limit} context{ratio}",

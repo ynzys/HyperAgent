@@ -841,13 +841,22 @@ class RuntimeService:
         }
         self._publish_runtime_event(payload)
 
-    async def decide_approval(self, approval_id: str, decision: ApprovalDecision):
+    async def decide_approval(
+        self,
+        approval_id: str,
+        decision: ApprovalDecision,
+        *,
+        full_access_for_run: bool = False,
+    ):
         """Resume a Deep Agents tool-call interrupt with its native decision."""
         if self._closing:
             raise RuntimeError("Runtime is shutting down")
+        if full_access_for_run and decision is not ApprovalDecision.APPROVE:
+            raise RuntimeError("Full access can only be enabled while approving")
 
         approval = self.store.approval(approval_id)
         run = self.store.run(approval.run_id)
+        run_permission_policy = self.store.full_access_permission_policy() if full_access_for_run else None
         async with self._lifecycle_lock(run.conversation_id):
             approval = self.store.approval(approval_id)
             run = self.store.run(approval.run_id)
@@ -856,6 +865,8 @@ class RuntimeService:
                     approval.status.value == ("approved" if decision is ApprovalDecision.APPROVE else "rejected")
                     and approval.decision == decision.value
                 ):
+                    if run_permission_policy is not None and run.permission_policy != run_permission_policy:
+                        raise RuntimeError("Approval was already decided without enabling full access for this Run")
                     return approval, run
                 logger.warning(
                     "Approval decision rejected conversation_id=%s run_id=%s approval_id=%s status=%s run_status=%s",
@@ -888,7 +899,12 @@ class RuntimeService:
                 raise RuntimeError("Approval has an invalid Deep Agents interrupt")
 
             try:
-                decided = self.store.decide_approval(approval.id, decision is ApprovalDecision.APPROVE, decision.value)
+                decided = self.store.decide_approval(
+                    approval.id,
+                    decision is ApprovalDecision.APPROVE,
+                    decision.value,
+                    run_permission_policy=run_permission_policy,
+                )
             except RuntimeError:
                 # Separate Runtime processes can race despite each process having its
                 # own lifecycle lock. Only the process that wins this compare-and-set resumes.
@@ -898,8 +914,11 @@ class RuntimeService:
                     current_approval.status.value == ("approved" if decision is ApprovalDecision.APPROVE else "rejected")
                     and current_approval.decision == decision.value
                 ):
+                    if run_permission_policy is not None and current_run.permission_policy != run_permission_policy:
+                        raise RuntimeError("Approval was already decided without enabling full access for this Run")
                     return current_approval, current_run
                 raise
+            run = self.store.run(run.id)
             raw_tool_sources = approval.action_payload.get("tool_sources")
             tool_sources = {
                 name: source

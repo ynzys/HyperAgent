@@ -39,6 +39,48 @@ def test_payment_order_settlement_is_atomic_and_idempotent(tmp_path):
         store.close()
 
 
+def test_access_keys_block_project_deletion_only_while_they_can_access_it(tmp_path):
+    store = WebIdentityStore(tmp_path / "identity.sqlite3")
+    try:
+        account, token = store.create_pending_account(
+            login="key-owner", email="key-owner@example.com", display_name="Key Owner", password="a-long-password-123"
+        )
+        account = store.verify_email(token)
+        store.set_project_owner("project-a", account.id)
+        store.set_service_grant(
+            account.id, api_enabled=True, service_enabled=True, allowed_agents=["writer"],
+            allowed_models=[], monthly_quota=1000, concurrency_limit=1, actor_account_id=account.id,
+        )
+
+        def add_key(key_id, project_ids, expires_at=None):
+            return store.create_service_access_key(
+                account.id, key_id=key_id, secret_hash=f"hash-{key_id}", display_prefix=f"ha.{key_id}.",
+                name=key_id, scopes=["catalog:read"], allowed_agents=None, project_ids=project_ids,
+                expires_at=expires_at, created_by=account.id,
+            )
+
+        add_key("scoped", ["project-a"])
+        add_key("other-project", ["project-b"])
+        assert store.access_keys_for_project(account.id, "project-a") == ["scoped"]
+
+        with store._lock:
+            store._conn.execute("UPDATE service_access_keys SET project_ids=NULL WHERE id='other-project'")
+        assert store.access_keys_for_project(account.id, "project-a") == ["scoped", "other-project"]
+
+        store.revoke_service_access_key(account.id, "scoped", actor_account_id=account.id)
+        assert store.access_keys_for_project(account.id, "project-a") == ["other-project"]
+        store.revoke_service_access_key(account.id, "other-project", actor_account_id=account.id)
+        store.begin_project_deletion(account.id, "project-a")
+        with pytest.raises(IdentityError, match="already in progress"):
+            store.begin_project_deletion(account.id, "project-a")
+        with pytest.raises(IdentityError, match="project is being deleted"):
+            add_key("during-delete", ["project-a"])
+        store.release_project_deletion("project-a")
+        add_key("after-delete-abort", ["project-a"])
+    finally:
+        store.close()
+
+
 def test_subscription_payment_freezes_plan_and_renews_from_current_expiry(tmp_path):
     store = WebIdentityStore(tmp_path / "payment.sqlite3")
     try:
@@ -645,7 +687,7 @@ def test_native_billing_defaults_fill_zero_rates_and_preserve_custom_prices(tmp_
     store._conn.execute(
         "INSERT INTO web_audit_events(id,actor_account_id,action,result,created_at) VALUES('price-configured','account','billing.price.update','success','2026-11-16T00:00:00Z')"
     )
-    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26)")
+    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26,27)")
     store._conn.commit()
     store.close()
 
@@ -672,7 +714,7 @@ def test_native_billing_defaults_repair_legacy_all_zero_prices_after_audit(tmp_p
         "INSERT INTO web_audit_events(id,actor_account_id,action,result,created_at) "
         "VALUES('legacy-price-configured','account','billing.price.update','success','2026-11-16T00:00:00Z')"
     )
-    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26)")
+    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26,27)")
     store._conn.commit()
     store.close()
 

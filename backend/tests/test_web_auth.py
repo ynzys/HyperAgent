@@ -1019,7 +1019,7 @@ def test_web_access_keys_are_one_time_scoped_hashed_and_owner_managed(tmp_path):
     app = FastAPI()
     app.state.web_public_origin = ORIGIN
     app.include_router(create_web_auth_router(
-        store, public_origin=ORIGIN, secure_cookies=False, runtime_store=catalog,
+        store, public_origin=ORIGIN, secure_cookies=False, runtime_store=catalog, runtime_service=_RunService(),
     ))
     client = TestClient(app)
     try:
@@ -1046,6 +1046,14 @@ def test_web_access_keys_are_one_time_scoped_hashed_and_owner_managed(tmp_path):
         assert item["allowed_agents"] == ["writer"]
         assert item["project_ids"] == ["project-a"]
         assert "access_key" not in item and plaintext not in str(item)
+        blocked_archive = client.post("/api/web/v1/projects/project-a/archive", headers=_csrf(client))
+        blocked_remove = client.post("/api/web/v1/projects/project-a/remove", headers=_csrf(client))
+        assert blocked_archive.status_code == 409
+        assert blocked_remove.status_code == 409
+        blocked_delete = client.delete("/api/web/v1/projects/project-a", headers=_csrf(client))
+        assert blocked_delete.status_code == 409
+        assert "CI client" in blocked_delete.json()["detail"]
+        assert "Revoke the project permission" in blocked_delete.json()["detail"]
         row = store._conn.execute("SELECT secret_hash,display_prefix FROM service_access_keys WHERE id=?", (item["id"],)).fetchone()
         assert row["secret_hash"] == digest_token(plaintext)
         assert row["secret_hash"] != plaintext
@@ -1925,10 +1933,23 @@ def test_web_project_resources_are_owner_scoped_with_safe_writes(tmp_path):
     try:
         alice_id = _active_account(store, client, login="alice")
         store.set_project_owner("project-a", alice_id)
+        store.set_service_grant(
+            alice_id, api_enabled=True, service_enabled=True, allowed_agents=["writer"],
+            allowed_models=[], monthly_quota=1000, concurrency_limit=1, actor_account_id=alice_id,
+        )
+        store.create_service_access_key(
+            alice_id, key_id="directory-host", secret_hash="hashed-key", display_prefix="ha.directory-host.",
+            name="Directory host", scopes=["catalog:read"], allowed_agents=["writer"],
+            project_ids=["project-a"], expires_at=None, created_by=alice_id,
+        )
+        protected_directory = project_root / "protected-directory"
+        protected_directory.mkdir()
 
         tree = client.get("/api/web/v1/projects/project-a/tree")
         assert tree.status_code == 200
-        assert {item["path"] for item in tree.json()["items"]} == {"document.pdf", "nested", "notes.txt", "pixel.png", "preview.html"}
+        assert {item["path"] for item in tree.json()["items"]} == {
+            "document.pdf", "nested", "notes.txt", "pixel.png", "preview.html", "protected-directory",
+        }
         metadata = client.get("/api/web/v1/projects/project-a/resources/metadata", params={"path": "notes.txt"})
         assert metadata.status_code == 200
         assert metadata.json() == {"name": "notes.txt", "path": "notes.txt", "kind": "file"}
@@ -1938,6 +1959,21 @@ def test_web_project_resources_are_owner_scoped_with_safe_writes(tmp_path):
         assert content.status_code == 200
         assert content.json()["content"] == '{"ok": true}'
         assert str(project_root) not in content.text
+
+        blocked_directory_delete = client.delete(
+            "/api/web/v1/projects/project-a/resources", headers=_csrf(client),
+            params={"path": "protected-directory"},
+        )
+        assert blocked_directory_delete.status_code == 409
+        assert "Directory host" in blocked_directory_delete.json()["detail"]
+        assert protected_directory.is_dir()
+        store.revoke_service_access_key(alice_id, "directory-host", actor_account_id=alice_id)
+        allowed_directory_delete = client.delete(
+            "/api/web/v1/projects/project-a/resources", headers=_csrf(client),
+            params={"path": "protected-directory"},
+        )
+        assert allowed_directory_delete.status_code == 200
+        assert not protected_directory.exists()
 
         blob = client.get("/api/web/v1/projects/project-a/resources/blob", params={"path": "pixel.png"})
         assert blob.status_code == 200

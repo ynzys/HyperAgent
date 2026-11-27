@@ -220,7 +220,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 26
+    SCHEMA_VERSION = 27
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -972,6 +972,21 @@ class WebIdentityStore:
                     """
                 )
                 version = 26
+            if version < 27:
+                self._conn.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS project_deletion_claims (
+                        project_id TEXT PRIMARY KEY,
+                        owner_account_id TEXT NOT NULL REFERENCES web_accounts(id) ON DELETE CASCADE,
+                        created_at TEXT NOT NULL
+                    );
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(27,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 27
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -2114,6 +2129,7 @@ class WebIdentityStore:
                     raise IdentityError("Account is unavailable")
                 if not account["api_enabled"] or not account["service_enabled"]:
                     raise IdentityError("API and service access must be enabled before creating an access Key")
+                self._require_no_project_deletion_claim(account_id, projects)
                 granted_agents = set(json.loads(account["allowed_agents"] or "[]"))
                 if account["role"] != "admin" and agents is not None and not account["all_agents"] and not set(agents).issubset(granted_agents):
                     raise IdentityError("Access Key Agent scope exceeds the account grant")
@@ -2175,6 +2191,7 @@ class WebIdentityStore:
                     raise IdentityError("Only active access Keys can be updated")
                 if account is None or account["status"] != "active" or not account["api_enabled"] or not account["service_enabled"]:
                     raise IdentityError("API and service access must remain enabled to update an access Key")
+                self._require_no_project_deletion_claim(account_id, projects)
                 granted_agents = set(json.loads(account["allowed_agents"] or "[]"))
                 if account["role"] != "admin" and agents is not None and not account["all_agents"] and not set(agents).issubset(granted_agents):
                     raise IdentityError("Access Key Agent scope exceeds the account grant")
@@ -3201,12 +3218,88 @@ class WebIdentityStore:
             row = self._conn.execute("SELECT owner_account_id FROM web_project_owners WHERE project_id=?", (project_id,)).fetchone()
         return str(row[0]) if row is not None else None
 
+    def access_keys_for_project(self, owner_account_id: str, project_id: str) -> list[str]:
+        """Return active, unexpired access keys that can access a project."""
+        now = _stamp(_utcnow())
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT name,project_ids FROM service_access_keys "
+                "WHERE owner_account_id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)",
+                (owner_account_id, now),
+            ).fetchall()
+        names = []
+        for row in rows:
+            try:
+                allowed_projects = json.loads(row["project_ids"]) if row["project_ids"] is not None else None
+            except (TypeError, json.JSONDecodeError):
+                # Malformed legacy grants are treated as unrestricted for safety.
+                allowed_projects = None
+            if allowed_projects is None or project_id in allowed_projects:
+                names.append(str(row["name"]))
+        return names
+
+    def _require_no_project_deletion_claim(self, owner_account_id: str, project_ids: list[str] | None) -> None:
+        rows = self._conn.execute(
+            "SELECT project_id FROM project_deletion_claims WHERE owner_account_id=?",
+            (owner_account_id,),
+        ).fetchall()
+        claimed = {str(row[0]) for row in rows}
+        if claimed and (project_ids is None or claimed.intersection(project_ids)):
+            raise IdentityError("An API key cannot be granted access while a project is being deleted")
+
+    def begin_project_deletion(self, owner_account_id: str, project_id: str) -> None:
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                owner = self._conn.execute(
+                    "SELECT 1 FROM web_project_owners WHERE project_id=? AND owner_account_id=?",
+                    (project_id, owner_account_id),
+                ).fetchone()
+                if owner is None:
+                    raise KeyError("Project not found")
+                if self._conn.execute(
+                    "SELECT 1 FROM project_deletion_claims WHERE project_id=?", (project_id,)
+                ).fetchone() is not None:
+                    raise IdentityError("Project deletion is already in progress")
+                rows = self._conn.execute(
+                    "SELECT name,project_ids FROM service_access_keys "
+                    "WHERE owner_account_id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)",
+                    (owner_account_id, now),
+                ).fetchall()
+                names = []
+                for row in rows:
+                    try:
+                        allowed_projects = json.loads(row["project_ids"]) if row["project_ids"] is not None else None
+                    except (TypeError, json.JSONDecodeError):
+                        allowed_projects = None
+                    if allowed_projects is None or project_id in allowed_projects:
+                        names.append(str(row["name"]))
+                if names:
+                    raise IdentityError(
+                        "This project is still accessible to API keys (" + ", ".join(names)
+                        + "). Revoke the project permission from those keys before archiving, removing, or deleting it."
+                    )
+                self._conn.execute(
+                    "INSERT INTO project_deletion_claims(project_id,owner_account_id,created_at) VALUES(?,?,?)",
+                    (project_id, owner_account_id, now),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def release_project_deletion(self, project_id: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM project_deletion_claims WHERE project_id=?", (project_id,))
+
     def delete_project_owner(self, project_id: str) -> None:
         with self._lock:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
                 self._conn.execute("DELETE FROM web_project_owners WHERE project_id=?", (project_id,))
                 self._conn.execute("DELETE FROM web_account_project_orders WHERE project_id=?", (project_id,))
+                self._conn.execute("DELETE FROM project_deletion_claims WHERE project_id=?", (project_id,))
                 self._conn.commit()
             except Exception:
                 self._conn.rollback()

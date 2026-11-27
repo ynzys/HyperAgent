@@ -2091,6 +2091,12 @@ def create_web_auth_router(
             raise HTTPException(503, "Project catalog is unavailable")
         await require_owned_project(account, project_id, request)
         try:
+            await asyncio.to_thread(store.begin_project_deletion, account.id, project_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+        except IdentityError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        try:
             project = await asyncio.to_thread(runtime_store.archive_project, project_id)
             notify_catalog_change(account.id, project_id)
             return project_payload(project)
@@ -2098,6 +2104,8 @@ def create_web_auth_router(
             raise HTTPException(404, "Project not found") from exc
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
+        finally:
+            await asyncio.to_thread(store.release_project_deletion, project_id)
 
     @catalog_router.post("/projects/{project_id}/restore")
     async def restore_owned_project(project_id: str, request: Request):
@@ -2125,6 +2133,12 @@ def create_web_auth_router(
         if runtime_service is None:
             raise HTTPException(503, "Project lifecycle is unavailable")
         try:
+            await asyncio.to_thread(store.begin_project_deletion, account.id, project_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+        except IdentityError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        try:
             project = await runtime_service.remove_project(project_id)
             notify_catalog_change(account.id, project_id)
             return project_payload(project)
@@ -2132,6 +2146,8 @@ def create_web_auth_router(
             raise HTTPException(404, "Project not found") from exc
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
+        finally:
+            await asyncio.to_thread(store.release_project_deletion, project_id)
 
     @catalog_router.post("/projects/{project_id}/restore-to-list")
     async def restore_owned_project_to_list(project_id: str, request: Request):
@@ -2159,6 +2175,12 @@ def create_web_auth_router(
         if runtime_service is None:
             raise HTTPException(503, "Project lifecycle is unavailable")
         try:
+            await asyncio.to_thread(store.begin_project_deletion, account.id, project_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+        except IdentityError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        try:
             await runtime_service.delete_project(project_id)
             await asyncio.to_thread(store.delete_project_owner, project_id)
             notify_catalog_change(account.id, project_id)
@@ -2169,6 +2191,8 @@ def create_web_auth_router(
             raise HTTPException(500, "Unable to clear the project runtime state; the project was not deleted.") from exc
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
+        finally:
+            await asyncio.to_thread(store.release_project_deletion, project_id)
 
     @catalog_router.get("/projects/{project_id}/conversations")
     async def list_owned_conversations(project_id: str, request: Request, state: str = "active"):

@@ -13,6 +13,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from .web_authorization import WebAuthorizationService
+from .web_identity import IdentityError
 
 
 _MAX_INLINE_BYTES = 2 * 1024 * 1024
@@ -30,6 +31,7 @@ class WebProjectResourceAccess:
 
     def __init__(self, identity_store, runtime_store, web_project_root: Path | None,
                  authorization: WebAuthorizationService | None = None) -> None:
+        self._identity_store = identity_store
         self._runtime_store = runtime_store
         self._web_project_root = web_project_root
         self._authorization = authorization or WebAuthorizationService(identity_store, runtime_store)
@@ -182,13 +184,21 @@ class WebProjectResourceAccess:
         root, target = self._mutable_target(account_id, project_id, relative_path)
         if target == root:
             raise HTTPException(400, "The project root cannot be deleted as a resource")
+        deletion_claimed = False
         try:
             if target.is_dir():
+                self._identity_store.begin_project_deletion(account_id, project_id)
+                deletion_claimed = True
                 shutil.rmtree(target)
             else:
                 target.unlink()
+        except IdentityError as exc:
+            raise HTTPException(409, str(exc)) from exc
         except OSError as exc:
             raise HTTPException(503, "Unable to delete the resource") from exc
+        finally:
+            if deletion_claimed:
+                self._identity_store.release_project_deletion(project_id)
 
     def tree(self, account_id: str, project_id: str, path: str, offset: int) -> dict[str, object]:
         root = self._project_root(account_id, project_id)

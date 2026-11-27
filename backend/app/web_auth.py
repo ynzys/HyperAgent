@@ -1852,11 +1852,7 @@ def create_web_auth_router(
             parsed_api_origin = urlsplit(str(request.base_url))
             websocket_path = request.url.path.rsplit("/realtime-speech-session", 1)[0] + "/realtime-speech"
             websocket_scheme = "wss" if parsed_origin.scheme == "https" else "ws"
-            websocket_netloc = (
-                parsed_api_origin.netloc
-                if parsed_api_origin.hostname and parsed_api_origin.hostname == parsed_origin.hostname
-                else parsed_origin.netloc
-            )
+            websocket_netloc = parsed_api_origin.netloc
             websocket_url = f"{websocket_scheme}://{websocket_netloc}{websocket_path}"
             response.headers["Cache-Control"] = "no-store"
             return {

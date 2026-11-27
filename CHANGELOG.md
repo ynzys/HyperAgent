@@ -10,6 +10,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 - 移动端同步已批准运行的完整访问控制展示与交互。
 
+## [0.2.86] - 2026-11-27（Web）
+
+- 修复 App WebView 来源与 API 域名不同导致实时语音 WebSocket 地址指向虚拟来源的问题。
+
 ## [0.2.85] - 2026-11-27（Web）
 
 - 完善 Web 账号与 API Key 控制，并支持获批运行请求完整访问权限。

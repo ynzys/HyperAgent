@@ -766,17 +766,18 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         owned_project = runtime.open_project(str(project_path))
         identity.set_project_owner(owned_project.id, admin_id)
         conversation = runtime.create_conversation(owned_project.id)
-        alternate_origin = "https://alternate.example.test"
-        app.state.web_csrf_origins = {ORIGIN, alternate_origin}
+        app_origin = "https://mobile.ha.myseek.fun"
+        api_host = "ha.myseek.fun"
+        app.state.web_csrf_origins = {ORIGIN, app_origin}
         session_route = f"/api/web/v1/conversations/{conversation.id}/realtime-speech-session"
         realtime_session = client.post(
             session_route,
-            headers={**_csrf(client), "origin": alternate_origin},
+            headers={**_csrf(client), "origin": app_origin, "host": api_host},
         )
         assert realtime_session.status_code == 200, realtime_session.text
         websocket_url = realtime_session.json()["websocket_url"]
         assert realtime_session.json()["vad_silence_duration_ms"] == 1200
-        assert websocket_url == f"wss://alternate.example.test/api/web/v1/conversations/{conversation.id}/realtime-speech"
+        assert websocket_url == f"wss://{api_host}/api/web/v1/conversations/{conversation.id}/realtime-speech"
         identity.adjust_account_balance(admin_id, 100, actor_account_id=admin_id, note="test realtime speech credit")
         web_dev_origin = "http://127.0.0.1:7174"
         app.state.web_csrf_origins.add(web_dev_origin)
@@ -799,7 +800,7 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         monkeypatch.setattr(speech_providers, "proxy_qwencloud_realtime", proxy_test_websocket)
         with client.websocket_connect(
             f"/api/web/v1/conversations/{conversation.id}/realtime-speech",
-            headers={"origin": alternate_origin},
+            headers={"origin": app_origin},
         ) as websocket:
             assert websocket.receive_text() == "proxy connected"
 

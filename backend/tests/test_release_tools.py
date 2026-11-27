@@ -108,6 +108,7 @@ def test_website_release_generates_and_packages_desktop_pages() -> None:
     assert "--platform \"$platform\"" in workflow
     assert "--brand-href ../index.html" in workflow
     assert "desktop/ /usr/share/nginx/html/desktop/" in dockerfile
+    assert "back-to-top.js /usr/share/nginx/html/back-to-top.js" in dockerfile
     assert "Publish stable website files to Aliyun OSS" in workflow
     assert 'href="https://hdupdate.myseek.fun/hydroagent/website/desktop/windows-download.html"' in download_page
     assert 'href="https://hdupdate.myseek.fun/hydroagent/website/desktop/macos-download.html"' in download_page

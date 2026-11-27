@@ -9,6 +9,7 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 ## [0.1.8] - 2026-11-27（官网）
 
 - 官网桌面下载入口改用稳定 OSS 地址，桌面发布成功后自动刷新最近三个版本的下载页，后续桌面升级无需重发整套官网包。
+- 修复官网 Docker 镜像未复制回到顶部脚本，确保首页和下载页的按钮可用。
 
 ## [0.1.7] - 2026-11-27（官网）
 

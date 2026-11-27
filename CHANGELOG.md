@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-11-27（官网）
+
+- 官网桌面下载入口改用稳定 OSS 地址，桌面发布成功后自动刷新最近三个版本的下载页，后续桌面升级无需重发整套官网包。
+
 ## [0.1.7] - 2026-11-27（官网）
 
 - 官网下载页同步桌面版 `0.2.84`，更新 Windows 与 macOS 安装包地址并保留最近三个桌面版本。

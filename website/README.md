@@ -20,6 +20,8 @@ HYDROAGENT_SITE_PORT=80 docker compose up -d --build
 
 ## 管理
 
+官网桌面下载页的固定地址为 `https://hdupdate.myseek.fun/hydroagent/website/desktop/index.html`。macOS 与 Windows 页面分别位于 `macos-download.html` 和 `windows-download.html`。成功发布桌面版后，GitHub Actions 会自动更新最近三个桌面版本的页面，官网主下载页指向这些稳定地址。
+
 ```sh
 docker compose logs -f
 docker compose down

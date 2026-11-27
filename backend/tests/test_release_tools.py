@@ -96,6 +96,7 @@ def test_install_help_uses_shared_release_page_design(tmp_path: Path) -> None:
 
 def test_website_release_generates_and_packages_desktop_pages() -> None:
     workflow = (ROOT / ".github" / "workflows" / "website-release.yml").read_text(encoding="utf-8")
+    refresh_workflow = (ROOT / ".github" / "workflows" / "website-desktop-pages.yml").read_text(encoding="utf-8")
     dockerfile = (ROOT / "website" / "Dockerfile").read_text(encoding="utf-8")
     download_page = (ROOT / "website" / "download.html").read_text(encoding="utf-8")
 
@@ -107,8 +108,13 @@ def test_website_release_generates_and_packages_desktop_pages() -> None:
     assert "--platform \"$platform\"" in workflow
     assert "--brand-href ../index.html" in workflow
     assert "desktop/ /usr/share/nginx/html/desktop/" in dockerfile
-    assert 'href="desktop/windows-download.html"' in download_page
-    assert 'href="desktop/macos-download.html"' in download_page
+    assert "Publish stable website files to Aliyun OSS" in workflow
+    assert 'href="https://hdupdate.myseek.fun/hydroagent/website/desktop/windows-download.html"' in download_page
+    assert 'href="https://hdupdate.myseek.fun/hydroagent/website/desktop/macos-download.html"' in download_page
+    assert "Cross-platform release" in refresh_workflow
+    assert "collect-release-manifests.py" in refresh_workflow
+    assert "--keep 3" in refresh_workflow
+    assert "Publish stable desktop pages to Aliyun OSS" in refresh_workflow
 
 
 def test_macos_updater_artifact_is_normalized_for_its_target(tmp_path: Path, monkeypatch) -> None:

@@ -1,0 +1,100 @@
+name: Refresh stable desktop download pages
+
+on:
+  workflow_run:
+    workflows:
+      - Cross-platform release
+    types:
+      - completed
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-latest
+    env:
+      OSS_ENDPOINT: ${{ vars.OSS_ENDPOINT }}
+      OSS_REGION: ${{ vars.OSS_REGION }}
+      OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+      OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+      OSS_BUCKET: ${{ vars.OSS_BUCKET }}
+      UPDATE_BASE_URL: ${{ vars.UPDATE_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Validate release configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in OSS_ENDPOINT OSS_REGION OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET OSS_BUCKET UPDATE_BASE_URL; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "Missing GitHub repository variable/secret: $name" >&2
+              exit 1
+            fi
+          done
+          if [[ "$UPDATE_BASE_URL" != */releases ]]; then
+            echo "UPDATE_BASE_URL must end with /releases" >&2
+            exit 1
+          fi
+
+      - name: Install ossutil
+        shell: bash
+        run: |
+          set -euo pipefail
+          wget -q https://gosspublic.alicdn.com/ossutil/v2/2.2.1/ossutil-2.2.1-linux-amd64.zip -O /tmp/ossutil.zip
+          unzip -q /tmp/ossutil.zip -d /tmp/ossutil2
+          mv /tmp/ossutil2/ossutil-2.2.1-linux-amd64/ossutil /tmp/ossutil
+          chmod +x /tmp/ossutil
+
+      - name: Generate retained desktop download pages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-manifests release-artifacts website/desktop
+          python scripts/collect-release-manifests.py --ossutil /tmp/ossutil --out release-manifests --keep 3
+          manifests=()
+          for manifest in release-manifests/*.json; do
+            manifests+=(--manifest "$manifest")
+            tag="$(basename "$manifest" .json)"
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.dmg' --dir release-artifacts
+          done
+          website_base="${UPDATE_BASE_URL%/releases}/website"
+          for platform in all macos windows; do
+            case "$platform" in
+              all) output=index.html ;;
+              macos) output=macos-download.html ;;
+              windows) output=windows-download.html ;;
+            esac
+            python scripts/make-download-page.py "${manifests[@]}" \
+              --dist release-artifacts \
+              --base-url "$UPDATE_BASE_URL" \
+              --platform "$platform" \
+              --brand-href "${website_base}/index.html" \
+              --out "website/desktop/$output"
+          done
+          python scripts/make-install-help.py --source scripts/macos-install.html --platform macos --brand-href "${website_base}/index.html" --out website/desktop/macos-install.html
+          python scripts/make-install-help.py --source scripts/windows-install.html --platform windows --brand-href "${website_base}/index.html" --out website/desktop/windows-install.html
+
+      - name: Publish stable desktop pages to Aliyun OSS
+        shell: bash
+        run: |
+          set -euo pipefail
+          oss_prefix="$(python scripts/product-config.py update.ossPrefix)"
+          base="oss://${OSS_BUCKET}/${oss_prefix}/website/desktop"
+          while IFS= read -r -d '' file; do
+            relative="${file#website/desktop/}"
+            /tmp/ossutil cp -f "$file" "${base}/${relative}" \
+              -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+              --sign-version v4 --region "$OSS_REGION" --cache-control no-cache
+            /tmp/ossutil cp "${base}/${relative}" "/tmp/${relative}" \
+              -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+              --sign-version v4 --region "$OSS_REGION"
+            cmp "$file" "/tmp/${relative}"
+          done < <(find website/desktop -type f -print0)

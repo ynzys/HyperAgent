@@ -165,6 +165,19 @@ jobs:
             -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
             --sign-version v4 --region "$OSS_REGION"
 
+      - name: Publish stable website files to Aliyun OSS
+        shell: bash
+        run: |
+          set -euo pipefail
+          oss_prefix="$(python scripts/product-config.py update.ossPrefix)"
+          base="oss://${OSS_BUCKET}/${oss_prefix}/website"
+          while IFS= read -r -d '' file; do
+            relative="${file#website/}"
+            /tmp/ossutil cp -f "$file" "${base}/${relative}" \
+              -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+              --sign-version v4 --region "$OSS_REGION" --cache-control no-cache
+          done < <(find website -type f -print0)
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:

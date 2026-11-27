@@ -6,11 +6,12 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.
 
 - 当前桌面/Web 源码版本：`0.2.84`
 - 当前 Android App 版本：`0.2.86`
-- 当前官网版本：`0.1.7`
+- 当前官网版本：`0.1.8`
 - 发布基线提交：`5ba2cb0a2d6edf169d380f258cd33fd435c77d92`（桌面/Web `0.2.83` 发布记录已核验）。
 - Android App 发布 tag：`android-v0.2.85`（发布提交与 CI run [45745054780](https://github.com/ynzys/HydroAgent/actions/runs/45745054780) 成功；APK 签名校验通过，GitHub Release 与 OSS `latest.json` 已核验）。
 - 官网发布 tag：`website-v0.1.6`（发布提交与 CI run [45745054674](https://github.com/ynzys/HydroAgent/actions/runs/45745054674) 成功；Docker 冒烟、GitHub Release 和 OSS `latest.json` 已核验）。
 - 官网发布 tag：`website-v0.1.7`（提交 `15da269fbdd095b390d3cff043b0e0824d75da40`；CI run [45952002291](https://github.com/ynzys/HydroAgent/actions/runs/45952002291) 成功，Docker 冒烟、GitHub Release 和 OSS `latest.json` 已核验；下载页同步桌面 `0.2.84`）。
+- 官网 `0.1.8`：下载页切换到稳定 OSS 页面，桌面发布成功后自动刷新最近三个版本；等待官网发布 CI 和稳定页面核验。
 - Android App 发布 tag：`android-v0.2.84`（提交 `cb83861bcf96f58e2dd02b5dd004fa1421a31512`；CI run [44305483612](https://github.com/ynzys/HydroAgent/actions/runs/44305483612) 成功，正式签名 APK 与 OSS 下载页已发布）。
 - 官网发布 tag：`website-v0.1.5`（已于 2026-11-20 发布；官网静态桌面下载页当时同步到桌面 `0.2.81`）。
 - 桌面发布 tag：`v0.2.83`（发布提交与桌面 CI run [45740030461](https://github.com/ynzys/HydroAgent/actions/runs/45740030461) 成功；Windows x64、macOS Apple Silicon 与 Intel 安装包及更新包已发布）。
@@ -34,6 +35,7 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.
 - Android App `0.2.86`：为 WebView 实时录音补充 `MODIFY_AUDIO_SETTINGS` Manifest 权限。
 - 官网 `0.1.6`：官网桌面下载子页与安装帮助页的 HydroAgent 品牌标识可返回首页，并同步桌面 `0.2.83`；已发布官网包和 OSS 索引。
 - 官网 `0.1.7`：官网桌面下载页同步桌面 `0.2.84` 的 Windows/macOS 安装包与更新地址。
+- 官网 `0.1.8`：官网桌面下载入口改用稳定 OSS 页面，桌面发布成功后自动刷新最近三个版本。
 - 桌面/Web `0.2.82`：新增 Qwen 实时语音输入及移动端支持；完善推理等级和 Anthropic thinking 摘要；六个内置推理模板改为可持久化定义并允许编辑；修复聊天草稿预览路径插入，并修复普通用户模型授权对配置档主模型的识别。
 - 桌面/Web `0.2.81`：新增 Agent、Skill 与 MCP 配置助手，强化资源包校验、整包更新与同名冲突处理，并支持受项目边界约束的本地包导入。
 - 桌面/Web `0.2.80`：新会话标题在创建时本地化并持久化；新增 Agent 资源管理与来源校验；改进运行取消、工作区布局和预览宽度，并统一界面图标与主题样式。

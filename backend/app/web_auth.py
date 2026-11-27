@@ -4254,6 +4254,23 @@ def create_web_auth_router(
                 raise HTTPException(404, "Conversation not found")
         else:
             summary = await require_owned_conversation(account, conversation_id, request)
+        grant = None
+        if account.role != "admin":
+            grant = await asyncio.to_thread(store.service_grant, account.id)
+            if not grant.service_enabled:
+                raise HTTPException(403, "Service access is not enabled")
+            if summary.model_profile_id is None and summary.model_id is None:
+                allowed_models = await granted_model_scopes(grant)
+                selected = await select_account_model(account.id, allowed_models)
+                if selected is None:
+                    raise HTTPException(403, "No authorized model is available")
+                profile, model_id = selected
+                summary = await asyncio.to_thread(
+                    runtime_store.set_conversation_model_profile,
+                    conversation_id,
+                    profile.id,
+                    model_id,
+                )
         submitted_content = body.content.strip()
         business_context = (body.business_context or "").strip()
         if business_context:
@@ -4281,7 +4298,8 @@ def create_web_auth_router(
                     raise HTTPException(403, "Conversation is outside the authorized service scope")
         owned_projects = await asyncio.to_thread(authorization.project_ids, account.id)
 
-        grant = await asyncio.to_thread(store.service_grant, account.id)
+        if grant is None:
+            grant = await asyncio.to_thread(store.service_grant, account.id)
         input_price, output_price = await asyncio.to_thread(store.token_prices_fen_per_million)
         if account.role != "admin":
             if not grant.service_enabled or not WebIdentityStore.scope_is_meaningful(grant):

@@ -172,6 +172,7 @@ class _ProjectCatalog:
         self.items = [_CatalogItem(id="project-a", display_name="A")]
         self.permission_preset = "controlled"
         self.conversation_permission_presets = {"chat-a": "controlled"}
+        self.chat = _CatalogItem(id="chat-a", project_id="project-a")
 
     def project_permission_policy(self, project_id):
         self.project(project_id)
@@ -245,7 +246,13 @@ class _ProjectCatalog:
     def conversation_summary(self, conversation_id):
         if conversation_id != "chat-a":
             raise KeyError(conversation_id)
-        return _CatalogItem(id=conversation_id, project_id="project-a")
+        return self.chat
+
+    def set_conversation_model_profile(self, conversation_id, model_profile_id, model_id=None):
+        conversation = self.conversation_summary(conversation_id)
+        conversation.model_profile_id = model_profile_id
+        conversation.model_id = model_id
+        return conversation
 
     def conversation_detail(self, conversation_id):
         return SimpleNamespace(
@@ -1716,6 +1723,9 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
     try:
         account_id = _active_account(store, client, login="alice")
         store.set_project_owner("project-a", account_id)
+        store.set_default_model(account_id, "profile-a", "model-a")
+        catalog.chat.model_profile_id = None
+        catalog.chat.model_id = None
         store.set_service_grant(
             account_id, api_enabled=False, service_enabled=True, allowed_agents=[],
             allowed_models=[model_scope_key("profile-a", "model-a")], monthly_quota=0, concurrency_limit=1, actor_account_id=account_id,
@@ -1725,6 +1735,8 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
         project_allowed = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
                                       json={"content": "project agent", "capability_refs": ["agent:writer"]})
         assert project_allowed.status_code == 200
+        assert catalog.chat.model_profile_id == "profile-a"
+        assert catalog.chat.model_id == "model-a"
         assert calls[-1][2] == ("agent:writer",)
         assert calls[-1][3]["web_catalog_admin_id"] is None
         project_override[0] = False

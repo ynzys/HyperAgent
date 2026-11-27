@@ -107,7 +107,7 @@ def test_web_security_headers_are_profile_scoped_and_hsts_is_production_only(mai
     development = client.get("/health")
     assert development.headers["x-content-type-options"] == "nosniff"
     assert development.headers["referrer-policy"] == "strict-origin-when-cross-origin"
-    assert development.headers["permissions-policy"] == "camera=(), geolocation=(), microphone=()"
+    assert development.headers["permissions-policy"] == "camera=(), geolocation=(), microphone=(self)"
     assert development.headers["content-security-policy"] == "base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
     assert development.headers["x-frame-options"] == "DENY"
     assert "strict-transport-security" not in development.headers

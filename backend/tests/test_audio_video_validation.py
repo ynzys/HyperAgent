@@ -75,6 +75,95 @@ def test_media_probe_accepts_matching_stream_and_decodes(tmp_path: Path, monkeyp
     assert "0:v:0" in calls[1]
 
 
+def test_media_probe_measures_audio_duration_when_container_metadata_is_missing(tmp_path: Path, monkeypatch):
+    source = tmp_path / "voice.m4a"
+    source.write_bytes(b"media")
+    calls: list[list[str]] = []
+
+    class ProbeCompleted:
+        returncode = 0
+        stderr = b"Duration: N/A, start: 0.000000, bitrate: N/A\nStream #0:0: Audio: aac"
+
+    class DecodeCompleted:
+        returncode = 0
+        stdout = "out_time_us=3250000\nprogress=end\n"
+
+    def fake_run(command, **_kwargs):
+        calls.append(command)
+        return DecodeCompleted() if "-progress" in command else ProbeCompleted()
+
+    monkeypatch.setattr(audio_video_validation, "_resolve_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(audio_video_validation.subprocess, "run", fake_run)
+
+    audio_video_validation._probe_media(source, "audio")
+
+    assert len(calls) == 2
+    assert "0:a:0" in calls[1]
+
+
+def test_audio_billing_duration_falls_back_to_decoded_progress(tmp_path: Path, monkeypatch):
+    source = tmp_path / "voice.m4a"
+    source.write_bytes(b"media")
+    calls: list[list[str]] = []
+
+    class ProbeCompleted:
+        returncode = 0
+        stderr = "Duration: N/A, start: 0.000000, bitrate: N/A"
+
+    class DecodeCompleted:
+        returncode = 0
+        stdout = "out_time_us=3250000\nprogress=end\n"
+
+    def fake_run(command, **_kwargs):
+        calls.append(command)
+        return DecodeCompleted() if "-progress" in command else ProbeCompleted()
+
+    monkeypatch.setattr(audio_video_validation, "_resolve_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(audio_video_validation.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(audio_video_validation.subprocess, "run", fake_run)
+
+    assert audio_video_validation.media_duration_milliseconds(source) == 3250
+    assert len(calls) == 2
+
+
+def test_media_probe_enforces_duration_limit_for_audio_without_container_metadata(tmp_path: Path, monkeypatch):
+    source = tmp_path / "voice.m4a"
+    source.write_bytes(b"media")
+
+    class ProbeCompleted:
+        returncode = 0
+        stderr = b"Duration: N/A, start: 0.000000, bitrate: N/A\nStream #0:0: Audio: aac"
+
+    class DecodeCompleted:
+        returncode = 0
+        stdout = "out_time_us=7201000000\nprogress=end\n"
+
+    monkeypatch.setattr(audio_video_validation, "_resolve_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(
+        audio_video_validation.subprocess,
+        "run",
+        lambda command, **_kwargs: DecodeCompleted() if "-progress" in command else ProbeCompleted(),
+    )
+
+    with pytest.raises(InvalidFile, match="2 hours"):
+        audio_video_validation._probe_media(source, "audio")
+
+
+def test_media_probe_still_rejects_video_without_container_duration(tmp_path: Path, monkeypatch):
+    source = tmp_path / "clip.mp4"
+    source.write_bytes(b"media")
+
+    class ProbeCompleted:
+        returncode = 0
+        stderr = b"Duration: N/A, start: 0.000000, bitrate: N/A\nStream #0:0: Video: h264"
+
+    monkeypatch.setattr(audio_video_validation, "_resolve_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(audio_video_validation.subprocess, "run", lambda *_args, **_kwargs: ProbeCompleted())
+
+    with pytest.raises(InvalidFile, match="duration could not be determined"):
+        audio_video_validation._probe_media(source, "video")
+
+
 def test_media_probe_rejects_missing_expected_stream(tmp_path: Path, monkeypatch):
     source = tmp_path / "voice.mp3"
     source.write_bytes(b"media")

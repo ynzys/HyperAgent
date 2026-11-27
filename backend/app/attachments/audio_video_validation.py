@@ -119,7 +119,50 @@ def media_duration_milliseconds(path: Path) -> int:
                 return int(duration * 1000 + 0.999)
     except (OSError, subprocess.TimeoutExpired):
         pass
-    raise InvalidFile("The media duration could not be determined")
+    return _decode_audio_duration_milliseconds(ffmpeg, path)
+
+
+def _decode_audio_duration_milliseconds(ffmpeg: str, path: Path) -> int:
+    """Measure audio duration from decoded timestamps when container metadata is absent."""
+    command = [
+        ffmpeg,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        "-i",
+        str(path),
+        "-map",
+        "0:a:0",
+        "-f",
+        "null",
+        "-",
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=MEDIA_DECODE_TIMEOUT_SECONDS,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise InvalidFile("The media duration could not be determined") from exc
+
+    duration_microseconds = 0
+    for line in result.stdout.splitlines():
+        if line.startswith("out_time_us="):
+            try:
+                duration_microseconds = max(duration_microseconds, int(line.partition("=")[2]))
+            except ValueError:
+                continue
+    if result.returncode != 0 or duration_microseconds <= 0:
+        raise InvalidFile("The media duration could not be determined")
+    return (duration_microseconds + 999) // 1000
 
 
 def _probe_media(path: Path, expected_kind: str) -> None:
@@ -160,14 +203,21 @@ def _probe_media(path: Path, expected_kind: str) -> None:
         raise InvalidFile("The media file contains too many streams")
     if expected_kind not in {item.casefold() for item in media_streams}:
         raise InvalidFile("The media stream does not match the file extension")
-    if not durations:
+    duration_from_audio_decode = not durations and expected_kind == "audio"
+    if not durations and not duration_from_audio_decode:
         raise InvalidFile("The media duration could not be determined")
-    hours, minutes, seconds = durations[0]
-    duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    if duration_from_audio_decode:
+        duration = _decode_audio_duration_milliseconds(ffmpeg, path) / 1000
+    else:
+        hours, minutes, seconds = durations[0]
+        duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
     if duration <= 0:
         raise InvalidFile("The media duration is invalid")
     if duration > MAX_MEDIA_DURATION_SECONDS:
         raise InvalidFile("Audio and video files must be 2 hours or shorter")
+
+    if duration_from_audio_decode:
+        return
 
     stream_selector = "a" if expected_kind == "audio" else "v"
     decode_command = [

@@ -3747,13 +3747,62 @@ def _model_transport(request: RunRequest, *, event_hooks: dict[str, Any] | None 
         # ``_provider_chat_model_options`` above.
         yield None
         return
+    selected_event_hooks = event_hooks
+    if (
+        request.profile.provider is ModelProvider.OPENAI_COMPATIBLE
+        and request.profile.request_protocol is RequestProtocol.RESPONSES
+        and _is_kimi_profile(request.profile)
+    ):
+        selected_event_hooks = {
+            name: list(hooks)
+            for name, hooks in (event_hooks or {}).items()
+        }
+        selected_event_hooks.setdefault("request", []).append(_normalize_kimi_responses_reasoning_items)
     with model_http_client(
         request.profile.transport_mode,
         request.profile.proxy_url,
         timeout=120.0,
-        event_hooks=event_hooks,
+        event_hooks=selected_event_hooks,
     ) as http_client:
         yield http_client
+
+
+def _is_kimi_profile(profile: ModelProfile) -> bool:
+    hostname = urlsplit(profile.base_url).hostname or ""
+    model_name = profile.model.lower()
+    return (
+        hostname == "moonshot.cn"
+        or hostname.endswith(".moonshot.cn")
+        or hostname == "moonshot.ai"
+        or hostname.endswith(".moonshot.ai")
+        or "kimi" in model_name
+    )
+
+
+def _normalize_kimi_responses_reasoning_items(http_request: httpx.Request) -> None:
+    """Drop stream-only reasoning status before replaying history to Kimi Responses."""
+    if http_request.url.path.rstrip("/").endswith("/responses") is False:
+        return
+    try:
+        payload = json.loads(http_request.content)
+    except (json.JSONDecodeError, httpx.RequestNotRead, UnicodeDecodeError):
+        return
+    input_items = payload.get("input") if isinstance(payload, dict) else None
+    if not isinstance(input_items, list):
+        return
+    changed = False
+    for item in input_items:
+        if (
+            isinstance(item, dict)
+            and item.get("type") == "reasoning"
+            and item.get("status") == "in_progress"
+        ):
+            item["status"] = "completed"
+            changed = True
+    if changed:
+        content = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        http_request._content = content
+        http_request.headers["content-length"] = str(len(content))
 
 
 def _summarization_middleware(

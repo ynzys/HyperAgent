@@ -44,8 +44,45 @@ def test_shared_reasoning_templates_are_persisted_and_replaced_atomically(tmp_pa
     database = tmp_path / "state" / "templates.sqlite3"
     store = Store(database)
     built_in_templates = store.reasoning_templates()
-    assert len(built_in_templates) == 6
+    assert len(built_in_templates) == 12
+    assert {template["id"] for template in built_in_templates} >= {
+        "builtin-qwen-chat-completions",
+        "builtin-qwen-responses",
+        "builtin-kimi-chat-completions",
+        "builtin-kimi-responses",
+        "builtin-glm5-chat-completions",
+        "builtin-glm5-responses",
+    }
     assert all(template["is_builtin"] for template in built_in_templates)
+    qwen_chat = next(template for template in built_in_templates if template["id"] == "builtin-qwen-chat-completions")
+    qwen_responses = next(template for template in built_in_templates if template["id"] == "builtin-qwen-responses")
+    glm_chat = next(template for template in built_in_templates if template["id"] == "builtin-glm5-chat-completions")
+    assert [level["id"] for level in qwen_chat["levels"]] == ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+    assert [level["id"] for level in qwen_responses["levels"]] == ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+    assert [level["id"] for level in glm_chat["levels"]] == ["low", "high", "max"]
+    assert [level["parameters"] for level in qwen_chat["levels"]] == [
+        {"reasoning_effort": "none"},
+        {"reasoning_effort": "minimal"},
+        {"reasoning_effort": "low"},
+        {"reasoning_effort": "medium"},
+        {"reasoning_effort": "high"},
+        {"reasoning_effort": "xhigh"},
+        {"reasoning_effort": "max"},
+    ]
+    assert [level["parameters"] for level in qwen_responses["levels"]] == [
+        {"reasoning": {"effort": "none"}},
+        {"reasoning": {"effort": "minimal"}},
+        {"reasoning": {"effort": "low"}},
+        {"reasoning": {"effort": "medium"}},
+        {"reasoning": {"effort": "high"}},
+        {"reasoning": {"effort": "xhigh"}},
+        {"reasoning": {"effort": "max"}},
+    ]
+    assert [level["parameters"] for level in glm_chat["levels"]] == [
+        {"reasoning_effort": "low"},
+        {"reasoning_effort": "high"},
+        {"reasoning_effort": "max"},
+    ]
     assert next(template for template in built_in_templates if template["id"] == "builtin-gemini")["shared_parameters"] == {
         "include_thoughts": True,
     }
@@ -59,14 +96,14 @@ def test_shared_reasoning_templates_are_persisted_and_replaced_atomically(tmp_pa
 
     saved = store.replace_reasoning_templates(templates)
     assert next(template for template in saved if template["id"] == "template-1") == templates[0]
-    assert len(saved) == 7
+    assert len(saved) == 13
     store.close()
 
     reopened = Store(database)
     persisted = reopened.reasoning_templates()
     assert next(template for template in persisted if template["id"] == "template-1") == templates[0]
-    assert len(persisted) == 7
-    assert len(reopened.replace_reasoning_templates([])) == 6
+    assert len(persisted) == 13
+    assert len(reopened.replace_reasoning_templates([])) == 12
 
 
 def test_builtin_reasoning_templates_seed_once_preserve_edits_and_accept_new_defaults(tmp_path: Path):
@@ -94,7 +131,7 @@ def test_builtin_reasoning_templates_seed_once_preserve_edits_and_accept_new_def
     store.seed_builtin_reasoning_templates()
 
     seeded = store.reasoning_templates()
-    assert len(seeded) == 7
+    assert len(seeded) == 13
     assert next(template for template in seeded if template["id"] == "builtin-deepseek-chat-completions")["name"] == "Updated DeepSeek default"
     persisted_gemini = next(template for template in seeded if template["id"] == "builtin-gemini")
     assert persisted_gemini["shared_parameters"] == {}
@@ -103,8 +140,24 @@ def test_builtin_reasoning_templates_seed_once_preserve_edits_and_accept_new_def
 
     store.close()
     reopened = Store(database)
-    assert len(reopened.reasoning_templates()) == 7
+    assert len(reopened.reasoning_templates()) == 13
     assert next(template for template in reopened.reasoning_templates() if template["id"] == "builtin-gemini")["shared_parameters"] == {}
+
+
+def test_restore_builtin_reasoning_template_uses_current_file_default(tmp_path: Path):
+    store = Store(tmp_path / "state" / "templates.sqlite3")
+    gemini = next(template for template in store.reasoning_templates() if template["id"] == "builtin-gemini")
+    gemini["shared_parameters"] = {"include_thoughts": False}
+    store.replace_reasoning_templates([gemini])
+
+    defaults = store._builtin_reasoning_template_defaults()
+    expected = next(template for template in defaults if template["id"] == "builtin-gemini")
+    restored = store.restore_builtin_reasoning_template("builtin-gemini")
+
+    assert restored["shared_parameters"] == expected["shared_parameters"]
+    assert restored["levels"] == expected["levels"]
+    assert restored["builtin_modified"] is False
+    assert store.restore_builtin_reasoning_template("builtin-gemini")["builtin_modified"] is False
 
 
 def test_saving_templates_after_builtin_default_is_retired_does_not_fail(tmp_path: Path):
@@ -130,6 +183,117 @@ def test_saving_templates_after_builtin_default_is_retired_does_not_fail(tmp_pat
     persisted_again = next(template for template in saved_again if template["id"] == retired_template["id"])
     assert persisted_again["shared_parameters"] == {}
     assert persisted_again["builtin_modified"] is True
+
+
+def test_model_configuration_templates_share_qwen_models_and_persist_builtin_edits(tmp_path: Path, monkeypatch):
+    database = tmp_path / "state" / "model-templates.sqlite3"
+    store = Store(database)
+    templates = store.model_configuration_templates()
+    assert len(templates) == 9
+    token_plan = next(template for template in templates if template["id"] == "qwen-token-plan")
+    pay_as_you_go = next(template for template in templates if template["id"] == "qwen-pay-as-you-go")
+    deepseek = next(template for template in templates if template["id"] == "deepseek-official")
+    assert token_plan["models"] == pay_as_you_go["models"]
+    assert "deepseek-v4-flash" not in deepseek["models"]
+
+    edited = next(template for template in templates if template["id"] == "gemini-official")
+    edited["base_url"] = "https://gateway.example.test/gemini"
+    custom = {
+        **edited,
+        "id": "custom-gemini",
+        "name": "Custom Gemini",
+        "name_en": "Custom Gemini",
+        "is_builtin": False,
+        "builtin_modified": False,
+    }
+    saved = store.replace_model_configuration_templates([
+        edited if template["id"] == edited["id"] else template
+        for template in templates
+    ] + [custom])
+    assert len(saved) == 10
+    persisted_gemini = next(template for template in saved if template["id"] == "gemini-official")
+    assert persisted_gemini["base_url"] == "https://gateway.example.test/gemini"
+    assert persisted_gemini["builtin_modified"] is True
+
+    store.close()
+    reopened = Store(database)
+    upgraded_defaults = reopened._builtin_model_configuration_template_defaults()
+    deepseek_default = next(template for template in upgraded_defaults if template["id"] == "deepseek-official")
+    deepseek_default["base_url"] = "https://api.deepseek.com/v2"
+    future_template = {
+        **deepseek_default,
+        "id": "future-provider",
+        "name": "Future Provider",
+        "name_en": "Future Provider",
+    }
+    upgraded_defaults.append(future_template)
+    monkeypatch.setattr(reopened, "_builtin_model_configuration_template_defaults", lambda: upgraded_defaults)
+    reopened.seed_builtin_model_configuration_templates()
+    persisted = reopened.model_configuration_templates()
+    assert len(persisted) == 11
+    assert next(template for template in persisted if template["id"] == "gemini-official")["base_url"] == "https://gateway.example.test/gemini"
+    assert next(template for template in persisted if template["id"] == "deepseek-official")["base_url"] == "https://api.deepseek.com/v2"
+    assert next(template for template in persisted if template["id"] == "future-provider")["is_builtin"] is True
+    assert len(reopened.replace_model_configuration_templates([])) == 10
+
+
+def test_legacy_glm_builtin_template_is_removed_after_protocol_split(tmp_path: Path):
+    store = Store(tmp_path / "legacy-glm.sqlite3")
+    legacy_template = {
+        "id": "glm-official",
+        "name": "智谱 GLM 官方",
+        "name_en": "Zhipu GLM official",
+        "provider": "openai_compatible",
+        "base_url": "https://open.bigmodel.cn/api/paas/v4",
+        "api_key_signup_url": "https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys",
+        "request_protocol": "chat_completions",
+        "default_model": "glm-5.3",
+        "models": ["glm-5.3", "glm-5.2"],
+        "vision_models": [],
+        "reasoning_template_id": None,
+    }
+
+    with store.transaction() as connection:
+        connection.execute(
+            """INSERT INTO model_configuration_templates
+               (id, definition_json, is_builtin, builtin_modified, builtin_order, created_at, updated_at)
+               VALUES (?, ?, 1, 1, 0, 'created', 'updated')""",
+            (legacy_template["id"], json.dumps(legacy_template, ensure_ascii=False, sort_keys=True)),
+        )
+    store.seed_builtin_model_configuration_templates()
+
+    assert all(item["id"] != "glm-official" for item in store.model_configuration_templates())
+
+    unmodified_store = Store(tmp_path / "legacy-glm-default.sqlite3")
+    with unmodified_store.transaction() as connection:
+        connection.execute(
+            """INSERT INTO model_configuration_templates
+               (id, definition_json, is_builtin, builtin_modified, builtin_order, created_at, updated_at)
+               VALUES (?, ?, 1, 0, 0, 'created', 'updated')""",
+            (legacy_template["id"], json.dumps(legacy_template, ensure_ascii=False, sort_keys=True)),
+        )
+    unmodified_store.seed_builtin_model_configuration_templates()
+    assert all(item["id"] != "glm-official" for item in unmodified_store.model_configuration_templates())
+
+    custom_store = Store(tmp_path / "custom-glm.sqlite3")
+    custom_template = {
+        **legacy_template,
+        "id": "glm-official",
+        "name": "My GLM gateway",
+        "name_en": "My GLM gateway",
+        "base_url": "https://gateway.example.test/v1",
+        "is_builtin": False,
+        "builtin_modified": False,
+    }
+    custom_store.replace_model_configuration_templates([
+        *custom_store.model_configuration_templates(),
+        custom_template,
+    ])
+    custom_store.seed_builtin_model_configuration_templates()
+    retained_custom = next(item for item in custom_store.model_configuration_templates() if item["id"] == "glm-official")
+    assert retained_custom.get("is_builtin", False) is False
+    assert retained_custom["name"] == "My GLM gateway"
+    assert retained_custom["base_url"] == "https://gateway.example.test/v1"
 
 
 def test_run_capability_snapshot_revision_is_persisted_and_updated(tmp_path: Path):

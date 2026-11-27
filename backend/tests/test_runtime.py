@@ -2316,6 +2316,56 @@ def test_anthropic_model_transport_uses_profile_route_and_is_scoped(monkeypatch,
     assert captured["event_hooks"] == {"request": [], "response": []}
 
 
+def test_kimi_responses_transport_completes_in_progress_reasoning_items(monkeypatch, tmp_path: Path):
+    captured: dict[str, Any] = {}
+
+    @contextmanager
+    def fake_model_http_client(transport_mode, proxy_url, *, timeout, event_hooks=None):
+        captured["event_hooks"] = event_hooks
+        yield object()
+
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="run-kimi",
+        thread_id="thread-kimi",
+        project_path=tmp_path,
+        prompt="continue",
+        profile=ModelProfile(
+            id="profile-kimi",
+            name="Kimi",
+            base_url="https://api.moonshot.ai/v1",
+            model="kimi-k2.5",
+            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            request_protocol=RequestProtocol.RESPONSES,
+            created_at=now,
+            updated_at=now,
+        ),
+    )
+
+    with runtime._model_transport(request, event_hooks={"request": [], "response": []}):
+        pass
+
+    hooks = captured["event_hooks"]["request"]
+    assert len(hooks) == 1
+    payload = {
+        "input": [
+            {"type": "reasoning", "status": "in_progress", "summary": []},
+            {"type": "reasoning", "status": "completed", "summary": []},
+            {"type": "message", "role": "user", "content": "continue"},
+        ]
+    }
+    http_request = runtime.httpx.Request("POST", "https://api.moonshot.ai/v1/responses", json=payload)
+    hooks[0](http_request)
+
+    sent_payload = json.loads(http_request.content)
+    assert sent_payload["input"][0]["status"] == "completed"
+    assert sent_payload["input"][1]["status"] == "completed"
+    assert sent_payload["input"][2]["content"] == "continue"
+    assert int(http_request.headers["content-length"]) == len(http_request.content)
+
+
 @pytest.mark.parametrize(
     ("transport_mode", "proxy_url", "expected_client_args"),
     [

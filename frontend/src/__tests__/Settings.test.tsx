@@ -1041,7 +1041,7 @@ describe("Settings model capabilities", () => {
 
     expect(screen.getByLabelText("API URL")).toHaveValue("https://api.anthropic.com");
     expect(screen.queryByLabelText("Request protocol")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Connection route")).toHaveValue("system");
+    expect(screen.getByLabelText("Connection route")).toHaveValue("direct");
     fireEvent.change(screen.getByLabelText("API URL"), { target: { value: "https://anthropic-gateway.example.test" } });
     fireEvent.change(screen.getByPlaceholderText("Paste Anthropic API key"), { target: { value: "anthropic-key" } });
     fireEvent.change(screen.getByLabelText("Connection route"), { target: { value: "proxy" } });
@@ -1390,6 +1390,210 @@ describe("Settings model capabilities", () => {
       model: "manual-model",
       discovered_models: [{ model_id: "manual-model", context_window: null, vision_input: null }],
     })));
+  });
+
+  it("creates a model connection from a provider template with its endpoint, catalog and reasoning settings", async () => {
+    vi.spyOn(api, "reasoningTemplates").mockResolvedValue({ templates: builtInTemplates });
+    vi.spyOn(api, "modelConfigurationTemplates").mockResolvedValue({ templates: [{
+      id: "gemini-official",
+      name: "Google Gemini 官方",
+      name_en: "Google Gemini official",
+      provider: "google_genai",
+      base_url: "https://generativelanguage.googleapis.com",
+      api_key_signup_url: "https://aistudio.google.com/apikey",
+      request_protocol: "provider_native",
+      default_model: "gemini-4-neon",
+      models: ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon"],
+      vision_models: ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon"],
+      reasoning_template_id: "builtin-gemini",
+      is_builtin: true,
+      builtin_modified: false,
+    }] });
+    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue({
+      ...profile,
+      id: "gemini-profile",
+      provider: "google_genai",
+      name: "Google Gemini 官方",
+      model: "gemini-4-neon",
+      base_url: "https://generativelanguage.googleapis.com",
+      request_protocol: "provider_native",
+      transport_mode: "direct",
+    });
+    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getByLabelText("Model configuration template")).toBeEnabled());
+    fireEvent.change(screen.getByLabelText("Model configuration template"), { target: { value: "gemini-official" } });
+    expect(screen.getByLabelText("Connection route")).toHaveValue("direct");
+    const openExternalUrl = vi.spyOn(api, "openExternalUrl").mockResolvedValue({ ok: true });
+    fireEvent.click(screen.getByRole("button", { name: "Apply for API key" }));
+    await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith("https://aistudio.google.com/apikey"));
+    fireEvent.change(screen.getByLabelText("API key", { selector: "input" }), { target: { value: "gemini-test-key" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
+      name: "Google Gemini 官方",
+      provider: "google_genai",
+      base_url: "https://generativelanguage.googleapis.com",
+      model: "gemini-4-neon",
+      api_key: "gemini-test-key",
+      request_protocol: "provider_native",
+      transport_mode: "direct",
+      model_parameter_config: expect.objectContaining({
+        shared_parameters: { include_thoughts: true },
+        reasoning_levels: builtInTemplates.find((template) => template.id === "builtin-gemini")?.levels,
+      }),
+      discovered_models: [
+        { model_id: "gemini-4-neon", context_window: null, vision_input: true },
+        { model_id: "gemini-4-hydrogen", context_window: null, vision_input: true },
+        { model_id: "gemini-4-carbon", context_window: null, vision_input: true },
+        { model_id: "gemini-4-argon", context_window: null, vision_input: true },
+      ],
+    })));
+  });
+
+  it.each([
+    {
+      templateId: "glm-chat-completions",
+      protocol: "chat_completions" as const,
+      baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+      defaultModel: "glm-5.3-flash",
+      reasoningTemplateId: "builtin-glm5-chat-completions",
+      reasoningParameters: { reasoning_effort: "low" },
+    },
+    {
+      templateId: "glm-responses",
+      protocol: "responses" as const,
+      baseUrl: "https://open.bigmodel.cn/api/v1",
+      defaultModel: "glm-5.4",
+      reasoningTemplateId: "builtin-glm5-responses",
+      reasoningParameters: { reasoning: { effort: "low" } },
+    },
+  ])("locks the GLM $protocol endpoint protocol when creating a connection", async ({ templateId, protocol, baseUrl, defaultModel, reasoningTemplateId, reasoningParameters }) => {
+    const glmReasoningTemplate: ReasoningTemplateRecord = {
+      id: reasoningTemplateId,
+      name: `GLM-5 ${protocol}`,
+      provider: "openai_compatible",
+      request_protocol: protocol,
+      levels: [{ id: "low", label: "low", parameters: reasoningParameters }],
+    };
+    vi.spyOn(api, "reasoningTemplates").mockResolvedValue({ templates: [...builtInTemplates, glmReasoningTemplate] });
+    vi.spyOn(api, "modelConfigurationTemplates").mockResolvedValue({ templates: [{
+      id: templateId,
+      name: `智谱 GLM ${protocol}`,
+      name_en: `Zhipu GLM ${protocol}`,
+      provider: "openai_compatible",
+      base_url: baseUrl,
+      api_key_signup_url: "https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys",
+      request_protocol: protocol,
+      request_protocol_locked: true,
+      default_model: defaultModel,
+      models: ["glm-5.3-flash", "glm-5.4"],
+      vision_models: [],
+      reasoning_template_id: reasoningTemplateId,
+      is_builtin: true,
+      builtin_modified: false,
+    }] });
+    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue({
+      ...profile,
+      id: "glm-profile",
+      provider: "openai_compatible",
+      name: `智谱 GLM ${protocol}`,
+      base_url: baseUrl,
+      model: defaultModel,
+      request_protocol: protocol,
+      transport_mode: "direct",
+    });
+    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+
+    const templateSelect = await screen.findByLabelText("Model configuration template");
+    await waitFor(() => expect(templateSelect).toBeEnabled());
+    fireEvent.change(templateSelect, { target: { value: templateId } });
+
+    expect(screen.getByLabelText("Request protocol")).toHaveValue(protocol);
+    expect(screen.getByLabelText("Request protocol")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
+      base_url: baseUrl,
+      model: defaultModel,
+      request_protocol: protocol,
+      model_parameter_config: expect.objectContaining({
+        reasoning_levels_by_protocol: { [protocol]: [{ id: "low", label: "low", parameters: reasoningParameters }] },
+      }),
+    })));
+  });
+
+  it.each([
+    { protocol: "chat_completions" as const, baseUrl: "https://open.bigmodel.cn/api/paas/v4" },
+    { protocol: "responses" as const, baseUrl: "https://open.bigmodel.cn/api/v1" },
+  ])("keeps a saved GLM endpoint on its configured $protocol protocol", async ({ protocol, baseUrl }) => {
+    vi.spyOn(api, "reasoningTemplates").mockResolvedValue({ templates: builtInTemplates });
+    vi.spyOn(api, "modelConfigurationTemplates").mockResolvedValue({ templates: [{
+      id: protocol === "responses" ? "glm-responses" : "glm-chat-completions",
+      name: `智谱 GLM ${protocol}`,
+      name_en: `Zhipu GLM ${protocol}`,
+      provider: "openai_compatible",
+      base_url: baseUrl,
+      api_key_signup_url: "https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys",
+      request_protocol: protocol,
+      request_protocol_locked: true,
+      default_model: "glm-5.3-flash",
+      models: ["glm-5.3-flash"],
+      vision_models: [],
+      is_builtin: true,
+      builtin_modified: false,
+    }] });
+    render(<Settings profiles={[{
+      ...profile,
+      id: "saved-glm-profile",
+      name: `智谱 GLM ${protocol}`,
+      base_url: baseUrl,
+      model: "glm-5.3-flash",
+      request_protocol: protocol,
+    }]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getByLabelText("Request protocol")).toBeDisabled());
+    expect(screen.getByLabelText("Request protocol")).toHaveValue(protocol);
+  });
+
+  it("waits for reasoning templates before enabling model template selection", async () => {
+    let resolveReasoningTemplates!: (value: { templates: ReasoningTemplateRecord[] }) => void;
+    const reasoningTemplatesPromise = new Promise<{ templates: ReasoningTemplateRecord[] }>((resolve) => {
+      resolveReasoningTemplates = resolve;
+    });
+    vi.spyOn(api, "reasoningTemplates").mockReturnValue(reasoningTemplatesPromise);
+    vi.spyOn(api, "modelConfigurationTemplates").mockResolvedValue({ templates: [{
+      id: "gemini-official",
+      name: "Google Gemini 官方",
+      name_en: "Google Gemini official",
+      provider: "google_genai",
+      base_url: "https://generativelanguage.googleapis.com",
+      api_key_signup_url: "https://aistudio.google.com/apikey",
+      request_protocol: "provider_native",
+      default_model: "gemini-4-neon",
+      models: ["gemini-4-neon", "gemini-4-hydrogen"],
+      vision_models: ["gemini-4-neon", "gemini-4-hydrogen"],
+      reasoning_template_id: "builtin-gemini",
+      is_builtin: true,
+      builtin_modified: false,
+    }] });
+    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+
+    const templateSelect = await screen.findByLabelText("Model configuration template");
+    await waitFor(() => expect(api.modelConfigurationTemplates).toHaveBeenCalled());
+    expect(templateSelect).toBeDisabled();
+
+    await act(async () => {
+      resolveReasoningTemplates({ templates: builtInTemplates });
+      await reasoningTemplatesPromise;
+    });
+
+    await waitFor(() => expect(templateSelect).toBeEnabled());
+    fireEvent.change(templateSelect, { target: { value: "gemini-official" } });
+    expect(screen.getByLabelText("Connection name")).toHaveValue("Google Gemini 官方");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Provider parameters" }));
+    expect(screen.getByRole("region", { name: "Gemini shared parameters" })).toBeInTheDocument();
   });
 
   it("removes the selected model and auto-selects another one", async () => {

@@ -371,6 +371,75 @@ class WebReasoningTemplatesBody(BaseModel):
         return self
 
 
+class WebModelConfigurationTemplate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    name: str = Field(min_length=1, max_length=120)
+    name_en: str = Field(min_length=1, max_length=120)
+    provider: ModelProvider
+    base_url: str = Field(max_length=2_048)
+    api_key_signup_url: str = Field(max_length=2_048)
+    request_protocol: RequestProtocol
+    request_protocol_locked: bool = False
+    default_model: str = Field(min_length=1, max_length=512)
+    models: list[str] = Field(min_length=1, max_length=1_000)
+    vision_models: list[str] = Field(default_factory=list, max_length=1_000)
+    reasoning_template_id: str | None = Field(default=None, max_length=128)
+    reasoning_effort: Literal["low", "medium", "high"] | None = None
+    is_builtin: bool = False
+    builtin_modified: bool = False
+
+    @field_validator("name", "name_en", "base_url", "api_key_signup_url", "default_model", mode="before")
+    @classmethod
+    def trim_template_text(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("models", "vision_models", mode="before")
+    @classmethod
+    def trim_template_model_ids(cls, value: object) -> object:
+        if isinstance(value, list):
+            return [item.strip() if isinstance(item, str) else item for item in value]
+        return value
+
+    @model_validator(mode="after")
+    def validate_model_configuration_template(self) -> "WebModelConfigurationTemplate":
+        if not self.name.strip() or not self.name_en.strip() or not self.default_model.strip():
+            raise ValueError("Model configuration template names and default model cannot be blank")
+        if self.provider is ModelProvider.OPENAI_COMPATIBLE:
+            if self.request_protocol not in {RequestProtocol.CHAT_COMPLETIONS, RequestProtocol.RESPONSES}:
+                raise ValueError("OpenAI-compatible templates require Chat Completions or Responses")
+        elif self.request_protocol is not RequestProtocol.PROVIDER_NATIVE:
+            raise ValueError("Native provider templates require the provider native protocol")
+        models = [model.strip() for model in self.models]
+        if any(not model for model in models) or len(models) != len(set(models)):
+            raise ValueError("Model configuration template model IDs must be non-empty and unique")
+        if self.default_model.strip() not in models:
+            raise ValueError("The default model must be included in the template model list")
+        vision_models = [model.strip() for model in self.vision_models]
+        if len(vision_models) != len(set(vision_models)) or not set(vision_models).issubset(models):
+            raise ValueError("Template vision models must be unique members of the model list")
+        for value in (self.base_url, self.api_key_signup_url):
+            if value and not value.startswith(("https://", "http://")):
+                raise ValueError("Template URLs must use HTTP or HTTPS")
+        return self
+
+
+class WebModelConfigurationTemplatesBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    templates: list[WebModelConfigurationTemplate] = Field(max_length=500)
+
+    @model_validator(mode="after")
+    def validate_unique_templates(self) -> "WebModelConfigurationTemplatesBody":
+        ids = [template.id for template in self.templates]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Model configuration template IDs must be unique")
+        for field_name in ("name", "name_en"):
+            names = [unicodedata.normalize("NFKC", getattr(template, field_name).strip()).casefold() for template in self.templates]
+            if len(names) != len(set(names)):
+                raise ValueError("Model configuration template names must be unique")
+        return self
+
+
 class WebApplicationSettingsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     default_web_url: str | None = None
@@ -2413,6 +2482,42 @@ def create_web_auth_router(
             runtime_store.replace_reasoning_templates,
             [template.model_dump(mode="json") for template in body.templates],
         )
+        return {"templates": saved}
+
+    @catalog_router.post("/admin/settings/reasoning-templates/{template_id}/restore")
+    async def restore_web_reasoning_template(template_id: str, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Reasoning templates are unavailable")
+        try:
+            template = await asyncio.to_thread(runtime_store.restore_builtin_reasoning_template, template_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Built-in reasoning template not found") from exc
+        return {"template": template}
+
+    @catalog_router.get("/model-configuration-templates")
+    async def get_web_model_configuration_templates(request: Request):
+        await _authenticated_account(request, store, session_cookie)
+        if runtime_store is None:
+            raise HTTPException(503, "Model configuration templates are unavailable")
+        return {"templates": await asyncio.to_thread(runtime_store.model_configuration_templates)}
+
+    @catalog_router.put("/admin/settings/model-configuration-templates")
+    async def save_web_model_configuration_templates(body: WebModelConfigurationTemplatesBody, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Model configuration templates are unavailable")
+        try:
+            saved = await asyncio.to_thread(
+                runtime_store.replace_model_configuration_templates,
+                [template.model_dump(mode="json") for template in body.templates],
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
         return {"templates": saved}
 
     @catalog_router.put("/context-settings")

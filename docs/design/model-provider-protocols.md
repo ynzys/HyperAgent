@@ -21,6 +21,10 @@ Second-layer gateways that already expose OpenAI-compatible APIs should use `ope
 - `request_protocol` selects Chat Completions versus Responses for OpenAI-compatible profiles. Native Anthropic/Gemini profiles use the explicit `provider_native` marker; that value is not an OpenAI-compatible request option.
 - API keys remain in the local Runtime `.env`; SQLite stores only the environment-variable name.
 
+## Model configuration templates
+
+The shipped model configuration catalog is defined in `backend/app/data/model_configuration_templates.json`. Runtime seeds these definitions into the shared database for the local desktop installation or Web deployment. Editing a built-in template persists an override without replacing its packaged default on restart or upgrade. New packaged templates are seeded on startup, existing overrides are retained, and user-created templates are stored alongside the built-ins. Built-ins cannot be deleted. Templates may reference a reasoning-level template by ID, so reasoning behavior continues to use the shared reasoning template catalog.
+
 ## Runtime construction
 
 Runtime model creation has one boundary:

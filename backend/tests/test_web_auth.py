@@ -371,7 +371,7 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
         admin_id = _active_account(identity, client, login="admin", role="admin")
         templates = client.get("/api/web/v1/reasoning-templates")
         assert templates.status_code == 200
-        assert len(templates.json()["templates"]) == 6
+        assert len(templates.json()["templates"]) == 12
         assert all(template["is_builtin"] for template in templates.json()["templates"])
         csrf = {**_csrf(client), "x-hydroagent-runtime-token": "test-admin-token"}
         saved = client.post("/api/web/v1/models", headers=csrf, json={
@@ -657,12 +657,47 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         )
         assert saved_templates.status_code == 200
         persisted_templates = saved_templates.json()["templates"]
-        assert len(persisted_templates) == 7
+        assert len(persisted_templates) == 13
         assert next(template for template in persisted_templates if template["id"] == "template-1") == shared_templates[1]
         saved_gemini = next(template for template in persisted_templates if template["id"] == "builtin-gemini")
         assert saved_gemini["shared_parameters"] == {"include_thoughts": False}
         assert saved_gemini["builtin_modified"] is True
         assert client.get("/api/web/v1/reasoning-templates").json() == {"templates": persisted_templates}
+        restored_gemini = client.post(
+            "/api/web/v1/admin/settings/reasoning-templates/builtin-gemini/restore",
+            headers=_csrf(client),
+        )
+        assert restored_gemini.status_code == 200
+        assert restored_gemini.json()["template"]["shared_parameters"] == {"include_thoughts": True}
+        assert restored_gemini.json()["template"]["builtin_modified"] is False
+        persisted_templates = client.get("/api/web/v1/reasoning-templates").json()["templates"]
+
+        model_templates = client.get("/api/web/v1/model-configuration-templates")
+        assert model_templates.status_code == 200
+        persisted_model_templates = model_templates.json()["templates"]
+        assert len(persisted_model_templates) == 9
+        glm_chat = next(template for template in persisted_model_templates if template["id"] == "glm-chat-completions")
+        glm_responses = next(template for template in persisted_model_templates if template["id"] == "glm-responses")
+        assert glm_chat["base_url"] == "https://open.bigmodel.cn/api/paas/v4"
+        assert glm_chat["request_protocol"] == "chat_completions"
+        assert glm_chat["request_protocol_locked"] is True
+        assert glm_responses["base_url"] == "https://open.bigmodel.cn/api/v1"
+        assert glm_responses["request_protocol"] == "responses"
+        assert glm_responses["request_protocol_locked"] is True
+        qwen_plan = next(template for template in persisted_model_templates if template["id"] == "qwen-token-plan")
+        qwen_metered = next(template for template in persisted_model_templates if template["id"] == "qwen-pay-as-you-go")
+        assert qwen_plan["models"] == qwen_metered["models"]
+        gemini_model_template = next(template for template in persisted_model_templates if template["id"] == "gemini-official")
+        gemini_model_template["base_url"] = "https://gateway.example.test/gemini"
+        saved_model_templates = client.put(
+            "/api/web/v1/admin/settings/model-configuration-templates",
+            headers=_csrf(client), json={"templates": persisted_model_templates},
+        )
+        assert saved_model_templates.status_code == 200
+        saved_gemini_model_template = next(template for template in saved_model_templates.json()["templates"] if template["id"] == "gemini-official")
+        assert saved_gemini_model_template["base_url"] == "https://gateway.example.test/gemini"
+        assert saved_gemini_model_template["builtin_modified"] is True
+        assert client.get("/api/web/v1/model-configuration-templates").json() == saved_model_templates.json()
 
         monkeypatch.setenv("DEEPSEEK_API_KEY", "process-deepseek-secret")
         web_settings = client.get("/api/web/v1/admin/settings/web")

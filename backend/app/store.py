@@ -72,7 +72,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 36
+SCHEMA_VERSION = 37
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 _UNCHANGED = object()
 
@@ -148,6 +148,7 @@ class Store:
 
         self.migrate()
         self.seed_builtin_reasoning_templates()
+        self.seed_builtin_model_configuration_templates()
 
     def migrate_legacy_api_key_env(self) -> None:
         rows = self.conn.execute("SELECT id, api_key_env FROM model_profiles").fetchall()
@@ -288,6 +289,15 @@ class Store:
               request_protocol TEXT NOT NULL,
               levels_json TEXT NOT NULL,
               shared_parameters_json TEXT NOT NULL DEFAULT '{}',
+              is_builtin INTEGER NOT NULL DEFAULT 0 CHECK (is_builtin IN (0, 1)),
+              builtin_modified INTEGER NOT NULL DEFAULT 0 CHECK (builtin_modified IN (0, 1)),
+              builtin_order INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS model_configuration_templates (
+              id TEXT PRIMARY KEY,
+              definition_json TEXT NOT NULL,
               is_builtin INTEGER NOT NULL DEFAULT 0 CHECK (is_builtin IN (0, 1)),
               builtin_modified INTEGER NOT NULL DEFAULT 0 CHECK (builtin_modified IN (0, 1)),
               builtin_order INTEGER NOT NULL DEFAULT 0,
@@ -1334,6 +1344,9 @@ class Store:
             "reasoning_templates": {
                 "id", "name", "provider", "request_protocol", "levels_json", "shared_parameters_json",
                 "is_builtin", "builtin_modified", "builtin_order", "created_at", "updated_at",
+            },
+            "model_configuration_templates": {
+                "id", "definition_json", "is_builtin", "builtin_modified", "builtin_order", "created_at", "updated_at",
             },
             "conversations": {
                 "id", "project_id", "title", "lifecycle_state", "model_profile_id", "model_id",
@@ -4310,6 +4323,37 @@ class Store:
             templates.append(template)
         return templates
 
+    def restore_builtin_reasoning_template(self, template_id: str) -> dict[str, Any]:
+        defaults = {template["id"]: template for template in self._builtin_reasoning_template_defaults()}
+        default = defaults.get(template_id)
+        if default is None:
+            raise KeyError(template_id)
+
+        timestamp = now()
+        with self.transaction() as conn:
+            existing = conn.execute(
+                "SELECT is_builtin FROM reasoning_templates WHERE id = ?",
+                (template_id,),
+            ).fetchone()
+            if existing is None or not existing["is_builtin"]:
+                raise KeyError(template_id)
+            conn.execute(
+                """UPDATE reasoning_templates
+                   SET name = ?, provider = ?, request_protocol = ?, levels_json = ?,
+                       shared_parameters_json = ?, builtin_modified = 0, updated_at = ?
+                   WHERE id = ?""",
+                (
+                    default["name"],
+                    default["provider"],
+                    default["request_protocol"],
+                    json.dumps(default["levels"], ensure_ascii=False),
+                    json.dumps(default.get("shared_parameters", {}), ensure_ascii=False),
+                    timestamp,
+                    template_id,
+                ),
+            )
+        return next(template for template in self.reasoning_templates() if template["id"] == template_id)
+
     def replace_reasoning_templates(self, templates: list[dict[str, Any]]) -> list[dict[str, Any]]:
         timestamp = now()
         builtin_defaults = {
@@ -4380,6 +4424,113 @@ class Store:
                     ),
                 )
         return self.reasoning_templates()
+
+    def _builtin_model_configuration_template_defaults(self) -> list[dict[str, Any]]:
+        defaults_path = Path(__file__).resolve().parent / "data" / "model_configuration_templates.json"
+        with defaults_path.open(encoding="utf-8") as stream:
+            defaults = json.load(stream)
+        if not isinstance(defaults, list):
+            raise RuntimeError("Built-in model configuration templates must be a JSON array")
+        for template in defaults:
+            if not isinstance(template, dict) or not isinstance(template.get("id"), str):
+                raise RuntimeError("A built-in model configuration template has an invalid definition")
+        return defaults
+
+    def seed_builtin_model_configuration_templates(self) -> None:
+        timestamp = now()
+        with self.transaction() as conn:
+            conn.execute(
+                "DELETE FROM model_configuration_templates WHERE id = ? AND is_builtin = 1",
+                ("glm-official",),
+            )
+            for builtin_order, template in enumerate(self._builtin_model_configuration_template_defaults()):
+                existing = conn.execute(
+                    "SELECT * FROM model_configuration_templates WHERE id = ?",
+                    (template["id"],),
+                ).fetchone()
+                definition = {key: value for key, value in template.items() if key not in {"is_builtin", "builtin_modified"}}
+                encoded = json.dumps(definition, ensure_ascii=False, sort_keys=True)
+                if existing is None:
+                    conn.execute(
+                        """INSERT INTO model_configuration_templates
+                           (id, definition_json, is_builtin, builtin_modified, builtin_order, created_at, updated_at)
+                           VALUES (?, ?, 1, 0, ?, ?, ?)""",
+                        (template["id"], encoded, builtin_order, timestamp, timestamp),
+                    )
+                    continue
+                if not existing["is_builtin"]:
+                    raise RuntimeError(f"Built-in model configuration template ID conflicts with a custom template: {template['id']}")
+                if existing["builtin_modified"]:
+                    continue
+                if existing["definition_json"] != encoded:
+                    conn.execute(
+                        """UPDATE model_configuration_templates
+                           SET definition_json = ?, builtin_order = ?, updated_at = ?
+                           WHERE id = ?""",
+                        (encoded, builtin_order, timestamp, template["id"]),
+                    )
+
+    def model_configuration_templates(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            """SELECT definition_json, is_builtin, builtin_modified
+               FROM model_configuration_templates
+               ORDER BY is_builtin DESC, builtin_order, created_at, id"""
+        ).fetchall()
+        templates = []
+        for row in rows:
+            template = json.loads(row["definition_json"])
+            if row["is_builtin"]:
+                template["is_builtin"] = True
+                template["builtin_modified"] = bool(row["builtin_modified"])
+            templates.append(template)
+        return templates
+
+    def replace_model_configuration_templates(self, templates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        timestamp = now()
+        builtin_defaults = {
+            template["id"]: {key: value for key, value in template.items() if key not in {"is_builtin", "builtin_modified"}}
+            for template in self._builtin_model_configuration_template_defaults()
+        }
+        with self.transaction() as conn:
+            existing = {
+                row["id"]: row
+                for row in conn.execute("SELECT * FROM model_configuration_templates")
+            }
+            incoming = {template["id"]: dict(template) for template in templates}
+            for template_id, row in existing.items():
+                if row["is_builtin"] and template_id not in incoming:
+                    incoming[template_id] = json.loads(row["definition_json"])
+
+            conn.execute("DELETE FROM model_configuration_templates")
+            for builtin_order, template in enumerate(incoming.values()):
+                previous = existing.get(template["id"])
+                is_builtin = bool(previous and previous["is_builtin"])
+                definition = {
+                    key: value
+                    for key, value in template.items()
+                    if key not in {"is_builtin", "builtin_modified"}
+                }
+                encoded = json.dumps(definition, ensure_ascii=False, sort_keys=True)
+                builtin_modified = False
+                if is_builtin:
+                    default = builtin_defaults.get(template["id"])
+                    if default is not None:
+                        builtin_modified = encoded != json.dumps(default, ensure_ascii=False, sort_keys=True)
+                    else:
+                        builtin_modified = bool(previous["builtin_modified"])
+                elif template["id"] in builtin_defaults:
+                    raise ValueError(f"Custom model configuration template ID conflicts with a built-in template: {template['id']}")
+                conn.execute(
+                    """INSERT INTO model_configuration_templates
+                       (id, definition_json, is_builtin, builtin_modified, builtin_order, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        template["id"], encoded, int(is_builtin), int(builtin_modified),
+                        previous["builtin_order"] if previous and is_builtin else builtin_order,
+                        previous["created_at"] if previous else timestamp, timestamp,
+                    ),
+                )
+        return self.model_configuration_templates()
 
     def save_application_settings(
         self,

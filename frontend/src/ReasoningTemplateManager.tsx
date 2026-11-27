@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CopyPlus, Download, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
+import { CopyPlus, Download, Pencil, Plus, RotateCcw, Trash2, Upload, X } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { api, type ModelProvider, type ReasoningLevelOption, type RequestProtocol } from "./api";
 import { ModalShell } from "./Modal";
@@ -272,6 +272,20 @@ export function ReasoningTemplateManager({ provider, requestProtocol, initialLev
     }
   }
 
+  async function restoreBuiltInTemplate(template: ReasoningTemplate) {
+    try {
+      const result = await api.restoreReasoningTemplate(template.id);
+      const restored = result.template as ReasoningTemplate;
+      setTemplates((current) => current.map((item) => item.id === restored.id ? restored : item));
+      setSelectedBuiltInTemplate(restored);
+      setDraft((current) => current?.id === restored.id ? restored : current);
+      setError("");
+      setTemplateSaveSucceeded(false);
+    } catch (reason) {
+      setError(reason instanceof Error && reason.message ? reason.message : t("settings.reasoningTemplateStorageError"));
+    }
+  }
+
   function addTemplate() {
     setSelectedBuiltInTemplate(null);
     setTemplateSaveSucceeded(false);
@@ -510,6 +524,9 @@ export function ReasoningTemplateManager({ provider, requestProtocol, initialLev
               <h3>{builtInTemplateLabel(selectedBuiltInTemplate, t)}</h3>
               <small>{t("settings.builtInTemplateBadge")} · {providerLabel(selectedBuiltInTemplate.provider, t)} · {protocolLabel(selectedBuiltInTemplate.request_protocol, t)}</small>
             </div>
+            {selectedBuiltInTemplate.builtin_modified && <button type="button" onClick={() => void restoreBuiltInTemplate(selectedBuiltInTemplate)} disabled={!templateLibraryLoaded}>
+              <RotateCcw size={16} aria-hidden="true" />{t("settings.restoreBuiltInTemplate")}
+            </button>}
           </header>
           <p className="reasoning-template-preview-hint">{t("settings.builtInTemplateReadOnlyHint")}</p>
           <fieldset className="reasoning-template-readonly-fields" disabled>
@@ -517,12 +534,12 @@ export function ReasoningTemplateManager({ provider, requestProtocol, initialLev
               <label htmlFor="reasoning-template-preview-name">{t("settings.reasoningTemplateName")}</label>
               <input id="reasoning-template-preview-name" value={builtInTemplateLabel(selectedBuiltInTemplate, t)} readOnly />
             </div>
-            <label>{t("settings.reasoningTemplateProvider")}<select className="settings-select" defaultValue={selectedBuiltInTemplate.provider}>
+            <label>{t("settings.reasoningTemplateProvider")}<select className="settings-select" value={selectedBuiltInTemplate.provider}>
               <option value="openai_compatible">{t("settings.openAiCompatible")}</option>
               <option value="anthropic">{t("settings.anthropic")}</option>
               <option value="google_genai">{t("settings.gemini")}</option>
             </select></label>
-            {selectedBuiltInTemplate.provider === "openai_compatible" && <label>{t("settings.requestProtocol")}<select className="settings-select" defaultValue={selectedBuiltInTemplate.request_protocol}>
+            {selectedBuiltInTemplate.provider === "openai_compatible" && <label>{t("settings.requestProtocol")}<select className="settings-select" value={selectedBuiltInTemplate.request_protocol}>
               <option value="chat_completions">{t("settings.chatCompletions")}</option>
               <option value="responses">{t("settings.responses")}</option>
             </select></label>}

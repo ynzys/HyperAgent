@@ -55,6 +55,7 @@ HydroAgent 的 UI 以“中正、清晰、克制、可扫描”为基准。后�
 - Segmented Tab 使用 `--segmented-control-height`（`38px`）。标准图标按钮使用 `32px`，紧凑图标按钮使用 `28px`。
 - 开关统一使用 `28×16px`，启用态使用主题色，关闭态使用中性灰，不使用固定绿色等脱离主题的颜色。
 - 同类控件的宽度、对齐和间距必须稳定；文案过长时优先换行或省略，不压缩控件到不可读状态。
+- 新增按钮必须复用现有按钮组件或主题化 CSS 类，不能依赖浏览器默认按钮样式；同时检查浅色/深色主题及 hover、focus-visible、disabled 状态。
 
 ### Shape, color and interaction
 
@@ -73,7 +74,7 @@ HydroAgent 的 UI 以“中正、清晰、克制、可扫描”为基准。后�
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **HydroAgent** (8904 symbols, 51746 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **HydroAgent** (9163 symbols, 52206 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > If any GitNexus tool warns the index is stale, run `npx gitnexus analyze` in terminal first.
 

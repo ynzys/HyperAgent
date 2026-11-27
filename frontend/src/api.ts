@@ -336,6 +336,23 @@ export type ReasoningTemplateRecord = {
   is_builtin?: boolean;
   builtin_modified?: boolean;
 };
+export type ModelConfigurationTemplateRecord = {
+  id: string;
+  name: string;
+  name_en: string;
+  provider: ModelProvider;
+  base_url: string;
+  api_key_signup_url: string;
+  request_protocol: RequestProtocol;
+  request_protocol_locked?: boolean;
+  default_model: string;
+  models: string[];
+  vision_models: string[];
+  reasoning_template_id?: string | null;
+  reasoning_effort?: "low" | "medium" | "high" | null;
+  is_builtin?: boolean;
+  builtin_modified?: boolean;
+};
 export type ReasoningProtocol = "chat_completions" | "responses";
 export type ModelParameterConfig = {
   temperature_supported: boolean;
@@ -1833,9 +1850,18 @@ export const api = {
   reasoningTemplates: () => IS_WEB_MODE
     ? webCatalogRequest<{ templates: ReasoningTemplateRecord[] }>("/reasoning-templates")
     : request<{ templates: ReasoningTemplateRecord[] }>("/reasoning-templates"),
+  modelConfigurationTemplates: () => IS_WEB_MODE
+    ? webCatalogRequest<{ templates: ModelConfigurationTemplateRecord[] }>("/model-configuration-templates")
+    : request<{ templates: ModelConfigurationTemplateRecord[] }>("/model-configuration-templates"),
+  saveModelConfigurationTemplates: (templates: ModelConfigurationTemplateRecord[]) => IS_WEB_MODE
+    ? webCatalogRequest<{ templates: ModelConfigurationTemplateRecord[] }>("/admin/settings/model-configuration-templates", { method: "PUT", body: JSON.stringify({ templates }) })
+    : request<{ templates: ModelConfigurationTemplateRecord[] }>("/model-configuration-templates", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ templates }) }),
   saveReasoningTemplates: (templates: ReasoningTemplateRecord[]) => IS_WEB_MODE
     ? webCatalogRequest<{ templates: ReasoningTemplateRecord[] }>("/admin/settings/reasoning-templates", { method: "PUT", body: JSON.stringify({ templates }) })
     : request<{ templates: ReasoningTemplateRecord[] }>("/reasoning-templates", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ templates }) }),
+  restoreReasoningTemplate: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ template: ReasoningTemplateRecord }>(`/admin/settings/reasoning-templates/${encodeURIComponent(id)}/restore`, { method: "POST" })
+    : request<{ template: ReasoningTemplateRecord }>(`/reasoning-templates/${encodeURIComponent(id)}/restore`, { method: "POST" }),
   saveProfile: (profile: ProfileInput) => IS_WEB_MODE
     ? webCatalogRequest<Profile>("/models", { method: "POST", body: JSON.stringify(profile) })
     : request<Profile>("/model-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),

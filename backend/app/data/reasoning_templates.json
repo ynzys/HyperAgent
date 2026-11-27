@@ -50,6 +50,80 @@
     ]
   },
   {
+    "id": "builtin-qwen-chat-completions",
+    "name": "Qwen Chat Completions",
+    "provider": "openai_compatible",
+    "request_protocol": "chat_completions",
+    "levels": [
+      { "id": "none", "label": "none", "parameters": { "reasoning_effort": "none" } },
+      { "id": "minimal", "label": "minimal", "parameters": { "reasoning_effort": "minimal" } },
+      { "id": "low", "label": "low", "parameters": { "reasoning_effort": "low" } },
+      { "id": "medium", "label": "medium", "parameters": { "reasoning_effort": "medium" } },
+      { "id": "high", "label": "high", "parameters": { "reasoning_effort": "high" } },
+      { "id": "xhigh", "label": "xhigh", "parameters": { "reasoning_effort": "xhigh" } },
+      { "id": "max", "label": "max", "parameters": { "reasoning_effort": "max" } }
+    ]
+  },
+  {
+    "id": "builtin-qwen-responses",
+    "name": "Qwen Responses",
+    "provider": "openai_compatible",
+    "request_protocol": "responses",
+    "levels": [
+      { "id": "none", "label": "none", "parameters": { "reasoning": { "effort": "none" } } },
+      { "id": "minimal", "label": "minimal", "parameters": { "reasoning": { "effort": "minimal" } } },
+      { "id": "low", "label": "low", "parameters": { "reasoning": { "effort": "low" } } },
+      { "id": "medium", "label": "medium", "parameters": { "reasoning": { "effort": "medium" } } },
+      { "id": "high", "label": "high", "parameters": { "reasoning": { "effort": "high" } } },
+      { "id": "xhigh", "label": "xhigh", "parameters": { "reasoning": { "effort": "xhigh" } } },
+      { "id": "max", "label": "max", "parameters": { "reasoning": { "effort": "max" } } }
+    ]
+  },
+  {
+    "id": "builtin-kimi-chat-completions",
+    "name": "Kimi Chat Completions",
+    "provider": "openai_compatible",
+    "request_protocol": "chat_completions",
+    "levels": [
+      { "id": "low", "label": "low", "parameters": { "reasoning_effort": "low" } },
+      { "id": "high", "label": "high", "parameters": { "reasoning_effort": "high" } },
+      { "id": "max", "label": "max", "parameters": { "reasoning_effort": "max" } }
+    ]
+  },
+  {
+    "id": "builtin-kimi-responses",
+    "name": "Kimi Responses",
+    "provider": "openai_compatible",
+    "request_protocol": "responses",
+    "levels": [
+      { "id": "low", "label": "low", "parameters": { "reasoning": { "effort": "low" } } },
+      { "id": "high", "label": "high", "parameters": { "reasoning": { "effort": "high" } } },
+      { "id": "max", "label": "max", "parameters": { "reasoning": { "effort": "max" } } }
+    ]
+  },
+  {
+    "id": "builtin-glm5-chat-completions",
+    "name": "GLM-5 Chat Completions",
+    "provider": "openai_compatible",
+    "request_protocol": "chat_completions",
+    "levels": [
+      { "id": "low", "label": "low", "parameters": { "reasoning_effort": "low" } },
+      { "id": "high", "label": "high", "parameters": { "reasoning_effort": "high" } },
+      { "id": "max", "label": "max", "parameters": { "reasoning_effort": "max" } }
+    ]
+  },
+  {
+    "id": "builtin-glm5-responses",
+    "name": "GLM-5 Responses",
+    "provider": "openai_compatible",
+    "request_protocol": "responses",
+    "levels": [
+      { "id": "low", "label": "low", "parameters": { "reasoning": { "effort": "low" } } },
+      { "id": "high", "label": "high", "parameters": { "reasoning": { "effort": "high" } } },
+      { "id": "max", "label": "max", "parameters": { "reasoning": { "effort": "max" } } }
+    ]
+  },
+  {
     "id": "builtin-gemini",
     "name": "Gemini",
     "provider": "google_genai",

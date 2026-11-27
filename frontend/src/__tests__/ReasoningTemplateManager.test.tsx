@@ -99,6 +99,50 @@ describe("ReasoningTemplateManager", () => {
     expect(screen.queryByRole("button", { name: "Save template" })).not.toBeInTheDocument();
   });
 
+  it("restores an edited built-in preset from the current server default", async () => {
+    const editedGemini = {
+      ...builtInTemplates.find((template) => template.id === "builtin-gemini")!,
+      shared_parameters: { include_thoughts: false },
+      builtin_modified: true,
+    };
+    vi.mocked(api.reasoningTemplates).mockResolvedValue({ templates: [...builtInTemplates.filter((template) => template.id !== "builtin-gemini"), editedGemini] });
+    vi.spyOn(api, "restoreReasoningTemplate").mockResolvedValue({
+      template: { ...builtInTemplates.find((template) => template.id === "builtin-gemini")!, builtin_modified: false },
+    });
+
+    await renderManager(<ReasoningTemplateManager provider="google_genai" requestProtocol="provider_native" onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Gemini" }));
+    fireEvent.click(screen.getByRole("button", { name: "Restore current preset" }));
+
+    await waitFor(() => expect(api.restoreReasoningTemplate).toHaveBeenCalledWith("builtin-gemini"));
+    expect(screen.getByRole("region", { name: "Gemini shared parameters" })).toHaveTextContent("true");
+    expect(screen.queryByRole("button", { name: "Restore current preset" })).not.toBeInTheDocument();
+  });
+
+  it("updates provider and protocol fields when switching built-in previews", async () => {
+    vi.mocked(api.reasoningTemplates).mockResolvedValue({ templates: [...builtInTemplates] });
+    await renderManager(<ReasoningTemplateManager provider="openai_compatible" requestProtocol="chat_completions" onClose={vi.fn()} />);
+
+    const providerSelect = screen.getByLabelText("Provider type");
+    const protocolSelect = screen.getByLabelText("Request protocol");
+    fireEvent.click(screen.getByRole("button", { name: "DeepSeek · Chat Completions" }));
+    expect(providerSelect).toHaveValue("openai_compatible");
+    expect(protocolSelect).toHaveValue("chat_completions");
+
+    fireEvent.click(screen.getByRole("button", { name: "DeepSeek · Responses" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "DeepSeek · Responses" })).toBeInTheDocument());
+    expect(screen.getByLabelText("Provider type")).toHaveValue("openai_compatible");
+    expect(screen.getByLabelText("Request protocol")).toHaveValue("responses");
+
+    fireEvent.click(screen.getByRole("button", { name: "Claude" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Claude" })).toBeInTheDocument());
+    expect(screen.getByLabelText("Provider type")).toHaveValue("anthropic");
+
+    fireEvent.click(screen.getByRole("button", { name: "Gemini" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Gemini" })).toBeInTheDocument());
+    expect(screen.getByLabelText("Provider type")).toHaveValue("google_genai");
+  });
+
   it("shows shared parameters in a built-in preset preview", async () => {
     vi.mocked(api.reasoningTemplates).mockResolvedValue({ templates: [...builtInTemplates] });
     await renderManager(<ReasoningTemplateManager provider="google_genai" requestProtocol="provider_native" onClose={vi.fn()} />);

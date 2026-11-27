@@ -112,6 +112,7 @@ from .web_identity import IdentityError, WebIdentityStore
 from .web_auth import (
     CSRF_COOKIE,
     SESSION_COOKIE,
+    WebModelConfigurationTemplatesBody,
     WebReasoningTemplatesBody,
     create_web_auth_router,
 )
@@ -1625,6 +1626,7 @@ async def gate_web_profile_until_authorized(request: Request, call_next):
             "/api/web/v1/models",
             "/api/web/v1/context-settings",
             "/api/web/v1/reasoning-templates",
+            "/api/web/v1/model-configuration-templates",
         )) or path in {
             "/api/web/v1/agents",
             "/api/web/v1/skills",
@@ -4857,6 +4859,36 @@ def save_reasoning_templates(body: WebReasoningTemplatesBody):
     saved = store.replace_reasoning_templates(
         [template.model_dump(mode="json") for template in body.templates]
     )
+    return {"templates": saved}
+
+
+@app.post("/reasoning-templates/{template_id}/restore")
+def restore_reasoning_template(template_id: str):
+    if WEB_MODE:
+        raise HTTPException(404, "Desktop Runtime API is unavailable in Web mode")
+    try:
+        return {"template": store.restore_builtin_reasoning_template(template_id)}
+    except KeyError as exc:
+        raise HTTPException(404, "Built-in reasoning template not found") from exc
+
+
+@app.get("/model-configuration-templates")
+def model_configuration_templates():
+    if WEB_MODE:
+        raise HTTPException(404, "Desktop Runtime API is unavailable in Web mode")
+    return {"templates": store.model_configuration_templates()}
+
+
+@app.put("/model-configuration-templates")
+def save_model_configuration_templates(body: WebModelConfigurationTemplatesBody):
+    if WEB_MODE:
+        raise HTTPException(404, "Desktop Runtime API is unavailable in Web mode")
+    try:
+        saved = store.replace_model_configuration_templates(
+            [template.model_dump(mode="json") for template in body.templates]
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     return {"templates": saved}
 
 

@@ -1742,10 +1742,54 @@ def test_desktop_reasoning_templates_api_persists_to_runtime_database(tmp_path: 
         assert saved.status_code == 200
         saved_templates = saved.json()["templates"]
         assert next(item for item in saved_templates if item["id"] == template["id"]) == template
-        assert len(saved_templates) == 7
+        assert len(saved_templates) == 13
         assert client.get("/reasoning-templates").json() == {"templates": saved_templates}
 
     reopened = Store(tmp_path / "data" / "foundation.sqlite3")
     persisted = reopened.reasoning_templates()
     assert next(item for item in persisted if item["id"] == template["id"]) == template
-    assert len(persisted) == 7
+    assert len(persisted) == 13
+
+
+def test_desktop_model_configuration_templates_api_persists_edits(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    monkeypatch.setenv("HYDROAGENT_MODE", "desktop")
+    import app.main as main
+
+    main = importlib.reload(main)
+    headers = {main.RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}
+
+    with TestClient(main.app) as client:
+        original = client.get("/model-configuration-templates")
+        assert original.status_code == 200
+        templates = original.json()["templates"]
+        assert len(templates) == 9
+        glm_chat = next(item for item in templates if item["id"] == "glm-chat-completions")
+        glm_responses = next(item for item in templates if item["id"] == "glm-responses")
+        assert glm_chat["base_url"] == "https://open.bigmodel.cn/api/paas/v4"
+        assert glm_chat["request_protocol"] == "chat_completions"
+        assert glm_chat["request_protocol_locked"] is True
+        assert glm_chat["default_model"] == "glm-5.3-flash"
+        assert len(glm_chat["models"]) == 13
+        assert glm_responses["base_url"] == "https://open.bigmodel.cn/api/v1"
+        assert glm_responses["request_protocol"] == "responses"
+        assert glm_responses["request_protocol_locked"] is True
+        assert glm_responses["default_model"] == "glm-5.4"
+        assert glm_responses["models"] == glm_chat["models"]
+        gemini = next(item for item in templates if item["id"] == "gemini-official")
+        gemini["base_url"] = "https://gateway.example.test/gemini"
+
+        saved = client.put(
+            "/model-configuration-templates",
+            headers=headers,
+            json={"templates": templates},
+        )
+
+        assert saved.status_code == 200
+        persisted_gemini = next(item for item in saved.json()["templates"] if item["id"] == "gemini-official")
+        assert persisted_gemini["base_url"] == "https://gateway.example.test/gemini"
+        assert persisted_gemini["builtin_modified"] is True
+
+    reopened = Store(tmp_path / "data" / "foundation.sqlite3")
+    persisted = reopened.model_configuration_templates()
+    assert next(item for item in persisted if item["id"] == "gemini-official")["base_url"] == "https://gateway.example.test/gemini"

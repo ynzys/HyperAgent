@@ -448,7 +448,7 @@ describe("Web Settings", () => {
   it("shows administrators version information without desktop update controls", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
-      json: async () => ({ channel: "android", artifact: { version: "0.2.84" } }),
+      json: async () => ({ channel: "android", artifact: { version: "0.2.86" } }),
     } as Response);
     render(<Settings
       profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
@@ -464,7 +464,7 @@ describe("Web Settings", () => {
     expect(screen.getByText("Web interface version")).toBeInTheDocument();
     expect(screen.getByText(version)).toBeInTheDocument();
     expect(await screen.findByText("Android app version")).toBeInTheDocument();
-    expect(await screen.findByText("0.2.84")).toBeInTheDocument();
+    expect(await screen.findByText("0.2.86")).toBeInTheDocument();
     expect(screen.getByText(/An administrator upgrades the Web service on the server/)).toBeInTheDocument();
     const downloadLink = screen.getByRole("link", { name: "Open Web release downloads" });
     expect(downloadLink).toHaveAttribute("href", "https://hdupdate.myseek.fun/hydroagent/web/download.html");
@@ -483,7 +483,7 @@ describe("Web Settings", () => {
   it("shows ordinary Web users version information and only the mobile download", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
-      json: async () => ({ channel: "android", artifact: { version: "0.2.84" } }),
+      json: async () => ({ channel: "android", artifact: { version: "0.2.86" } }),
     } as Response);
     render(<Settings
       profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
@@ -499,7 +499,7 @@ describe("Web Settings", () => {
     expect(screen.getByText("Web interface version")).toBeInTheDocument();
     expect(screen.getByText(version)).toBeInTheDocument();
     expect(await screen.findByText("Android app version")).toBeInTheDocument();
-    expect(await screen.findByText("0.2.84")).toBeInTheDocument();
+    expect(await screen.findByText("0.2.86")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Open Web release downloads" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Android app download page" })).toHaveAttribute("href", "https://hdupdate.myseek.fun/hydroagent/app/android/download.html");
   });

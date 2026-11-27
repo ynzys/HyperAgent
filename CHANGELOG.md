@@ -6,6 +6,16 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.84] - 2026-11-27（桌面/Web）
+
+- 新增项目文件理解流水线，扩展附件解析和音频、视频内容处理能力。
+- 新增可编辑的模型配置预设与七档 Qwen 推理模板，校验模板引用及协议参数映射；统一模型能力和聊天框中的默认思考文案。
+- 修复 Web 安全策略误禁用本站麦克风，以及 Safari 音频文件缺少容器时长时的转写校验失败。
+
+## [0.2.86] - 2026-11-27（Android App）
+
+- 为 Android WebView 实时录音补充 `MODIFY_AUDIO_SETTINGS` 权限声明。
+
 ## [0.1.6] - 2026-11-26（官网）
 
 - 官网桌面下载子页与安装帮助页的 HydroAgent 品牌标识可返回官网首页，并随新官网包收录当前桌面版本。

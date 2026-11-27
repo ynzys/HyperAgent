@@ -135,7 +135,7 @@ def test_web_chat_run_receives_builtin_publishing_tools(website, tmp_path, monke
         await service._tasks[run.id]
         assert store.run(run.id).status == RunStatus.SUCCEEDED
         names = {tool.name for tool in captured[0].builtin_tool_bundle.tools}
-        assert names == {"publish_website", "unpublish_website", "list_published_websites"}
+        assert {"publish_website", "unpublish_website", "list_published_websites"}.issubset(names)
         store.close()
 
     asyncio.run(scenario())

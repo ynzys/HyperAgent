@@ -27,6 +27,8 @@ The USB-installed package created during setup is debug-signed. It cannot be upg
 
 ## Release
 
+Android `0.2.87` is published from commit `155b10f03af7bb09c65e714293dae4e9a6593423`; CI run [46021628178](https://github.com/ynzys/HydroAgent/actions/runs/46021628178) succeeded, including APK signature verification, GitHub Release publication, and OSS upload. APK SHA-256: `611f8733b14395c4b9edbbdff51392bc051fe98bcb75e9f96574ad2413ebf7c5`.
+
 Push an annotated tag from a commit containing the workflow and build script. Never move or reuse an existing release tag; publish fixes under a new patch version:
 
 ```powershell

@@ -8,6 +8,9 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.
 - 当前 Android App 版本：`0.2.87`
 - 当前官网版本：`0.1.8`
 - 发布基线提交：`5ba2cb0a2d6edf169d380f258cd33fd435c77d92`（桌面/Web `0.2.83` 发布记录已核验）。
+- Android App 发布 tag：`android-v0.2.87`（提交 `155b10f03af7bb09c65e714293dae4e9a6593423`；CI run [46021628178](https://github.com/ynzys/HydroAgent/actions/runs/46021628178) 成功；APK 签名与 GitHub Release、OSS 下载页已核验。APK SHA-256：`611f8733b14395c4b9edbbdff51392bc051fe98bcb75e9f96574ad2413ebf7c5`）。
+- Web 发布 tag：`web-v0.2.85`（同一提交；CI run [46021627892](https://github.com/ynzys/HydroAgent/actions/runs/46021627892) 成功；前后端测试、Linux x86_64/aarch64 构建与冒烟、GitHub Release 和 OSS 清单已核验）。
+- Web Linux x86_64 包 SHA-256：`f21f0e1e858a5d4527b8fc320db5344b27f1c1166567b1c9e8138b0623da4805`；aarch64 包 SHA-256：`ba5350a0975b793b3bada6a897916a68732af8910a63f1bf33b069005c1d37fb`。
 - Android App 发布 tag：`android-v0.2.85`（发布提交与 CI run [45745054780](https://github.com/ynzys/HydroAgent/actions/runs/45745054780) 成功；APK 签名校验通过，GitHub Release 与 OSS `latest.json` 已核验）。
 - 官网发布 tag：`website-v0.1.6`（发布提交与 CI run [45745054674](https://github.com/ynzys/HydroAgent/actions/runs/45745054674) 成功；Docker 冒烟、GitHub Release 和 OSS `latest.json` 已核验）。
 - 官网发布 tag：`website-v0.1.7`（提交 `15da269fbdd095b390d3cff043b0e0824d75da40`；CI run [45952002291](https://github.com/ynzys/HydroAgent/actions/runs/45952002291) 成功，Docker 冒烟、GitHub Release 和 OSS `latest.json` 已核验；下载页同步桌面 `0.2.84`）。

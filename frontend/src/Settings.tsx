@@ -1435,7 +1435,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     <section ref={settingsContentRef} className="settings-content" aria-label={t("settings.title")}>
       {section === "users" && isWebAdmin ? <section className="settings-page account-admin-page">
         <WebAccountManagement embeddedInSettingsPage actorId={webAccount.id} selectedAccountId={managedAccountId} onSelectedAccountChange={setManagedAccountId} onChanged={onSaved} />
-        <WebAuthGate embedded authorizationOnly hideEmbeddedHeader selectedManagedAccountId={managedAccountId} hideAuthorizationAccountPicker embeddedAccount={webAccount} onAuthenticated={(account) => { onWebAccountChange?.(account); if (!account) onClose(); }} />
+        <WebAuthGate embedded authorizationOnly hideEmbeddedHeader selectedManagedAccountId={managedAccountId} embeddedAccount={webAccount} onAuthenticated={(account) => { onWebAccountChange?.(account); if (!account) onClose(); }} />
       </section> : section === "configManagement" && isWebAdmin ? <section className="settings-page">
         <WebAuthGate embedded configManagementOnly embeddedAccount={webAccount} onAuthenticated={(account) => { onWebAccountChange?.(account); if (!account) onClose(); }} />
       </section> : section === "billing" && isWebAdmin ? <WebBillingSettings admin /> : section === "myBilling" && canViewAccountSettings ? <WebBillingSettings /> : section === "account" ? <section className="settings-page">

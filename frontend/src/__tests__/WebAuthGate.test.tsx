@@ -56,7 +56,7 @@ describe("embedded Web account settings", () => {
   });
 
   it("keeps token price configuration out of authorization management", async () => {
-    render(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-1" hideAuthorizationAccountPicker embeddedAccount={account("admin")} />);
+    render(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-1" embeddedAccount={account("admin")} />);
 
     expect(screen.queryByLabelText("输入 Token 单价")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("输出 Token 单价")).not.toBeInTheDocument();
@@ -291,7 +291,7 @@ describe("embedded Web account settings", () => {
   it("loads authorization for the account selected by the combined account page", async () => {
     vi.mocked(api.webAuth.adminAccounts).mockResolvedValue({ items: [account("user")] });
     vi.mocked(api.webAuth.adminAuthorization).mockResolvedValue({ account: account("user"), grant: permissions.grant });
-    render(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-1" hideAuthorizationAccountPicker embeddedAccount={account("admin")} />);
+    render(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-1" embeddedAccount={account("admin")} />);
 
     expect(await screen.findByRole("button", { name: "保存账号授权" })).toBeInTheDocument();
     expect(api.webAuth.adminAuthorization).toHaveBeenCalledWith("account-1");
@@ -308,10 +308,10 @@ describe("embedded Web account settings", () => {
       if (id === "account-a") resolveA = resolve;
       else resolveB = resolve;
     }));
-    const view = render(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-a" hideAuthorizationAccountPicker embeddedAccount={account("admin")} />);
+    const view = render(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-a" embeddedAccount={account("admin")} />);
 
     await waitFor(() => expect(api.webAuth.adminAuthorization).toHaveBeenCalledWith("account-a"));
-    view.rerender(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-b" hideAuthorizationAccountPicker embeddedAccount={account("admin")} />);
+    view.rerender(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-b" embeddedAccount={account("admin")} />);
     await waitFor(() => expect(api.webAuth.adminAuthorization).toHaveBeenCalledWith("account-b"));
 
     resolveB({ account: accountB, grant: { ...permissions.grant, account_id: "account-b", monthly_quota_fen: 222 } });
@@ -333,7 +333,7 @@ describe("embedded Web account settings", () => {
     expect(api.webAuth.smtpSettings).toHaveBeenCalledOnce();
   });
 
-  it("keeps account saving near the selector and makes model scopes collapsible", async () => {
+  it("uses the selected account and makes model scopes collapsible", async () => {
     vi.mocked(api.webAuth.adminAccounts).mockResolvedValue({ items: [account("user")] });
     vi.mocked(api.webAuth.adminAuthorization).mockResolvedValue({
       account: account("user"),
@@ -345,15 +345,12 @@ describe("embedded Web account settings", () => {
       api_key_configured: true,
     }]);
     vi.mocked(api.profileModels).mockResolvedValue({ base_url: "https://example.test/v1", models: ["deepseek-chat"], capabilities: [] });
-    render(<WebAuthGate embedded authorizationOnly embeddedAccount={account("admin")} />);
+    render(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-1" embeddedAccount={account("admin")} />);
 
-    const select = await screen.findByRole("combobox", { name: "选择账号" });
-    fireEvent.change(select, { target: { value: "account-1" } });
     const saveButton = await screen.findByRole("button", { name: "保存账号授权" });
-    const accountPicker = select.closest(".web-auth-account-picker");
     const grantForm = document.querySelector(".web-auth-grant-form");
-    expect(accountPicker).toContainElement(saveButton);
-    expect(accountPicker!.compareDocumentPosition(grantForm!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "选择账号" })).not.toBeInTheDocument();
+    expect(saveButton.compareDocumentPosition(grantForm!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     const modelDetails = screen.getByText("授权模型").closest("details");
     const agentToggle = screen.getByText("授权Agent选择").closest("label");
@@ -378,9 +375,7 @@ describe("embedded Web account settings", () => {
       { name: "built-in-agent", status: "ready" },
       { name: "global-agent", status: "ready" },
     ] } as never);
-    render(<WebAuthGate embedded authorizationOnly embeddedAccount={account("admin")} />);
-
-    fireEvent.change(await screen.findByRole("combobox", { name: "选择账号" }), { target: { value: "account-1" } });
+    render(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-1" embeddedAccount={account("admin")} />);
 
     const builtIn = await screen.findByRole("checkbox", { name: "built-in-agent" });
     const global = screen.getByRole("checkbox", { name: "global-agent" });
@@ -409,9 +404,7 @@ describe("embedded Web account settings", () => {
       api_key_configured: true,
     }]);
     vi.mocked(api.profileModels).mockResolvedValue({ base_url: "https://example.test/v1", models: ["deepseek-chat"], capabilities: [] });
-    render(<WebAuthGate embedded authorizationOnly embeddedAccount={account("admin")} />);
-
-    fireEvent.change(await screen.findByRole("combobox", { name: "选择账号" }), { target: { value: "account-1" } });
+    render(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-1" embeddedAccount={account("admin")} />);
 
     const saveButton = await screen.findByRole("button", { name: "保存账号授权" });
     expect(await screen.findByText("已选 1 / 1")).toBeInTheDocument();
@@ -433,9 +426,7 @@ describe("embedded Web account settings", () => {
       { id: "other-profile", name: "Other Provider", provider: "anthropic", model: "deepseek-chat", base_url: "https://other.example/v1", api_key_env: "OTHER_KEY", temperature: 0.2, is_default: false, api_key_configured: true },
     ]);
     vi.mocked(api.profileModels).mockResolvedValue({ base_url: "", models: ["deepseek-chat"], capabilities: [] });
-    render(<WebAuthGate embedded authorizationOnly embeddedAccount={account("admin")} />);
-
-    fireEvent.change(await screen.findByRole("combobox", { name: "选择账号" }), { target: { value: "account-1" } });
+    render(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-1" embeddedAccount={account("admin")} />);
     const provider = await screen.findByText("OpenAI 兼容 · DeepSeek");
     fireEvent.click(within(provider.closest("details")!).getByRole("checkbox"));
     fireEvent.click(screen.getByRole("button", { name: "保存账号授权" }));
@@ -467,10 +458,7 @@ describe("embedded Web account settings", () => {
     vi.mocked(api.webAuth.adminAuthorization)
       .mockResolvedValueOnce({ account: account("admin"), grant: permissions.grant })
       .mockResolvedValueOnce({ account: account("admin"), grant: updatedGrant });
-    render(<WebAuthGate embedded authorizationOnly embeddedAccount={account("admin")} />);
-
-    const selector = await screen.findByRole("combobox", { name: "选择账号" });
-    fireEvent.change(selector, { target: { value: "account-1" } });
+    render(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-1" embeddedAccount={account("admin")} />);
     await waitFor(() => expect(api.webAuth.adminAuthorization).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole("checkbox", { name: "全部平台 Agent（Tester（tester））" }));
     fireEvent.click(screen.getByRole("button", { name: "批准" }));

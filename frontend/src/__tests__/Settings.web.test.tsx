@@ -10,7 +10,7 @@ vi.mock("../product", async (importOriginal) => ({
 }));
 
 vi.mock("../WebAuthGate", () => ({
-  WebAuthGate: ({ accessKeysOnly = false, passwordOnly = false, authorizationOnly = false, configManagementOnly = false, selectedManagedAccountId = "", hideAuthorizationAccountPicker = false, hideEmbeddedHeader = false }: { accessKeysOnly?: boolean; passwordOnly?: boolean; authorizationOnly?: boolean; configManagementOnly?: boolean; selectedManagedAccountId?: string; hideAuthorizationAccountPicker?: boolean; hideEmbeddedHeader?: boolean }) => <>{!hideEmbeddedHeader && <header className="settings-page-header"><h1>{configManagementOnly ? "SMTP服务管理" : authorizationOnly ? "授权管理" : passwordOnly ? "密码管理" : accessKeysOnly ? "API Key" : "账号"}</h1></header>}<div data-testid={configManagementOnly ? "embedded-config-management-content" : authorizationOnly ? "embedded-authorization-content" : accessKeysOnly ? "embedded-access-key-content" : "embedded-account-content"} data-managed-account-id={selectedManagedAccountId} data-picker-hidden={hideAuthorizationAccountPicker}>{configManagementOnly ? "SMTP 表单" : authorizationOnly ? "授权表单" : passwordOnly ? "密码表单" : accessKeysOnly ? "密钥内容" : "账号内容"}</div></>,
+  WebAuthGate: ({ accessKeysOnly = false, passwordOnly = false, authorizationOnly = false, configManagementOnly = false, selectedManagedAccountId = "", hideEmbeddedHeader = false }: { accessKeysOnly?: boolean; passwordOnly?: boolean; authorizationOnly?: boolean; configManagementOnly?: boolean; selectedManagedAccountId?: string; hideEmbeddedHeader?: boolean }) => <>{!hideEmbeddedHeader && <header className="settings-page-header"><h1>{configManagementOnly ? "SMTP服务管理" : authorizationOnly ? "授权管理" : passwordOnly ? "密码管理" : accessKeysOnly ? "API Key" : "账号"}</h1></header>}<div data-testid={configManagementOnly ? "embedded-config-management-content" : authorizationOnly ? "embedded-authorization-content" : accessKeysOnly ? "embedded-access-key-content" : "embedded-account-content"} data-managed-account-id={selectedManagedAccountId}>{configManagementOnly ? "SMTP 表单" : authorizationOnly ? "授权表单" : passwordOnly ? "密码表单" : accessKeysOnly ? "密钥内容" : "账号内容"}</div></>,
 }));
 
 vi.mock("../WebAccountManagement", () => ({
@@ -703,7 +703,6 @@ describe("Web Settings", () => {
     expect(screen.getByTestId("combined-account-operations")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "用户管理", level: 1 })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "授权管理", level: 1 })).not.toBeInTheDocument();
-    expect(screen.getByTestId("embedded-authorization-content")).toHaveAttribute("data-picker-hidden", "true");
     fireEvent.change(accountSelector, { target: { value: "target-1" } });
     expect(screen.getByTestId("embedded-authorization-content")).toHaveAttribute("data-managed-account-id", "target-1");
     expect(screen.getAllByLabelText("选择账号")).toHaveLength(1);

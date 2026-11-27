@@ -9,6 +9,7 @@ const accountLabel = (account: WebAccount) => `${account.display_name || account
 export function WebAccountManagement({ actorId, selectedAccountId, onSelectedAccountChange, onChanged, embeddedInSettingsPage = false }: { actorId: string; selectedAccountId?: string; onSelectedAccountChange?: (id: string) => void; onChanged: () => Promise<void>; embeddedInSettingsPage?: boolean }) {
   const [accounts, setAccounts] = useState<WebAccount[]>([]);
   const [internalSelectedId, setInternalSelectedId] = useState("");
+  const [accountSearch, setAccountSearch] = useState("");
   const [projects, setProjects] = useState<WebManagedProject[]>([]);
   const [projectId, setProjectId] = useState("");
   const [targetId, setTargetId] = useState("");
@@ -21,6 +22,14 @@ export function WebAccountManagement({ actorId, selectedAccountId, onSelectedAcc
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const activeSelectedId = selectedAccountId ?? internalSelectedId;
+  const normalizedAccountSearch = accountSearch.trim().toLowerCase();
+  const matchingAccounts = normalizedAccountSearch
+    ? accounts.filter((item) => [item.display_name, item.login, item.email].some((value) => value.toLowerCase().includes(normalizedAccountSearch)))
+    : [];
+  const selectedAccountOption = accounts.find((item) => item.id === activeSelectedId);
+  const visibleAccounts = selectedAccountOption && !matchingAccounts.some((item) => item.id === selectedAccountOption.id)
+    ? [selectedAccountOption, ...matchingAccounts]
+    : matchingAccounts;
   const selected = accounts.find((item) => item.id === activeSelectedId);
   const project = projects.find((item) => item.id === projectId);
   const target = accounts.find((item) => item.id === targetId);
@@ -84,7 +93,9 @@ export function WebAccountManagement({ actorId, selectedAccountId, onSelectedAcc
     <header className="settings-page-header"><div><span className="eyebrow">管理员</span><h1>用户管理</h1><p>管理账号状态、项目归属与服务授权。</p></div></header>
     <section className="web-auth-section">
       <h2>账号状态</h2>
-      <label>选择账号<select value={activeSelectedId} disabled={busy} onChange={(event) => selectAccount(event.target.value)}><option value="" disabled>请选择账号</option>{accounts.map((item) => <option key={item.id} value={item.id}>{accountLabel(item)} · {statusLabel(item)}</option>)}</select></label>
+      <label className="web-account-search">筛选账号<input type="search" value={accountSearch} onChange={(event) => setAccountSearch(event.target.value)} placeholder="按姓名、登录名或邮箱搜索" disabled={busy} /></label>
+      <label>选择账号<select value={activeSelectedId} disabled={busy} onChange={(event) => selectAccount(event.target.value)}><option value="" disabled>请选择账号</option>{visibleAccounts.map((item) => <option key={item.id} value={item.id}>{item.id === activeSelectedId ? "当前选择 · " : ""}{accountLabel(item)} · {statusLabel(item)}</option>)}</select></label>
+      {normalizedAccountSearch && <p className="web-auth-hint" role="status">{matchingAccounts.length ? `匹配到 ${matchingAccounts.length} 个账号` : "没有匹配的账号"}</p>}
       {selected && <>
         <p className="web-auth-hint">{selected.role === "admin" ? "管理员" : "普通用户"} · {statusLabel(selected)} · {selected.email}</p>
         {selected.id === actorId && <p className="web-auth-hint">当前登录账号不能在此停用或删除。</p>}

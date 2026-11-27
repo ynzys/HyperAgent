@@ -14,6 +14,28 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("Web account management", () => {
+  it("filters the account status selector by name, login, or email", async () => {
+    const targetAccount = { ...other, email: "target@example.test" };
+    vi.spyOn(api.webAuth, "adminAccounts").mockResolvedValue({ items: [user, admin, targetAccount] });
+    render(<WebAccountManagement actorId="admin" onChanged={vi.fn()} />);
+
+    const search = await screen.findByRole("searchbox", { name: "筛选账号" });
+    const selector = screen.getByLabelText("选择账号");
+    fireEvent.change(search, { target: { value: "目标用户" } });
+    expect(screen.getByRole("option", { name: /目标用户/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /管理员/ })).not.toBeInTheDocument();
+    expect(screen.getByText("匹配到 1 个账号")).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "ZYS" } });
+    expect(screen.getByRole("option", { name: /测试用户/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /目标用户/ })).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "TARGET@EXAMPLE.TEST" } });
+    expect(screen.getByRole("option", { name: /目标用户/ })).toBeInTheDocument();
+    fireEvent.change(selector, { target: { value: targetAccount.id } });
+    await waitFor(() => expect(api.webAuth.accountProjects).toHaveBeenCalledWith(targetAccount.id));
+  });
+
   it("creates an invitation, shows its code once, and lists only the masked value", async () => {
     const invitation = { id: "invite-1", code: "AB12CD34EF56", code_hint: "AB12...EF56", expires_at: "2026-11-13T00:00:00Z", created_at: "2026-11-10T00:00:00Z" };
     const create = vi.spyOn(api.webAuth, "createInvitation").mockResolvedValue(invitation);
@@ -60,7 +82,9 @@ describe("Web account management", () => {
     fireEvent.click(screen.getByRole("button", { name: "确认操作" }));
     await waitFor(() => expect(status).toHaveBeenCalledWith("user", "active", undefined));
     await screen.findByRole("button", { name: "停用账号" });
+    fireEvent.change(screen.getByRole("searchbox", { name: "筛选账号" }), { target: { value: "admin" } });
     fireEvent.change(screen.getByLabelText("选择账号"), { target: { value: "admin" } });
+    await waitFor(() => expect(api.webAuth.accountProjects).toHaveBeenCalledWith("admin"));
     expect(screen.getByRole("button", { name: "停用账号" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "删除账号" })).toBeDisabled();
   });
@@ -97,7 +121,9 @@ describe("Web account management", () => {
     vi.mocked(api.webAuth.accountProjects).mockImplementation((id) => id === "user" ? new Promise((resolve) => { resolveOld = resolve; }) : Promise.resolve({ items: [] }));
     render(<WebAccountManagement actorId="admin" onChanged={vi.fn()} />);
     await waitFor(() => expect(api.webAuth.accountProjects).toHaveBeenCalledWith("user"));
+    fireEvent.change(screen.getByRole("searchbox", { name: "筛选账号" }), { target: { value: "other" } });
     fireEvent.change(screen.getByLabelText("选择账号"), { target: { value: "other" } });
+    await waitFor(() => expect(api.webAuth.accountProjects).toHaveBeenCalledWith("other"));
     await screen.findByText("该账号没有项目。");
     resolveOld({ items: [{ id: "private", display_name: "旧账号私有项目", archived: false, removed: false, owner_account_id: "user" }] });
     await waitFor(() => expect(screen.queryByText("旧账号私有项目")).not.toBeInTheDocument());

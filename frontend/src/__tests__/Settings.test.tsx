@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Settings } from "../Settings";
+import { ModelCapabilityEditor } from "../ModelCapabilityEditor";
 import { SkillSettings } from "../SkillSettings";
 import { ADMIN_ACTION_FEEDBACK_EVENT, api, ApiError, type ModelCatalog, type ModelCapability, type PermissionPolicy, type Profile, type Project, type ReasoningTemplateRecord, type SkillCatalog } from "../api";
 
@@ -321,6 +322,20 @@ describe("Settings model capabilities", () => {
       request_protocol: "chat_completions",
     }));
     expect(saveProfile).not.toHaveBeenCalled();
+  });
+
+  it("labels the unset reasoning strength as default thinking in model capabilities", async () => {
+    render(<ModelCapabilityEditor
+      profileId="profile-1"
+      defaultModelId="model-1"
+      modelIds={["model-1"]}
+      capabilities={[capability]}
+      onCapabilitySaved={vi.fn()}
+      onSaved={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    const reasoningLevel = screen.getByRole("combobox", { name: /Reasoning level/ });
+    expect(within(reasoningLevel).getByRole("option", { name: "Default thinking" })).toBeInTheDocument();
   });
 
   it("immediately reports a saved vision capability to the chat catalog", async () => {
@@ -1521,6 +1536,98 @@ describe("Settings model capabilities", () => {
         reasoning_levels_by_protocol: { [protocol]: [{ id: "low", label: "low", parameters: reasoningParameters }] },
       }),
     })));
+  });
+
+  it.each([
+    {
+      protocol: "chat_completions" as const,
+      expectedParameters: { reasoning_effort: "high" },
+      expectedLowerParameters: [
+        { reasoning_effort: "low" },
+        { reasoning_effort: "medium" },
+      ],
+    },
+    {
+      protocol: "responses" as const,
+      expectedParameters: { reasoning: { effort: "high" } },
+      expectedLowerParameters: [
+        { reasoning: { effort: "low" } },
+        { reasoning: { effort: "medium" } },
+      ],
+    },
+  ])("maps a model template reasoning effort to the $protocol parameter shape", async ({ protocol, expectedParameters, expectedLowerParameters }) => {
+    vi.spyOn(api, "reasoningTemplates").mockResolvedValue({ templates: builtInTemplates });
+    vi.spyOn(api, "modelConfigurationTemplates").mockResolvedValue({ templates: [{
+      id: `test-${protocol}`,
+      name: "Test model",
+      name_en: "Test model",
+      provider: "openai_compatible",
+      base_url: "https://models.example.test/v1",
+      api_key_signup_url: "",
+      request_protocol: protocol,
+      default_model: "test-model",
+      models: ["test-model"],
+      vision_models: [],
+      reasoning_effort: "high",
+      is_builtin: true,
+      builtin_modified: false,
+    }] });
+    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue({
+      ...profile,
+      id: "test-profile",
+      provider: "openai_compatible",
+      name: "Test model",
+      model: "test-model",
+      base_url: "https://models.example.test/v1",
+      request_protocol: protocol,
+      transport_mode: "direct",
+    });
+    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+
+    const templateSelect = await screen.findByLabelText("Model configuration template");
+    await waitFor(() => expect(templateSelect).toBeEnabled());
+    fireEvent.change(templateSelect, { target: { value: `test-${protocol}` } });
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
+      model_parameter_config: expect.objectContaining({
+        reasoning_levels_by_protocol: {
+          [protocol]: [
+            { id: "low", label: "low", parameters: expectedLowerParameters[0] },
+            { id: "medium", label: "medium", parameters: expectedLowerParameters[1] },
+            { id: "high", label: "high", parameters: expectedParameters },
+          ],
+        },
+      }),
+    })));
+  });
+
+  it("rejects a model template whose reasoning preset no longer matches its provider protocol", async () => {
+    vi.spyOn(api, "reasoningTemplates").mockResolvedValue({ templates: builtInTemplates });
+    vi.spyOn(api, "modelConfigurationTemplates").mockResolvedValue({ templates: [{
+      id: "mismatched-template",
+      name: "Mismatched model",
+      name_en: "Mismatched model",
+      provider: "openai_compatible",
+      base_url: "https://models.example.test/v1",
+      api_key_signup_url: "",
+      request_protocol: "chat_completions",
+      default_model: "test-model",
+      models: ["test-model"],
+      vision_models: [],
+      reasoning_template_id: "builtin-gemini",
+      is_builtin: true,
+      builtin_modified: false,
+    }] });
+    const saveProfile = vi.spyOn(api, "saveProfile");
+    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+
+    const templateSelect = await screen.findByLabelText("Model configuration template");
+    await waitFor(() => expect(templateSelect).toBeEnabled());
+    fireEvent.change(templateSelect, { target: { value: "mismatched-template" } });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("missing or incompatible with this provider protocol");
+    expect(saveProfile).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -237,6 +237,21 @@ def test_model_configuration_templates_share_qwen_models_and_persist_builtin_edi
     assert len(reopened.replace_model_configuration_templates([])) == 10
 
 
+def test_builtin_model_configuration_template_reasoning_references_are_compatible(tmp_path: Path):
+    store = Store(tmp_path / "reasoning-template-references.sqlite3")
+    reasoning_templates = {template["id"]: template for template in store.reasoning_templates()}
+
+    for template in store.model_configuration_templates():
+        assert template["default_model"] in template["models"]
+        assert set(template["vision_models"]).issubset(template["models"])
+        if template.get("reasoning_template_id"):
+            reasoning_template = reasoning_templates[template["reasoning_template_id"]]
+            assert reasoning_template["provider"] == template["provider"]
+            assert reasoning_template["request_protocol"] == template["request_protocol"]
+        if template.get("reasoning_effort"):
+            assert template["provider"] == "openai_compatible"
+
+
 def test_legacy_glm_builtin_template_is_removed_after_protocol_split(tmp_path: Path):
     store = Store(tmp_path / "legacy-glm.sqlite3")
     legacy_template = {

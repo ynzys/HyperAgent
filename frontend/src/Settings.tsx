@@ -554,7 +554,10 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     const reasoningTemplate = template.reasoningTemplateId
       ? reasoningTemplates.find((item) => item.id === template.reasoningTemplateId)
       : undefined;
-    if (template.reasoningTemplateId && !reasoningTemplate) {
+    const reasoningTemplateMatchesProfile = reasoningTemplate
+      && reasoningTemplate.provider === template.provider
+      && reasoningTemplate.request_protocol === template.requestProtocol;
+    if (template.reasoningTemplateId && !reasoningTemplateMatchesProfile) {
       setError(t("settings.modelTemplateReasoningUnavailable"));
       return;
     }
@@ -584,7 +587,9 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         [protocolKey]: ["low", "medium", "high"].map((effort) => ({
           id: effort,
           label: effort,
-          parameters: { reasoning_effort: effort },
+          parameters: template.requestProtocol === "responses"
+            ? { reasoning: { effort } }
+            : { reasoning_effort: effort },
         })),
       };
     }

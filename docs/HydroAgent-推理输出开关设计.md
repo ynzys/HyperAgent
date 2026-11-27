@@ -1,6 +1,6 @@
 # HydroAgent 推理输出开关设计
 
-Status: 推理读取与推理等级配置已实现；Anthropic 公共思考参数已验证，限定 Claude 5.5 及更新型号；桌面/Web 与移动端均在前端运行期间按会话 ID 保持选择，尚未写入持久化会话字段。2026-11-25。
+Status: 推理读取与推理等级配置已实现；内置推理等级模板已持久化并支持编辑及从当前模板文件还原；Anthropic 公共思考参数已验证，限定 Claude 5.5 及更新型号；桌面/Web 与移动端均在前端运行期间按会话 ID 保持选择，尚未写入持久化会话字段。供应商模板参数仍须按第 7 节核验。2026-11-27。
 
 本文件记录推理输出（reasoning / thinking）的读取链路、推理等级配置与各协议验证状态。当前代码事实优先于早期方案设想。
 
@@ -8,6 +8,7 @@ Status: 推理读取与推理等级配置已实现；Anthropic 公共思考参�
 
 - **读取侧已实现**：OpenAI 兼容（`chat_completions` 与 `responses`）走 SSE 旁路，Anthropic 与 Gemini 走内容块通道。收到的推理内容以 `assistant_reasoning` 事件进入 Run 时间线，并显示为 Chat 的「已思考」行。
 - **推理等级配置已实现**：Profile 配置各协议可用的等级 ID、显示文案和请求参数；模型能力记录该模型的默认等级及排除项；Composer 提供会话内选择。
+- **模板目录已实现**：12 个内置模板由 `backend/app/data/reasoning_templates.json` 提供，并同步到数据库；内置模板可修改，也可从当前模板文件还原。
 - **没有内置的跨供应商等级映射**：等级参数由配置者按端点填写，运行时按当前协议验证等级，再将配置的参数传给模型客户端。`low`、`high` 等 ID 本身不自动转换成供应商参数。
 - **选择状态的持久化边界**：新会话使用当前模型能力配置的默认等级；用户在会话中选择的等级在当前应用运行期间按会话保留。该选择尚未写入服务端会话数据，刷新或重启后会回到模型默认等级。
 
@@ -55,7 +56,7 @@ Profile 中的 `ModelParameterConfig` 保存可选等级定义。每个定义包
 | Anthropic 公共思考参数 | Profile 的 `anthropic_shared_parameters` 独立保存 `thinking` JSON，对各推理等级及「接口默认」请求生效；等级仍分别设置 `output_config.effort`。公共参数在等级参数之后合并。 |
 | Gemini / Claude 公共参数默认值 | 打开现有 Profile 时，如果缺少 Gemini 的 `include_thoughts` 或 Claude 的 `thinking`，设置页会预填当前默认值；已有值保留。保存供应商参数后写入 Profile。 |
 | Anthropic 模型世代 | `thinking: {"type":"adaptive","display":"summarized"}` 仅发送给模型 ID 中版本为 5.5 及更新的 Claude 型号；更早型号不接收该公共 `thinking` 对象。等级中其他 `parameters` 仍按配置透传；旧世代的模型参数兼容性不在当前范围内。 |
-| 内置模板 | 等级导入菜单提供 DeepSeek Chat Completions / Responses、GPT Chat Completions / Responses、Gemini、Claude 六个程序内置模板。Gemini 和 Claude 模板分别初始化 `include_thoughts: true` 与 `thinking: {"type":"adaptive","display":"summarized"}` 公共参数。 |
+| 内置模板 | 等级导入菜单提供 12 个程序内置模板，涵盖 DeepSeek、GPT、Qwen、Kimi、GLM、Gemini 和 Claude。Gemini 和 Claude 模板分别初始化 `include_thoughts: true` 与 `thinking: {"type":"adaptive","display":"summarized"}` 公共参数。完整定义位于 `backend/app/data/reasoning_templates.json`。 |
 | DeepSeek 等 OpenAI 兼容端点 | 如端点支持 `reasoning_effort`，就在等级参数中配置该字段和值；`thinking`、`extra_body` 等特殊参数也须按端点文档自行配置，不会由等级名称自动补齐。 |
 | 没有配置等级的模型 | 不显示推理等级选择器，运行时不添加推理等级参数。 |
 
@@ -63,13 +64,21 @@ Profile 中的 `ModelParameterConfig` 保存可选等级定义。每个定义包
 
 ## 5. 当前 UI 行为
 
-- **设置中的模型参数**：模型 Profile 编辑页的推理等级编辑器可从六个内置模板快速导入供应商等级和参数；Gemini / Claude 模板同时初始化对应公共参数。仍可保存自定义模板，或导入、导出等级 JSON。
+- **设置中的模型参数**：模型 Profile 编辑页的推理等级编辑器可从 12 个内置模板快速导入供应商等级和参数；Gemini / Claude 模板同时初始化对应公共参数。仍可保存自定义模板，或导入、导出等级 JSON。
 - **Anthropic 思考显示**：Anthropic 公共参数默认预填 `thinking` JSON `{"type":"adaptive","display":"summarized"}`。这会请求可读思考摘要，不返回原始完整思维链。公共参数不随 `low`、`medium`、`high` 等等级重复配置。
 - **模型能力中的默认等级**：在模型目录中选择默认等级，并可按模型排除不适用的等级。Composer 的初始值取所选模型、当前协议对应的默认等级。
 - **聊天输入框**：仅在当前协议配置了推理等级时显示选择器。菜单含已配置等级和「接口默认」；桌面/Web 与移动端的选择状态在应用运行期间均按 conversation ID 保存，不因发送消息或切换会话而清空。
 - **「接口默认」含义**：本次请求不使用 HydroAgent 在模型能力中设置的推理等级，交由供应商接口决定。它不是“模型默认等级”。
 - **运行状态与推理事件**：Run 标题中的「思考中」表示 Run 正在运行且当前没有更具体的工具或审批状态，不证明模型已返回推理内容。只有收到 `assistant_reasoning` 事件，过程区域才有推理内容可显示。
 - **能力边界**：当前等级选择器不提供通用的“关闭 / 自动 / token 预算”语义。这些行为只能通过配置适用于当前端点的具体请求参数实现。
+
+## 5.1 内置模板与模型配置模板
+
+推理等级模板库与模型配置模板库是两份独立目录。推理等级模板由 `backend/app/data/reasoning_templates.json` 定义；模型连接预设由 `backend/app/data/model_configuration_templates.json` 定义。模型配置模板可通过 `reasoning_template_id` 绑定推理等级模板，绑定在新连接应用时按供应商和请求协议检查。绑定不存在或协议不兼容时，设置页拒绝应用；模板参数没有按供应商名称自动翻译。
+
+Store 初始化时将缺少的内置定义写入数据库，并用当前文件刷新未修改的内置定义。用户修改的内置推理模板会保留数据库覆盖，模板管理器的“还原为当前预设”会从当前模板文件覆盖该项并清除修改标记。模型配置模板目前采用相同的文件与数据库同步策略，但没有单独的还原按钮。应用模板只生成新的连接草稿，之后更新模板目录不会回写已有 Profile。
+
+Qwen Chat Completions 与 Responses 内置推理模板分别含七个等级。Chat Completions 参数为 `reasoning_effort`，Responses 参数为 `reasoning.effort`。这些参数在应用中按模板透传。DashScope 对 `qwen3.8-max` 的 `enable_thinking`、思考预算及工具调用组合仍需按第 7 节实测，不能据七档名称推定供应商已支持这些参数。
 
 ## 6. 实施状态与验收
 
@@ -81,7 +90,7 @@ Profile 中的 `ModelParameterConfig` 保存可选等级定义。每个定义包
 ## 7. 各协议实测清单
 
 - [ ] Gemini：`thinking_budget` 取 `-1` / `0` / 具体值的行为；`include_thoughts` 是否必需；与工具调用组合。
-- [ ] DashScope `qwen3.8-max`：`enable_thinking` 开/关；思考模式与 function calling 是否可共存；配额恢复后执行。
+- [ ] DashScope `qwen3.8-max`：核对推理模板中 `reasoning_effort` 七档与该端点实际支持的参数；另核对 `enable_thinking` 开/关、思考模式与 function calling 是否可共存；配额恢复后执行。
 - [x] Anthropic Claude 5.5：公共 `thinking.display=summarized` 返回可读思考摘要；各推理等级继续通过 `output_config.effort` 设置强度。
 - [ ] Anthropic 5.5 以前的模型：当前不发送公共 adaptive `thinking` 参数；等级中其他 `parameters` 仍按配置透传，需由调用者确认与旧型号兼容。手动思考预算不在当前范围内。
 - [ ] Anthropic 其他 5.5+ 型号：逐一核对 `output_config.effort` 的支持等级与默认值。

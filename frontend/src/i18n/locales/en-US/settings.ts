@@ -203,7 +203,7 @@ export const settings = {
   "settings.modelConfigurationTemplate": "Model configuration template",
   "settings.chooseModelConfigurationTemplate": "Choose a provider template",
   "settings.modelConfigurationTemplateHint": "Templates include endpoints, model lists, and reasoning settings. Add your API key and save to use one.",
-  "settings.modelTemplateReasoningUnavailable": "The reasoning template has not loaded yet. Try again shortly.",
+  "settings.modelTemplateReasoningUnavailable": "The referenced reasoning template is missing or incompatible with this provider protocol. Update the model template before applying it.",
   "settings.manageModelTemplates": "Manage templates",
   "settings.modelTemplateManager": "Model configuration templates",
   "settings.modelConfigurationTemplates": "Model configuration templates",

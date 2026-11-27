@@ -21,9 +21,41 @@ Second-layer gateways that already expose OpenAI-compatible APIs should use `ope
 - `request_protocol` selects Chat Completions versus Responses for OpenAI-compatible profiles. Native Anthropic/Gemini profiles use the explicit `provider_native` marker; that value is not an OpenAI-compatible request option.
 - API keys remain in the local Runtime `.env`; SQLite stores only the environment-variable name.
 
+## Reasoning-level templates
+
+The packaged reasoning-level catalog is defined in `backend/app/data/reasoning_templates.json`. It contains 12 built-in definitions for DeepSeek, GPT, Qwen, Kimi, GLM, Gemini, and Claude. OpenAI-compatible definitions are separated by `chat_completions` and `responses`. Chat Completions levels send their configured parameters as top-level model options. Responses levels use the Responses parameter shape, such as `reasoning.effort`. Gemini levels use `thinking_level` and a shared `include_thoughts` value. Claude levels use `output_config.effort` and share the configured adaptive thinking object.
+
+Each `Store` initialization seeds this file into the database. Missing built-ins are inserted, unmodified built-ins are updated from the packaged file, edited built-ins retain their saved override, and user-created templates persist alongside them. Saving an edited built-in sets `builtin_modified` when its content differs from the packaged default. Desktop reads and writes use `/reasoning-templates`; Web reads use `/api/web/v1/reasoning-templates` and admin writes use `/api/web/v1/admin/settings/reasoning-templates`. Restoring a built-in reads its current definition from the packaged file and clears the modified flag. The desktop route is `POST /reasoning-templates/{id}/restore`; the Web admin route is `POST /api/web/v1/admin/settings/reasoning-templates/{id}/restore`.
+
+Template parameters are configuration values that pass through to the model client. Startup validation checks definition shape and ID consistency, but it does not query a provider to confirm that every model accepts every parameter. In particular, the Qwen Chat Completions and Responses presets currently define seven values (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`) using `reasoning_effort`. Their compatibility with each Qwen endpoint and model remains subject to the live-provider validation checklist in `docs/HydroAgent-推理输出开关设计.md`.
+
 ## Model configuration templates
 
-The shipped model configuration catalog is defined in `backend/app/data/model_configuration_templates.json`. Runtime seeds these definitions into the shared database for the local desktop installation or Web deployment. Editing a built-in template persists an override without replacing its packaged default on restart or upgrade. New packaged templates are seeded on startup, existing overrides are retained, and user-created templates are stored alongside the built-ins. Built-ins cannot be deleted. Templates may reference a reasoning-level template by ID, so reasoning behavior continues to use the shared reasoning template catalog.
+The packaged model configuration catalog is defined in `backend/app/data/model_configuration_templates.json`. Its nine built-ins cover DeepSeek, OpenAI, Gemini, Claude, two Qwen endpoints, separate GLM Chat Completions and Responses endpoints, and Kimi. The current packaged IDs, endpoints, default models, and reasoning choices are:
+
+| ID | Provider and protocol | Default model | Reasoning preset |
+| --- | --- | --- | --- |
+| `deepseek-official` | OpenAI-compatible Chat Completions | `deepseek-v4-pro` | `builtin-deepseek-chat-completions` |
+| `openai-official` | OpenAI-compatible Chat Completions | `gpt-6.2-sol` | `builtin-gpt-chat-completions` |
+| `gemini-official` | Gemini provider-native | `gemini-4-neon` | `builtin-gemini` |
+| `claude-official` | Anthropic provider-native | `claude-opus-5-5` | `builtin-claude` |
+| `qwen-token-plan` | OpenAI-compatible Chat Completions | `qwen3.8-max` | none, uses endpoint defaults |
+| `qwen-pay-as-you-go` | OpenAI-compatible Chat Completions | `qwen3.8-max` | none, uses endpoint defaults |
+| `glm-chat-completions` | OpenAI-compatible Chat Completions | `glm-5.3-flash` | `builtin-glm5-chat-completions` |
+| `glm-responses` | OpenAI-compatible Responses | `glm-5.4` | `builtin-glm5-responses` |
+| `kimi-official` | OpenAI-compatible Chat Completions | `kimi-k3.1-pro` | fallback `reasoning_effort: high` |
+
+The JSON file remains the source of truth for endpoint URLs, signup links, complete model lists, and vision model lists. Structural tests check that each default model and vision model belongs to its model list and that linked reasoning templates match the provider and protocol. These checks do not confirm model IDs or parameter support against live provider catalogs.
+
+Each `Store` initialization seeds the catalog into the shared desktop Runtime or Web database. Missing built-ins are inserted, unchanged built-ins are updated from the packaged file, modified built-ins keep their override, and user-created templates are saved alongside built-ins. Built-ins cannot be deleted. The retired `glm-official` entry is removed during seeding after its protocol-specific templates were introduced. The current model-configuration manager has no restore action for an edited built-in, so editing it back to the packaged definition is how its `builtin_modified` flag is cleared. Desktop reads and writes use `/model-configuration-templates`; Web reads use `/api/web/v1/model-configuration-templates` and admin writes use `/api/web/v1/admin/settings/model-configuration-templates`.
+
+When a new connection is created from a model configuration template, Settings copies its provider, endpoint, protocol, default model, model list, and vision support into the connection draft. It resolves a referenced reasoning template by ID and requires its provider and protocol to match. A missing or incompatible reference prevents applying the configuration. If there is no reasoning template reference, an OpenAI-compatible `reasoning_effort` fallback creates `low`, `medium`, and `high` levels. Chat Completions uses `reasoning_effort`; Responses uses `reasoning.effort`. `reasoning_effort` is only valid for OpenAI-compatible templates. Applying a preset initializes a new connection draft. Later edits to the catalog do not rewrite existing model profiles.
+
+## Reasoning-level template lifecycle
+
+The packaged reasoning catalog contains 12 definitions in `backend/app/data/reasoning_templates.json`. DeepSeek and GPT have Chat Completions and Responses variants; Qwen, Kimi, and GLM have protocol-specific variants; Gemini and Claude use their native provider protocols. The Qwen Chat Completions and Responses entries each define seven IDs from `none` through `max`, with `reasoning_effort` and `reasoning.effort` parameter shapes respectively. These values are passed through as configured and are not translated or validated against live provider APIs by the app.
+
+Store initialization inserts missing built-ins and refreshes built-ins that have not been modified. Saving a built-in with content different from its packaged definition marks it modified, so later package updates retain the user's database copy. The template manager's restore action reads the current packaged definition, replaces the database entry, and clears that flag. Custom templates persist separately from the package defaults. The desktop API uses `/reasoning-templates` and `POST /reasoning-templates/{id}/restore`; the Web API exposes authenticated reads at `/api/web/v1/reasoning-templates` and admin-only writes and restores under `/api/web/v1/admin/settings/reasoning-templates`.
 
 ## Runtime construction
 

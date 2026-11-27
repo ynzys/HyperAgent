@@ -303,7 +303,7 @@ describe("Composer reasoning level override", () => {
     const selector = screen.getByRole("button", { name: "Reasoning effort" });
     expect(selector).toHaveTextContent("Low");
     fireEvent.click(selector);
-    const defaultOption = screen.getByRole("menuitemradio", { name: "API default" });
+    const defaultOption = screen.getByRole("menuitemradio", { name: "Default thinking" });
     expect(defaultOption).toHaveAttribute("aria-checked", "false");
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
     expect(selector).toHaveTextContent("Low");
@@ -322,8 +322,8 @@ describe("Composer reasoning level override", () => {
     expect(selector).toHaveTextContent("High");
 
     fireEvent.click(selector);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "API default" }));
-    expect(selector).toHaveTextContent("API default");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Default thinking" }));
+    expect(selector).toHaveTextContent("Default thinking");
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use API default" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Use API default", undefined, undefined, undefined, undefined, undefined, true));
@@ -395,10 +395,10 @@ describe("Composer reasoning level override", () => {
     expect(selector).toHaveTextContent("High");
 
     fireEvent.click(selector);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "API default" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Default thinking" }));
     fireEvent.click(screen.getByRole("button", { name: "Switch conversation" }));
     fireEvent.click(screen.getByRole("button", { name: "Switch conversation" }));
-    expect(selector).toHaveTextContent("API default");
+    expect(selector).toHaveTextContent("Default thinking");
   });
 });
 describe("Composer message history", () => {

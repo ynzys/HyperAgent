@@ -410,6 +410,8 @@ class WebModelConfigurationTemplate(BaseModel):
                 raise ValueError("OpenAI-compatible templates require Chat Completions or Responses")
         elif self.request_protocol is not RequestProtocol.PROVIDER_NATIVE:
             raise ValueError("Native provider templates require the provider native protocol")
+        if self.reasoning_effort is not None and self.provider is not ModelProvider.OPENAI_COMPATIBLE:
+            raise ValueError("Reasoning effort presets are only supported for OpenAI-compatible templates")
         models = [model.strip() for model in self.models]
         if any(not model for model in models) or len(models) != len(set(models)):
             raise ValueError("Model configuration template model IDs must be non-empty and unique")

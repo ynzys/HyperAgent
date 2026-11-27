@@ -585,7 +585,7 @@ describe("MobileApp", () => {
 
     const currentReasoningPicker = screen.getByRole("combobox", { name: "推理强度" });
     fireEvent.change(currentReasoningPicker, { target: { value: "" } });
-    expect(currentReasoningPicker).toHaveDisplayValue("接口默认");
+    expect(currentReasoningPicker).toHaveDisplayValue("默认思考");
     fireEvent.change(screen.getByRole("textbox", { name: "发送消息给HydroAgent" }), { target: { value: "Use API default" } });
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
     expect(send).toHaveBeenCalledWith(readyConversation.id, "Use API default", [], [], undefined, undefined, undefined, true);

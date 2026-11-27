@@ -18,6 +18,7 @@ from app.web_auth import (
     RegistrationEmailSender,
     SlidingWindowLimiter,
     SmtpDeliveryError,
+    WebModelConfigurationTemplate,
     _csrf_valid,
     _platform_agents_from_snapshot,
     _service_access_key_scope,
@@ -34,6 +35,22 @@ from app.models import Run, RunStatus
 
 
 ORIGIN = "http://testserver"
+
+
+def test_reasoning_effort_is_only_valid_for_openai_compatible_templates():
+    with pytest.raises(ValueError, match="only supported for OpenAI-compatible"):
+        WebModelConfigurationTemplate(
+            id="gemini-with-effort",
+            name="Gemini",
+            name_en="Gemini",
+            provider="google_genai",
+            base_url="https://generativelanguage.googleapis.com",
+            api_key_signup_url="https://aistudio.google.com/apikey",
+            request_protocol="provider_native",
+            default_model="gemini-test",
+            models=["gemini-test"],
+            reasoning_effort="high",
+        )
 
 
 def test_csrf_origin_allows_only_public_and_explicitly_configured_origins():

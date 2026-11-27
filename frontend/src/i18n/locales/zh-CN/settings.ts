@@ -203,7 +203,7 @@ export const settings = {
   "settings.modelConfigurationTemplate": "模型配置模板",
   "settings.chooseModelConfigurationTemplate": "选择服务商模板",
   "settings.modelConfigurationTemplateHint": "预设端点、模型列表和推理参数；填写 API Key 后保存即可使用。",
-  "settings.modelTemplateReasoningUnavailable": "推理模板尚未加载，请稍后重试。",
+  "settings.modelTemplateReasoningUnavailable": "引用的推理模板不存在，或与当前供应商协议不兼容。请先更新模型模板。",
   "settings.manageModelTemplates": "管理模板",
   "settings.modelTemplateManager": "模型配置模板",
   "settings.modelConfigurationTemplates": "模型配置模板",

@@ -170,6 +170,8 @@ describe("PreviewRail", () => {
     expect(document.querySelector(".resource-canvas")).toHaveClass("resource-canvas-hidden");
     expect(document.querySelector(".resource-context-bar .resource-breadcrumb")).toBeNull();
     expect(document.querySelector(".resource-explorer header strong")).toHaveTextContent("Files");
+    expect(document.querySelector(".resource-explorer header")).toContainElement(screen.getByRole("button", { name: "Hide file explorer" }));
+    expect(document.querySelector(".resource-context-bar .resource-actions")).not.toContainElement(screen.getByRole("button", { name: "Hide file explorer" }));
     expect(screen.queryByRole("separator", { name: "Resize file explorer" })).not.toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole("button", { name: "notes.md" }));
@@ -178,6 +180,40 @@ describe("PreviewRail", () => {
     expect(body).not.toHaveClass("resource-body-explorer-only");
     expect(document.querySelector(".resource-canvas")).not.toHaveClass("resource-canvas-hidden");
     expect(screen.getByRole("separator", { name: "Resize file explorer" })).toBeInTheDocument();
+    expect(document.querySelector(".resource-context-bar .resource-actions")).toContainElement(screen.getByRole("button", { name: "Hide file explorer" }));
+    expect(document.querySelector(".resource-explorer header")).not.toContainElement(screen.getByRole("button", { name: "Hide file explorer" }));
+  });
+
+  it("shows the file list when reopening a collapsed preview with no tabs", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
+    const { rerender } = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    await screen.findByRole("button", { name: "Refresh files" });
+    fireEvent.click(screen.getByRole("button", { name: "Hide file explorer" }));
+    expect(document.querySelector(".preview-rail")).toHaveClass("explorer-hidden");
+    fireEvent.click(screen.getByRole("button", { name: "Show file explorer" }));
+    expect(document.querySelector(".preview-rail")).not.toHaveClass("explorer-hidden");
+    fireEvent.click(screen.getByRole("button", { name: "Hide file explorer" }));
+
+    rerender(<PreviewRail project={project} open={false} onClose={vi.fn()} onNotice={vi.fn()} />);
+    rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+
+    await waitFor(() => expect(document.querySelector(".preview-rail")).not.toHaveClass("explorer-hidden"));
+    expect(await screen.findByRole("button", { name: "notes.md" })).toBeInTheDocument();
+  });
+
+  it("preserves the file list visibility when reopening a preview that has a tab", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "# Notes", revision: "1" });
+    const { rerender } = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "notes.md" }));
+    await screen.findByRole("tab", { name: "notes.md" });
+    fireEvent.click(screen.getByRole("button", { name: "Hide file explorer" }));
+
+    rerender(<PreviewRail project={project} open={false} onClose={vi.fn()} onNotice={vi.fn()} />);
+    rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+
+    await waitFor(() => expect(document.querySelector(".preview-rail")).toHaveClass("explorer-hidden"));
+    expect(screen.getByRole("tab", { name: "notes.md" })).toBeInTheDocument();
   });
 
   it("resizes the file explorer only within the preview workspace bounds", async () => {
@@ -302,6 +338,36 @@ describe("PreviewRail", () => {
     rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "web", url: "https://example.com/docs", requestId: "web-request" }} />);
     expect(await screen.findByRole("tab", { name: "example.com" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("textbox", { name: "Web address" })).toHaveValue("https://example.com/docs");
+  });
+
+  it("asks which loaded workspace file to open when a partial path matches multiple files", async () => {
+    vi.spyOn(api, "tree").mockImplementation(async (_projectId, path = "") => {
+      if (path === "src") return { path, items: [{ kind: "file", name: "notes.md", path: "src/notes.md" }] };
+      if (path === "docs") return { path, items: [{ kind: "file", name: "notes.md", path: "docs/notes.md" }] };
+      return { path: "", items: [{ kind: "directory", name: "src", path: "src" }, { kind: "directory", name: "docs", path: "docs" }] };
+    });
+    const resourceMetadata = vi.spyOn(api, "resourceMetadata").mockImplementation(async (_projectId, path) => {
+      if (path === "docs/notes.md") return { kind: "file", name: "notes.md", path };
+      throw new Error("Project or path not found");
+    });
+    const resourceContent = vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "docs/notes.md", name: "notes.md", media_type: "text/markdown", content: "# Docs", revision: "1" });
+    vi.spyOn(api, "localPreviewMetadata").mockRejectedValue(new Error("Local path not found"));
+
+    const { rerender } = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    await screen.findByRole("button", { name: "src" });
+    fireEvent.click(screen.getByRole("button", { name: "src" }));
+    await waitFor(() => expect(document.querySelector('[title="src/notes.md"]')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "docs" }));
+    await waitFor(() => expect(document.querySelector('[title="docs/notes.md"]')).toBeInTheDocument());
+
+    rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "notes.md", requestId: "partial-path" }} />);
+
+    expect(await screen.findByRole("dialog", { name: "Choose a workspace file" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "docs/notes.md" }));
+    expect(await screen.findByRole("tab", { name: "notes.md" })).toHaveAttribute("aria-selected", "true");
+    expect(resourceMetadata).toHaveBeenCalledWith(project.id, "notes.md");
+    expect(await screen.findByRole("heading", { name: "Docs" })).toBeInTheDocument();
+    expect(resourceContent).toHaveBeenCalledWith(project.id, "docs/notes.md");
   });
 
   it("uses the independent local preview source without enabling project editing", async () => {

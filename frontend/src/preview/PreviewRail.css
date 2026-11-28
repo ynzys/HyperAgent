@@ -151,6 +151,12 @@
 .resource-rename-actions button.primary { border-color: var(--accent-muted); background: var(--accent); color: var(--accent-text); }
 .resource-rename-actions button.primary:hover:not(:disabled) { background: var(--accent-hover); color: var(--accent-text); }
 .resource-rename-actions button:disabled { opacity: .55; cursor: not-allowed; }
+.resource-path-candidates { width: min(520px, 100%); max-height: min(70vh, 560px); }
+.resource-path-candidates p { margin: 0; color: var(--text-secondary); font-size: var(--font-size-help); line-height: 1.5; overflow-wrap: anywhere; }
+.resource-path-candidates nav { display: grid; gap: 2px; max-height: min(48vh, 360px); overflow: auto; }
+.resource-path-candidate { width: 100%; min-height: var(--control-height-compact); padding: 5px 8px; overflow-wrap: anywhere; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); font: var(--font-size-code)/1.4 var(--font-mono); text-align: left; }
+.resource-path-candidate:hover { border-color: var(--border-subtle); background: var(--surface-hover); color: var(--text-strong); }
+.resource-path-candidate:focus-visible { outline: 2px solid var(--accent-muted); outline-offset: 1px; }
 
 .resource-empty { width: 100%; min-height: 0; flex: 1; display: grid; place-content: center; justify-items: center; gap: 8px; padding: 24px; color: var(--text-muted); font-size: var(--font-size-help); text-align: center; }
 .resource-empty strong { color: var(--text-secondary); font-size: var(--font-size-control); font-weight: 600; }

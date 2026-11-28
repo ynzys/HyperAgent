@@ -46,4 +46,31 @@ describe("PreviewRail Web mode", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh files" }));
     expect(openProjectDirectory).not.toHaveBeenCalled();
   });
+
+  it("uses loaded workspace files to resolve partial paths in Web mode", async () => {
+    vi.spyOn(api, "tree").mockImplementation(async (_projectId, path = "") => {
+      if (path === "src") return { path, items: [{ kind: "file", name: "notes.md", path: "src/notes.md" }] };
+      if (path === "docs") return { path, items: [{ kind: "file", name: "notes.md", path: "docs/notes.md" }] };
+      return { path: "", items: [{ kind: "directory", name: "src", path: "src" }, { kind: "directory", name: "docs", path: "docs" }] };
+    });
+    const resourceMetadata = vi.spyOn(api, "resourceMetadata").mockRejectedValue(new Error("Project or path not found"));
+    const resourceContent = vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "docs/notes.md", name: "notes.md", media_type: "text/markdown", content: "# Docs", revision: "1" });
+    const localPreviewMetadata = vi.spyOn(api, "localPreviewMetadata");
+
+    const { rerender } = render(<PreviewRail project={project} open onNotice={vi.fn()} />);
+    await screen.findByRole("button", { name: "src" });
+    fireEvent.click(screen.getByRole("button", { name: "src" }));
+    await screen.findByTitle("src/notes.md");
+    fireEvent.click(screen.getByRole("button", { name: "docs" }));
+    await screen.findByTitle("docs/notes.md");
+
+    rerender(<PreviewRail project={project} open onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "notes.md", requestId: "web-partial-path" }} />);
+    expect(await screen.findByRole("dialog", { name: "Choose a workspace file" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "docs/notes.md" }));
+
+    expect(await screen.findByRole("heading", { name: "Docs" })).toBeInTheDocument();
+    expect(resourceMetadata).toHaveBeenCalledWith(project.id, "notes.md");
+    expect(resourceContent).toHaveBeenCalledWith(project.id, "docs/notes.md");
+    expect(localPreviewMetadata).not.toHaveBeenCalled();
+  });
 });

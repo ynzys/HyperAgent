@@ -14,6 +14,7 @@ type CachedContent = { content: string; revision: string | null; loading: boolea
 export type MessageImagePreview = { id: string; name: string; url: string; requestId: string };
 type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; occluded?: boolean; workspaceRevision?: number; onClose?: () => void; onNotice: (message: string) => void; onFileOpened?: () => void; onFileTabsCleared?: (hasOtherTabs: boolean) => void; onInsertPath?: (path: string) => void; onRecognizeImage?: (path: string) => Promise<void>; canRecognizeImages?: boolean; messageImagePreview?: MessageImagePreview | null; previewOpenRequest?: PreviewOpenRequest | null };
 type ResourceMenuState = { item: TreeItem; position: { x: number; y: number } };
+type PathCandidateState = { requestedPath: string; items: TreeItem[] };
 type ProjectPreviewWorkspace = {
   projectId: string;
   tree: TreeItem[];
@@ -78,6 +79,23 @@ function remapResourcePath(path: string, source: string, destination: string) {
   return resourcePathContains(path, source) ? `${destination}${path.slice(source.length)}` : path;
 }
 
+function findLoadedPathCandidates(path: string, workspace: ProjectPreviewWorkspace) {
+  const files = new Map<string, TreeItem>();
+  const visit = (items: TreeItem[]) => {
+    for (const item of items) {
+      if (item.kind === "file") files.set(item.path.toLocaleLowerCase(), item);
+      else visit(workspace.children[item.path] || []);
+    }
+  };
+  visit(workspace.tree);
+  const normalized = path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/^\/+|\/+$/g, "").toLocaleLowerCase();
+  if (!normalized) return [];
+  const matches = [...files.values()].filter((item) => item.path.toLocaleLowerCase().endsWith(`/${normalized}`) || item.path.toLocaleLowerCase() === normalized);
+  if (matches.length) return matches.sort((left, right) => left.path.localeCompare(right.path));
+  const basename = normalized.split("/").at(-1);
+  return [...files.values()].filter((item) => item.name.toLocaleLowerCase() === basename).sort((left, right) => left.path.localeCompare(right.path));
+}
+
 function createProjectPreviewWorkspace(projectId = ""): ProjectPreviewWorkspace {
   return {
     projectId,
@@ -139,6 +157,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
   const { t } = useI18n();
   const [workspaces, setWorkspaces] = useState<Record<string, ProjectPreviewWorkspace>>({});
   const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
+  const [pathCandidates, setPathCandidates] = useState<PathCandidateState | null>(null);
   const [renameTarget, setRenameTarget] = useState<TreeItem | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [renamingResource, setRenamingResource] = useState(false);
@@ -181,6 +200,12 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
     updateWorkspace(activeWorkspaceKey, projectId, update);
   }
 
+  function toggleExplorerVisibility() {
+    updateCurrentWorkspace((current) => activeTab?.kind === "web"
+      ? { ...current, webExplorerVisible: !current.webExplorerVisible }
+      : { ...current, explorerVisible: !current.explorerVisible });
+  }
+
   function boundedExplorerWidth(desiredWidth: number) {
     const bodyWidth = resourceBodyRef.current?.getBoundingClientRect().width || EXPLORER_DEFAULT_WIDTH * 1.5;
     const maxWidth = Math.max(EXPLORER_DEFAULT_WIDTH, Math.floor(bodyWidth * 2 / 3));
@@ -201,6 +226,13 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
   const activeTab = tabs.find((tab) => tab.id === activeId) || null;
   const hasFileTabs = tabs.some((tab) => tab.kind === "file");
   const hasTabs = tabs.length > 0;
+  const previousOpenRef = useRef(open);
+  useEffect(() => {
+    if (!previousOpenRef.current && open && !hasTabs) {
+      updateCurrentWorkspace((current) => current.explorerVisible ? current : { ...current, explorerVisible: true });
+    }
+    previousOpenRef.current = open;
+  }, [open, hasTabs, activeWorkspaceKey]);
   useEffect(() => {
     if (!hasFileTabs) onFileTabsCleared?.(hasTabs);
   }, [activeWorkspaceKey, hasFileTabs, hasTabs, onFileTabsCleared]);
@@ -527,6 +559,15 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
       }
     }
 
+    const matches = findLoadedPathCandidates(path, workspacesRef.current[activeWorkspaceKey || ""] || workspace);
+    if (matches.length > 1) {
+      setPathCandidates({ requestedPath: path, items: matches });
+      return;
+    }
+    if (matches.length === 1) {
+      await openResolvedResource(matches[0], false, true);
+      return;
+    }
     onNotice((lastError as Error)?.message || "Unable to open preview path");
   }
 
@@ -907,7 +948,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
         {activeImageActions}
         {activeTab && !activeTab.previewUrl && !IS_WEB_MODE && <button type="button" onClick={() => void openActiveExternally()} title={t("preview.openExternally")} aria-label={t("preview.openExternally")}><ExternalLink size={15} /></button>}
         {activeTab?.kind === "file" && activeTab.source !== "local" && !activeTab.previewUrl && !IS_WEB_MODE && <button type="button" onClick={() => project && void openResourceExternally(project.id, activeTab.path, true)} title={t("preview.revealExplorer")} aria-label={t("preview.revealExplorer")}><FolderOpen size={16} /></button>}
-        <button type="button" onClick={() => updateCurrentWorkspace((current) => activeTab?.kind === "web" ? { ...current, webExplorerVisible: !current.webExplorerVisible } : { ...current, explorerVisible: !current.explorerVisible })} title={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")} aria-label={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")}>{explorerVisible ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}</button>
+        {(activeTab || !explorerVisible) && <button type="button" onClick={toggleExplorerVisibility} title={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")} aria-label={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")}>{explorerVisible ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}</button>}
       </div>
     </div>
     <div className={`resource-body${activeTab ? "" : " resource-body-explorer-only"}`} ref={resourceBodyRef}>
@@ -955,7 +996,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
           }}
         />}
         <section id="resource-file-explorer" className="resource-explorer" style={{ "--resource-explorer-width": `${explorerWidth}px` } as CSSProperties}>
-          <header><strong>{IS_DESKTOP_MODE && <button type="button" onClick={() => void openProjectFolder()} disabled={!project} title={t("preview.openProjectFolder")} aria-label={t("preview.openProjectFolder")}><FolderOpen size={15} /></button>} {t("preview.files")}</strong><span className="resource-explorer-actions"><button type="button" onClick={() => updateCurrentWorkspace((current) => ({ ...current, showHiddenFiles: !current.showHiddenFiles }))} title={workspace.showHiddenFiles ? t("preview.hideHidden") : t("preview.showHidden")} aria-label={workspace.showHiddenFiles ? t("preview.hideHidden") : t("preview.showHidden")}>{workspace.showHiddenFiles ? <Eye size={15} /> : <EyeOff size={15} />}</button><button type="button" onClick={() => void refreshRoot()} title={t("preview.refreshFiles")} aria-label={t("preview.refreshFiles")}><RefreshCw size={15} /></button></span></header>
+          <header><strong>{IS_DESKTOP_MODE && <button type="button" onClick={() => void openProjectFolder()} disabled={!project} title={t("preview.openProjectFolder")} aria-label={t("preview.openProjectFolder")}><FolderOpen size={15} /></button>} {t("preview.files")}</strong><span className="resource-explorer-actions">{!activeTab && <button type="button" onClick={toggleExplorerVisibility} title={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")} aria-label={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")}>{explorerVisible ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}</button>}<button type="button" onClick={() => updateCurrentWorkspace((current) => ({ ...current, showHiddenFiles: !current.showHiddenFiles }))} title={workspace.showHiddenFiles ? t("preview.hideHidden") : t("preview.showHidden")} aria-label={workspace.showHiddenFiles ? t("preview.hideHidden") : t("preview.showHidden")}>{workspace.showHiddenFiles ? <Eye size={15} /> : <EyeOff size={15} />}</button><button type="button" onClick={() => void refreshRoot()} title={t("preview.refreshFiles")} aria-label={t("preview.refreshFiles")}><RefreshCw size={15} /></button></span></header>
           <nav>{project ? <ResourceTree items={tree} expanded={expanded} children={children} nextOffsets={workspace.nextOffsets} selectedPath={activeTab?.kind === "file" && activeTab.source !== "local" && !activeTab.previewUrl ? activeTab.path : null} showHiddenFiles={workspace.showHiddenFiles} onToggleDirectory={(item) => void toggleDirectory(item)} onOpenFile={openFile} onContextMenu={(item, position) => setResourceMenu({ item, position })} onLoadMore={(path) => void loadMoreResources(path)} /> : <div className="resource-explorer-empty">{t("preview.selectProject")}</div>}</nav>
         </section>
       </>}
@@ -971,6 +1012,19 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
           <button type="submit" className="primary" disabled={renamingResource || !renameValue.trim()}>{renamingResource ? t("preview.renamingResource") : t("common.save")}</button>
         </div>
       </form>
+    </div>}
+    {pathCandidates && <div className="resource-rename-backdrop" role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget) setPathCandidates(null); }}>
+      <section className="resource-rename-dialog resource-path-candidates" role="dialog" aria-modal="true" aria-labelledby="resource-path-candidates-title">
+        <h2 id="resource-path-candidates-title">{t("preview.pathCandidatesTitle")}</h2>
+        <p>{t("preview.pathCandidatesDescription", { path: pathCandidates.requestedPath })}</p>
+        <nav aria-label={t("preview.pathCandidatesTitle")}>
+          {pathCandidates.items.map((item) => <button type="button" className="resource-path-candidate" key={item.path} onClick={() => {
+            setPathCandidates(null);
+            void openResolvedResource(item, false, true);
+          }} title={item.path}>{item.path}</button>)}
+        </nav>
+        <div className="resource-rename-actions"><button type="button" onClick={() => setPathCandidates(null)}>{t("common.cancel")}</button></div>
+      </section>
     </div>}
   </aside>;
 }

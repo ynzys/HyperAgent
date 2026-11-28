@@ -10,6 +10,8 @@ export const preview = {
   "preview.openExplorer": "在文件管理器中打开",
   "preview.openExternally": "外部打开",
   "preview.loadMore": "加载更多文件",
+  "preview.pathCandidatesTitle": "选择工作区文件",
+  "preview.pathCandidatesDescription": "“{path}”对应多个工作区文件，请选择要预览的路径。",
   "preview.enterWebAddress": "输入网页地址",
   "preview.webAddressHint": "输入 HTTP 或 HTTPS 地址以在此打开。",
   "preview.nativeUnavailable": "原生预览不可用",

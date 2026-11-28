@@ -50,10 +50,13 @@ if [[ ! -d "$poc_root/ios/App" ]]; then
 fi
 
 vite_prefix="VITE_$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["technicalPrefix"])' "$repo_root/product.config.json")_"
-env "${vite_prefix}API_URL=$api_origin" "${vite_prefix}MODE=web" "${vite_prefix}MOBILE_APP=true"\
-  "$repo_root/frontend/node_modules/.bin/vite" build\
-  --config "$repo_root/scripts/mobile-poc/vite.mobile.config.ts"\
-  --mode web --outDir "$poc_root/www" --emptyOutDir
+(cd "$repo_root/frontend" && env \
+  "${vite_prefix}API_URL=$api_origin" \
+  "${vite_prefix}MODE=web" \
+  "${vite_prefix}MOBILE_APP=true" \
+  "$repo_root/frontend/node_modules/.bin/vite" build \
+  --config "$repo_root/scripts/mobile-poc/vite.mobile.config.ts" \
+  --mode web --outDir "$poc_root/www" --emptyOutDir)
 
 (cd "$poc_root" && node "$capacitor_cli" sync ios)
 

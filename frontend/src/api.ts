@@ -1124,7 +1124,7 @@ function adminActionFeedbackKind(path: string, method: string, surface: "desktop
   const adminRoute = surface === "web-auth"
     ? route.startsWith("/admin/") || route.startsWith("/auth/admin/")
     : surface === "web-catalog"
-      ? route.startsWith("/admin/") || route === "/models" || (/^\/models\/[^/]+(?:\/default|\/capabilities(?:\/auto)?)?$/.test(route) && !/^\/models\/(?:preview|detect-protocol)$/.test(route)) || route === "/context-settings" || route === "/schedules" || /^\/schedules\/[^/]+$/.test(route) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route)
+      ? route.startsWith("/admin/") || route === "/models" || (/^\/models\/[^/]+(?:\/default|\/parameters|\/capabilities(?:\/auto)?)?$/.test(route) && !/^\/models\/(?:preview|detect-protocol)$/.test(route)) || route === "/context-settings" || route === "/schedules" || /^\/schedules\/[^/]+$/.test(route) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route)
       : (/^\/(?:model-profiles|context-settings|application-settings|web-settings|publication-settings|environment-settings|audio-transcription-profiles|video-understanding-profiles|ocr-profiles|schedules|im\/channels|skills|agents|mcp)(?:\/|$)/.test(route) && !/^\/(?:model-profiles\/models\/(?:preview|detect-protocol)|skills\/choose-directory|agents\/choose-directory|mcp\/choose-file)$/.test(route)) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route);
   if (!adminRoute) return null;
   if (method === "PUT" || method === "PATCH") return "saved";

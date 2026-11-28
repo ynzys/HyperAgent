@@ -18,6 +18,13 @@ const profile = { name: "Provider", model: "model-a" };
 const attachmentProfile = { ...profile, base_url: "https://example.test/v1", api_key_env: "TEST_KEY" };
 const mcp = { scope: "global" as const, server_id: "server", command: "node" };
 const channel = { name: "Feishu", app_id: "app", enabled: false };
+const minimalModelParameterConfig = {
+  temperature_supported: false,
+  temperature_min: 0,
+  temperature_max: 2,
+  temperature_step: 0.1,
+  reasoning_levels: [],
+};
 const routes: RouteCase[] = [
   ["GET", "/skills?project_id=p%2F1", a => a.availableSkills("p/1")],
   ["GET", "/agents?project_id=p%2F1", a => a.availableAgents("p/1")],
@@ -48,6 +55,10 @@ const routes: RouteCase[] = [
   ["PUT", "/admin/settings/publishing", a => a.saveWebPublicationSettings({ mode: "domain", base_url: "https://pages.example.test" })],
   ["GET", "/models", a => a.profiles()],
   ["POST", "/models", a => a.saveProfile(profile)],
+  ["PUT", "/models/profile%2F1/parameters", a => a.saveProfileModelParameters("profile/1", {
+    temperature: 0.2,
+    model_parameter_config: minimalModelParameterConfig,
+  })],
   ["POST", "/models/profile%2F1/default", a => a.setDefaultProfile("profile/1")],
   ["DELETE", "/models/profile%2F1", a => a.deleteProfile("profile/1")],
   ["GET", "/models/profile%2F1/catalog", a => a.profileModels("profile/1")],
@@ -123,6 +134,13 @@ describe("Web configuration transport boundary", () => {
     window.addEventListener(ADMIN_ACTION_FEEDBACK_EVENT, feedback);
     try {
       await api.saveWebSettings({ provider: "duckduckgo", max_search_calls_per_run: 8 });
+      expect(feedback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: "saved" }));
+      feedback.mockClear();
+
+      await api.saveProfileModelParameters("profile/1", {
+        temperature: 0.2,
+        model_parameter_config: minimalModelParameterConfig,
+      });
       expect(feedback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: "saved" }));
       feedback.mockClear();
 

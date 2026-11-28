@@ -60,6 +60,9 @@ vite_prefix="VITE_$(python3 -c 'import json, sys; print(json.load(open(sys.argv[
 
 (cd "$poc_root" && node "$capacitor_cli" sync ios)
 
+app_icon_dir="$poc_root/ios/App/App/Assets.xcassets/AppIcon.appiconset"
+cp "$repo_root/scripts/mobile-poc/ios-app-icon.png" "$app_icon_dir/AppIcon-512@2x.png"
+
 python3 - "$poc_root/ios/App/App/Info.plist" "$version" <<'PY'
 import plistlib
 import sys

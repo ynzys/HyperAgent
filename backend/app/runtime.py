@@ -78,12 +78,24 @@ _BASE_CHAT_TOOL_MESSAGE = (
 )
 _AUTO_COMPACT_KEEP_FRACTION = 0.10
 _GOOGLE_GENAI_API_VERSION_SEGMENTS = frozenset({"v1", "v1alpha", "v1beta"})
+_FILE_LINK_PATH_INSTRUCTION = (
+    "File links must preserve the intended file's identity. For a file inside the selected project, use a verified path "
+    "relative to the project root, including every directory and using `/` separators. A short filename may be the visible "
+    "link label while the target remains the full project-relative path, for example `[index.html](random/index.html)`. "
+    "Never use a basename as the target unless that exact root-level file exists and is the intended file. If given only a "
+    "basename, resolve it with filesystem tools using the directory indicated by the request or prior relevant file operations. "
+    "If multiple same-name files remain and context does not identify the intended one, do not choose the first result; ask "
+    "which file or present the candidates. For a file outside the selected project, use its verified full absolute path only "
+    "when that exact location is known and accessible. Never invent an absolute path or substitute an in-project file with "
+    "the same name. For files you create, use the exact path from the successful file operation."
+)
 _PRODUCT_AGENT_BASE_PROMPT = (
     "You are HydroAgent, an AI assistant that helps users accomplish tasks using tools. "
     "Be concise and direct; avoid unnecessary preambles. Prioritize accuracy and disagree respectfully when needed. "
     "For complex tasks, inspect relevant context, act on the request, and verify the result. "
     "Use reasonable defaults when intent is clear, and ask only for information needed to take the next useful step. "
-    "When an attempt fails, analyze the cause before retrying; continue until the task is complete or blocked."
+    "When an attempt fails, analyze the cause before retrying; continue until the task is complete or blocked. "
+    f"{_FILE_LINK_PATH_INSTRUCTION}"
 )
 
 
@@ -1426,6 +1438,7 @@ def _system_prompt_for_run(
     prompt = (
         f"You are {PRODUCT_NAME}. Use the native Deep Agents tools only when they help answer the user. "
         "Filesystem paths are relative to the selected project. Respect any tool approval interrupts. "
+        f"{_FILE_LINK_PATH_INSTRUCTION} "
         "The native filesystem virtual root `/` is the selected project root. Write project files directly under "
         "that root, using paths such as `/test.txt` or `/subdir/file.txt`. Do not call `pwd` to discover the project "
         "path; the `execute` tool already runs with the selected "
@@ -1827,6 +1840,7 @@ def _direct_agent_prompt(instructions: str) -> str:
         f"{instructions.strip()}\n\n"
         f"{PRODUCT_NAME} direct-mode runtime contract: you are the primary Agent in the selected project. "
         "The native filesystem virtual root `/` is the project workspace; use native file tools for project files. "
+        f"{_FILE_LINK_PATH_INSTRUCTION} "
         "Full access is still governed by the tools exposed in this Run and does not mount the Agent package under `/`. "
         "Use write_file for complete new-file contents and edit_file only with file_path, old_string, and new_string. "
         "Native argument names are exact: ls, glob, and grep use path; read_file, write_file, edit_file, and delete use file_path; execute uses command. "

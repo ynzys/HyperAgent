@@ -3424,9 +3424,15 @@ def test_general_purpose_override_restores_todo_middleware(monkeypatch):
 
 def test_runtime_prompts_keep_general_agent_guidance():
     policy = permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
+    prompt = runtime._system_prompt_for_run(policy)
+    direct_prompt = runtime._direct_agent_prompt("Follow these instructions.")
 
-    assert "Use the native Deep Agents tools" in runtime._system_prompt_for_run(policy)
-    assert runtime._direct_agent_prompt("Follow these instructions.").startswith("Follow these instructions.")
+    assert "Use the native Deep Agents tools" in prompt
+    assert direct_prompt.startswith("Follow these instructions.")
+    for agent_prompt in (prompt, direct_prompt, runtime._PRODUCT_AGENT_BASE_PROMPT):
+        assert "verified path relative to the project root" in agent_prompt
+        assert "[index.html](random/index.html)" in agent_prompt
+        assert "do not choose the first result" in agent_prompt
 
 
 def test_local_shell_backend_converts_grep_parser_failures_to_recoverable_errors(tmp_path: Path, monkeypatch):

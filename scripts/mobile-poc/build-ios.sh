@@ -97,7 +97,7 @@ with open(sys.argv[1], "wb") as destination:
     plistlib.dump(options, destination)
 PY
 xcodebuild\
-  -workspace "$poc_root/ios/App/App.xcworkspace"\
+  -project "$poc_root/ios/App/App.xcodeproj"\
   -scheme App\
   -configuration Release\
   -destination 'generic/platform=iOS'\

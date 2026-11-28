@@ -441,7 +441,7 @@ def test_application_settings_persist_the_default_web_address(tmp_path: Path, mo
     client = resource_client(tmp_path, monkeypatch)
 
     assert client.get("/application-settings").json() == {
-        "default_web_url": "https://www.baidu.com",
+        "default_web_url": "https://www.deepseek.com/",
         "web_search_max_calls_per_run": 8,
         "enable_general_purpose_subagent": False,
         "persist_im_bindings": False,
@@ -471,7 +471,7 @@ def test_web_settings_write_tavily_key_to_runtime_env_without_exposing_it(tmp_pa
     client = resource_client(tmp_path, monkeypatch)
 
     assert client.get("/web-settings").json() == {
-        "provider": "duckduckgo",
+        "provider": "deepseek",
         "max_search_calls_per_run": 8,
         "tavily_api_key_configured": False,
         "tavily_api_key_length": 0,

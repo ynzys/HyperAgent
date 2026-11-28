@@ -801,6 +801,64 @@ def test_schema_v10_adds_the_web_search_budget_with_a_safe_default(tmp_path: Pat
     assert migrated.application_settings().enable_general_purpose_subagent is False
 
 
+def test_fresh_application_settings_default_to_deepseek(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    settings = store.application_settings()
+
+    assert settings.default_web_url == "https://www.deepseek.com/"
+    assert settings.web_search_provider.value == "deepseek"
+
+
+def test_schema_v37_migrates_old_web_defaults_independently(tmp_path: Path):
+    database = tmp_path / "foundation.sqlite3"
+    store = Store(database)
+    store.save_application_settings(default_web_url="https://www.baidu.com", web_search_provider="duckduckgo")
+    store.close()
+
+    connection = sqlite3.connect(database)
+    connection.execute("PRAGMA user_version = 37")
+    connection.commit()
+    connection.close()
+
+    migrated = Store(database)
+    settings = migrated.application_settings()
+    assert settings.default_web_url == "https://www.deepseek.com/"
+    assert settings.web_search_provider.value == "deepseek"
+    migrated.close()
+
+    custom_url_database = tmp_path / "custom-url.sqlite3"
+    custom_url_store = Store(custom_url_database)
+    custom_url_store.save_application_settings(default_web_url="https://example.com/", web_search_provider="duckduckgo")
+    custom_url_store.close()
+
+    connection = sqlite3.connect(custom_url_database)
+    connection.execute("PRAGMA user_version = 37")
+    connection.commit()
+    connection.close()
+
+    custom_url_migrated = Store(custom_url_database)
+    custom_url_settings = custom_url_migrated.application_settings()
+    assert custom_url_settings.default_web_url == "https://example.com/"
+    assert custom_url_settings.web_search_provider.value == "deepseek"
+    custom_url_migrated.close()
+
+    custom_provider_database = tmp_path / "custom-provider.sqlite3"
+    custom_provider_store = Store(custom_provider_database)
+    custom_provider_store.save_application_settings(default_web_url="https://www.baidu.com", web_search_provider="tavily")
+    custom_provider_store.close()
+
+    connection = sqlite3.connect(custom_provider_database)
+    connection.execute("PRAGMA user_version = 37")
+    connection.commit()
+    connection.close()
+
+    custom_provider_migrated = Store(custom_provider_database)
+    custom_provider_settings = custom_provider_migrated.application_settings()
+    assert custom_provider_settings.default_web_url == "https://www.deepseek.com/"
+    assert custom_provider_settings.web_search_provider.value == "tavily"
+    custom_provider_migrated.close()
+
+
 def test_existing_web_search_provider_constraint_accepts_deepseek_after_migration(tmp_path: Path):
     database = tmp_path / "foundation.sqlite3"
     connection = sqlite3.connect(database)

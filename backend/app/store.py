@@ -72,7 +72,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 37
+SCHEMA_VERSION = 38
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 _UNCHANGED = object()
 
@@ -277,7 +277,7 @@ class Store:
               singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
               default_web_url TEXT NOT NULL, default_project_permission_preset TEXT NOT NULL DEFAULT 'controlled',
               web_search_max_calls_per_run INTEGER NOT NULL DEFAULT 8,
-              web_search_provider TEXT NOT NULL DEFAULT 'duckduckgo' CHECK (web_search_provider IN ('duckduckgo', 'tavily', 'deepseek')),
+              web_search_provider TEXT NOT NULL DEFAULT 'deepseek' CHECK (web_search_provider IN ('duckduckgo', 'tavily', 'deepseek')),
               enable_general_purpose_subagent INTEGER NOT NULL DEFAULT 0 CHECK (enable_general_purpose_subagent IN (0, 1)),
               persist_im_bindings INTEGER NOT NULL DEFAULT 0 CHECK (persist_im_bindings IN (0, 1)),
               updated_at TEXT NOT NULL
@@ -653,6 +653,8 @@ class Store:
                 now(),
             ),
         )
+        if version < 38:
+            self._migrate_application_settings_default_web_search()
         self.conn.executescript(
             """
             CREATE INDEX IF NOT EXISTS idx_messages_conversation
@@ -1190,12 +1192,12 @@ class Store:
             )
 
     def _migrate_application_settings_web_search_provider(self) -> None:
-        """Add a non-secret search-provider choice with DuckDuckGo as the safe default."""
+        """Add a non-secret search-provider choice with DeepSeek as the default."""
 
         columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(application_settings)")}
         if "web_search_provider" not in columns:
             self.conn.execute(
-                "ALTER TABLE application_settings ADD COLUMN web_search_provider TEXT NOT NULL DEFAULT 'duckduckgo'"
+                "ALTER TABLE application_settings ADD COLUMN web_search_provider TEXT NOT NULL DEFAULT 'deepseek'"
             )
 
     def _migrate_application_settings_deepseek_provider(self) -> None:
@@ -1213,7 +1215,7 @@ class Store:
               default_web_url TEXT NOT NULL,
               default_project_permission_preset TEXT NOT NULL DEFAULT 'controlled',
               web_search_max_calls_per_run INTEGER NOT NULL DEFAULT 8,
-              web_search_provider TEXT NOT NULL DEFAULT 'duckduckgo' CHECK (web_search_provider IN ('duckduckgo', 'tavily', 'deepseek')),
+              web_search_provider TEXT NOT NULL DEFAULT 'deepseek' CHECK (web_search_provider IN ('duckduckgo', 'tavily', 'deepseek')),
               enable_general_purpose_subagent INTEGER NOT NULL DEFAULT 0 CHECK (enable_general_purpose_subagent IN (0, 1)),
               persist_im_bindings INTEGER NOT NULL DEFAULT 0 CHECK (persist_im_bindings IN (0, 1)),
               updated_at TEXT NOT NULL
@@ -1228,6 +1230,27 @@ class Store:
                FROM application_settings_legacy"""
         )
         self.conn.execute("DROP TABLE application_settings_legacy")
+
+    def _migrate_application_settings_default_web_search(self) -> None:
+        """Migrate the old preview URL and search-provider defaults independently."""
+
+        old_default_url = "https://www.baidu.com"
+        self.conn.execute(
+            """UPDATE application_settings
+               SET default_web_url = CASE WHEN default_web_url = ? THEN ? ELSE default_web_url END,
+                   web_search_provider = CASE WHEN web_search_provider = ? THEN ? ELSE web_search_provider END,
+                   updated_at = ?
+               WHERE singleton = 1 AND (default_web_url = ? OR web_search_provider = ?)""",
+            (
+                old_default_url,
+                DEFAULT_WEB_HOME_URL,
+                WebSearchProvider.DUCKDUCKGO.value,
+                DEFAULT_WEB_SEARCH_PROVIDER.value,
+                now(),
+                old_default_url,
+                WebSearchProvider.DUCKDUCKGO.value,
+            ),
+        )
 
     def _migrate_application_settings_general_purpose_subagent(self) -> None:
         """Add the opt-in Deep Agents default worker, off unless the user enables it."""

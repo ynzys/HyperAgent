@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 DEFAULT_AUTO_COMPACT_THRESHOLD = 0.85
-DEFAULT_WEB_HOME_URL = "https://www.baidu.com"
+DEFAULT_WEB_HOME_URL = "https://www.deepseek.com/"
 DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN = 8
 MAX_WEB_SEARCH_MAX_CALLS_PER_RUN = 50
 DEFAULT_ENABLE_GENERAL_PURPOSE_SUBAGENT = False
@@ -52,7 +52,7 @@ class WebSearchProvider(StrEnum):
 
 
 DEFAULT_PROJECT_PERMISSION_PRESET = ProjectPermissionPreset.CONTROLLED
-DEFAULT_WEB_SEARCH_PROVIDER = WebSearchProvider.DUCKDUCKGO
+DEFAULT_WEB_SEARCH_PROVIDER = WebSearchProvider.DEEPSEEK
 
 
 class PermissionPolicy(BaseModel):

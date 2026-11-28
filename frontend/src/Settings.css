@@ -1861,6 +1861,8 @@
 
 .web-default-row small { display: block; margin-top: 3px; color: var(--text-muted); font-size: var(--font-size-help); line-height: 1.5; }
 
+.web-access-group > .web-default-row > span { flex: none; white-space: nowrap; }
+
 .web-settings-section-description {
   margin: -5px 0 16px;
   color: var(--text-muted);
@@ -1872,6 +1874,41 @@
   display: grid;
   gap: 14px;
 }
+
+.web-access-group {
+  display: grid;
+  gap: 14px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.web-access-group:first-child { padding-top: 0; border-top: 0; }
+
+.web-access-group h3 { margin: 0; font-size: var(--font-size-control); font-weight: 600; }
+
+.web-access-group-hint { max-width: 620px; margin: -7px 0 0; color: var(--text-muted); font-size: var(--font-size-help); line-height: 1.5; }
+
+.web-access-group .web-provider-field > strong { font-size: var(--font-size-control); font-weight: 500; }
+
+.publisher-service-status h3 { font-size: var(--font-size-control); font-weight: 600; }
+
+.publisher-service-status > p { color: var(--text-muted); font-size: var(--font-size-help); }
+
+.web-provider-key-row { display: flex; align-items: center; gap: 12px; }
+
+.web-provider-duckduckgo-row > strong { font-size: var(--font-size-control); font-weight: 500; }
+
+.web-provider-duckduckgo-row > small { color: var(--text-muted); }
+
+.web-provider-duckduckgo-row > .web-provider-link { margin-left: auto; }
+
+.web-provider-credential { display: grid; gap: 6px; max-width: 640px; color: var(--text-secondary); font-size: var(--font-size-control); }
+
+.web-provider-api-row { display: flex; align-items: center; gap: 12px; }
+
+.web-provider-api-row > .api-key-control { flex: 1; min-width: 0; }
+
+.web-provider-api-row > .web-provider-link { flex: none; }
 
 .web-settings-section label {
   display: grid;

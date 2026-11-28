@@ -789,7 +789,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
 
   async function openWeb() {
     if (!project) return;
-    let url = "https://www.baidu.com";
+    let url = "https://www.deepseek.com/";
     try {
       url = (await api.applicationSettings()).default_web_url;
     } catch (error) {

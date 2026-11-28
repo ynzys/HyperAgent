@@ -29,8 +29,8 @@ describe("PreviewRail Web mode", () => {
     const { container } = render(<PreviewRail project={project} open onNotice={onNotice} />);
     fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
 
-    expect(await screen.findByRole("tab", { name: "www.baidu.com" })).toHaveAttribute("aria-selected", "true");
-    expect(container.querySelector("iframe")).toHaveAttribute("src", "https://www.baidu.com/");
+    expect(await screen.findByRole("tab", { name: "www.deepseek.com" })).toHaveAttribute("aria-selected", "true");
+    expect(container.querySelector("iframe")).toHaveAttribute("src", "https://www.deepseek.com/");
     expect(onNotice).not.toHaveBeenCalled();
   });
 

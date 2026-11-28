@@ -1747,7 +1747,7 @@ describe("Settings model capabilities", () => {
 
   it("saves the global default address for new Web tabs", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
-    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 8 });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.deepseek.com/", web_search_max_calls_per_run: 8 });
     vi.spyOn(api, "webSettings").mockResolvedValue({ provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0 });
     vi.spyOn(api, "saveWebSettings").mockResolvedValue({ provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0 });
     const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://example.com", web_search_max_calls_per_run: 8 });
@@ -1755,9 +1755,9 @@ describe("Settings model capabilities", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Web features" }));
     expect(await screen.findByRole("heading", { name: "Preview browser", level: 2 })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Web Access", level: 2 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Web Search and Research", level: 2 })).toBeInTheDocument();
     const address = await screen.findByLabelText("Default web address");
-    expect(address).toHaveValue("https://www.baidu.com");
+    expect(address).toHaveValue("https://www.deepseek.com/");
     fireEvent.change(address, { target: { value: "https://example.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Save preview settings" }));
 
@@ -1802,20 +1802,20 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 8 });
     vi.spyOn(api, "webSettings").mockResolvedValue({ provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0 });
     vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 8 });
-    const saveWebSettings = vi.spyOn(api, "saveWebSettings").mockResolvedValue({ provider: "tavily", max_search_calls_per_run: 8, tavily_api_key_configured: true, tavily_api_key_length: "test-tavily-key".length });
+    const saveWebSettings = vi.spyOn(api, "saveWebSettings").mockResolvedValue({ provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: true, tavily_api_key_length: "test-tavily-key".length });
     renderSettings();
 
     fireEvent.click(screen.getByRole("button", { name: "Web features" }));
-    fireEvent.change(await screen.findByLabelText("Search provider"), { target: { value: "tavily" } });
+    fireEvent.change(await screen.findByLabelText("Regular web search provider"), { target: { value: "tavily" } });
     const openExternalUrl = vi.spyOn(api, "openExternalUrl").mockResolvedValue({ ok: true });
     fireEvent.click(screen.getByRole("button", { name: "Sign up for a Tavily API key" }));
     await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith("https://app.tavily.com/sign-in"));
     expect(screen.getByText("When Web Access is enabled, search queries are sent to the configured external search provider (currently Tavily). Do not search for secrets or sensitive personal data.")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Tavily API key", { selector: "input" }), { target: { value: "test-tavily-key" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save Web Access settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save API keys" }));
 
     await waitFor(() => expect(saveWebSettings).toHaveBeenCalledWith({
-      provider: "tavily",
+      provider: "duckduckgo",
       max_search_calls_per_run: 8,
       tavily_api_key: "test-tavily-key",
     }));
@@ -1829,25 +1829,35 @@ describe("Settings model capabilities", () => {
       provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0,
       deepseek_api_key_configured: false, deepseek_api_key_length: 0,
     });
-    const saveWebSettings = vi.spyOn(api, "saveWebSettings").mockResolvedValue({
-      provider: "deepseek", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0,
+    const saveWebSettings = vi.spyOn(api, "saveWebSettings")
+      .mockResolvedValueOnce({
+        provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0,
+        deepseek_api_key_configured: true, deepseek_api_key_length: "test-deepseek-key".length,
+      })
+      .mockResolvedValueOnce({
+        provider: "deepseek", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0,
       deepseek_api_key_configured: true, deepseek_api_key_length: "test-deepseek-key".length,
-    });
+      });
     const openExternalUrl = vi.spyOn(api, "openExternalUrl").mockResolvedValue({ ok: true });
     renderSettings();
 
     fireEvent.click(screen.getByRole("button", { name: "Web features" }));
-    fireEvent.change(await screen.findByLabelText("Search provider"), { target: { value: "deepseek" } });
+    fireEvent.change(await screen.findByLabelText("Regular web search provider"), { target: { value: "deepseek" } });
+    expect(screen.getByRole("heading", { name: "Deep research provider" })).toBeInTheDocument();
+    expect(screen.queryByText("Tavily Research (fixed)")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Tavily API key", { selector: "input" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Get a DeepSeek API key" }));
     await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith("https://platform.deepseek.com/api_keys"));
     fireEvent.change(screen.getByLabelText("DeepSeek API key", { selector: "input" }), { target: { value: "test-deepseek-key" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save Web Access settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save API keys" }));
 
     await waitFor(() => expect(saveWebSettings).toHaveBeenCalledWith({
-      provider: "deepseek",
+      provider: "duckduckgo",
       max_search_calls_per_run: 8,
       deepseek_api_key: "test-deepseek-key",
     }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Web Access settings" }));
+    await waitFor(() => expect(saveWebSettings).toHaveBeenLastCalledWith({ provider: "deepseek", max_search_calls_per_run: 8 }));
     expect(screen.getByLabelText("DeepSeek API key", { selector: "input" })).not.toHaveValue("test-deepseek-key");
   });
 

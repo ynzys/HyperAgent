@@ -83,6 +83,7 @@ SESSION_COOKIE = "__Host-hydroagent_session"
 CSRF_COOKIE = "__Host-hydroagent_csrf"
 SESSION_COOKIE_MAX_AGE_SECONDS = 8 * 60 * 60
 _CSRF_HEADER = "x-hydroagent-csrf"
+_IOS_CAPACITOR_ORIGIN = "capacitor://localhost"
 _GENERIC_REGISTER_MESSAGE = "If registration can proceed, check the supplied address for next steps."
 _BUSINESS_CONTEXT_MARKER = "<business-context>\n"
 _BUSINESS_CONTEXT_SUFFIX = "\n</business-context>\n\n"
@@ -1301,9 +1302,9 @@ def create_web_auth_router(
     deliver_reset = send_email or mailer.send_password_reset
 
     @router.get("/csrf")
-    async def csrf_seed(response: Response):
+    async def csrf_seed(request: Request, response: Response):
         token = secrets.token_urlsafe(32)
-        response.set_cookie(csrf_cookie, token, httponly=False, secure=secure_cookies, samesite="lax", path="/")
+        response.set_cookie(csrf_cookie, token, httponly=False, secure=secure_cookies, samesite=_cookie_same_site(request), path="/")
         response.headers["Cache-Control"] = "no-store"
         return {"csrf_token": token}
 
@@ -1431,7 +1432,7 @@ def create_web_auth_router(
             await asyncio.to_thread(store.reset_password, body.token, body.new_password)
         except IdentityError as exc:
             raise HTTPException(400, "Password reset token is invalid or expired") from exc
-        response.delete_cookie(session_cookie, path="/", secure=secure_cookies, httponly=True, samesite="lax")
+        response.delete_cookie(session_cookie, path="/", secure=secure_cookies, httponly=True, samesite=_cookie_same_site(request))
         response.headers["Cache-Control"] = "no-store"
         return {"message": "Password updated. Please sign in again."}
 
@@ -1458,8 +1459,8 @@ def create_web_auth_router(
             return {"mfa_required": True, "challenge_token": challenge_token}
         assert session_token is not None
         csrf_token = secrets.token_urlsafe(32)
-        response.set_cookie(session_cookie, session_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=True, secure=secure_cookies, samesite="lax", path="/")
-        response.set_cookie(csrf_cookie, csrf_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=False, secure=secure_cookies, samesite="lax", path="/")
+        response.set_cookie(session_cookie, session_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=True, secure=secure_cookies, samesite=_cookie_same_site(request), path="/")
+        response.set_cookie(csrf_cookie, csrf_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=False, secure=secure_cookies, samesite=_cookie_same_site(request), path="/")
         response.headers["Cache-Control"] = "no-store"
         return {"account": _account_payload(account), "csrf_token": csrf_token}
 
@@ -1474,8 +1475,8 @@ def create_web_auth_router(
             raise HTTPException(401, "MFA authentication failed")
         account, session_token = result
         csrf_token = secrets.token_urlsafe(32)
-        response.set_cookie(session_cookie, session_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=True, secure=secure_cookies, samesite="lax", path="/")
-        response.set_cookie(csrf_cookie, csrf_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=False, secure=secure_cookies, samesite="lax", path="/")
+        response.set_cookie(session_cookie, session_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=True, secure=secure_cookies, samesite=_cookie_same_site(request), path="/")
+        response.set_cookie(csrf_cookie, csrf_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=False, secure=secure_cookies, samesite=_cookie_same_site(request), path="/")
         response.headers["Cache-Control"] = "no-store"
         return {"account": _account_payload(account), "csrf_token": csrf_token}
 
@@ -1486,8 +1487,8 @@ def create_web_auth_router(
         token = request.cookies.get(session_cookie)
         if token:
             await asyncio.to_thread(store.revoke_session, token)
-        response.delete_cookie(session_cookie, path="/", secure=secure_cookies, httponly=True, samesite="lax")
-        response.delete_cookie(csrf_cookie, path="/", secure=secure_cookies, httponly=False, samesite="lax")
+        response.delete_cookie(session_cookie, path="/", secure=secure_cookies, httponly=True, samesite=_cookie_same_site(request))
+        response.delete_cookie(csrf_cookie, path="/", secure=secure_cookies, httponly=False, samesite=_cookie_same_site(request))
         response.headers["Cache-Control"] = "no-store"
         return {"ok": True}
 
@@ -1507,8 +1508,8 @@ def create_web_auth_router(
             await asyncio.to_thread(store.change_password, account.id, body.current_password, body.new_password)
         except IdentityError as exc:
             raise HTTPException(403, str(exc)) from exc
-        response.delete_cookie(session_cookie, path="/", secure=secure_cookies, httponly=True, samesite="lax")
-        response.delete_cookie(csrf_cookie, path="/", secure=secure_cookies, httponly=False, samesite="lax")
+        response.delete_cookie(session_cookie, path="/", secure=secure_cookies, httponly=True, samesite=_cookie_same_site(request))
+        response.delete_cookie(csrf_cookie, path="/", secure=secure_cookies, httponly=False, samesite=_cookie_same_site(request))
         response.headers["Cache-Control"] = "no-store"
         return {"message": "Password changed. Please sign in again."}
 
@@ -4963,7 +4964,7 @@ def create_web_auth_router(
         token = request.cookies.get(session_cookie)
         if token:
             await asyncio.to_thread(store.revoke_session, token)
-        response.delete_cookie(session_cookie, path="/", secure=secure_cookies, httponly=True, samesite="lax")
+        response.delete_cookie(session_cookie, path="/", secure=secure_cookies, httponly=True, samesite=_cookie_same_site(request))
         response.headers["Cache-Control"] = "no-store"
         return {"account": _account_payload(deleting), "cleanup": "pending"}
 
@@ -5460,6 +5461,10 @@ def _permission_request_payload(item) -> dict[str, object]:
     return {"id": item.id, "account_id": item.account_id, "kind": item.kind,
             "payload": item.payload, "status": item.status, "created_at": item.created_at,
             "reviewed_by": item.reviewed_by, "reviewed_at": item.reviewed_at}
+
+
+def _cookie_same_site(request: Request) -> Literal["lax", "none"]:
+    return "none" if request.headers.get("origin") == _IOS_CAPACITOR_ORIGIN else "lax"
 
 
 def _csrf_valid(request: Request, csrf_cookie: str) -> bool:

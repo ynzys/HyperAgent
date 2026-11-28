@@ -9,6 +9,7 @@ scripts/__pycache__/
 /.build/
 wxpub_output/
 frontend/node_modules/
+scripts/mobile-poc/node_modules/
 frontend/dist/
 frontend/src-tauri/binaries/*
 frontend/.env.local

@@ -68,7 +68,35 @@ def test_csrf_origin_allows_only_public_and_explicitly_configured_origins():
     assert _csrf_valid(request(ORIGIN), "csrf")
     assert not _csrf_valid(request("http://10.0.2.2"), "csrf")
     assert _csrf_valid(request("http://10.0.2.2", {ORIGIN, "http://10.0.2.2"}), "csrf")
+    assert _csrf_valid(request("capacitor://localhost", {ORIGIN, "capacitor://localhost"}), "csrf")
     assert not _csrf_valid(request("http://attacker.test", {ORIGIN, "http://10.0.2.2"}), "csrf")
+
+
+def test_ios_capacitor_auth_uses_cross_site_cookies(tmp_path):
+    native_origin = "capacitor://localhost"
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.state.web_csrf_origins = {ORIGIN, native_origin}
+    app.include_router(create_web_auth_router(store, public_origin=ORIGIN, secure_cookies=True))
+    client = TestClient(app, base_url="https://testserver")
+
+    csrf = client.get("/api/web/v1/auth/csrf", headers={"origin": native_origin})
+    assert csrf.status_code == 200
+    assert "SameSite=none" in csrf.headers["set-cookie"]
+
+    account, verification_token = store.create_pending_account(
+        login="ios-user", email="ios-user@example.com", display_name="iOS User",
+        password="a-long-test-password",
+    )
+    store.verify_email(verification_token)
+    login = client.post(
+        "/api/web/v1/auth/login",
+        headers={"origin": native_origin, "x-hydroagent-csrf": csrf.json()["csrf_token"]},
+        json={"login": account.login_key, "password": "a-long-test-password"},
+    )
+    assert login.status_code == 200, login.text
+    assert all("SameSite=none" in value for value in login.headers.get_list("set-cookie"))
 
 
 def test_platform_agent_authorization_uses_frozen_profile_scopes():

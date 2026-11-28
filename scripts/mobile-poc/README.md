@@ -1,6 +1,6 @@
 # Android Mobile PoC
 
-当前状态（2026-11-08）：本目录已用于“HydroAgent”Android MVP 的构建与真机内测，不再仅是空壳 PoC。Android 选用 Capacitor，iOS 尚未交付。当前默认开发路线为局域网直连；Cloudflare 与 USB reverse 是可选测试路线，不能与已构建 APK 的地址混用。
+当前状态（2026-11-28）：本目录已用于“HydroAgent”Android MVP 的构建与真机内测。Android 选用 Capacitor；iOS TestFlight 工作流正在接入。当前默认开发路线为局域网直连；Cloudflare 与 USB reverse 是可选测试路线，不能与已构建 APK 的地址混用。
 
 - [中文使用手册](../../docs/HydroAgent-移动App使用手册.md)：登录、项目/会话、设置、附件、文件、手势及故障处理。
 - [当前设计与验收记录](../../docs/HydroAgent-移动App实施方案与PoC计划.md)：第 11.1 节为设计基线，第 12 节为历史验证记录。
@@ -101,3 +101,11 @@ Android back handling is versioned in android/MainActivity.java and copied by pr
 Main-branch migration verification uses a fresh `-PocRoot .build/mobile-master`. If an older generated workspace uses another application ID, choose a fresh directory; Capacitor does not rewrite an existing native project package when only its JSON config changes.
 
 Android 按住录音通过 VoiceRecorder 原生插件实现，不依赖 HTTP LAN 页面不可用的 getUserMedia。首次使用需允许麦克风权限；切到后台会丢弃录音并释放麦克风。桌面与 Web 继续使用浏览器录音 API。主线生成目录默认是 .build/mobile-master，prepare 会拒绝 applicationId 不为 com.hydroagent.mobile 的旧工程。
+
+## iOS TestFlight
+
+iOS 使用同一 Capacitor 前端和 Bundle ID `com.hydroagent.mobile`。Xcode 构建在 GitHub Actions 的 macOS runner 上运行，本地 Windows 环境负责代码与工作流维护。工作流为手动触发 `.github/workflows/ios-testflight.yml`，输入三段式版本号后会签名、生成 IPA、上传到 App Store Connect TestFlight，并保留 7 天构建产物。
+
+仓库 Secrets 需要配置 `IOS_APPLE_TEAM_ID`、`IOS_CERTIFICATE_P12_BASE64`、`IOS_CERTIFICATE_PASSWORD`、`IOS_PROVISIONING_PROFILE_BASE64`，以及现有桌面发布工作流使用的 `APPLE_API_KEY_ID`、`APPLE_API_ISSUER`、`APPLE_API_KEY_P8`。iOS 证书必须是 Apple Distribution，profile 必须是 App Store 类型且 Bundle ID 为 `com.hydroagent.mobile`。`.p12` 和 `.mobileprovision` 内容分别作 Base64 后保存，API `.p8` 沿用现有工作流约定的 Base64 Secret。不要把证书、profile 或 API 私钥提交到仓库。
+
+iOS 的 Capacitor 本地来源固定为 `capacitor://localhost`。Web 后端仅在 Web 模式下允许这个精确来源，并对它签发 `SameSite=None; Secure` 会话与 CSRF Cookie，以支持原生 WebView 对 HTTPS API 的跨来源请求。TestFlight 真机验收仍需确认登录、会话恢复、语音录制和附件上传。

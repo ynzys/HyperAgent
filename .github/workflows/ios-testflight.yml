@@ -1,0 +1,106 @@
+name: HydroAgent iOS TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Marketing version (for example 1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-upload:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      APPLE_TEAM_ID: ${{ secrets.IOS_APPLE_TEAM_ID }}
+      IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+      IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+      IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+      IOS_APP_VERSION: ${{ inputs.version }}
+      IOS_API_URL: https://ha.myseek.fun
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Validate Apple signing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -n "${APPLE_TEAM_ID:-}" ] || missing="$missing IOS_APPLE_TEAM_ID"
+          [ -n "${IOS_CERTIFICATE_P12_BASE64:-}" ] || missing="$missing IOS_CERTIFICATE_P12_BASE64"
+          [ -n "${IOS_CERTIFICATE_PASSWORD:-}" ] || missing="$missing IOS_CERTIFICATE_PASSWORD"
+          [ -n "${IOS_PROVISIONING_PROFILE_BASE64:-}" ] || missing="$missing IOS_PROVISIONING_PROFILE_BASE64"
+          [ -n "${APPLE_API_KEY_ID:-}" ] || missing="$missing APPLE_API_KEY_ID"
+          [ -n "${APPLE_API_ISSUER:-}" ] || missing="$missing APPLE_API_ISSUER"
+          [ -n "${APPLE_API_KEY_P8:-}" ] || missing="$missing APPLE_API_KEY_P8"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing GitHub Actions secret(s):$missing"
+            exit 1
+          fi
+
+      - name: Import Apple Distribution certificate
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          p12-password: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+
+      - name: Install App Store provisioning profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          profile_path="$RUNNER_TEMP/hydroagent.mobileprovision"
+          printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | tr -d ' \t\r\n' | openssl base64 -d -A -out "$profile_path"
+          profile_plist="$RUNNER_TEMP/hydroagent-profile.plist"
+          security cms -D -i "$profile_path" > "$profile_plist"
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$profile_plist" | sed "s/^[^.]*\.//")
+          if [[ "$bundle_id" != "com.hydroagent.mobile" ]]; then
+            echo "Provisioning profile bundle ID mismatch: $bundle_id" >&2
+            exit 1
+          fi
+          profile_team=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$profile_plist")
+          if [[ "$profile_team" != "$APPLE_TEAM_ID" ]]; then
+            echo "Provisioning profile team ID mismatch: $profile_team" >&2
+            exit 1
+          fi
+          profile_name=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$profile_plist")
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$profile_path" "$HOME/Library/MobileDevice/Provisioning Profiles/$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$profile_plist").mobileprovision"
+          echo "IOS_PROFILE_NAME=$profile_name" >> "$GITHUB_ENV"
+
+      - name: Build signed iOS archive and IPA
+        shell: bash
+        run: bash scripts/mobile-poc/build-ios.sh
+
+      - name: Upload IPA to TestFlight
+        shell: bash
+        run: |
+          set -euo pipefail
+          key_dir="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$key_dir"
+          printf '%s' "$APPLE_API_KEY_P8" | tr -d ' \t\r\n' | openssl base64 -d -A -out "$key_dir/AuthKey_${APPLE_API_KEY_ID}.p8"
+          chmod 600 "$key_dir/AuthKey_${APPLE_API_KEY_ID}.p8"
+          xcrun altool --upload-app \
+            --type ios \
+            --file ".build/ios-release/HydroAgent-iOS-$IOS_APP_VERSION.ipa" \
+            --apiKey "$APPLE_API_KEY_ID" \
+            --apiIssuer "$APPLE_API_ISSUER"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: hydroagent-ios-${{ inputs.version }}
+          path: .build/ios-release/HydroAgent-iOS-${{ inputs.version }}.ipa
+          if-no-files-found: error
+          retention-days: 7

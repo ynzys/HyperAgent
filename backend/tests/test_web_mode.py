@@ -152,6 +152,7 @@ def test_web_production_accepts_explicit_https_csrf_origin_for_cors(tmp_path):
             "from app import main; "
             "assert main.WEB_MODE; "
             "assert 'https://mobile.ha.myseek.fun' in main.ALLOWED_ORIGINS; "
+            "assert 'capacitor://localhost' in main.ALLOWED_ORIGINS; "
             "assert 'https://mobile.ha.myseek.fun' in main.app.state.web_csrf_origins",
         ],
         cwd=backend_root,

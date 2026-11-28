@@ -112,6 +112,7 @@ from .web_static import mount_web_static
 from .web_identity import IdentityError, WebIdentityStore
 from .web_auth import (
     CSRF_COOKIE,
+    _IOS_CAPACITOR_ORIGIN,
     SESSION_COOKIE,
     WebModelConfigurationTemplatesBody,
     WebReasoningTemplatesBody,
@@ -576,6 +577,8 @@ if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
         for origin in os.environ.get("HYDROAGENT_WEB_CSRF_ORIGINS", "").split(",")
         if origin.strip()
     ]
+    if _IOS_CAPACITOR_ORIGIN not in _web_csrf_origins:
+        _web_csrf_origins.append(_IOS_CAPACITOR_ORIGIN)
     for origin in _web_csrf_origins:
         if origin not in ALLOWED_ORIGINS:
             ALLOWED_ORIGINS.append(origin)
@@ -900,7 +903,8 @@ if WEB_MODE and WEB_CONFIG is not None and WEB_IDENTITY_STORE is not None:
     for _csrf_origin in _web_csrf_origins:
         _parsed_csrf_origin = urlsplit(_csrf_origin)
         allowed_schemes = {"http", "https"} if _web_development else {"https"}
-        if _parsed_csrf_origin.scheme not in allowed_schemes or not _parsed_csrf_origin.netloc or _parsed_csrf_origin.path or _parsed_csrf_origin.query or _parsed_csrf_origin.fragment:
+        is_ios_capacitor_origin = _csrf_origin == _IOS_CAPACITOR_ORIGIN
+        if (not is_ios_capacitor_origin and _parsed_csrf_origin.scheme not in allowed_schemes) or not _parsed_csrf_origin.netloc or _parsed_csrf_origin.path or _parsed_csrf_origin.query or _parsed_csrf_origin.fragment:
             scheme_description = "HTTP(S)" if _web_development else "HTTPS"
             raise WebConfigurationError(f"HYDROAGENT_WEB_CSRF_ORIGINS must contain exact {scheme_description} origins")
     app.state.web_development = _web_development

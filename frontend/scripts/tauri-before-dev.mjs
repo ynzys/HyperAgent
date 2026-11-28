@@ -20,8 +20,10 @@ if (await portIsOpen()) {
   process.exit(0);
 }
 
-const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-const vite = spawn(npm, ["run", "dev"], { stdio: "inherit" });
+const isWindows = process.platform === "win32";
+const command = isWindows ? process.env.ComSpec || "cmd.exe" : "npm";
+const args = isWindows ? ["/d", "/s", "/c", "npm.cmd run dev"] : ["run", "dev"];
+const vite = spawn(command, args, { stdio: "inherit" });
 vite.once("exit", (code, signal) => {
   if (signal) {
     process.kill(process.pid, signal);

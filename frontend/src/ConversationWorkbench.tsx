@@ -349,10 +349,10 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
               if (turnsByMessage.owned.has(message.id)) return null;
               const turns = turnsByMessage.map.get(message.id) || [];
               return <Fragment key={message.id}>
-                <MessageView message={message} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} {...editHandlersFor(message.id)} />
+                <MessageView message={message} projectId={project?.id} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} {...editHandlersFor(message.id)} />
                 {turns.map(({ run, answers }) => <Fragment key={run.id}>
                   <RunTimeline run={run} approvals={detail.approvals} density={chatDensity} onOpenPath={openProcessPath} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />
-                  {answers.map((answer) => <MessageView key={answer.id} message={answer} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} />)}
+                  {answers.map((answer) => <MessageView key={answer.id} message={answer} projectId={project?.id} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} />)}
                 </Fragment>)}
               </Fragment>;
             })

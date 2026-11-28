@@ -1,6 +1,7 @@
-import { Fragment, useState } from "react";
-import { LoaderCircle } from "lucide-react";
-import type { ApprovalDecision, Detail, MessageAttachment, Run } from "./api";
+import { Fragment, useRef, useState } from "react";
+import { Check, Copy, FileText, Image, LoaderCircle } from "lucide-react";
+import { toPng } from "html-to-image";
+import { api, type ApprovalDecision, type Detail, type MessageAttachment, type Run } from "./api";
 import { ApprovalCard } from "./ApprovalCard";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { MessageAttachments } from "./MessageAttachments";
@@ -19,12 +20,17 @@ type Props = {
   formatTime: (value: string) => string;
   decidingApprovalId: string | null;
   onDecideApproval: (id: string, decision: ApprovalDecision, fullAccessForRun?: boolean) => void;
+  onOpenExport: (projectId: string, path: string, name: string) => void;
 };
 
 /** Mobile layout; event parsing and approval controls stay shared with Web. */
-export function MobileChatTranscript({ detail, modelLabel, sending, formatTime, decidingApprovalId, onDecideApproval }: Props) {
+export function MobileChatTranscript({ detail, modelLabel, sending, formatTime, decidingApprovalId, onDecideApproval, onOpenExport }: Props) {
   const { t } = useI18n();
   const [preview, setPreview] = useState<{ conversationId: string; attachment: MessageAttachment } | null>(null);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [exportFeedback, setExportFeedback] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const messageElements = useRef(new Map<string, HTMLElement>());
   const runs = [...detail.runs].sort((a, b) => a.sequence - b.sequence);
   const messageIds = new Set(detail.messages.map((message) => message.id));
   const showRun = (run: Run) => ACTIVE.has(run.status) || run.side_effect_event_count > 0 || (run.reasoning_event_count ?? 0) > 0 || ["failed", "cancelled", "interrupted"].includes(run.status) || Boolean(run.error_message);
@@ -39,14 +45,54 @@ export function MobileChatTranscript({ detail, modelLabel, sending, formatTime, 
   return <>
     {detail.messages.map((message) => {
       const content = message.role === "assistant" ? visibleAssistantMessageContent(message) : visibleUserMessageContent(message.content);
+      const copied = copiedMessageId === message.id;
+      async function copyMessage() {
+        if (!content) return;
+        try {
+          await navigator.clipboard.writeText(content);
+          setCopiedMessageId(message.id);
+          window.setTimeout(() => setCopiedMessageId((current) => current === message.id ? null : current), 2_000);
+        } catch { /* Clipboard access can be unavailable in an embedded surface. */ }
+      }
+      async function exportMessage(kind: "png" | "md") {
+        if (exporting) return;
+        setExporting(true);
+        try {
+          let data: Blob;
+          if (kind === "png") {
+            const contentElement = messageElements.current.get(message.id)?.querySelector<HTMLElement>(".mobile-message-body");
+            if (!contentElement) throw new Error("Message content is unavailable");
+            const backgroundColor = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim() || "#ffffff";
+            const pngDataUrl = await toPng(contentElement, { backgroundColor, pixelRatio: 2, style: { boxSizing: "border-box", padding: "24px" } });
+            data = await (await fetch(pngDataUrl)).blob();
+          } else {
+            data = new Blob([content], { type: "text/markdown;charset=utf-8" });
+          }
+          const saved = await api.saveMessageExport(detail.conversation.project_id, message.id, kind, data);
+          onOpenExport(detail.conversation.project_id, saved.path, saved.name);
+          setExportFeedback(t("chat.messageExported"));
+        } catch {
+          setExportFeedback(t("chat.messageExportFailed"));
+        } finally {
+          setExporting(false);
+        }
+        window.setTimeout(() => setExportFeedback(""), 3_000);
+      }
       return <Fragment key={message.id}>
-      {(content || message.attachments?.length) && <article className={`mobile-message ${message.role === "user" ? "is-user" : "is-assistant"}`} data-message-id={message.id} tabIndex={-1}>
+      {(content || message.attachments?.length) && <article ref={(element) => { if (element) messageElements.current.set(message.id, element); else messageElements.current.delete(message.id); }} className={`mobile-message ${message.role === "user" ? "is-user" : "is-assistant"}`} data-message-id={message.id} tabIndex={-1}>
         {message.role === "assistant" && <span className="mobile-assistant-label">{runs.find((run) => run.id === message.run_id)?.capability_summary?.model_id || modelLabel}</span>}
         <div className="mobile-message-body">
           {content && <ChatMarkdown content={content} streaming={message.state === "streaming"} referenceLabel={(value) => value} imageLabel={(value) => value} copyLabel={t("chat.copyCode")} copiedLabel={t("chat.copiedCode")} />}
           <MessageAttachments attachments={message.attachments || []} onOpen={(attachment) => setPreview({ conversationId: detail.conversation.id, attachment })} />
         </div>
-        <time>{formatTime(message.created_at)}</time>
+        <div className="mobile-message-meta"><time>{formatTime(message.role === "assistant" ? message.completed_at || message.created_at : message.created_at)}</time>
+          {message.role === "assistant" && content && <>
+            <button type="button" className="message-export" onClick={() => void copyMessage()} title={copied ? t("chat.copiedMessage") : t("chat.copyMessage")} aria-label={copied ? t("chat.copiedMessage") : t("chat.copyMessage")}>{copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}</button>
+            <button type="button" className="message-export" onClick={() => void exportMessage("png")} title={t("chat.saveMessageImage")} aria-label={t("chat.saveMessageImage")} disabled={exporting}><Image size={14} aria-hidden="true" /></button>
+            <button type="button" className="message-export" onClick={() => void exportMessage("md")} title={t("chat.saveMessageMarkdown")} aria-label={t("chat.saveMessageMarkdown")} disabled={exporting}><FileText size={14} aria-hidden="true" /></button>
+            {exportFeedback && <span className="message-export-feedback" role="status" aria-live="polite">{exportFeedback}</span>}
+          </>}
+        </div>
       </article>}
       {runs.filter((run) => runAnchorMessageId(run, detail.messages) === message.id).map(renderRun)}
     </Fragment>;

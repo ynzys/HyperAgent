@@ -5,6 +5,7 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { CpuAiIcon } from "./CpuAiIcon";
 import { MobileChatTranscript } from "./MobileChatTranscript";
 import { MobileProjectFilePreview, type MobileProjectFile } from "./MobileProjectFilePreview";
+import { SavePreviewFileButton } from "./preview/SavePreviewFileButton";
 import { ConversationAttachments, locateAttachmentMessage } from "./ConversationAttachments";
 import { ConfirmDialog, DeleteConversationDialog } from "./DeleteDialog";
 import { localeLabels, useI18n } from "./i18n";
@@ -761,6 +762,30 @@ export function MobileApp() {
     setFilePreview({ projectId, path: item.path, name: item.name });
   }
 
+  function openExportFile(targetProjectId: string, path: string, name: string) {
+    if (!targetProjectId) return;
+    const version = ++fileRequestVersion.current;
+    const directoryPath = path.split("/").slice(0, -1).join("/");
+    setBusy(true);
+    setError("");
+    setScreen("files");
+    setPath(directoryPath);
+    setFilePreviewHtmlSource(false);
+    setFilePreview({ projectId: targetProjectId, path, name });
+    void api.tree(targetProjectId, directoryPath)
+      .then((result) => {
+        if (version === fileRequestVersion.current && projectIdRef.current === targetProjectId) {
+          setTreeItems(visibleProjectTreeItems(result.items));
+        }
+      })
+      .catch((reason) => {
+        if (version === fileRequestVersion.current) showError(reason);
+      })
+      .finally(() => {
+        if (version === fileRequestVersion.current) setBusy(false);
+      });
+  }
+
   async function saveToolPreset(next: "controlled" | "full_access") {
     const targetConversationId = detail?.conversation.id;
     if (!targetConversationId) return;
@@ -871,7 +896,7 @@ export function MobileApp() {
         </div>}
       </div></header>
       <section className="mobile-transcript" ref={transcriptRef} aria-label={t("mobile.projectMessages")} onScroll={(event) => { const node = event.currentTarget; followTranscriptRef.current = node.scrollHeight - node.clientHeight - node.scrollTop < 48; if (followTranscriptRef.current) locatedConversationRef.current = null; }}>
-        {detail && <MobileChatTranscript detail={detail} modelLabel={activeProfile?.name || PRODUCT_NAME} sending={chat.sending} formatTime={(value) => formatTime(value, locale)} decidingApprovalId={chat.decidingApprovalId} onDecideApproval={(id, decision, fullAccessForRun) => void chat.decideApproval(id, decision, fullAccessForRun)} />}
+        {detail && <MobileChatTranscript detail={detail} modelLabel={activeProfile?.name || PRODUCT_NAME} sending={chat.sending} formatTime={(value) => formatTime(value, locale)} decidingApprovalId={chat.decidingApprovalId} onDecideApproval={(id, decision, fullAccessForRun) => void chat.decideApproval(id, decision, fullAccessForRun)} onOpenExport={openExportFile} />}
         {!detail?.messages.length && !running && <div className="mobile-chat-empty"><span className="mobile-chat-empty-mark">{PRODUCT_NAME.slice(0, 1)}</span><strong>{t("mobile.whatToWorkOn")}</strong><small>{t("mobile.connectedService")}</small></div>}
       </section>
       {detail && attachmentsConversationId === detail.conversation.id && <ConversationAttachments key={detail.conversation.id} detail={detail} onClose={() => setAttachmentsConversationId(null)} onLocate={(messageId) => {
@@ -933,7 +958,7 @@ export function MobileApp() {
     </>}
 
     {screen === "files" && <>
-      <header className="mobile-topbar"><button className="mobile-icon-button" type="button" aria-label={t(filePreview ? "mobile.backToFiles" : "mobile.backToConversations")} onClick={navigateBack}><ArrowLeft size={20} /></button><div className="mobile-topbar-title"><strong>{filePreview?.name || t("mobile.projectFiles")}</strong><small>{activeProject?.display_name || t("mobile.noProject")}</small></div>{filePreview && resourceKind(filePreview.path) === "html" && <div className="mobile-file-preview-actions" role="group" aria-label={t("mobile.fileView")}>
+      <header className="mobile-topbar"><button className="mobile-icon-button" type="button" aria-label={t(filePreview ? "mobile.backToFiles" : "mobile.backToConversations")} onClick={navigateBack}><ArrowLeft size={20} /></button><div className="mobile-topbar-title"><strong>{filePreview?.name || t("mobile.projectFiles")}</strong><small>{activeProject?.display_name || t("mobile.noProject")}</small></div>{filePreview && <SavePreviewFileButton tab={{ id: filePreview.path, kind: "file", path: filePreview.path, name: filePreview.name, source: "project" }} projectId={filePreview.projectId} className="mobile-icon-button" />}{filePreview && resourceKind(filePreview.path) === "html" && <div className="mobile-file-preview-actions" role="group" aria-label={t("mobile.fileView")}>
         <button className="mobile-icon-button" type="button" aria-label={t("mobile.renderedPreview")} title={t("mobile.renderedPreview")} aria-pressed={!filePreviewHtmlSource} onClick={() => setFilePreviewHtmlSource(false)}><Eye size={19} /></button>
         <button className="mobile-icon-button" type="button" aria-label={t("mobile.sourceCode")} title={t("mobile.sourceCode")} aria-pressed={filePreviewHtmlSource} onClick={() => setFilePreviewHtmlSource(true)}><Code2 size={19} /></button>
       </div>}{filePreview && <button className="mobile-icon-button" type="button" aria-label={t("mobile.closePreview")} title={t("mobile.closePreview")} onClick={() => setFilePreview(null)}><X size={19} /></button>}</header>

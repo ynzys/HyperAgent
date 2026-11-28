@@ -62,6 +62,7 @@
 .mobile-brand > div, .mobile-topbar-title { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
 .mobile-brand strong, .mobile-topbar-title strong { font-size: 16px; font-weight: 650; }
 .mobile-brand small, .mobile-topbar-title small { overflow: hidden; color: var(--text-secondary, #667085); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-topbar .resource-save-status { max-width: 112px; }
 .mobile-auth-panel { width: min(100%, 420px); padding: 24px 0; }
 .mobile-auth-panel h1 { margin: 0 0 8px; font-size: 25px; }
 .mobile-auth-panel p, .mobile-settings-heading p { margin: 0 0 20px; color: var(--text-secondary, #667085); line-height: 1.5; }
@@ -170,7 +171,9 @@
 .mobile-message.is-user .mobile-message-body { border-color: var(--primary, #245f73); background: var(--primary, #245f73); color: var(--accent-text); }
 .mobile-message-body p { margin: 0; line-height: 1.55; }
 .mobile-message.is-user .message-markdown > p { white-space: pre-wrap; }
-.mobile-message time { display: block; margin: 4px 3px 0; color: var(--text-secondary, #667085); font-size: 12px; }
+.mobile-message-meta { display: flex; align-items: center; gap: 3px; margin: 4px 3px 0; color: var(--text-secondary, #667085); }
+.mobile-message-meta time { color: inherit; font-size: 12px; }
+.mobile-message-meta .message-export { width: var(--icon-button-size-compact); height: var(--icon-button-size-compact); }
 .mobile-chat-empty { display: grid; justify-items: center; gap: 10px; margin: 20vh auto 0; color: var(--text-secondary, #667085); text-align: center; }
 .mobile-chat-empty strong { color: var(--text-primary, #1e293b); font-size: 18px; }
 .mobile-chat-empty small { max-width: 280px; line-height: 1.5; }

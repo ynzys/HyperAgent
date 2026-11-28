@@ -35,6 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 import psutil
 
 from .resource_limits import join_thread
+from .message_exports import read_message_export_body, write_message_export
 from .env_store import LocalEnvStore
 from .product import (
     LOGGER_NAME,
@@ -3898,6 +3899,21 @@ def save_resource_content(project_id: str, body: ResourceContentRequest):
             temporary_path.unlink(missing_ok=True)
 
         return {"path": target.relative_to(root).as_posix(), "revision": resource_revision(target)}
+
+
+@app.put("/projects/{project_id}/message-exports")
+async def save_project_message_export(
+    project_id: str,
+    request: Request,
+    message_id: str = Query(min_length=1, max_length=200),
+    file_kind: str = Query(min_length=1, max_length=8),
+):
+    try:
+        project = store.project(project_id)
+    except KeyError as exc:
+        raise HTTPException(404, "Project not found") from exc
+    content = await read_message_export_body(request, file_kind)
+    return await asyncio.to_thread(write_message_export, Path(project.canonical_path), message_id, file_kind, content)
 
 
 @app.get("/projects/{project_id}/resources/blob")

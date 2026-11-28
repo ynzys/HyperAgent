@@ -49,6 +49,61 @@ def test_resource_content_is_project_scoped_and_versioned(tmp_path: Path, monkey
     assert saved.json()["revision"] != loaded.json()["revision"]
 
 
+def test_message_exports_are_saved_inside_the_project_and_return_a_preview_path(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    project = create_project(client, workspace)
+    markdown = b"# Saved answer\n"
+    image = b"\x89PNG\r\n\x1a\nimage payload"
+
+    saved_markdown = client.put(
+        f"/projects/{project['id']}/message-exports",
+        params={"message_id": "message-1", "file_kind": "md"},
+        headers={"Content-Type": "text/markdown; charset=utf-8"},
+        content=markdown,
+    )
+    saved_image = client.put(
+        f"/projects/{project['id']}/message-exports",
+        params={"message_id": "message-1", "file_kind": "png"},
+        headers={"Content-Type": "image/png"},
+        content=image,
+    )
+
+    assert saved_markdown.status_code == 200
+    assert saved_markdown.json() == {"path": "hydrogen-expert/hydroagent-message-message-1.md", "name": "hydroagent-message-message-1.md"}
+    assert saved_image.status_code == 200
+    assert saved_image.json() == {"path": "hydrogen-expert/hydroagent-message-message-1.png", "name": "hydroagent-message-message-1.png"}
+    assert (workspace / saved_markdown.json()["path"]).read_bytes() == markdown
+    assert (workspace / saved_image.json()["path"]).read_bytes() == image
+
+    opened = client.get(f"/projects/{project['id']}/resources/content", params={"path": saved_markdown.json()["path"]})
+    assert opened.status_code == 200
+    assert opened.json()["content"] == "# Saved answer\n"
+
+
+def test_message_exports_reject_invalid_paths_formats_and_payloads(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    project = create_project(client, workspace)
+
+    invalid_kind = client.put(
+        f"/projects/{project['id']}/message-exports",
+        params={"message_id": "message-1", "file_kind": "exe"},
+        headers={"Content-Type": "application/octet-stream"},
+        content=b"no",
+    )
+    invalid_png = client.put(
+        f"/projects/{project['id']}/message-exports",
+        params={"message_id": "message-1", "file_kind": "png"},
+        headers={"Content-Type": "image/png"},
+        content=b"not a PNG",
+    )
+
+    assert invalid_kind.status_code == 415
+    assert invalid_png.status_code == 415
+    assert not (workspace / "hydrogen-expert").exists()
+
+
 def test_text_preview_decodes_legacy_encodings_and_reports_them(tmp_path: Path, monkeypatch):
     client = resource_client(tmp_path, monkeypatch)
     workspace = tmp_path / "workspace"

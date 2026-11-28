@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 from .web_authorization import WebAuthorizationService
 from .web_identity import IdentityError
+from .message_exports import write_message_export
 
 
 _MAX_INLINE_BYTES = 2 * 1024 * 1024
@@ -163,6 +164,17 @@ class WebProjectResourceAccess:
             except OSError as exc:
                 raise HTTPException(503, "Unable to save the resource") from exc
         return {"path": target.relative_to(root).as_posix(), "revision": self._revision(target)}
+
+    def save_message_export(
+        self,
+        account_id: str,
+        project_id: str,
+        message_id: str,
+        file_kind: str,
+        content: bytes,
+    ) -> dict[str, str]:
+        root = self._project_root(account_id, project_id)
+        return write_message_export(root, message_id, file_kind, content)
 
     def rename(self, account_id: str, project_id: str, relative_path: str, new_name: str) -> dict[str, str]:
         root, target = self._mutable_target(account_id, project_id, relative_path)

@@ -61,6 +61,7 @@ from .models import (
     normalize_request_protocol_for_provider, normalize_transport_settings, official_base_url_for_provider,
 )
 from .web_access import DEEPSEEK_API_KEY_ENV, TAVILY_API_KEY_ENV
+from .message_exports import read_message_export_body
 from .web_project_resources import WebProjectResourceAccess
 from .web_authorization import WebAuthorizationService
 from .web_model_scopes import effective_model_scope_keys, model_scope_key
@@ -1683,6 +1684,26 @@ def create_web_auth_router(
             body.path,
             body.content,
             body.expected_revision,
+        )
+
+    @catalog_router.put("/projects/{project_id}/message-exports")
+    async def save_owned_message_export(
+        project_id: str,
+        request: Request,
+        message_id: str = Query(min_length=1, max_length=200),
+        file_kind: str = Query(min_length=1, max_length=8),
+    ):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        content = await read_message_export_body(request, file_kind)
+        return await asyncio.to_thread(
+            project_resources.save_message_export,
+            account.id,
+            project_id,
+            message_id,
+            file_kind,
+            content,
         )
 
     @catalog_router.post("/projects/{project_id}/resources/rename")

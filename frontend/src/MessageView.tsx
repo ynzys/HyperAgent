@@ -1,7 +1,8 @@
 import { ATTACHMENT_MARKER_PREFIX, LEGACY_ATTACHMENT_MARKER_PREFIX } from "./product";
-import { Bot, Check, Copy, Pencil, User, X } from "lucide-react";
-import { type FormEvent, memo, useCallback, useState } from "react";
-import type { Message, MessageAttachment } from "./api";
+import { Bot, Check, Copy, FileText, Image, Pencil, User, X } from "lucide-react";
+import { type FormEvent, memo, useCallback, useRef, useState } from "react";
+import { toPng } from "html-to-image";
+import { api, type Message, type MessageAttachment } from "./api";
 import "./MessageView.css";
 import { MessageAttachments } from "./MessageAttachments";
 import { useI18n } from "./i18n";
@@ -143,15 +144,18 @@ function imSourceLabel(source: NonNullable<Message["source"]>, t: ReturnType<typ
  * Memoized alongside its markdown body: a conversation re-render (streaming delta, theme
  * switch, state flip) must only redo the rows whose data actually changed.
  */
-export const MessageView = memo(function MessageView({ message, onPreviewImage, onOpenReference, editable = false, editing = false, onStartEdit, onCancelEdit, onSubmitEdit }: { message: Message; onPreviewImage?: (attachment: MessageAttachment) => void; onOpenReference?: OpenChatReference; editable?: boolean; editing?: boolean; onStartEdit?: () => void; onCancelEdit?: () => void; onSubmitEdit?: (content: string) => Promise<void> }) {
+export const MessageView = memo(function MessageView({ message, projectId, onPreviewImage, onOpenReference, editable = false, editing = false, onStartEdit, onCancelEdit, onSubmitEdit }: { message: Message; projectId?: string | null; onPreviewImage?: (attachment: MessageAttachment) => void; onOpenReference?: OpenChatReference; editable?: boolean; editing?: boolean; onStartEdit?: () => void; onCancelEdit?: () => void; onSubmitEdit?: (content: string) => Promise<void> }) {
   const { t, formatDateTime } = useI18n();
   // Stable label callbacks: the markdown body is memoized, so unstable props would force
   // every message in the conversation to re-parse on each unrelated render.
   const referenceLabel = useCallback((value: string) => t("chat.openReference", { value }), [t]);
   const imageLabel = useCallback((value: string) => t("chat.openImage", { value }), [t]);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [exportFeedback, setExportFeedback] = useState("");
+  const [exporting, setExporting] = useState(false);
   const [editDraft, setEditDraft] = useState("");
   const [submittingEdit, setSubmittingEdit] = useState(false);
+  const messageRef = useRef<HTMLElement>(null);
   if (message.role === "system") {
     return <article className="message system" role="status"><div className="message-content">{message.content}</div></article>;
   }
@@ -179,6 +183,32 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
     }
   }
 
+  async function exportMessage(kind: "png" | "md") {
+    if (!projectId || exporting) return;
+    setExporting(true);
+    try {
+      let data: Blob;
+      if (kind === "png") {
+        const contentElement = messageRef.current?.querySelector<HTMLElement>(".message-content");
+        if (!contentElement) throw new Error("Message content is unavailable");
+        const backgroundColor = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim() || "#ffffff";
+        const pngDataUrl = await toPng(contentElement, { backgroundColor, pixelRatio: 2, style: { boxSizing: "border-box", padding: "24px" } });
+        const response = await fetch(pngDataUrl);
+        data = await response.blob();
+      } else {
+        data = new Blob([content], { type: "text/markdown;charset=utf-8" });
+      }
+      const saved = await api.saveMessageExport(projectId, message.id, kind, data);
+      onOpenReference?.({ kind: "path", value: saved.path });
+      setExportFeedback(t("chat.messageExported"));
+    } catch {
+      setExportFeedback(t("chat.messageExportFailed"));
+    } finally {
+      setExporting(false);
+    }
+    window.setTimeout(() => setExportFeedback(""), 3_000);
+  }
+
   function startEdit() {
     setEditDraft(content);
     onStartEdit?.();
@@ -197,7 +227,7 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
   }
 
   return (
-    <article className={`message ${message.role}`} data-message-id={message.id} tabIndex={-1}>
+    <article ref={messageRef} className={`message ${message.role}`} data-message-id={message.id} tabIndex={-1}>
       <div className="message-role">
         {assistant ? <Bot size={15} strokeWidth={1.8} aria-hidden="true" /> : <User size={15} strokeWidth={1.8} aria-hidden="true" />}
         <span className="message-role-label">{assistant ? t("chat.assistant") : t("chat.you")}</span>
@@ -224,6 +254,11 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
         {!editing && content && <button type="button" className="message-copy" onClick={() => void copyMessage()} title={copied ? t("chat.copiedMessage") : t("chat.copyMessage")} aria-label={copied ? t("chat.copiedMessage") : t("chat.copyMessage")}>
           {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
         </button>}
+        {!editing && assistant && content && projectId && <>
+          <button type="button" className="message-export" onClick={() => void exportMessage("png")} title={t("chat.saveMessageImage")} aria-label={t("chat.saveMessageImage")} disabled={exporting}><Image size={14} aria-hidden="true" /></button>
+          <button type="button" className="message-export" onClick={() => void exportMessage("md")} title={t("chat.saveMessageMarkdown")} aria-label={t("chat.saveMessageMarkdown")} disabled={exporting}><FileText size={14} aria-hidden="true" /></button>
+          {exportFeedback && <span className="message-export-feedback" role="status" aria-live="polite">{exportFeedback}</span>}
+        </>}
         {!editing && editable && content && <button type="button" className="message-edit" onClick={startEdit} title={t("chat.editMessage")} aria-label={t("chat.editMessage")}>
           <Pencil size={14} aria-hidden="true" />
         </button>}

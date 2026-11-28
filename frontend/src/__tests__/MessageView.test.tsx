@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { api } from "../api";
 import { MessageView, visibleAssistantMessageContent, visibleStreamingEnvelopeContent } from "../MessageView";
 
 describe("MessageView", () => {
@@ -68,6 +69,27 @@ describe("MessageView", () => {
     rerender(<MessageView message={assistantMessage} />);
     fireEvent.click(screen.getByRole("button", { name: "Copy message" }));
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("Copy this answer"));
+  });
+
+  it("saves Markdown to the project export directory and opens it in preview", async () => {
+    const saveMessageExport = vi.spyOn(api, "saveMessageExport").mockResolvedValue({ path: "hydrogen-expert/hydroagent-message-export-message.md", name: "hydroagent-message-export-message.md" });
+    const onOpenReference = vi.fn();
+    render(<MessageView projectId="project-1" onOpenReference={onOpenReference} message={{
+      id: "export-message",
+      role: "assistant",
+      content: "Export this answer",
+      state: "complete",
+      created_at: new Date().toISOString(),
+    }} />);
+
+    expect(screen.getByRole("button", { name: "Save image as" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save Markdown as" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Save .* as/ })).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Save Markdown as" }));
+
+    await waitFor(() => expect(saveMessageExport).toHaveBeenCalledWith("project-1", "export-message", "md", expect.any(Blob)));
+    expect(onOpenReference).toHaveBeenCalledWith({ kind: "path", value: "hydrogen-expert/hydroagent-message-export-message.md" });
+    expect(screen.getByRole("status")).toHaveTextContent("Saved to hydrogen-expert/");
   });
 
   it("edits visible user text in place and submits the replacement", async () => {

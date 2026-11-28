@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileImage, FileText, FileVideo, FolderOpen, Globe, Pencil, Plus, RefreshCw, RotateCcw, Save, X, ZoomIn, ZoomOut } from "lucide-react";
 import { ApiError, api, type Project, type TreeItem } from "../api";
 import { ResourceContentView, WebContentView } from "./ResourceContentView";
+import { SavePreviewFileButton } from "./SavePreviewFileButton";
 import { ResourceContextMenu } from "./ResourceContextMenu";
 import { ResourceTree } from "./ResourceTree";
 import { isEditableResource, isEditableTextEncoding, resourceKind, type ResourceTab } from "./resource-types";
@@ -1089,8 +1090,8 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
     </div>;
   }));
 
-  const activeFileActions = activeTab?.kind === "file" && !activeTab.previewUrl ? <>
-    {activeTab.source !== "local" && <>
+  const activeFileActions = activeTab?.kind === "file" ? <>
+    {activeTab.source !== "local" && activeTab.source !== "attachment" && !activeTab.previewUrl && <>
     <button type="button" onClick={() => updateCurrentWorkspace((current) => ({ ...current, editing: !current.editing }))} disabled={(!IS_DESKTOP_MODE && !IS_WEB_MODE) || !activeKind || !isEditableResource(activeKind) || !isEditableTextEncoding(activeContent?.encoding)} title={editing ? t("preview.viewRendered") : t("preview.editSource")} aria-label={editing ? t("preview.viewRendered") : t("preview.editSource")}>{editing ? <Eye size={15} /> : <Pencil size={15} />}</button>
     {activeContent?.dirty && <button type="button" onClick={() => void saveActiveContent()} title={t("preview.saveFile")} aria-label={t("preview.saveFile")}><Save size={15} /></button>}
     <button type="button" onClick={() => void copyActivePath()} title={t("preview.copyRelative")} aria-label={t("preview.copyRelative")}><Copy size={15} /></button>
@@ -1123,6 +1124,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
       {activeTab?.kind === "web" ? <form className="resource-web-toolbar" onSubmit={(event) => { event.preventDefault(); navigateWeb(activeTab.id, (workspace.webDrafts[activeTab.id] ?? activeTab.url ?? "").trim()); }}><button className="resource-web-control" type="button" onClick={() => refreshWeb(activeTab.id)} disabled={!activeTab.url} title={t("preview.refreshPage")} aria-label={t("preview.refreshPage")}><RefreshCw size={15} /></button><input aria-label={t("preview.webAddress")} value={workspace.webDrafts[activeTab.id] ?? activeTab.url ?? ""} onChange={(event) => updateWebDraft(activeTab.id, event.target.value)} placeholder="https://example.com" /><button className="resource-web-control" type="submit" title={t("preview.goToAddress")} aria-label={t("preview.goToAddress")}><ArrowRight size={15} /></button></form> : activeTab?.kind === "file" ? <div className="resource-breadcrumb">{[...(activeTab.previewUrl ? [t("preview.chatAttachment"), activeTab.name] : activeTab.source === "local" ? [activeTab.path] : [project?.display_name, ...breadcrumb])].filter(Boolean).map((part, index) => <span key={`${part}-${index}`}>{index ? <b>/</b> : null}{part}</span>)}</div> : !explorerVisible ? <div className="resource-breadcrumb">{t("preview.files")}</div> : null}
       <div className="resource-actions">
         {activeFileActions}
+        {activeTab?.kind === "file" && project && <SavePreviewFileButton tab={activeTab} projectId={project.id} />}
         {activePageActions}
         {activeImageActions}
         {activeTab && !activeTab.previewUrl && !IS_WEB_MODE && <button type="button" onClick={() => void openActiveExternally()} title={t("preview.openExternally")} aria-label={t("preview.openExternally")}><ExternalLink size={15} /></button>}

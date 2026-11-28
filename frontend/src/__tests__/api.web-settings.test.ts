@@ -126,7 +126,7 @@ const routes: RouteCase[] = [
 
 describe("Web configuration transport boundary", () => {
   it("announces successful admin writes while leaving previews quiet", async () => {
-    const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify(
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => new Response(JSON.stringify(
       url.endsWith("/auth/csrf") ? { csrf_token: "csrf-settings" } : { provider: "duckduckgo" },
     ), { status: 200 }));
     const feedback = vi.fn();
@@ -157,6 +157,21 @@ describe("Web configuration transport boundary", () => {
     } finally {
       window.removeEventListener(ADMIN_ACTION_FEEDBACK_EVENT, feedback);
     }
+  });
+
+  it("saves message exports with their binary media type instead of JSON", async () => {
+    const image = new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => new Response(JSON.stringify(
+      url.endsWith("/auth/csrf") ? { csrf_token: "csrf-settings" } : { path: "hydrogen-expert/hydroagent-message-a1.png", name: "hydroagent-message-a1.png" },
+    ), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.saveMessageExport("project/1", "a1", "png", image);
+
+    const [url, init] = fetchMock.mock.calls.at(-1)!;
+    expect(url).toBe(`${window.location.origin}/api/web/v1/projects/project%2F1/message-exports?message_id=a1&file_kind=png`);
+    expect(new Headers(init?.headers).get("Content-Type")).toBe("image/png");
+    expect(init?.body).toBe(image);
   });
 
   it.each(routes)("%s %s uses Web session APIs exclusively", async (method, path, invoke) => {

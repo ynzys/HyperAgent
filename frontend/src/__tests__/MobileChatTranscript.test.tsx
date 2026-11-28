@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type Approval, type Detail, type RunEvent } from "../api";
 import { MobileChatTranscript } from "../MobileChatTranscript";
@@ -15,10 +15,26 @@ const detail: Detail = {
   runs: [{ id: "r1", trigger_message_id: "u1", sequence: 1, status: "running", capability_summary: null, side_effect_event_count: 0 }],
   approvals: [], artifacts: [],
 };
-const props = { modelLabel: "Test model", sending: false, formatTime: () => "12:00", decidingApprovalId: null, onDecideApproval: vi.fn() };
+const props = { modelLabel: "Test model", sending: false, formatTime: () => "12:00", decidingApprovalId: null, onDecideApproval: vi.fn(), onOpenExport: vi.fn() };
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe("mobile execution feedback", () => {
+  it("saves assistant Markdown to the project export directory and opens it in the file preview", async () => {
+    const saveMessageExport = vi.spyOn(api, "saveMessageExport").mockResolvedValue({ path: "hydrogen-expert/hydroagent-message-a1.md", name: "hydroagent-message-a1.md" });
+    const onOpenExport = vi.fn();
+    const answer = { ...detail, runs: [], messages: [{ ...detail.messages[1], content: "Mobile answer", state: "complete" }] };
+    render(<I18nProvider><MobileChatTranscript {...props} onOpenExport={onOpenExport} detail={answer} /></I18nProvider>);
+
+    expect(screen.getByRole("button", { name: "另存为图片" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "另存为 Markdown" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /另存为/ })).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "另存为 Markdown" }));
+
+    await waitFor(() => expect(saveMessageExport).toHaveBeenCalledWith("p1", "a1", "md", expect.any(Blob)));
+    expect(onOpenExport).toHaveBeenCalledWith("p1", "hydrogen-expert/hydroagent-message-a1.md", "hydroagent-message-a1.md");
+    expect(screen.getByRole("status")).toHaveTextContent("已保存到 hydrogen-expert/ 并在预览区打开");
+  });
+
   it("shows attachment-only messages, hides internal markers and opens an image preview", () => {
     const attachment = { id: "11111111-1111-1111-1111-111111111111", original_name: "photo.png", kind: "image" as const, media_type: "image/png", byte_size: 2048, width: 100, height: 100, created_at: "now" };
     const imageDetail = { ...detail, runs: [], messages: [{ ...detail.messages[0], content: `[[${ATTACHMENT_MARKER_PREFIX}:${attachment.id}]]`, attachments: [attachment] }] };

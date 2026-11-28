@@ -1960,6 +1960,23 @@ def test_web_project_resources_are_owner_scoped_with_safe_writes(tmp_path):
         assert content.json()["content"] == '{"ok": true}'
         assert str(project_root) not in content.text
 
+        export_content = b"# Web answer\n"
+        saved_export = client.put(
+            "/api/web/v1/projects/project-a/message-exports",
+            headers={**_csrf(client), "Content-Type": "text/markdown; charset=utf-8"},
+            params={"message_id": "web-message-1", "file_kind": "md"},
+            content=export_content,
+        )
+        assert saved_export.status_code == 200
+        assert saved_export.json() == {"path": "hydrogen-expert/hydroagent-message-web-message-1.md", "name": "hydroagent-message-web-message-1.md"}
+        assert (project_root / saved_export.json()["path"]).read_bytes() == export_content
+        export_preview = client.get(
+            "/api/web/v1/projects/project-a/resources/content",
+            params={"path": saved_export.json()["path"]},
+        )
+        assert export_preview.status_code == 200
+        assert export_preview.json()["content"] == "# Web answer\n"
+
         blocked_directory_delete = client.delete(
             "/api/web/v1/projects/project-a/resources", headers=_csrf(client),
             params={"path": "protected-directory"},

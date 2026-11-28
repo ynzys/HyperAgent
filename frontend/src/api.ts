@@ -1246,7 +1246,7 @@ async function webSessionFetch(url: string, init?: RequestInit): Promise<Respons
   if (method !== "GET") {
     csrf = await webAuth.csrf();
     headers.set("X-HydroAgent-CSRF", csrf);
-    if (!(init?.body instanceof FormData)) headers.set("Content-Type", "application/json");
+    if (!(init?.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   }
   const send = () => fetch(url, { ...init, headers, credentials: "include" });
   const response = await send();
@@ -1715,6 +1715,18 @@ export const api = {
   saveResourceContent: (projectId: string, path: string, content: string, expectedRevision: string | null) => IS_WEB_MODE
     ? webCatalogRequest<{ path: string; revision: string }>(`/projects/${encodeURIComponent(projectId)}/resources/content`, { method: "PUT", body: JSON.stringify({ path, content, expected_revision: expectedRevision }) })
     : request<{ path: string; revision: string }>(`/projects/${projectId}/resources/content`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content, expected_revision: expectedRevision }) }),
+  saveMessageExport: (projectId: string, messageId: string, fileKind: "png" | "md", content: Blob) => {
+    const query = new URLSearchParams({ message_id: messageId, file_kind: fileKind });
+    const path = `/projects/${encodeURIComponent(projectId)}/message-exports?${query}`;
+    const init: RequestInit = {
+      method: "PUT",
+      headers: { "Content-Type": fileKind === "png" ? "image/png" : "text/markdown;charset=utf-8" },
+      body: content,
+    };
+    return IS_WEB_MODE
+      ? webCatalogRequest<{ path: string; name: string }>(path, init)
+      : request<{ path: string; name: string }>(path, init);
+  },
   resourceBlobUrl: (projectId: string, path: string) => IS_WEB_MODE
     ? `${API}/api/web/v1/projects/${encodeURIComponent(projectId)}/resources/blob?path=${encodeURIComponent(path)}`
     : `${API}/projects/${projectId}/resources/blob?path=${encodeURIComponent(path)}`,

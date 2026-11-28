@@ -836,6 +836,36 @@ async fn export_json_file(app: AppHandle, file_name: String, title: String, cont
     Ok(true)
 }
 
+#[tauri::command]
+async fn save_preview_file(app: AppHandle, file_name: String, file_data: Vec<u8>, title: String) -> Result<Option<String>, String> {
+    if file_name.is_empty()
+        || file_name.len() > 255
+        || std::path::Path::new(&file_name).file_name().and_then(|name| name.to_str()) != Some(file_name.as_str())
+        || file_data.is_empty()
+        || file_data.len() > 128 * 1024 * 1024
+    {
+        return Err("Invalid preview file".to_string());
+    }
+    let extension = std::path::Path::new(&file_name)
+        .extension()
+        .and_then(|value| value.to_str())
+        .filter(|value| !value.is_empty() && value.len() <= 16 && value.chars().all(|character| character.is_ascii_alphanumeric()))
+        .map(str::to_owned);
+    let selected_path = tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = app.dialog().file().set_file_name(file_name).set_title(title);
+        if let Some(extension) = extension.as_deref() {
+            dialog = dialog.add_filter("File", &[extension]);
+        }
+        dialog.blocking_save_file()
+    })
+    .await
+    .map_err(|error| format!("Unable to open the save dialog: {error}"))?;
+    let Some(selected_path) = selected_path else { return Ok(None); };
+    let path = selected_path.into_path().map_err(|error| format!("Invalid save destination: {error}"))?;
+    fs::write(&path, file_data).map_err(|error| format!("Unable to save preview file: {error}"))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
 fn stop_runtime_sidecar(app: &AppHandle) {
     if let Ok(mut sidecar) = app.state::<RuntimeSidecar>().0.lock() {
         if let Some(child) = sidecar.take() {
@@ -903,6 +933,7 @@ pub fn run() {
             download_update,
             install_downloaded,
             export_json_file,
+            save_preview_file,
         ])
         .setup(|app| {
             #[cfg(not(debug_assertions))]

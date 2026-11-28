@@ -545,7 +545,16 @@ export function useRunLifecycle({
         return;
       }
       if (event.kind === "tool.started" || event.kind === "tool.failed") return;
-      if (event.kind === "error" && selectedConversationIdRef.current === conversationId) dispatch({ type: "SET", key: "notice", value: typeof event.payload.message === "string" ? event.payload.message : t("chat.runFailed") });
+      if (event.kind === "error" && selectedConversationIdRef.current === conversationId) {
+        const { code, message } = event.payload;
+        let notice = typeof message === "string" ? message : t("chat.runFailed");
+        if (code === "model_not_configured") notice = t("chat.modelNotConfigured", { message: notice });
+        if (code === "runtime_error") notice = t("chat.runtimeRunError", { message: notice });
+        if (code === "deepagents_unavailable" || code === "deepagents_skills_unavailable") {
+          notice = t("chat.runtimeDependencyUnavailable", { message: notice });
+        }
+        dispatch({ type: "SET", key: "notice", value: notice });
+      }
       if (terminalEventReceived || event.kind === "end") void finishRun();
     });
     activeStreamsRef.current.set(runId, stream);

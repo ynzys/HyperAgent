@@ -23,5 +23,6 @@ export const common = {
   "common.none": "无",
   "common.unavailable": "不可用",
   "common.error": "错误",
+  "common.networkRequestFailed": "网络请求失败，请检查网络连接后重试。",
   "common.back": "返回",
 } as const satisfies MessageCatalog;

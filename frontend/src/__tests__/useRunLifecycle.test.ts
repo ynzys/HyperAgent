@@ -149,6 +149,33 @@ function ApprovalLifecycleHarness({ sendRef }: { sendRef: { current: ((content: 
 }
 
 describe("approval lifecycle recovery", () => {
+  it("localizes application-owned run errors by stable code and preserves unknown details", async () => {
+    const sendRef: { current: ((content: string) => Promise<void>) | null } = { current: null };
+    let eventHandler: ((event: RunEvent) => void) | null = null;
+    vi.spyOn(api, "send").mockResolvedValue({
+      message: { id: "message-1", run_id: runId, role: "user", content: "Run", state: "complete", created_at: "2026-07-29T00:00:00Z" },
+      run: { id: runId, trigger_message_id: "message-1", status: "running", sequence: 1, capability_summary: null, side_effect_event_count: 0 },
+      queued: false,
+    });
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      eventHandler = handler;
+      return { close: vi.fn() };
+    });
+    vi.spyOn(api, "conversation").mockResolvedValue({
+      conversation: { id: "conversation-1", project_id: "project-1", title: "Test", lifecycle_state: "active", updated_at: "2026-07-29T00:00:00Z" },
+      messages: [], runs: [], approvals: [], artifacts: [],
+    });
+
+    render(createElement(ApprovalLifecycleHarness, { sendRef }));
+    await act(async () => { await sendRef.current!("Run"); });
+
+    await act(async () => {
+      eventHandler!({ kind: "error", sequence: 1, payload: { code: "model_not_configured", message: "Set OPENAI_API_KEY to run GPT." } });
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("The model is not configured. Set OPENAI_API_KEY to run GPT.");
+
+  });
+
   it("marks an active run as side-effectful when a tool event arrives", async () => {
     const sendRef: { current: ((content: string) => Promise<void>) | null } = { current: null };
     let eventHandler: ((event: RunEvent) => void) | null = null;

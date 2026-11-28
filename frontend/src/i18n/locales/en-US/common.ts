@@ -23,5 +23,6 @@ export const common = {
   "common.none": "None",
   "common.unavailable": "Unavailable",
   "common.error": "Error",
+  "common.networkRequestFailed": "The network request failed. Check your connection and try again.",
   "common.back": "Back",
 } as const satisfies MessageCatalog;

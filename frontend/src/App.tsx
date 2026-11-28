@@ -29,6 +29,7 @@ import { LatestOrderWriteQueue } from "./order-write-queue";
 import { activeRun, activeRunId, mergePendingConversationResults, useRunLifecycle, type PendingConversationResult } from "./useRunLifecycle";
 import { useManualCompaction } from "./useManualCompaction";
 import { useI18n } from "./i18n";
+import { localizeNetworkError } from "./network-error";
 import type { ChatReference } from "./ChatLinkedText";
 import { WebAuthGate } from "./WebAuthGate";
 import { MobileApp } from "./MobileApp";
@@ -1350,7 +1351,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       workspaceRevision={state.workspaceRevision}
     />
     {previewOpen && !previewMaximized && <div className="pane-resizer preview-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizePreview")} tabIndex={0} onPointerDown={beginPaneResize("preview")} onKeyDown={handlePaneResizeKey("preview")} />}
-    {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>{t("chat.dismiss")}</button></div>}
+    {state.notice && <div className="notice" role="alert"><span>{localizeNetworkError(state.notice, () => t("common.networkRequestFailed"))}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>{t("chat.dismiss")}</button></div>}
     {state.pendingDeletion && <DeleteConversationDialog conversation={state.pendingDeletion} deleting={state.conversationActionId === state.pendingDeletion.id} onCancel={() => dispatch({ type: "SET", key: "pendingDeletion", value: null })} onConfirm={deleteConversation} />}
     {IS_WEB_MODE && createProjectDialogOpen && <CreateProjectDialog creating={creatingProject} onCancel={() => { if (!creatingProject) setCreateProjectDialogOpen(false); }} onCreate={(name) => void createWebProject(name)} />}
     {pendingProjectArchive && <ArchiveProjectDialog project={pendingProjectArchive} archiving={state.projectActionId === pendingProjectArchive.id} onCancel={() => setPendingProjectArchive(null)} onConfirm={archiveProject} />}

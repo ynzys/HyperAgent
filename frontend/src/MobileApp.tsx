@@ -8,6 +8,7 @@ import { MobileProjectFilePreview, type MobileProjectFile } from "./MobileProjec
 import { ConversationAttachments, locateAttachmentMessage } from "./ConversationAttachments";
 import { ConfirmDialog, DeleteConversationDialog } from "./DeleteDialog";
 import { localeLabels, useI18n } from "./i18n";
+import { localizeNetworkError } from "./network-error";
 import { ModalShell } from "./Modal";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { useConversationChat } from "./useConversationChat";
@@ -1060,6 +1061,6 @@ export function MobileApp() {
       }}
     />}
     {notice && <div className="mobile-toast" role="status">{notice}<button type="button" aria-label={t("mobile.dismiss")} onClick={() => setNotice("")}><X size={15} /></button></div>}
-    {error && screen !== "chat" && <div className="mobile-toast is-error" role="alert">{error}<button type="button" aria-label={t("mobile.dismiss")} onClick={() => setError("")}><X size={15} /></button></div>}
+    {error && screen !== "chat" && <div className="mobile-toast is-error" role="alert">{localizeNetworkError(error, () => t("common.networkRequestFailed"))}<button type="button" aria-label={t("mobile.dismiss")} onClick={() => setError("")}><X size={15} /></button></div>}
   </main>;
 }

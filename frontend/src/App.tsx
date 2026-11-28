@@ -30,7 +30,7 @@ import { activeRun, activeRunId, mergePendingConversationResults, useRunLifecycl
 import { useManualCompaction } from "./useManualCompaction";
 import { useI18n } from "./i18n";
 import { localizeNetworkError } from "./network-error";
-import type { ChatReference } from "./ChatLinkedText";
+import type { ChatReference, ChatReferenceAnchor } from "./ChatLinkedText";
 import { WebAuthGate } from "./WebAuthGate";
 import { MobileApp } from "./MobileApp";
 import { readWorkspaceSnapshot, useWorkspaceSync } from "./useWorkspaceSync";
@@ -405,6 +405,9 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   }
 
   function expandPreviewForFile() {
+    if (activePreviewWorkspaceKey) {
+      dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: true });
+    }
     if (previewMaximized || viewportWidth <= 860) return;
     setFilePreviewAutoExpanded(true);
   }
@@ -449,7 +452,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     [],
   );
 
-  function openMessageReference(reference: ChatReference) {
+  function openMessageReference(reference: ChatReference, anchor?: ChatReferenceAnchor) {
     const conversationId = state.conversation?.conversation.id;
     if (!conversationId || !activePreviewWorkspaceKey) return;
     if (reference.kind === "url") {
@@ -474,8 +477,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       });
       return;
     }
-    dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: true });
-    setPreviewOpenRequest({ kind: "path", path: reference.value, requestId: crypto.randomUUID(), conversationId });
+    setPreviewOpenRequest({ kind: "path", path: reference.value, requestId: crypto.randomUUID(), conversationId, anchor });
   }
 
   // A stable identity keeps the memoized message bodies from re-rendering (and re-parsing
@@ -483,7 +485,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const openMessageReferenceRef = useRef(openMessageReference);
   openMessageReferenceRef.current = openMessageReference;
   const openMessageReferenceStable = useCallback(
-    (reference: ChatReference) => void openMessageReferenceRef.current(reference),
+    (reference: ChatReference, anchor?: ChatReferenceAnchor) => void openMessageReferenceRef.current(reference, anchor),
     [],
   );
 

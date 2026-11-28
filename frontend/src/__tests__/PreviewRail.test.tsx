@@ -23,7 +23,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: nativePreview.listen }));
 
-import { api, type Project } from "../api";
+import { ApiError, api, type Project } from "../api";
 import { IS_DESKTOP_MODE } from "../product";
 import { PreviewRail } from "../preview/PreviewRail";
 
@@ -341,6 +341,10 @@ describe("PreviewRail", () => {
   });
 
   it("asks which loaded workspace file to open when a partial path matches multiple files", async () => {
+    let anchorBounds = { left: 130, right: 210, top: 120, bottom: 150, width: 80, height: 30, x: 130, y: 120, toJSON: () => ({}) } as DOMRect;
+    const anchor = document.createElement("button");
+    document.body.append(anchor);
+    vi.spyOn(anchor, "getBoundingClientRect").mockImplementation(() => anchorBounds);
     vi.spyOn(api, "tree").mockImplementation(async (_projectId, path = "") => {
       if (path === "src") return { path, items: [{ kind: "file", name: "notes.md", path: "src/notes.md" }] };
       if (path === "docs") return { path, items: [{ kind: "file", name: "notes.md", path: "docs/notes.md" }] };
@@ -352,22 +356,38 @@ describe("PreviewRail", () => {
     });
     const resourceContent = vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "docs/notes.md", name: "notes.md", media_type: "text/markdown", content: "# Docs", revision: "1" });
     vi.spyOn(api, "localPreviewMetadata").mockRejectedValue(new Error("Local path not found"));
+    const onFileOpened = vi.fn();
 
-    const { rerender } = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    const { rerender } = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} onFileOpened={onFileOpened} />);
     await screen.findByRole("button", { name: "src" });
-    fireEvent.click(screen.getByRole("button", { name: "src" }));
-    await waitFor(() => expect(document.querySelector('[title="src/notes.md"]')).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "docs" }));
-    await waitFor(() => expect(document.querySelector('[title="docs/notes.md"]')).toBeInTheDocument());
 
-    rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "notes.md", requestId: "partial-path" }} />);
+    rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} onFileOpened={onFileOpened} previewOpenRequest={{ kind: "path", path: "notes.md", requestId: "partial-path", anchor }} />);
 
     expect(await screen.findByRole("dialog", { name: "Choose a workspace file" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Choose a workspace file" })).toHaveStyle({ left: "130px", top: "158px" });
+    expect(screen.getByRole("dialog", { name: "Choose a workspace file" })).toHaveStyle({ width: "400px" });
+    expect(onFileOpened).not.toHaveBeenCalled();
+    anchorBounds = { ...anchorBounds, left: 240, right: 320, top: 210, bottom: 240, x: 240, y: 210 };
+    fireEvent.scroll(window);
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Choose a workspace file" })).toHaveStyle({ left: "240px", top: "248px" }));
     fireEvent.click(screen.getByRole("button", { name: "docs/notes.md" }));
+    expect(onFileOpened).toHaveBeenCalledOnce();
     expect(await screen.findByRole("tab", { name: "notes.md" })).toHaveAttribute("aria-selected", "true");
     expect(resourceMetadata).toHaveBeenCalledWith(project.id, "notes.md");
     expect(await screen.findByRole("heading", { name: "Docs" })).toBeInTheDocument();
     expect(resourceContent).toHaveBeenCalledWith(project.id, "docs/notes.md");
+    expect(api.tree).toHaveBeenCalledWith(project.id, "docs", 0);
+    anchor.remove();
+  });
+
+  it("shows a localized notice when a referenced workspace resource does not exist", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "resourceMetadata").mockRejectedValue(new ApiError("Resource not found", null, 404));
+    const onNotice = vi.fn();
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={onNotice} previewOpenRequest={{ kind: "path", path: "missing.html", requestId: "missing-resource" }} />);
+
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith('Could not find resource “missing.html”.'));
   });
 
   it("uses the independent local preview source without enabling project editing", async () => {

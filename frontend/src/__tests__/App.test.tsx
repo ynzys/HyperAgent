@@ -833,6 +833,43 @@ describe("App transcript scrolling", () => {
     await waitFor(() => expect(shell.style.getPropertyValue("--preview-width")).toBe("420px"));
   });
 
+  it("keeps the preview closed while choosing a match for a basename link", async () => {
+    const linkedDetail: Detail = {
+      ...detail,
+      messages: [{ ...detail.messages[0], content: "Open index.html" }],
+    };
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(linkedDetail);
+    vi.spyOn(api, "tree").mockImplementation(async (_projectId, path = "") => {
+      if (path === "random") return { path, items: [{ kind: "file", name: "index.html", path: "random/index.html" }] };
+      if (path === "site") return { path, items: [{ kind: "file", name: "index.html", path: "site/index.html" }] };
+      return { path: "", items: [{ kind: "directory", name: "random", path: "random" }, { kind: "directory", name: "site", path: "site" }] };
+    });
+    vi.spyOn(api, "resourceMetadata").mockRejectedValue(new ApiError("Resource not found", null, 404));
+    vi.spyOn(api, "localPreviewMetadata").mockRejectedValue(new ApiError("Local path not found", null, 404));
+    vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "random/index.html", name: "index.html", media_type: "text/html", content: "<h1>Random file</h1>", revision: "1" });
+    vi.spyOn(api, "resourcePreviewUrl").mockReturnValue("about:blank");
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open index.html" }));
+
+    const candidateDialog = await screen.findByRole("dialog", { name: "Choose a workspace file" });
+    expect(candidateDialog).toBeInTheDocument();
+    expect(candidateDialog.closest(".shell")).toBeInTheDocument();
+    expect(document.querySelector(".preview-rail")?.className).not.toContain("open");
+    fireEvent.click(screen.getByRole("button", { name: "random/index.html" }));
+
+    expect(await screen.findByRole("tab", { name: "index.html" })).toBeInTheDocument();
+    expect(document.querySelector('iframe[title="index.html"]')).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector(".preview-rail")?.className).toContain("open"));
+  });
+
   it("hides pending approvals whose runs are no longer waiting for approval", async () => {
     const staleApproval = {
       id: "approval-1",

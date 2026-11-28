@@ -5,11 +5,11 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import type { PluggableList } from "unified";
-import { ChatReferenceText, classifyChatReference, type ChatReference } from "./ChatLinkedText";
+import { ChatReferenceText, classifyChatReference, type ChatReference, type OpenChatReference } from "./ChatLinkedText";
 import "katex/dist/katex.min.css";
 import "./ChatMarkdown.css";
 
-type OpenReference = (reference: ChatReference) => void;
+type OpenReference = OpenChatReference;
 
 /** Latest callbacks, read through a stable identity so memoized pieces never re-render for a new closure. */
 interface ChatMarkdownActions {
@@ -223,7 +223,7 @@ function MarkdownCode({ className, children }: { className?: string; children?: 
         className="message-content-link message-content-link-code"
         onClick={(event) => {
           stop(event);
-          onOpenReference(reference);
+          onOpenReference(reference, event.currentTarget);
         }}
         title={referenceLabel(reference.value)}
         aria-label={referenceLabel(reference.value)}
@@ -245,7 +245,7 @@ function MarkdownAnchor({ href, children }: { href?: string; children?: ReactNod
       className="message-content-link"
       onClick={(event) => {
         stop(event);
-        onOpenReference(reference);
+        onOpenReference(reference, event.currentTarget);
       }}
       title={referenceLabel(reference.value)}
       aria-label={referenceLabel(reference.value)}
@@ -268,7 +268,7 @@ function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
       className="message-content-link"
       onClick={(event) => {
         stop(event);
-        onOpenReference(reference);
+        onOpenReference(reference, event.currentTarget);
       }}
       title={reference.kind === "url" ? imageLabel(reference.value) : referenceLabel(reference.value)}
       aria-label={reference.kind === "url" ? imageLabel(reference.value) : referenceLabel(reference.value)}

@@ -151,9 +151,9 @@ describe("MessageView", () => {
 
     expect(container.querySelector("img")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open image https://example.com/diagram.png" }));
-    expect(onOpenReference).toHaveBeenCalledWith({ kind: "url", value: "https://example.com/diagram.png" });
+    expect(onOpenReference).toHaveBeenCalledWith({ kind: "url", value: "https://example.com/diagram.png" }, expect.any(HTMLButtonElement));
     fireEvent.click(screen.getByRole("button", { name: "Open shots/shot.png" }));
-    expect(onOpenReference).toHaveBeenLastCalledWith({ kind: "path", value: "shots/shot.png" });
+    expect(onOpenReference).toHaveBeenLastCalledWith({ kind: "path", value: "shots/shot.png" }, expect.any(HTMLButtonElement));
   });
 
   it("linkifies paths nested inside emphasis and strikethrough", () => {
@@ -209,7 +209,7 @@ describe("MessageView", () => {
     expect(screen.queryByRole("button", { name: "Open origin/main" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open @scope/pkg" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open https://example.com/help" }));
-    expect(onOpenReference).toHaveBeenCalledWith({ kind: "url", value: "https://example.com/help" });
+    expect(onOpenReference).toHaveBeenCalledWith({ kind: "url", value: "https://example.com/help" }, expect.any(HTMLButtonElement));
   });
 
   it("does not treat slash-separated words or MIME types as paths", () => {
@@ -232,7 +232,7 @@ describe("MessageView", () => {
     render(<MessageView message={message} onOpenReference={onOpenReference} />);
     fireEvent.click(screen.getByRole("button", { name: "Open ~/Documents/notes.md" }));
 
-    expect(onOpenReference).toHaveBeenCalledWith({ kind: "path", value: "~/Documents/notes.md" });
+    expect(onOpenReference).toHaveBeenCalledWith({ kind: "path", value: "~/Documents/notes.md" }, expect.any(HTMLButtonElement));
   });
 
   it("does not render blank lines before an assistant response", () => {

@@ -59,10 +59,6 @@ describe("PreviewRail Web mode", () => {
 
     const { rerender } = render(<PreviewRail project={project} open onNotice={vi.fn()} />);
     await screen.findByRole("button", { name: "src" });
-    fireEvent.click(screen.getByRole("button", { name: "src" }));
-    await screen.findByTitle("src/notes.md");
-    fireEvent.click(screen.getByRole("button", { name: "docs" }));
-    await screen.findByTitle("docs/notes.md");
 
     rerender(<PreviewRail project={project} open onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "notes.md", requestId: "web-partial-path" }} />);
     expect(await screen.findByRole("dialog", { name: "Choose a workspace file" })).toBeInTheDocument();
@@ -71,6 +67,7 @@ describe("PreviewRail Web mode", () => {
     expect(await screen.findByRole("heading", { name: "Docs" })).toBeInTheDocument();
     expect(resourceMetadata).toHaveBeenCalledWith(project.id, "notes.md");
     expect(resourceContent).toHaveBeenCalledWith(project.id, "docs/notes.md");
+    expect(api.tree).toHaveBeenCalledWith(project.id, "docs", 0);
     expect(localPreviewMetadata).not.toHaveBeenCalled();
   });
 });

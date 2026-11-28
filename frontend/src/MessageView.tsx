@@ -5,7 +5,7 @@ import type { Message, MessageAttachment } from "./api";
 import "./MessageView.css";
 import { MessageAttachments } from "./MessageAttachments";
 import { useI18n } from "./i18n";
-import { ChatLinkedText, type ChatReference } from "./ChatLinkedText";
+import { ChatLinkedText, type OpenChatReference } from "./ChatLinkedText";
 import { ChatMarkdown } from "./ChatMarkdown";
 
 function trimLeadingBlankLines(content: string) {
@@ -143,7 +143,7 @@ function imSourceLabel(source: NonNullable<Message["source"]>, t: ReturnType<typ
  * Memoized alongside its markdown body: a conversation re-render (streaming delta, theme
  * switch, state flip) must only redo the rows whose data actually changed.
  */
-export const MessageView = memo(function MessageView({ message, onPreviewImage, onOpenReference, editable = false, editing = false, onStartEdit, onCancelEdit, onSubmitEdit }: { message: Message; onPreviewImage?: (attachment: MessageAttachment) => void; onOpenReference?: (reference: ChatReference) => void; editable?: boolean; editing?: boolean; onStartEdit?: () => void; onCancelEdit?: () => void; onSubmitEdit?: (content: string) => Promise<void> }) {
+export const MessageView = memo(function MessageView({ message, onPreviewImage, onOpenReference, editable = false, editing = false, onStartEdit, onCancelEdit, onSubmitEdit }: { message: Message; onPreviewImage?: (attachment: MessageAttachment) => void; onOpenReference?: OpenChatReference; editable?: boolean; editing?: boolean; onStartEdit?: () => void; onCancelEdit?: () => void; onSubmitEdit?: (content: string) => Promise<void> }) {
   const { t, formatDateTime } = useI18n();
   // Stable label callbacks: the markdown body is memoized, so unstable props would force
   // every message in the conversation to re-parse on each unrelated render.

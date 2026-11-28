@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 
 export type ChatReference = { kind: "path" | "url"; value: string };
+export type ChatReferenceAnchor = HTMLElement;
+export type OpenChatReference = (reference: ChatReference, anchor?: ChatReferenceAnchor) => void;
 
 type ChatTextSegment = {
   text: string;
@@ -168,7 +170,7 @@ export function ChatReferenceText({
 }: {
   content: string;
   mode?: "plain" | "prose";
-  onOpenReference?: (reference: ChatReference) => void;
+  onOpenReference?: OpenChatReference;
   referenceLabel: (value: string) => string;
 }) {
   if (!onOpenReference) return <>{content}</>;
@@ -183,7 +185,7 @@ export function ChatReferenceText({
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          onOpenReference(segment.reference!);
+          onOpenReference(segment.reference!, event.currentTarget);
         }}
         title={referenceLabel(segment.reference.value)}
         aria-label={referenceLabel(segment.reference.value)}
@@ -201,7 +203,7 @@ export function ChatLinkedText({
   referenceLabel,
 }: {
   content: string;
-  onOpenReference?: (reference: ChatReference) => void;
+  onOpenReference?: OpenChatReference;
   referenceLabel: (value: string) => string;
 }) {
   return <ChatReferenceText content={content} mode="plain" onOpenReference={onOpenReference} referenceLabel={referenceLabel} />;

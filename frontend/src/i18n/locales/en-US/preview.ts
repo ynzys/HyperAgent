@@ -12,6 +12,7 @@ export const preview = {
   "preview.loadMore": "Load more files",
   "preview.pathCandidatesTitle": "Choose a workspace file",
   "preview.pathCandidatesDescription": "More than one workspace file matches “{path}”. Choose a path to preview.",
+  "preview.resourceNotFound": "Could not find resource “{path}”.",
   "preview.enterWebAddress": "Enter a web address",
   "preview.webAddressHint": "Enter an HTTP or HTTPS address to open it here.",
   "preview.nativeUnavailable": "Native preview unavailable",

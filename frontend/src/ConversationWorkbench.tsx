@@ -12,7 +12,7 @@ import { MessageView, visibleUserMessageContent } from "./MessageView";
 import { RunTimeline } from "./RunTimeline";
 import { anchorCorrection, captureAnchor, captureVisibleAnchor, isPinnedToBottom, isUsableAnchor, type TranscriptAnchor } from "./transcript-anchor";
 import { activeRun, runAnchorMessageId } from "./useRunLifecycle";
-import type { ChatReference } from "./ChatLinkedText";
+import type { OpenChatReference } from "./ChatLinkedText";
 
 const RUN_TIMELINE_TERMINAL_VISIBLE_STATUSES = new Set(["failed", "cancelled", "interrupted"]);
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
@@ -67,7 +67,7 @@ type ConversationWorkbenchProps = {
   onOpenProject: () => void;
   onImBindingsChanged: (conversationId: string) => Promise<void>;
   onPreviewImage: (attachment: MessageAttachment) => void;
-  onOpenReference: (reference: ChatReference) => void;
+  onOpenReference: OpenChatReference;
   onDecideApproval: (approvalId: string, decision: ApprovalDecision, fullAccessForRun?: boolean) => void;
   onToggleSidebar: () => void;
   onTogglePreview: () => void;

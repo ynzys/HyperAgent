@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileImage, FileText, FileVideo, FolderOpen, Globe, Pencil, Plus, RefreshCw, RotateCcw, Save, X, ZoomIn, ZoomOut } from "lucide-react";
 import { ApiError, api, type Project, type TreeItem } from "../api";
 import { ResourceContentView, WebContentView } from "./ResourceContentView";
@@ -14,7 +15,7 @@ type CachedContent = { content: string; revision: string | null; loading: boolea
 export type MessageImagePreview = { id: string; name: string; url: string; requestId: string };
 type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; occluded?: boolean; workspaceRevision?: number; onClose?: () => void; onNotice: (message: string) => void; onFileOpened?: () => void; onFileTabsCleared?: (hasOtherTabs: boolean) => void; onInsertPath?: (path: string) => void; onRecognizeImage?: (path: string) => Promise<void>; canRecognizeImages?: boolean; messageImagePreview?: MessageImagePreview | null; previewOpenRequest?: PreviewOpenRequest | null };
 type ResourceMenuState = { item: TreeItem; position: { x: number; y: number } };
-type PathCandidateState = { requestedPath: string; items: TreeItem[] };
+type PathCandidateState = { requestedPath: string; items: TreeItem[]; anchor?: HTMLElement };
 type ProjectPreviewWorkspace = {
   projectId: string;
   tree: TreeItem[];
@@ -79,15 +80,62 @@ function remapResourcePath(path: string, source: string, destination: string) {
   return resourcePathContains(path, source) ? `${destination}${path.slice(source.length)}` : path;
 }
 
-function findLoadedPathCandidates(path: string, workspace: ProjectPreviewWorkspace) {
+async function findWorkspacePathCandidates(path: string, projectId: string, workspace: ProjectPreviewWorkspace) {
   const files = new Map<string, TreeItem>();
-  const visit = (items: TreeItem[]) => {
+  const pendingDirectories: string[] = [];
+  const queuedDirectories = new Set<string>();
+  const visitedCachedDirectories = new Set<string>();
+  const addItems = (items: TreeItem[]) => {
     for (const item of items) {
       if (item.kind === "file") files.set(item.path.toLocaleLowerCase(), item);
-      else visit(workspace.children[item.path] || []);
+      else if (!queuedDirectories.has(item.path)) {
+        queuedDirectories.add(item.path);
+        pendingDirectories.push(item.path);
+      }
     }
   };
-  visit(workspace.tree);
+
+  const visitCached = (directoryPath: string, items: TreeItem[]) => {
+    if (directoryPath && visitedCachedDirectories.has(directoryPath)) return;
+    if (directoryPath) visitedCachedDirectories.add(directoryPath);
+    addItems(items);
+    for (const item of items) {
+      if (item.kind === "directory" && workspace.children[item.path]) {
+        visitCached(item.path, workspace.children[item.path]);
+      }
+    }
+  };
+  visitCached("", workspace.tree);
+
+  const listDirectory = async (directoryPath: string) => {
+    const cachedItems = directoryPath ? workspace.children[directoryPath] || [] : workspace.tree;
+    const hasCachedItems = directoryPath ? Object.hasOwn(workspace.children, directoryPath) : workspace.treeLoaded;
+    const items = [...cachedItems];
+    let offset = hasCachedItems ? workspace.nextOffsets[directoryPath] ?? null : 0;
+    while (offset !== null) {
+      const page = await api.tree(projectId, directoryPath, offset);
+      items.push(...page.items);
+      offset = page.next_offset ?? null;
+    }
+    return items;
+  };
+
+  const rootOffset = workspace.treeLoaded ? workspace.nextOffsets[""] ?? null : 0;
+  if (rootOffset !== null) {
+    let offset: number | null = rootOffset;
+    while (offset !== null) {
+      const page = await api.tree(projectId, "", offset);
+      addItems(page.items);
+      offset = page.next_offset ?? null;
+    }
+  }
+
+  while (pendingDirectories.length) {
+    const batch = pendingDirectories.splice(0, 8);
+    const directoryItems = await Promise.all(batch.map((directoryPath) => listDirectory(directoryPath)));
+    for (const items of directoryItems) addItems(items);
+  }
+
   const normalized = path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/^\/+|\/+$/g, "").toLocaleLowerCase();
   if (!normalized) return [];
   const matches = [...files.values()].filter((item) => item.path.toLocaleLowerCase().endsWith(`/${normalized}`) || item.path.toLocaleLowerCase() === normalized);
@@ -158,6 +206,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
   const [workspaces, setWorkspaces] = useState<Record<string, ProjectPreviewWorkspace>>({});
   const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
   const [pathCandidates, setPathCandidates] = useState<PathCandidateState | null>(null);
+  const [pathCandidatePosition, setPathCandidatePosition] = useState<{ left: number; top: number } | null>(null);
   const [renameTarget, setRenameTarget] = useState<TreeItem | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [renamingResource, setRenamingResource] = useState(false);
@@ -167,6 +216,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
   const workspacesRef = useRef(workspaces);
   const nativeLayoutEpochRef = useRef({ scope: "", value: 0 });
   const resourceBodyRef = useRef<HTMLDivElement | null>(null);
+  const pathCandidatesDialogRef = useRef<HTMLElement | null>(null);
   const explorerResizePointerRef = useRef<number | null>(null);
   const recentNativeWebOpenRequestsRef = useRef(new Map<string, number>());
   const projectId = project?.id || null;
@@ -226,6 +276,61 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
   const activeTab = tabs.find((tab) => tab.id === activeId) || null;
   const hasFileTabs = tabs.some((tab) => tab.kind === "file");
   const hasTabs = tabs.length > 0;
+  useLayoutEffect(() => {
+    if (!pathCandidates) {
+      setPathCandidatePosition(null);
+      return;
+    }
+    const dialog = pathCandidatesDialogRef.current;
+    if (!dialog) return;
+    const anchor = pathCandidates.anchor;
+    const updatePosition = () => {
+      if (anchor && !anchor.isConnected) {
+        setPathCandidates(null);
+        return;
+      }
+      const anchorBounds = anchor?.getBoundingClientRect();
+      const transcriptBounds = anchor?.closest<HTMLElement>(".transcript")?.getBoundingClientRect();
+      if (anchorBounds && (anchorBounds.bottom < (transcriptBounds?.top ?? 0) || anchorBounds.top > (transcriptBounds?.bottom ?? window.innerHeight))) {
+        setPathCandidates(null);
+        return;
+      }
+      const availableWidth = Math.max(1, Math.min(window.innerWidth - 24, (transcriptBounds?.width ?? window.innerWidth) - 24));
+      const dialogWidth = Math.min(400, availableWidth);
+      dialog.style.width = `${dialogWidth}px`;
+      const dialogBounds = dialog.getBoundingClientRect();
+      const minLeft = transcriptBounds ? transcriptBounds.left + 12 : 12;
+      const maxLeft = Math.min(window.innerWidth - dialogWidth - 12, transcriptBounds ? transcriptBounds.right - dialogWidth - 12 : window.innerWidth - dialogWidth - 12);
+      const left = anchorBounds
+        ? Math.max(minLeft, Math.min(anchorBounds.left, maxLeft))
+        : Math.max(12, (window.innerWidth - dialogWidth) / 2);
+      const minTop = transcriptBounds ? transcriptBounds.top + 12 : 12;
+      const maxTop = Math.min(window.innerHeight - dialogBounds.height - 12, transcriptBounds ? transcriptBounds.bottom - dialogBounds.height - 12 : window.innerHeight - dialogBounds.height - 12);
+      let top = anchorBounds ? anchorBounds.bottom + 8 : (window.innerHeight - dialogBounds.height) / 2;
+      if (anchorBounds && top + dialogBounds.height > (transcriptBounds?.bottom ?? window.innerHeight) - 12) top = anchorBounds.top - dialogBounds.height - 8;
+      top = Math.max(minTop, Math.min(top, maxTop));
+      setPathCandidatePosition((current) => current?.left === left && current.top === top ? current : { left, top });
+    };
+    updatePosition();
+    window.addEventListener("scroll", updatePosition, true);
+    window.addEventListener("resize", updatePosition);
+    return () => {
+      window.removeEventListener("scroll", updatePosition, true);
+      window.removeEventListener("resize", updatePosition);
+    };
+  }, [pathCandidates]);
+  useEffect(() => {
+    if (!pathCandidates) return;
+    const closeOutsidePopover = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)
+        || pathCandidatesDialogRef.current?.contains(target)
+        || pathCandidates.anchor?.contains(target)) return;
+      setPathCandidates(null);
+    };
+    document.addEventListener("pointerdown", closeOutsidePopover);
+    return () => document.removeEventListener("pointerdown", closeOutsidePopover);
+  }, [pathCandidates]);
   const previousOpenRef = useRef(open);
   useEffect(() => {
     if (!previousOpenRef.current && open && !hasTabs) {
@@ -559,16 +664,18 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
       }
     }
 
-    const matches = findLoadedPathCandidates(path, workspacesRef.current[activeWorkspaceKey || ""] || workspace);
+    const matches = await findWorkspacePathCandidates(path, project.id, workspacesRef.current[activeWorkspaceKey || ""] || workspace);
     if (matches.length > 1) {
-      setPathCandidates({ requestedPath: path, items: matches });
+      setPathCandidates({ requestedPath: path, items: matches, anchor: previewOpenRequest?.kind === "path" ? previewOpenRequest.anchor : undefined });
       return;
     }
     if (matches.length === 1) {
       await openResolvedResource(matches[0], false, true);
       return;
     }
-    onNotice((lastError as Error)?.message || "Unable to open preview path");
+    onNotice(lastError instanceof ApiError && lastError.status === 404
+      ? t("preview.resourceNotFound", { path })
+      : (lastError as Error)?.message || "Unable to open preview path");
   }
 
   function openWebAtUrl(url: string, allowInitialUrl = false) {
@@ -1013,18 +1120,16 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
         </div>
       </form>
     </div>}
-    {pathCandidates && <div className="resource-rename-backdrop" role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget) setPathCandidates(null); }}>
-      <section className="resource-rename-dialog resource-path-candidates" role="dialog" aria-modal="true" aria-labelledby="resource-path-candidates-title">
+    {pathCandidates && createPortal(<section ref={pathCandidatesDialogRef} className="resource-rename-dialog resource-path-candidates" style={{ left: pathCandidatePosition?.left ?? 12, top: pathCandidatePosition?.top ?? 12 }} role="dialog" aria-modal="false" aria-labelledby="resource-path-candidates-title" onKeyDown={(event) => { if (event.key === "Escape") setPathCandidates(null); }}>
         <h2 id="resource-path-candidates-title">{t("preview.pathCandidatesTitle")}</h2>
         <p>{t("preview.pathCandidatesDescription", { path: pathCandidates.requestedPath })}</p>
         <nav aria-label={t("preview.pathCandidatesTitle")}>
-          {pathCandidates.items.map((item) => <button type="button" className="resource-path-candidate" key={item.path} onClick={() => {
+          {pathCandidates.items.map((item, index) => <button type="button" className="resource-path-candidate" key={item.path} autoFocus={index === 0} onClick={() => {
             setPathCandidates(null);
             void openResolvedResource(item, false, true);
           }} title={item.path}>{item.path}</button>)}
         </nav>
         <div className="resource-rename-actions"><button type="button" onClick={() => setPathCandidates(null)}>{t("common.cancel")}</button></div>
-      </section>
-    </div>}
+    </section>, pathCandidates.anchor?.closest(".shell") || document.querySelector(".shell") || document.body)}
   </aside>;
 }

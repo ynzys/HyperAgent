@@ -37,7 +37,7 @@ describe("Desktop publication settings", () => {
     />);
 
     fireEvent.click(screen.getByRole("button", { name: /web features|网页功能/i }));
-    expect(await screen.findByRole("heading", { name: /published website links|网页发布链接/i })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /website publishing service|网页发布服务/i })).toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: /link type|链接类型/i }), { target: { value: "ip" } });
     fireEvent.change(await screen.findByRole("combobox", { name: /detected local ipv4|探测到的本机 ipv4/i }), { target: { value: "192.168.1.20" } });
     expect(screen.getByLabelText(/server ip and scheme|服务器 ip 与协议/i)).toHaveValue("http://192.168.1.20");

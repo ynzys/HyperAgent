@@ -617,7 +617,7 @@ describe("Web Settings", () => {
     />);
     fireEvent.click(screen.getByRole("button", { name: "服务设置" }));
     fireEvent.click(screen.getByRole("button", { name: /web features|网页功能/i }));
-    expect(await screen.findByRole("heading", { name: /published website links|网页发布链接/i })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /website publishing service|网页发布服务/i })).toBeInTheDocument();
     expect(await screen.findByDisplayValue("https://pages.example.test")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: /链接类型|Link type/i }), { target: { value: "ip" } });
     fireEvent.change(await screen.findByRole("combobox", { name: /探测到的本机 IPv4|Detected local IPv4 addresses/i }), { target: { value: "192.168.1.20" } });

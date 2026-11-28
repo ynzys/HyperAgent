@@ -1058,7 +1058,7 @@ describe("MobileApp", () => {
     expect(within(header).getByRole("button", { name: "预览" })).toHaveAttribute("aria-pressed", "true");
     expect(within(header).getByRole("button", { name: "源码" })).toHaveAttribute("aria-pressed", "false");
     expect(Array.from(header.querySelectorAll("button")).map((button) => button.getAttribute("aria-label"))).toEqual([
-      "返回文件列表", "预览", "源码", "关闭预览",
+      "返回文件列表", "下载文件", "预览", "源码", "关闭预览",
     ]);
 
     fireEvent.click(within(header).getByRole("button", { name: "源码" }));

@@ -12,6 +12,8 @@ export const preview = {
   "preview.loadMore": "加载更多文件",
   "preview.pathCandidatesTitle": "选择工作区文件",
   "preview.pathCandidatesDescription": "“{path}”对应多个工作区文件，请选择要预览的路径。",
+  "preview.pathSearchPartial": "“{path}”暂时无法完整搜索，以下是已找到的匹配文件。",
+  "preview.pathSearchIncomplete": "暂时无法完整搜索“{path}”，请刷新文件列表后重试。",
   "preview.resourceNotFound": "找不到资源“{path}”。",
   "preview.enterWebAddress": "输入网页地址",
   "preview.webAddressHint": "输入 HTTP 或 HTTPS 地址以在此打开。",

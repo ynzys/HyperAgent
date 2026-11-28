@@ -291,7 +291,7 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
   // One stable opener for every process row: the rows are memoized, and an inline arrow
   // per row would re-render all of them on each conversation update.
   const openProcessPath = useCallback(
-    (path: string) => onOpenReference({ kind: "path", value: path }),
+    (path: string, anchor?: HTMLElement) => onOpenReference({ kind: "path", value: path }, anchor),
     [onOpenReference],
   );
 

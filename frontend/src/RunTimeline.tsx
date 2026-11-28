@@ -536,7 +536,7 @@ function ToolDetailBody({ detail, toolName, t }: { detail: ToolDetail; toolName:
 const ToolRow = memo(function ToolRow({ row, parts, onOpenPath, t }: {
   row: ToolCallRow;
   parts: ToolCardParts | null;
-  onOpenPath?: ((path: string) => void) | undefined;
+  onOpenPath?: ((path: string, anchor?: HTMLElement) => void) | undefined;
   t: Translate;
 }) {
   const [open, setOpen] = useState(false);
@@ -573,7 +573,7 @@ const ToolRow = memo(function ToolRow({ row, parts, onOpenPath, t }: {
           <button
             type="button"
             className="run-tool-path"
-            onClick={() => onOpenPath(path)}
+            onClick={(event) => onOpenPath(path, event.currentTarget)}
             title={t("chat.openReference", { value: path })}
             aria-label={t("chat.openReference", { value: path })}
           >
@@ -661,7 +661,7 @@ export function toolCallRows(events: RunEvent[], translate: Translate): ToolCall
   });
 }
 
-export const RunTimeline = memo(function RunTimeline({ run, approvals, onOpenPath, density = "standard", showCapabilitySummary = true, activity, showReasoning = true }: { run: Run; approvals: Approval[]; onOpenPath?: (path: string) => void; density?: ChatDensity; showCapabilitySummary?: boolean; activity?: "thinking" | "responding"; showReasoning?: boolean }) {
+export const RunTimeline = memo(function RunTimeline({ run, approvals, onOpenPath, density = "standard", showCapabilitySummary = true, activity, showReasoning = true }: { run: Run; approvals: Approval[]; onOpenPath?: (path: string, anchor?: HTMLElement) => void; density?: ChatDensity; showCapabilitySummary?: boolean; activity?: "thinking" | "responding"; showReasoning?: boolean }) {
   const { t } = useI18n();
   const active = ACTIVE_RUN_STATUSES.has(run.status);
   /** Compact shows the answer and leaves the process one click away; failures stay

@@ -15,7 +15,8 @@ type CachedContent = { content: string; revision: string | null; loading: boolea
 export type MessageImagePreview = { id: string; name: string; url: string; requestId: string };
 type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; occluded?: boolean; workspaceRevision?: number; onClose?: () => void; onNotice: (message: string) => void; onFileOpened?: () => void; onFileTabsCleared?: (hasOtherTabs: boolean) => void; onInsertPath?: (path: string) => void; onRecognizeImage?: (path: string) => Promise<void>; canRecognizeImages?: boolean; messageImagePreview?: MessageImagePreview | null; previewOpenRequest?: PreviewOpenRequest | null };
 type ResourceMenuState = { item: TreeItem; position: { x: number; y: number } };
-type PathCandidateState = { requestedPath: string; items: TreeItem[]; anchor?: HTMLElement };
+type PathCandidateState = { requestedPath: string; items: TreeItem[]; anchor?: HTMLElement; incomplete?: boolean };
+type WorkspacePathSearchIndex = { files: TreeItem[]; complete: boolean };
 type ProjectPreviewWorkspace = {
   projectId: string;
   tree: TreeItem[];
@@ -46,6 +47,8 @@ const EXPLORER_DEFAULT_WIDTH = 190;
 const EXPLORER_RESIZE_STEP = 16;
 const EXPLORER_RESIZE_LARGE_STEP = 40;
 const MAX_HANDLED_PREVIEW_REQUESTS = 100;
+const MAX_PATH_SEARCH_INDEXES = 8;
+const PATH_SEARCH_INDEX_TTL_MS = 30_000;
 const NATIVE_WEB_OPEN_REQUEST_DEDUP_WINDOW_MS = 300;
 /** Tool calls arrive in bursts, and each refresh re-reads the project; coalesce them. */
 const WORKSPACE_REFRESH_DEBOUNCE_MS = 300;
@@ -54,6 +57,7 @@ const WORKSPACE_REFRESH_DEBOUNCE_MS = 300;
 const MAX_WORKSPACES = 12;
 const MAX_PREVIEW_TABS = 32;
 const MAX_PREVIEW_CONTENT_BYTES = 16 * 1024 * 1024;
+const workspacePathSearchIndexes = new Map<string, { expiresAt: number; result: Promise<WorkspacePathSearchIndex> }>();
 
 function limitPreviewWorkspace(workspace: ProjectPreviewWorkspace): ProjectPreviewWorkspace {
   const tabs = [...workspace.tabs];
@@ -80,14 +84,15 @@ function remapResourcePath(path: string, source: string, destination: string) {
   return resourcePathContains(path, source) ? `${destination}${path.slice(source.length)}` : path;
 }
 
-async function findWorkspacePathCandidates(path: string, projectId: string, workspace: ProjectPreviewWorkspace) {
+async function buildWorkspacePathSearchIndex(projectId: string, workspace: ProjectPreviewWorkspace): Promise<WorkspacePathSearchIndex> {
   const files = new Map<string, TreeItem>();
   const pendingDirectories: string[] = [];
   const queuedDirectories = new Set<string>();
   const visitedCachedDirectories = new Set<string>();
+  let complete = true;
   const addItems = (items: TreeItem[]) => {
     for (const item of items) {
-      if (item.kind === "file") files.set(item.path.toLocaleLowerCase(), item);
+      if (item.kind === "file") files.set(item.path.replaceAll("\\", "/"), item);
       else if (!queuedDirectories.has(item.path)) {
         queuedDirectories.add(item.path);
         pendingDirectories.push(item.path);
@@ -112,36 +117,80 @@ async function findWorkspacePathCandidates(path: string, projectId: string, work
     const hasCachedItems = directoryPath ? Object.hasOwn(workspace.children, directoryPath) : workspace.treeLoaded;
     const items = [...cachedItems];
     let offset = hasCachedItems ? workspace.nextOffsets[directoryPath] ?? null : 0;
-    while (offset !== null) {
-      const page = await api.tree(projectId, directoryPath, offset);
-      items.push(...page.items);
-      offset = page.next_offset ?? null;
+    try {
+      while (offset !== null) {
+        const page = await api.tree(projectId, directoryPath, offset);
+        items.push(...page.items);
+        offset = page.next_offset ?? null;
+      }
+    } catch {
+      return { items, complete: false };
     }
-    return items;
+    return { items, complete: true };
   };
 
-  const rootOffset = workspace.treeLoaded ? workspace.nextOffsets[""] ?? null : 0;
-  if (rootOffset !== null) {
-    let offset: number | null = rootOffset;
-    while (offset !== null) {
-      const page = await api.tree(projectId, "", offset);
-      addItems(page.items);
-      offset = page.next_offset ?? null;
-    }
-  }
+  const root = await listDirectory("");
+  complete &&= root.complete;
+  addItems(root.items);
 
   while (pendingDirectories.length) {
     const batch = pendingDirectories.splice(0, 8);
     const directoryItems = await Promise.all(batch.map((directoryPath) => listDirectory(directoryPath)));
-    for (const items of directoryItems) addItems(items);
+    for (const directory of directoryItems) {
+      complete &&= directory.complete;
+      addItems(directory.items);
+    }
   }
 
+  return { files: [...files.values()], complete };
+}
+
+function getWorkspacePathSearchIndex(projectId: string, workspace: ProjectPreviewWorkspace) {
+  const now = Date.now();
+  const cached = workspacePathSearchIndexes.get(projectId);
+  if (cached && cached.expiresAt > now) {
+    workspacePathSearchIndexes.delete(projectId);
+    workspacePathSearchIndexes.set(projectId, cached);
+    return cached.result;
+  }
+  if (cached) workspacePathSearchIndexes.delete(projectId);
+
+  const result = buildWorkspacePathSearchIndex(projectId, workspace);
+  const entry = { expiresAt: now + PATH_SEARCH_INDEX_TTL_MS, result };
+  workspacePathSearchIndexes.set(projectId, entry);
+  while (workspacePathSearchIndexes.size > MAX_PATH_SEARCH_INDEXES) {
+    const oldestProjectId = workspacePathSearchIndexes.keys().next().value;
+    if (oldestProjectId === undefined) break;
+    workspacePathSearchIndexes.delete(oldestProjectId);
+  }
+  void result.then((index) => {
+    if (!index.complete && workspacePathSearchIndexes.get(projectId) === entry) workspacePathSearchIndexes.delete(projectId);
+  }, () => {
+    if (workspacePathSearchIndexes.get(projectId) === entry) workspacePathSearchIndexes.delete(projectId);
+  });
+  return result;
+}
+
+function matchingWorkspacePathCandidates(path: string, index: WorkspacePathSearchIndex) {
   const normalized = path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/^\/+|\/+$/g, "").toLocaleLowerCase();
-  if (!normalized) return [];
-  const matches = [...files.values()].filter((item) => item.path.toLocaleLowerCase().endsWith(`/${normalized}`) || item.path.toLocaleLowerCase() === normalized);
-  if (matches.length) return matches.sort((left, right) => left.path.localeCompare(right.path));
+  if (!normalized) return { items: [], exact: false };
+  const pathMatches = index.files.filter((item) => item.path.replaceAll("\\", "/").toLocaleLowerCase() === normalized);
+  if (pathMatches.length) return { items: pathMatches.sort((left, right) => left.path.localeCompare(right.path)), exact: true };
+  if (/[\\/]/.test(path.trim()) || isAbsoluteChatPath(path.trim())) {
+    return {
+      items: index.files.filter((item) => item.path.replaceAll("\\", "/").toLocaleLowerCase().endsWith(`/${normalized}`)).sort((left, right) => left.path.localeCompare(right.path)),
+      exact: false,
+    };
+  }
   const basename = normalized.split("/").at(-1);
-  return [...files.values()].filter((item) => item.name.toLocaleLowerCase() === basename).sort((left, right) => left.path.localeCompare(right.path));
+  return {
+    items: index.files.filter((item) => item.name.toLocaleLowerCase() === basename).sort((left, right) => left.path.localeCompare(right.path)),
+    exact: false,
+  };
+}
+
+function invalidateWorkspacePathSearchIndex(projectId: string | null) {
+  if (projectId) workspacePathSearchIndexes.delete(projectId);
 }
 
 function createProjectPreviewWorkspace(projectId = ""): ProjectPreviewWorkspace {
@@ -217,6 +266,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
   const nativeLayoutEpochRef = useRef({ scope: "", value: 0 });
   const resourceBodyRef = useRef<HTMLDivElement | null>(null);
   const pathCandidatesDialogRef = useRef<HTMLElement | null>(null);
+  const pathOpenRequestVersionRef = useRef(0);
   const explorerResizePointerRef = useRef<number | null>(null);
   const recentNativeWebOpenRequestsRef = useRef(new Map<string, number>());
   const projectId = project?.id || null;
@@ -461,6 +511,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
 
   async function refreshRoot(targetProjectId = project?.id, targetWorkspaceKey = activeWorkspaceKey) {
     if (!targetProjectId || !targetWorkspaceKey) return;
+    invalidateWorkspacePathSearchIndex(targetProjectId);
     try {
       const result = await api.tree(targetProjectId);
       updateWorkspace(targetWorkspaceKey, targetProjectId, (current) => ({ ...current, tree: result.items, treeLoaded: true, children: {}, nextOffsets: { "": result.next_offset ?? null }, expanded: new Set() }));
@@ -479,6 +530,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
     }
     try {
       const result = children[item.path] ? { items: children[item.path], next_offset: workspace.nextOffsets[item.path] ?? null } : await api.tree(project.id, item.path);
+      if (!children[item.path]) invalidateWorkspacePathSearchIndex(project.id);
       next.add(item.path);
       updateCurrentWorkspace((current) => ({
         ...current,
@@ -497,6 +549,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
     if (offset === undefined || offset === null) return;
     try {
       const result = await api.tree(project.id, path, offset);
+      invalidateWorkspacePathSearchIndex(project.id);
       updateCurrentWorkspace((current) => ({
         ...current,
         tree: path ? current.tree : [...current.tree, ...result.items],
@@ -510,10 +563,12 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
 
   /** Re-reads the root and every directory the reader has open, keeping the expansion. */
   async function refreshWorkspaceAfterMutation(targetWorkspaceKey: string, targetProjectId: string) {
+    invalidateWorkspacePathSearchIndex(targetProjectId);
     const expandedPaths = [...(workspacesRef.current[targetWorkspaceKey]?.expanded ?? [])];
     try {
       const root = await api.tree(targetProjectId);
       const folders = await Promise.all(expandedPaths.map(async (path) => ({ path, result: await api.tree(targetProjectId, path) })));
+      invalidateWorkspacePathSearchIndex(targetProjectId);
       updateWorkspace(targetWorkspaceKey, targetProjectId, (current) => ({
         ...current,
         tree: root.items,
@@ -593,6 +648,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
 
   function openFile(item: TreeItem, hideExplorer = false) {
     if (!project) return;
+    pathOpenRequestVersionRef.current += 1;
     if (["office", "unknown"].includes(resourceKind(item.path))) {
       void openResourceExternally(project.id, item.path);
       return;
@@ -610,6 +666,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
 
   function openLocalFile(path: string, name: string, hideExplorer = false) {
     if (!project) return;
+    pathOpenRequestVersionRef.current += 1;
     if (["office", "unknown"].includes(resourceKind(path))) {
       void openLocalPathExternally(path);
       return;
@@ -641,6 +698,9 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
 
   async function openPathInPreview(path: string) {
     if (!project) return;
+    const requestVersion = ++pathOpenRequestVersionRef.current;
+    const isCurrentRequest = () => requestVersion === pathOpenRequestVersionRef.current;
+    setPathCandidates(null);
     let lastError: unknown;
     const candidates = chatPreviewPathCandidates(path, project.canonical_path);
     for (const candidate of candidates) {
@@ -650,36 +710,48 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
       }
       if (isAbsoluteChatPath(candidate) && !IS_WEB_MODE) {
         try {
-          await openResolvedResource(await api.localPreviewMetadata(candidate), true, true);
+          const resource = await api.localPreviewMetadata(candidate);
+          if (!isCurrentRequest()) return;
+          await openResolvedResource(resource, true, true);
           return;
         } catch (error) {
+          if (!isCurrentRequest()) return;
           lastError = error;
         }
       }
       try {
-        await openResolvedResource(await api.resourceMetadata(project.id, candidate), false, true);
+        const resource = await api.resourceMetadata(project.id, candidate);
+        if (!isCurrentRequest()) return;
+        await openResolvedResource(resource, false, true);
         return;
       } catch (error) {
+        if (!isCurrentRequest()) return;
         lastError = error;
       }
     }
 
-    const matches = await findWorkspacePathCandidates(path, project.id, workspacesRef.current[activeWorkspaceKey || ""] || workspace);
-    if (matches.length > 1) {
-      setPathCandidates({ requestedPath: path, items: matches, anchor: previewOpenRequest?.kind === "path" ? previewOpenRequest.anchor : undefined });
+    const index = await getWorkspacePathSearchIndex(project.id, workspacesRef.current[activeWorkspaceKey || ""] || workspace);
+    if (!isCurrentRequest()) return;
+    const { items: matches, exact } = matchingWorkspacePathCandidates(path, index);
+    const anchor = previewOpenRequest?.kind === "path" && previewOpenRequest.path === path ? previewOpenRequest.anchor : undefined;
+    if (matches.length > 1 || (matches.length === 1 && !exact)) {
+      setPathCandidates({ requestedPath: path, items: matches, anchor, incomplete: !index.complete });
       return;
     }
     if (matches.length === 1) {
       await openResolvedResource(matches[0], false, true);
       return;
     }
-    onNotice(lastError instanceof ApiError && lastError.status === 404
-      ? t("preview.resourceNotFound", { path })
-      : (lastError as Error)?.message || "Unable to open preview path");
+    onNotice(!index.complete
+      ? t("preview.pathSearchIncomplete", { path })
+      : lastError instanceof ApiError && lastError.status === 404
+        ? t("preview.resourceNotFound", { path })
+        : (lastError as Error)?.message || "Unable to open preview path");
   }
 
   function openWebAtUrl(url: string, allowInitialUrl = false) {
     if (!project) return;
+    pathOpenRequestVersionRef.current += 1;
     const normalizedUrl = normalizeWebNavigationUrl(url);
     const tabUrl = normalizedUrl || (allowInitialUrl ? url.trim() : "");
     if (!tabUrl && !allowInitialUrl) return;
@@ -1122,7 +1194,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
     </div>}
     {pathCandidates && createPortal(<section ref={pathCandidatesDialogRef} className="resource-rename-dialog resource-path-candidates" style={{ left: pathCandidatePosition?.left ?? 12, top: pathCandidatePosition?.top ?? 12 }} role="dialog" aria-modal="false" aria-labelledby="resource-path-candidates-title" onKeyDown={(event) => { if (event.key === "Escape") setPathCandidates(null); }}>
         <h2 id="resource-path-candidates-title">{t("preview.pathCandidatesTitle")}</h2>
-        <p>{t("preview.pathCandidatesDescription", { path: pathCandidates.requestedPath })}</p>
+        <p>{pathCandidates.incomplete ? t("preview.pathSearchPartial", { path: pathCandidates.requestedPath }) : t("preview.pathCandidatesDescription", { path: pathCandidates.requestedPath })}</p>
         <nav aria-label={t("preview.pathCandidatesTitle")}>
           {pathCandidates.items.map((item, index) => <button type="button" className="resource-path-candidate" key={item.path} autoFocus={index === 0} onClick={() => {
             setPathCandidates(null);

@@ -432,8 +432,9 @@ describe("RunTimeline", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
     // The path itself is the affordance, exactly like an inline mention.
-    fireEvent.click(await screen.findByRole("button", { name: "Open src/App.tsx" }));
-    expect(onOpenPath).toHaveBeenCalledWith("src/App.tsx");
+    const pathButton = await screen.findByRole("button", { name: "Open src/App.tsx" });
+    fireEvent.click(pathButton);
+    expect(onOpenPath).toHaveBeenCalledWith("src/App.tsx", pathButton);
 
     // Opening the file does not expand the result.
     const diff = screen.getByText(/export const App = 1;/).closest("pre");

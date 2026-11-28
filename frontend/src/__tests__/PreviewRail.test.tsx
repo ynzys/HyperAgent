@@ -380,6 +380,56 @@ describe("PreviewRail", () => {
     anchor.remove();
   });
 
+  it("requires confirmation before opening a suffix match for a missing path with directories", async () => {
+    vi.spyOn(api, "tree").mockImplementation(async (_projectId, path = "") => path
+      ? { path, items: [{ kind: "file", name: "target.md", path: "elsewhere/src/target.md" }] }
+      : { path: "", items: [{ kind: "directory", name: "elsewhere", path: "elsewhere" }] });
+    vi.spyOn(api, "resourceMetadata").mockRejectedValue(new ApiError("Resource not found", null, 404));
+    vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "elsewhere/src/target.md", name: "target.md", media_type: "text/markdown", content: "# Target", revision: "1" });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "src/target.md", requestId: "suffix-match" }} />);
+
+    expect(await screen.findByRole("dialog", { name: "Choose a workspace file" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "elsewhere/src/target.md" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "target.md" })).not.toBeInTheDocument();
+  });
+
+  it("keeps searching other directories when one listing fails", async () => {
+    vi.spyOn(api, "tree").mockImplementation(async (_projectId, path = "") => {
+      if (path === "unavailable") throw new Error("Directory listing failed");
+      if (path === "available") return { path, items: [{ kind: "file", name: "notes.md", path: "available/notes.md" }] };
+      return { path: "", items: [
+        { kind: "directory", name: "unavailable", path: "unavailable" },
+        { kind: "directory", name: "available", path: "available" },
+      ] };
+    });
+    vi.spyOn(api, "resourceMetadata").mockRejectedValue(new ApiError("Resource not found", null, 404));
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "notes.md", requestId: "partial-directory-failure" }} />);
+
+    expect(await screen.findByRole("dialog", { name: "Choose a workspace file" })).toBeInTheDocument();
+    expect(screen.getByText("The search for “notes.md” is incomplete. These are the matches found so far.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "available/notes.md" })).toBeInTheDocument();
+  });
+
+  it("does not let a slower earlier path request replace the latest request", async () => {
+    let resolveOldPath!: (resource: { kind: "file"; path: string; name: string }) => void;
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "resourceMetadata").mockImplementation(async (_projectId, path) => {
+      if (path === "old.md") return new Promise((resolve) => { resolveOldPath = resolve; });
+      return { kind: "file", path, name: path };
+    });
+    vi.spyOn(api, "resourceContent").mockImplementation(async (_projectId, path) => ({ path, name: path, media_type: "text/markdown", content: `# ${path}`, revision: "1" }));
+
+    const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "old.md", requestId: "old-request" }} />);
+    view.rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "new.md", requestId: "new-request" }} />);
+    expect(await screen.findByRole("tab", { name: "new.md" })).toHaveAttribute("aria-selected", "true");
+
+    await act(async () => resolveOldPath({ kind: "file", path: "old.md", name: "old.md" }));
+    expect(screen.queryByRole("tab", { name: "old.md" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "new.md" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("shows a localized notice when a referenced workspace resource does not exist", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
     vi.spyOn(api, "resourceMetadata").mockRejectedValue(new ApiError("Resource not found", null, 404));

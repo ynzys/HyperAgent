@@ -55,7 +55,7 @@ vite_prefix="VITE_$(python3 -c 'import json, sys; print(json.load(open(sys.argv[
   "${vite_prefix}MODE=web" \
   "${vite_prefix}MOBILE_APP=true" \
   "$repo_root/frontend/node_modules/.bin/vite" build \
-  --config "$repo_root/scripts/mobile-poc/vite.mobile.config.ts" \
+  --config "$repo_root/scripts/mobile-poc/vite.ios.config.ts" \
   --mode web --outDir "$poc_root/www" --emptyOutDir)
 
 (cd "$poc_root" && node "$capacitor_cli" sync ios)

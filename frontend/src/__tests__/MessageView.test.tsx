@@ -107,7 +107,7 @@ describe("MessageView", () => {
 
   it("does not treat ordinary slash-separated Chinese phrases as paths", () => {
     const onOpenReference = vi.fn();
-    const message = { id: "slash-phrases", role: "assistant" as const, content: "文件/目录可以保留/删除；真正的路径是 中文/说明.md 和 中文/资料/。", state: "complete", created_at: new Date().toISOString() };
+    const message = { id: "slash-phrases", role: "assistant" as const, content: "文件/目录可以保留/删除；真正的路径是 中文/说明.md 和 中文/资料/。\n另一个目录是 ssl/。", state: "complete", created_at: new Date().toISOString() };
 
     render(<MessageView message={message} onOpenReference={onOpenReference} />);
 
@@ -115,6 +115,7 @@ describe("MessageView", () => {
     expect(screen.queryByRole("button", { name: "Open 保留/删除" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open 中文/说明.md" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open 中文/资料/" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open ssl/" })).toBeInTheDocument();
   });
 
   it("opens windows directories and inline html files from assistant markdown", () => {

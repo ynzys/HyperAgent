@@ -25,7 +25,7 @@ const LINGUISTIC_SLASH_PHRASES = new Set([
   "上/下", "前/后", "成功/失败", "是/否", "文件/目录", "开/关", "开始/结束", "左/右", "保留/删除", "男/女", "输入/输出", "读/写",
 ]);
 
-const BARE_CANDIDATE_PATTERN = /https?:\/\/[^\s<>"`]+|[A-Za-z]:[\\/][^\s<>"`|?*]+|~[\\/][^\s<>"`|?*]+|\/[^\s<>"`|?*]+|(?:\.{1,2}[\\/])?[\p{L}\p{N}_@().-]+(?:[\\/][^\s<>"`|?*]+)+|[\p{L}\p{N}_@()-]+\.[A-Za-z][A-Za-z0-9]{0,9}/giu;
+const BARE_CANDIDATE_PATTERN = /https?:\/\/[^\s<>"`]+|[A-Za-z]:[\\/][^\s<>"`|?*]+|~[\\/][^\s<>"`|?*]+|\/[^\s<>"`|?*]+|(?:\.{1,2}[\\/])?[\p{L}\p{N}_@().-]+(?:[\\/][^\s<>"`|?*]+)+|[\p{L}\p{N}_@().-]+\/(?![\p{L}\p{N}_@().-])|[\p{L}\p{N}_@()-]+\.[A-Za-z][A-Za-z0-9]{0,9}/giu;
 const CHAT_REFERENCE_PATTERN = new RegExp(
   String.raw`\[([^\]\r\n]+)\]\(([^)\r\n]+)\)` + "|`([^`\\r\\n]+)`|" + BARE_CANDIDATE_PATTERN.source,
   "giu",
@@ -106,7 +106,7 @@ function isLikelyPath(path: string, explicit: boolean) {
   if (suffix) return true;
   if (!hasSeparator) return false;
   if (isAnchoredPath(path)) return true;
-  if (/[\\/]$/.test(path) && segments.length >= 2) return true;
+  if (/[\\/]$/.test(path) && segments.length >= 1) return true;
   return explicit && segments.length >= 2;
 }
 

@@ -20,9 +20,10 @@ describe("parseChatText", () => {
       { kind: "path", value: "./src/index.ts" },
       { kind: "path", value: "README.md" },
     ]);
-    expect(references("Folders: `frontend/src` and 中文/资料/.")).toEqual([
+    expect(references("Folders: `frontend/src` and 中文/资料/ plus ssl/.")).toEqual([
       { kind: "path", value: "frontend/src" },
       { kind: "path", value: "中文/资料/" },
+      { kind: "path", value: "ssl/" },
     ]);
     expect(references("Local file C:\\workspace\\demo\\notes.md and /Users/me/notes.md")).toEqual([
       { kind: "path", value: "C:\\workspace\\demo\\notes.md" },

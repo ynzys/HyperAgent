@@ -72,6 +72,7 @@ with open(path, "rb") as source:
     info = plistlib.load(source)
 info["NSMicrophoneUsageDescription"] = "HydroAgent uses the microphone when you record a voice message."
 info["CFBundleShortVersionString"] = version
+info["ITSAppUsesNonExemptEncryption"] = False
 with open(path, "wb") as destination:
     plistlib.dump(info, destination)
 PY

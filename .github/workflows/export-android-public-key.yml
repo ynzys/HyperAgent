@@ -1,0 +1,59 @@
+name: Export Android public key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Export public key
+        shell: pwsh
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          foreach ($name in @("ANDROID_RELEASE_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS")) {
+            if (-not [Environment]::GetEnvironmentVariable($name)) {
+              throw "Missing GitHub Actions secret: $name"
+            }
+          }
+
+          $keystorePath = Join-Path $env:RUNNER_TEMP "hydroagent-release.p12"
+          $certificatePath = Join-Path $env:RUNNER_TEMP "hydroagent-release.cer"
+
+          [IO.File]::WriteAllBytes(
+            $keystorePath,
+            [Convert]::FromBase64String($env:ANDROID_RELEASE_KEYSTORE_BASE64)
+          )
+
+          & keytool -exportcert `
+            -alias $env:ANDROID_KEY_ALIAS `
+            -keystore $keystorePath `
+            -storetype PKCS12 `
+            -storepass:env ANDROID_KEYSTORE_PASSWORD `
+            -file $certificatePath
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Certificate export failed."
+          }
+
+          $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($certificatePath)
+          $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($certificate)
+
+          if (-not $rsa) {
+            throw "The signing certificate does not contain an RSA public key."
+          }
+
+          $publicKeyHex = [Convert]::ToHexString($rsa.ExportSubjectPublicKeyInfo()).ToLowerInvariant()
+          Write-Output "Android public key in DER hex format:"
+          Write-Output $publicKeyHex

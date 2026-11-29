@@ -29,6 +29,9 @@ def test_leading_platform_increments_and_lagging_platform_catches_up() -> None:
     assert version_policy.expected_release_version(versions, "windows-x86_64") == "0.2.98"
     assert version_policy.expected_release_version(versions, "darwin-aarch64") == "0.2.97"
     assert version_policy.expected_release_version(versions, "darwin-x86_64") == "0.2.97"
+    assert version_policy.release_version_is_allowed("0.2.98", "0.2.98")
+    assert version_policy.release_version_is_allowed("0.2.99", "0.2.98")
+    assert not version_policy.release_version_is_allowed("0.2.97", "0.2.98")
 
 
 def test_platforms_at_the_same_latest_version_increment_patch() -> None:

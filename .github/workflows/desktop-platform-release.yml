@@ -104,6 +104,7 @@ jobs:
 
       - name: Validate release version sequence
         if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: python scripts/validate-desktop-release-version.py --channel "${{ inputs.channel }}" --tag "$RELEASE_TAG" --endpoint "${{ vars.TAURI_UPDATER_ENDPOINT }}"

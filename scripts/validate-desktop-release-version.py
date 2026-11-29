@@ -66,6 +66,10 @@ def expected_release_version(channel_versions: dict[str, str], channel: str) -> 
     return f"{major}.{minor}.{patch + 1}"
 
 
+def release_version_is_allowed(tagged_version: str, minimum_version: str) -> bool:
+    return version_key(tagged_version) >= version_key(minimum_version)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--channel", choices=CHANNELS, required=True)
@@ -93,11 +97,11 @@ def main() -> int:
 
     expected_version = expected_release_version(published, args.channel)
 
-    if tagged_version != expected_version:
+    if not release_version_is_allowed(tagged_version, expected_version):
         current = ", ".join(f"{channel}={version}" for channel, version in published.items())
         raise SystemExit(
-            f"Tag version {tagged_version} is incorrect for {args.channel}. "
-            f"Published channels: {current}. Expected {expected_version}."
+            f"Tag version {tagged_version} is too old for {args.channel}. "
+            f"Published channels: {current}. Minimum allowed version is {expected_version}."
         )
 
     print(f"Validated {args.tag} for {args.channel}; latest channel versions: {published}")

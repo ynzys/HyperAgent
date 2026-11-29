@@ -6,7 +6,7 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-## [0.2.85] - 2026-11-29（Windows 桌面）
+## [0.2.86] - 2026-11-29（Windows 桌面）
 
 - 同步移动端实时语音入口和登录失效后的自动退出处理。
 - 改进移动端项目附件预览与下载。

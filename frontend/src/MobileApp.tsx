@@ -146,6 +146,35 @@ export function MobileApp() {
   const [scheduleLoading, setScheduleLoading] = useState(false);
   const [conversationSchedule, setConversationSchedule] = useState<Schedule | null>(null);
   const [loading, setLoading] = useState(true);
+  const authPageRef = useRef<HTMLElement>(null);
+  const authPanelRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const page = authPageRef.current;
+    const panel = authPanelRef.current;
+    if (!page || !panel || import.meta.env[viteEnvName("IOS_APP")] !== "true") return;
+
+    let lastY: number | undefined;
+    const onTouchStart = (event: TouchEvent) => {
+      lastY = event.touches.length === 1 ? event.touches[0].clientY : undefined;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      if (event.touches.length !== 1 || lastY === undefined) return;
+      const y = event.touches[0].clientY;
+      const delta = y - lastY;
+      lastY = y;
+      if (!event.cancelable) return;
+      const insidePanel = event.target instanceof Node && panel.contains(event.target);
+      const maxScroll = panel.scrollHeight - panel.clientHeight;
+      const atBoundary = (delta > 0 && panel.scrollTop <= 0) || (delta < 0 && panel.scrollTop >= maxScroll - 1);
+      if (!insidePanel || maxScroll <= 1 || atBoundary) event.preventDefault();
+    };
+    page.addEventListener("touchstart", onTouchStart, { passive: true });
+    page.addEventListener("touchmove", onTouchMove, { passive: false });
+    return () => {
+      page.removeEventListener("touchstart", onTouchStart);
+      page.removeEventListener("touchmove", onTouchMove);
+    };
+  }, [loading, account]);
   const [notice, setNotice] = useState("");
   useEffect(() => {
     if (!isAndroidApp()) return;
@@ -810,9 +839,9 @@ export function MobileApp() {
   })();
 
   if (loading) return <main data-theme={resolvedTheme} className="mobile-app mobile-loading" aria-busy="true"><LoaderCircle className="spin" size={22} /><span>{t("mobile.connecting")}</span></main>;
-  if (!account) return <main data-theme={resolvedTheme} className="mobile-app mobile-auth">
+  if (!account) return <main ref={authPageRef} data-theme={resolvedTheme} className="mobile-app mobile-auth">
     <header className="mobile-brand"><span className="mobile-brand-mark">{PRODUCT_NAME.slice(0, 1)}</span><div><strong>{PRODUCT_NAME}</strong><small>{t("mobile.mobileWorkspace")}</small></div></header>
-    <section className="mobile-auth-panel">
+    <section ref={authPanelRef} className="mobile-auth-panel">
       <h1>{mfaChallenge ? t("mobile.verifyIdentity") : authMode === "register" ? t("mobile.createAccount") : t("mobile.signIn")}</h1>
       <p>{mfaChallenge ? t("mobile.enterAuthenticatorCode") : t("mobile.useAccount")}</p>
       {registrationSubmitted && <div className="mobile-success" role="status">{t("mobile.registrationSubmitted")}</div>}

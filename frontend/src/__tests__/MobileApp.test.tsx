@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MobileApp } from "../MobileApp";
-import { THEME_STORAGE_KEY } from "../product";
+import { THEME_STORAGE_KEY, viteEnvName } from "../product";
 import { I18nProvider } from "../i18n";
 import { LOCALE_STORAGE_KEY } from "../i18n/locale-resolver";
 import { api, ApiError, type Conversation, type Detail, type Profile, type Project, type Run, type RunEvent, type RuntimeRunEvent, type SendResult, type WebAccount } from "../api";
@@ -151,6 +151,30 @@ describe("MobileApp", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("请查收邮箱");
     expect(register).toHaveBeenCalledWith({ login: "new-user", email: "new-user@example.test", display_name: "New User", password: "long-registration-password", password_confirm: "long-registration-password", invite_code: "ab12cd34ef56" });
     expect(screen.queryByLabelText("邀请码")).not.toBeInTheDocument();
+  });
+
+  it("blocks iOS auth swipes at the page and form edges while allowing the form to scroll", async () => {
+    vi.stubEnv(viteEnvName("IOS_APP"), "true");
+    try {
+      vi.spyOn(api.webAuth, "me").mockRejectedValue(new ApiError("Unauthorized", null, 401));
+      const { container } = render(<I18nProvider><MobileApp /></I18nProvider>);
+      await screen.findByRole("heading", { name: "登录" });
+      const panel = container.querySelector<HTMLElement>(".mobile-auth-panel")!;
+      const brand = container.querySelector(".mobile-brand")!;
+      const swipe = (node: Element, from: number, to: number) => {
+        touch(node, "touchstart", 100, from);
+        return touch(node, "touchmove", 100, to).defaultPrevented;
+      };
+      Object.defineProperties(panel, { clientHeight: { value: 240 }, scrollHeight: { value: 480 } });
+      expect(swipe(brand, 100, 80)).toBe(true);
+      expect(swipe(panel, 100, 120)).toBe(true);
+      expect(swipe(panel, 100, 80)).toBe(false);
+      panel.scrollTop = 240;
+      expect(swipe(panel, 100, 80)).toBe(true);
+      expect(swipe(panel, 100, 120)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("hides the legacy voice-to-text controls and exposes one real-time voice button", async () => {

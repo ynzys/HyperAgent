@@ -60,7 +60,7 @@ export function MobileProjectFilePreview({ file, htmlSource }: { file: MobilePro
   if (kind === "image") return <AttachmentImageViewer url={blobUrl!} name={file.name} onError={() => setState({ content: "", loading: false, error: t("preview.imageCouldNotLoad") })} />;
   return <>
     {kind === "html" && !htmlSource && !state.loading && !state.error
-      ? <iframe className="resource-html" title={file.name} srcDoc={htmlDocument} sandbox="" />
+      ? <div className="mobile-html-preview"><iframe className="resource-html" title={file.name} srcDoc={htmlDocument} sandbox="" /></div>
       : <ResourceContentView projectId={file.projectId} tab={{ id: file.path, kind: "file", path: file.path, name: file.name }} blobUrl={blobUrl || undefined} content={state.content} loading={state.loading} error={state.error} encoding={state.encoding} editing={false} onContentChange={() => undefined} onOpenExternal={() => undefined} showExternalAction={false} />}
   </>;
 }

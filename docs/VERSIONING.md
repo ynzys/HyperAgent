@@ -1,15 +1,15 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.2.96` 是 `0.2.0` 运行时基线上的补丁版本；Android App、iOS App 与官网使用独立版本通道。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.2.97` 是 `0.2.0` 运行时基线上的补丁版本；Android App、iOS App 与官网使用独立版本通道。
 
 ## 当前基线
 
-- 当前桌面/Web 源码版本：`0.2.96`
-- 当前 Android App 版本：`0.2.88`
-- 当前 iOS App 版本：`0.2.94`
+- 当前桌面/Web 源码版本：`0.2.97`
+- 当前 Android App 版本：`0.2.89`
+- 当前 iOS App 版本：`0.2.95`
 - iOS App 使用独立版本标签 `ios-vX.Y.Z`；正式发布记录见 GitHub Release，IPA 同时上传至 TestFlight。
 - 当前官网版本：`0.1.8`
-- 桌面版 `v0.2.96`、Web/Linux `web-v0.2.96`、Android App `android-v0.2.88` 与 iOS App `ios-v0.2.94` 由同一提交触发发布；桌面/Web 统一版本递增，移动 App 使用各自独立版本通道。
+- 标签 `v0.2.96`、`web-v0.2.96`、`android-v0.2.88` 与 `ios-v0.2.94` 已推送，但一次推送包含 4 个标签，超过 [GitHub push 事件的标签数限制](https://docs.github.com/en/webhooks/webhook-events-and-payloads#push)，因此没有触发构建或生成发布产物；本次使用新版本重新发布。
 - 发布基线提交：`5ba2cb0a2d6edf169d380f258cd33fd435c77d92`（桌面/Web `0.2.83` 发布记录已核验）。
 - Web 发布 tag：`web-v0.2.87`（提交 `5affa4cf666037cf2882f4c2401e6289088def8d`；CI run [46028119730](https://github.com/ynzys/HydroAgent/actions/runs/46028119730) 成功；前后端测试、Linux x86_64/aarch64 构建与冒烟、GitHub Release 和 OSS 清单已核验）。
 - Web tag `web-v0.2.88` 的 CI run [46170502773](https://github.com/ynzys/HydroAgent/actions/runs/46170502773) 在 3 项过期前端测试断言上失败，未创建 GitHub Release 或发布 OSS 包；测试断言修正后使用新版本 tag。
@@ -209,7 +209,7 @@ git tag -a vX.Y.Z RELEASE_COMMIT -m "HydroAgent X.Y.Z"
 git tag -a web-vX.Y.Z RELEASE_COMMIT -m "HydroAgent Web X.Y.Z"
 ```
 
-7. 核对标签指向，然后显式推送所选标签，避免 `git push --tags` 带出无关标签。桌面版推送 `vX.Y.Z`，Web 版推送 `web-vX.Y.Z`，全端发布推送两者。
+7. 核对标签指向，然后显式推送所选标签，避免 `git push --tags` 带出无关标签。每个标签必须单独运行一次 `git push origin TAG`。GitHub 在一次 push 创建超过 3 个标签时不会创建 tag push 事件。桌面版推送 `vX.Y.Z`，Web 版推送 `web-vX.Y.Z`，全端发布逐个推送全部目标标签。
 8. 查询 GitHub Actions，确认对应工作流的事件为 `push`、标签名正确、`headSha` 与发布提交一致。普通分支推送或手动验证不能替代正式 tag 发布。
 9. 跟踪本次 CI 到结束。成功后核对相应 GitHub Release、各目标平台安装包或归档，以及工作流负责的签名、公证、更新清单和 OSS 上传步骤。失败、取消或跳过必要任务时，报告具体任务和原因，不宣称发布成功。
 10. 交付版本号、标签、提交 SHA、CI 链接、发布页链接及最终结果。修复工作流后直接重跑旧标签的 CI 仍使用旧提交配置；要包含修复，必须创建新版本标签。

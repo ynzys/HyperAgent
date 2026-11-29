@@ -1,5 +1,14 @@
 import { CapacitorHttp } from "@capacitor/core";
 
+function responseBlob(data: unknown, contentType: string): Blob {
+  if (data instanceof Blob) return data;
+  if (typeof data !== "string") throw new Error("Native HTTP returned an invalid binary response");
+  const encoded = data.startsWith("data:") ? data.slice(data.indexOf(",") + 1) : data;
+  const binary = atob(encoded);
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  return new Blob([bytes], { type: contentType });
+}
+
 function blobBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -28,4 +37,18 @@ export async function iosBinaryFetch(url: string, init: RequestInit, headers: He
   return new Response(result.status === 204 ? null : typeof result.data === "string" ? result.data : JSON.stringify(result.data), {
     status: result.status, headers: result.headers,
   });
+}
+
+/** Fetch authenticated binary content through the iOS cookie store. */
+export async function iosBinaryGet(url: string, headers: Headers): Promise<Response> {
+  const result = await CapacitorHttp.request({
+    url,
+    method: "GET",
+    headers: Object.fromEntries(headers.entries()),
+    connectTimeout: 15_000,
+    readTimeout: 30_000,
+    responseType: "blob",
+  });
+  const contentType = result.headers?.["content-type"] || result.headers?.["Content-Type"] || "application/octet-stream";
+  return new Response(responseBlob(result.data, contentType), { status: result.status, headers: result.headers });
 }

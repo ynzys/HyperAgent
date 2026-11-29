@@ -1030,6 +1030,7 @@ describe("MobileApp", () => {
   it("opens a project image without reading it as text and returns to its folder", async () => {
     prepareApi();
     vi.spyOn(api, "tree").mockResolvedValue({ items: [{ name: "photo.png", path: "photo.png", kind: "file" }] } as never);
+    vi.spyOn(api, "fetchBinaryUrl").mockResolvedValue(new Blob(["image-bytes"], { type: "image/png" }));
     const content = vi.spyOn(api, "resourceContent");
     render(<I18nProvider><MobileApp /></I18nProvider>);
     await screen.findByRole("button", { name: /Ready chat/ });

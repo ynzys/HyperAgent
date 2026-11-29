@@ -6,6 +6,14 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.95] - 2026-11-29（Web）
+
+- 修复 iOS 项目图片/PDF 预览和文件下载，统一通过认证的二进制请求读取受保护文件，并增加原生请求超时。
+
+## [0.2.93] - 2026-11-29（iOS App）
+
+- 修复项目图片/PDF 预览和文件下载失败，减少受保护文件直接加载造成的卡顿。
+
 ## [0.2.94] - 2026-11-29（Web）
 
 - 支持上传 iPhone HEIC/HEIF 图片并在服务端安全转码为 JPEG；修正 iOS 将图片作为通用 MIME 类型时的上传分类。

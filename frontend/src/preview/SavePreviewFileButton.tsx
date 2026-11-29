@@ -28,9 +28,7 @@ export function SavePreviewFileButton({ tab, projectId, className }: { tab: Reso
       const url = tab.previewUrl || (tab.source === "local"
         ? api.localPreviewBlobUrl(tab.path)
         : api.resourceBlobUrl(projectId, tab.path));
-      const response = await fetch(url, { credentials: IS_WEB_MODE || IS_MOBILE_APP ? "include" : "omit" });
-      if (!response.ok) throw new Error(t("preview.fileSaveFailed"));
-      const file = await response.blob();
+      const file = await api.fetchBinaryUrl(url);
 
       if (desktopSave) {
         const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));

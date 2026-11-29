@@ -1,6 +1,6 @@
 import { isRunEventKind, RUN_EVENT_SOURCE_KINDS, parseRunEventFrame, type RunEvent } from "./run-events";
 import { IS_WEB_MODE, PRODUCT, PRODUCT_NAME, RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "./product";
-import { iosBinaryFetch } from "./ios-http";
+import { iosBinaryFetch, iosBinaryGet } from "./ios-http";
 
 const API = (import.meta.env[viteEnvName("API_URL")] as string | undefined) || (IS_WEB_MODE ? window.location.origin : `http://127.0.0.1:${import.meta.env.DEV ? PRODUCT.ports.developmentRuntime : PRODUCT.ports.installedRuntime}`);
 const IOS_CAPACITOR_ORIGIN = "capacitor://localhost";
@@ -1301,6 +1301,16 @@ async function webCatalogRequest<T>(path: string, init?: RequestInit): Promise<T
   return result;
 }
 
+async function fetchBinaryUrl(url: string): Promise<Blob> {
+  const headers = new Headers();
+  if (IS_IOS_CAPACITOR_APP) headers.set(IOS_CAPACITOR_ORIGIN_HEADER, IOS_CAPACITOR_ORIGIN);
+  const response = IS_IOS_CAPACITOR_APP
+    ? await iosBinaryGet(url, headers)
+    : await fetch(url, { credentials: IS_WEB_MODE ? "include" : "omit" });
+  if (!response.ok) throw await runtimeError(response);
+  return response.blob();
+}
+
 function webProjectAsDesktopProject(project: WebProjectSummary): Project {
   return { id: project.id, canonical_path: "", display_name: project.display_name, trust_state: "trusted", archived: project.archived, removed: project.removed };
 }
@@ -1739,6 +1749,7 @@ export const api = {
   resourceBlobUrl: (projectId: string, path: string) => IS_WEB_MODE
     ? `${API}/api/web/v1/projects/${encodeURIComponent(projectId)}/resources/blob?path=${encodeURIComponent(path)}`
     : `${API}/projects/${projectId}/resources/blob?path=${encodeURIComponent(path)}`,
+  fetchBinaryUrl,
   localPreviewBlobUrl: (path: string) => IS_WEB_MODE ? "" : `${API}/local-preview/blob?path=${encodeURIComponent(path)}`,
   attachmentBlobUrl: (attachmentId: string) => IS_WEB_MODE
     ? `${API}/api/web/v1/attachments/${encodeURIComponent(attachmentId)}/blob`

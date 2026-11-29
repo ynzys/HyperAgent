@@ -13,7 +13,9 @@ export function MobileProjectFilePreview({ file, htmlSource }: { file: MobilePro
   const { t } = useI18n();
   const kind = resourceKind(file.path);
   const text = ["text", "markdown", "html"].includes(kind);
-  const [state, setState] = useState<{ content: string; loading: boolean; error: string | null; encoding?: string }>({ content: "", loading: text, error: null });
+  const binary = ["image", "audio", "video", "pdf"].includes(kind);
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [state, setState] = useState<{ content: string; loading: boolean; error: string | null; encoding?: string }>({ content: "", loading: text || binary, error: null });
   const htmlDocument = useMemo(() => {
     if (kind !== "html") return "";
     const document = new DOMParser().parseFromString(state.content, "text/html");
@@ -22,6 +24,23 @@ export function MobileProjectFilePreview({ file, htmlSource }: { file: MobilePro
     document.head.prepend(base);
     return `<!doctype html>${document.documentElement.outerHTML}`;
   }, [kind, state.content, file.projectId, file.path]);
+
+  useEffect(() => {
+    if (!binary) return;
+    let active = true;
+    let objectUrl: string | null = null;
+    setBlobUrl(null);
+    setState({ content: "", loading: true, error: null });
+    void api.fetchBinaryUrl(api.resourceBlobUrl(file.projectId, file.path))
+      .then((content) => {
+        if (!active) return;
+        objectUrl = URL.createObjectURL(content);
+        setBlobUrl(objectUrl);
+        setState({ content: "", loading: false, error: null });
+      })
+      .catch((error: Error) => { if (active) setState({ content: "", loading: false, error: error.message }); });
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [binary, file.projectId, file.path]);
 
   useEffect(() => {
     if (!text) return;
@@ -33,10 +52,12 @@ export function MobileProjectFilePreview({ file, htmlSource }: { file: MobilePro
     return () => { active = false; };
   }, [file.projectId, file.path, text]);
 
-  if (kind === "pdf") return <Suspense fallback={<p role="status">{t("mobile.loadingFiles")}</p>}><MobilePdfPreview url={api.resourceBlobUrl(file.projectId, file.path)} name={file.name} /></Suspense>;
+  if (binary && state.error) return <p role="alert">{t("preview.unableLoadFile")}: {state.error}</p>;
+  if (binary && !blobUrl) return <p role="status">{t("mobile.loadingFiles")}</p>;
+  if (kind === "pdf") return <Suspense fallback={<p role="status">{t("mobile.loadingFiles")}</p>}><MobilePdfPreview url={blobUrl!} name={file.name} /></Suspense>;
   return <>
     {kind === "html" && !htmlSource && !state.loading && !state.error
       ? <iframe className="resource-html" title={file.name} srcDoc={htmlDocument} sandbox="" />
-      : <ResourceContentView projectId={file.projectId} tab={{ id: file.path, kind: "file", path: file.path, name: file.name }} content={state.content} loading={state.loading} error={state.error} encoding={state.encoding} editing={false} onContentChange={() => undefined} onOpenExternal={() => undefined} showExternalAction={false} />}
+      : <ResourceContentView projectId={file.projectId} tab={{ id: file.path, kind: "file", path: file.path, name: file.name }} blobUrl={blobUrl || undefined} content={state.content} loading={state.loading} error={state.error} encoding={state.encoding} editing={false} onContentChange={() => undefined} onOpenExternal={() => undefined} showExternalAction={false} />}
   </>;
 }

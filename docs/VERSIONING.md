@@ -1,12 +1,12 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.2.94` 是 `0.2.0` 运行时基线上的补丁版本；Android App 与官网使用独立版本通道。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.2.95` 是 `0.2.0` 运行时基线上的补丁版本；Android App 与官网使用独立版本通道。
 
 ## 当前基线
 
-- 当前桌面/Web 源码版本：`0.2.94`
+- 当前桌面/Web 源码版本：`0.2.95`
 - 当前 Android App 版本：`0.2.87`
-- 当前 iOS App 版本：`0.2.92`
+- 当前 iOS App 版本：`0.2.93`
 - iOS App 使用独立版本标签 `ios-vX.Y.Z`；正式发布记录见 GitHub Release，IPA 同时上传至 TestFlight。
 - 当前官网版本：`0.1.8`
 - 发布基线提交：`5ba2cb0a2d6edf169d380f258cd33fd435c77d92`（桌面/Web `0.2.83` 发布记录已核验）。
@@ -51,11 +51,13 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.
 - Web `0.2.92`：支持 iOS 原生 HTTP 请求缺少 `Origin` 时的来源识别、CSRF 校验和会话 Cookie。
 - Web `0.2.93`：兼容 iOS Capacitor 原生二进制上传/导出，并以绑定当前登录会话的一次性短时票据完成实时语音 WebSocket 握手。
 - Web `0.2.94`：支持 iPhone HEIC/HEIF 图片上传和安全转码，并修正移动聊天布局溢出及 iOS 安全区。
+- Web `0.2.95`：修复 iOS 项目文件二进制预览和下载，并增加原生请求超时。
 - iOS App `0.2.88`：将 iOS API 主机加入 WKAppBoundDomains，改善 WKWebView 的会话 Cookie 保留。
 - iOS App `0.2.89`：将 localhost 与 iOS API 主机加入 WKAppBoundDomains，并启用 App-Bound Domains。
 - iOS App `0.2.90`：启用 Capacitor 原生 HTTP，并为 iOS 认证与项目 API 请求附加来源标记。
 - iOS App `0.2.91`：修复顶部安全区重叠、附件上传和 Markdown/图片导出，并接入实时语音短时连接票据。
 - iOS App `0.2.92`：支持 iPhone HEIC/HEIF 图片上传，并修正聊天操作区横向溢出与顶部安全区布局。
+- iOS App `0.2.93`：修复项目图片/PDF 预览和文件下载失败，减少文件读取卡顿。
 - Android App `0.2.87`：移动端同步已批准运行的完整访问控制展示与交互。
 - 官网 `0.1.6`：官网桌面下载子页与安装帮助页的 HydroAgent 品牌标识可返回首页，并同步桌面 `0.2.83`；已发布官网包和 OSS 索引。
 - 官网 `0.1.7`：官网桌面下载页同步桌面 `0.2.84` 的 Windows/macOS 安装包与更新地址。

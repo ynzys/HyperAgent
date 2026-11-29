@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CapacitorHttp } from "@capacitor/core";
-import { iosBinaryFetch } from "../ios-http";
+import { iosBinaryFetch, iosBinaryGet } from "../ios-http";
 
 vi.mock("@capacitor/core", () => ({ CapacitorHttp: { request: vi.fn() } }));
 
@@ -49,5 +49,12 @@ describe("iOS native binary requests", () => {
     expect([...body]).toContain(128);
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ detail: "CSRF validation failed" });
+  });
+
+  it("returns binary GET responses as a Blob", async () => {
+    vi.mocked(CapacitorHttp.request).mockResolvedValue({ status: 200, headers: { "Content-Type": "image/png" }, data: btoa("png-bytes"), url: "https://api.test/image" });
+    const response = await iosBinaryGet("https://api.test/image", new Headers({ "X-HydroAgent-Native-Origin": "capacitor://localhost" }));
+    expect(vi.mocked(CapacitorHttp.request)).toHaveBeenCalledWith(expect.objectContaining({ method: "GET", responseType: "blob", connectTimeout: 15_000, readTimeout: 30_000 }));
+    expect(await response.blob()).toEqual(new Blob(["png-bytes"], { type: "image/png" }));
   });
 });

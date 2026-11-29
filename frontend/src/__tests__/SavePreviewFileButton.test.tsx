@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SavePreviewFileButton } from "../preview/SavePreviewFileButton";
+import { api } from "../api";
 
 const native = vi.hoisted(() => ({ tauri: false }));
 
@@ -23,7 +24,7 @@ describe("SavePreviewFileButton", () => {
     const revokeObjectURL = vi.fn();
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(new Blob(["file bytes"]), { status: 200 })));
+    vi.spyOn(api, "fetchBinaryUrl").mockResolvedValue(new Blob(["file bytes"]));
 
     render(<SavePreviewFileButton
       projectId="project-1"
@@ -32,7 +33,7 @@ describe("SavePreviewFileButton", () => {
     fireEvent.click(screen.getByRole("button", { name: "Download file" }));
 
     await waitFor(() => expect(anchorClick).toHaveBeenCalledOnce());
-    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("hydrogen-expert%2Freport.md"), { credentials: "omit" });
+    expect(api.fetchBinaryUrl).toHaveBeenCalledWith(expect.stringContaining("hydrogen-expert%2Freport.md"));
     expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
     expect(invoke).not.toHaveBeenCalled();
   });
@@ -40,7 +41,7 @@ describe("SavePreviewFileButton", () => {
   it("uses the native save dialog for a desktop local file", async () => {
     native.tauri = true;
     vi.mocked(invoke).mockResolvedValue("C:/Users/test/Downloads/report.bin");
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(new Blob(["file bytes"]), { status: 200 })));
+    vi.spyOn(api, "fetchBinaryUrl").mockResolvedValue(new Blob(["file bytes"]));
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
 
     render(<SavePreviewFileButton
@@ -51,6 +52,7 @@ describe("SavePreviewFileButton", () => {
 
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("save_preview_file", expect.objectContaining({ fileName: "report.bin", title: "Save file as" })));
     expect(anchorClick).not.toHaveBeenCalled();
+    expect(api.fetchBinaryUrl).toHaveBeenCalledWith(expect.stringContaining("local-preview/blob"));
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save file as" }).querySelector("svg.lucide-file-down")).toBeInTheDocument();
   });

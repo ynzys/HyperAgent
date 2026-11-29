@@ -19,10 +19,11 @@ describe("mobile project file preview", () => {
 
   it("does not send images or PDFs to the text endpoint", async () => {
     const content = vi.spyOn(api, "resourceContent");
+    vi.spyOn(api, "fetchBinaryUrl").mockResolvedValue(new Blob(["image-bytes"], { type: "image/png" }));
     const { rerender } = render(<I18nProvider><MobileProjectFilePreview key="image" file={file("photo.png")} htmlSource={false} /></I18nProvider>);
-    expect(screen.getByRole("img", { name: "photo.png" })).toHaveAttribute("src", api.resourceBlobUrl("p1", "photo.png"));
+    expect(await screen.findByRole("img", { name: "photo.png" })).toHaveAttribute("src", expect.stringMatching(/^blob:/));
     rerender(<I18nProvider><MobileProjectFilePreview key="pdf" file={file("report.pdf")} htmlSource={false} /></I18nProvider>);
-    expect(await screen.findByTestId("pdf")).toHaveAttribute("data-url", api.resourceBlobUrl("p1", "report.pdf"));
+    expect(await screen.findByTestId("pdf")).toHaveAttribute("data-url", expect.stringMatching(/^blob:/));
     expect(content).not.toHaveBeenCalled();
   });
 

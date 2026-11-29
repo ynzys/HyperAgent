@@ -6,7 +6,7 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面三个发布目标按
 
 - 当前桌面发布版本：Windows `0.2.86`；Apple Silicon 与 Intel 初始基线 `0.2.84`
 - Web 最新发布版本：`0.2.97`
-- 当前 Android App 版本：`0.2.91`
+- 当前 Android App 版本：`0.2.92`
 - 当前 iOS App 版本：`0.2.97`
 - iOS App 使用独立版本标签 `ios-vX.Y.Z`；正式发布记录见 GitHub Release，IPA 同时上传至 TestFlight。
 - 当前官网版本：`0.1.8`

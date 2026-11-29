@@ -957,7 +957,7 @@ export function MobileApp() {
         <button className="mobile-icon-button" type="button" aria-label={t("mobile.renderedPreview")} title={t("mobile.renderedPreview")} aria-pressed={!filePreviewHtmlSource} onClick={() => setFilePreviewHtmlSource(false)}><Eye size={19} /></button>
         <button className="mobile-icon-button" type="button" aria-label={t("mobile.sourceCode")} title={t("mobile.sourceCode")} aria-pressed={filePreviewHtmlSource} onClick={() => setFilePreviewHtmlSource(true)}><Code2 size={19} /></button>
       </div>}{filePreview && <button className="mobile-icon-button" type="button" aria-label={t("mobile.closePreview")} title={t("mobile.closePreview")} onClick={() => setFilePreview(null)}><X size={19} /></button>}</header>
-      {!filePreview ? <><div className="mobile-file-breadcrumb"><button type="button" onClick={() => void openDirectory("")}>{activeProject?.display_name || "Project"}</button>{path.split("/").filter(Boolean).map((segment, index, parts) => <span key={`${segment}-${index}`}><ChevronRight size={14} /><button type="button" onClick={() => void openDirectory(parts.slice(0, index + 1).join("/"))}>{segment}</button></span>)}</div><section className="mobile-file-list" data-mobile-refresh="files" aria-busy={busy}>
+      {!filePreview ? <><div className="mobile-file-breadcrumb"><button type="button" onClick={() => void openDirectory("")}>{activeProject?.display_name || "Project"}</button>{path.split("/").filter(Boolean).map((segment, index, parts) => <span key={`${segment}-${index}`}><ChevronRight size={14} /><button type="button" onClick={() => void openDirectory(parts.slice(0, index + 1).join("/"))}>{segment}</button></span>)}</div><section key="file-list" className="mobile-file-list" data-mobile-refresh="files" aria-busy={busy}>
         {gestures.pull.list === "files" && <div className="mobile-pull-status" role="status"><RefreshCw size={16} />{t(gestures.pull.distance >= 64 ? "mobile.releaseToRefresh" : "mobile.pullToRefresh")}</div>}
         {busy && <div className="mobile-inline-status"><LoaderCircle className="spin" size={16} /> {t("mobile.loadingFiles")}</div>}
         {treeItems.map((item) => {
@@ -969,7 +969,7 @@ export function MobileApp() {
           </div>;
         })}
         {!busy && !treeItems.length && <div className="mobile-empty"><FolderOpen size={22} /><strong>{t("mobile.folderEmpty")}</strong></div>}
-      </section></> : <section className="mobile-file-preview">
+      </section></> : <section key="file-preview" className="mobile-file-preview">
         <MobileProjectFilePreview key={`${filePreview.projectId}:${filePreview.path}`} file={filePreview} htmlSource={filePreviewHtmlSource} />
       </section>}
     </>}

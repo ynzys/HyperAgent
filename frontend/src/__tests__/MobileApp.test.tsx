@@ -977,8 +977,12 @@ describe("MobileApp", () => {
     render(<I18nProvider><MobileApp /></I18nProvider>);
     await screen.findByRole("button", { name: /Ready chat/ });
     fireEvent.click(screen.getByRole("button", { name: "文件" }));
+    const fileList = await screen.findByRole("button", { name: "index.html" }).then(() => document.querySelector<HTMLElement>(".mobile-file-list")!);
+    fileList.scrollTop = 240;
     fireEvent.click(await screen.findByRole("button", { name: "index.html" }));
 
+    expect(document.querySelector<HTMLElement>(".mobile-file-preview")).not.toBe(fileList);
+    expect(document.querySelector<HTMLElement>(".mobile-file-preview")?.scrollTop).toBe(0);
     const header = document.querySelector<HTMLElement>(".mobile-topbar")!;
     expect(within(header).getByRole("button", { name: "预览" })).toHaveAttribute("aria-pressed", "true");
     expect(within(header).getByRole("button", { name: "源码" })).toHaveAttribute("aria-pressed", "false");

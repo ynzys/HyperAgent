@@ -4,7 +4,7 @@ import { api, type Approval, type Detail, type RunEvent } from "../api";
 import { MobileChatTranscript } from "../MobileChatTranscript";
 import { LOCALE_STORAGE_KEY } from '../i18n/locale-resolver';
 import { I18nProvider } from "../i18n";
-import { ATTACHMENT_MARKER_PREFIX } from "../product";
+import { ATTACHMENT_MARKER_PREFIX, viteEnvName } from "../product";
 
 const detail: Detail = {
   conversation: { id: "c1", project_id: "p1", title: "Chat" } as Detail["conversation"],
@@ -16,7 +16,7 @@ const detail: Detail = {
   approvals: [], artifacts: [],
 };
 const props = { modelLabel: "Test model", sending: false, formatTime: () => "12:00", decidingApprovalId: null, onDecideApproval: vi.fn(), onOpenExport: vi.fn() };
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe("mobile execution feedback", () => {
   it("saves assistant Markdown to the project export directory and opens it in the file preview", async () => {
@@ -57,6 +57,25 @@ describe("mobile execution feedback", () => {
     expect(await screen.findByText("<b>Plain text</b>")).toBeInTheDocument();
     expect(document.querySelector(".mobile-attachment-preview b")).toBeNull();
     expect(fetch).toHaveBeenCalledWith(api.attachmentBlobUrl("notes"), expect.objectContaining({ credentials: "include", signal: expect.any(AbortSignal) }));
+  });
+
+  it("uses authenticated iOS image sources for both successful and missing transcript attachments", async () => {
+    vi.stubEnv(viteEnvName("IOS_APP"), "true");
+    const attachment = { id: "photo", original_name: "photo.png", media_type: "image/png", byte_size: 12, width: 100, height: 100, created_at: "now" };
+    const fetchBlob = vi.spyOn(api, "fetchBinaryUrl")
+      .mockResolvedValueOnce(new Blob(["image"], { type: "image/png" }))
+      .mockRejectedValueOnce(new Error("Attachment not found"));
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:transcript");
+    const revoke = vi.spyOn(URL, "revokeObjectURL");
+    const { unmount } = render(<I18nProvider><MobileChatTranscript {...props} detail={{ ...detail, runs: [], messages: [{
+      ...detail.messages[0], attachments: [attachment, { ...attachment, id: "missing", original_name: "missing.png" }],
+    }] }} /></I18nProvider>);
+
+    expect(await screen.findByRole("img", { name: "photo.png" })).toHaveAttribute("src", "blob:transcript");
+    await waitFor(() => expect(screen.getByRole("button", { name: /missing.png/ })).toBeDisabled());
+    expect(fetchBlob.mock.calls).toEqual([[api.attachmentBlobUrl("photo")], [api.attachmentBlobUrl("missing")]]);
+    unmount();
+    expect(revoke).toHaveBeenCalledWith("blob:transcript");
   });
 
   it("shows an unavailable image clearly and renders audio/video controls", () => {

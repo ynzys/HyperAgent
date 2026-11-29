@@ -159,7 +159,9 @@ describe("MobileApp", () => {
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
 
-    expect(await screen.findByRole("button", { name: "按住开始实时语音" })).toHaveClass("mobile-icon-button", "realtime-voice-button");
+    const voiceButton = await screen.findByRole("button", { name: "按住开始实时语音" });
+    expect(voiceButton).toHaveClass("mobile-icon-button", "realtime-voice-button");
+    expect(voiceButton.querySelector(".lucide-mic")).toBeInTheDocument();
     expect(document.querySelectorAll(".realtime-voice-button")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "语音输入" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "按住说话" })).not.toBeInTheDocument();

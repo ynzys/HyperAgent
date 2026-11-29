@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { AudioLines, LoaderCircle, Square } from "lucide-react";
+import { AudioLines, LoaderCircle, Mic, Square } from "lucide-react";
 import type { RealtimeSpeechConnectionPhase } from "./realtime-speech";
 import { useI18n } from "./i18n";
 
@@ -25,6 +25,7 @@ export function RealtimeVoiceButton({ phase, disabled = false, unavailable = fal
       ? active ? "chat.realtimeVoiceRelease" : "chat.realtimeVoiceHold"
       : active ? "chat.realtimeVoiceStop" : "chat.realtimeVoiceStart";
   const label = t(labelKey);
+  const IdleIcon = holdToTalk ? Mic : AudioLines;
 
   return <button
     type="button"
@@ -80,6 +81,6 @@ export function RealtimeVoiceButton({ phase, disabled = false, unavailable = fal
   >
     {busy ? <LoaderCircle size={18} className="icon-spin" aria-hidden="true" />
       : active ? <Square size={18} aria-hidden="true" />
-        : <AudioLines size={18} aria-hidden="true" />}
+        : <IdleIcon size={18} aria-hidden="true" />}
   </button>;
 }

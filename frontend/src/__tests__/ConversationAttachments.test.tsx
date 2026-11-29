@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type Detail, type MessageAttachment } from "../api";
 import { viteEnvName } from "../product";
@@ -11,17 +11,19 @@ const detail = { conversation: { id: "c1" }, messages: [{ id: "m1", attachments:
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); });
 
 describe("conversation attachments", () => {
-  it("opens iOS attachment previews through the native binary request", async () => {
+  it("loads iOS thumbnails and previews through native binary requests", async () => {
     vi.stubEnv(viteEnvName("IOS_APP"), "true");
     const fetchBlob = vi.spyOn(api, "fetchBinaryUrl").mockResolvedValue(new Blob(["image"], { type: "image/png" }));
-    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:attachment");
+    vi.spyOn(URL, "createObjectURL").mockReturnValueOnce("blob:thumbnail").mockReturnValueOnce("blob:preview");
     const revoke = vi.spyOn(URL, "revokeObjectURL");
     const { unmount } = render(<I18nProvider><ConversationAttachments detail={detail} onClose={vi.fn()} onLocate={vi.fn()} /></I18nProvider>);
+    await waitFor(() => expect(document.querySelector(".conversation-attachment-thumbnail")).toHaveAttribute("src", "blob:thumbnail"));
     fireEvent.click(screen.getByRole("button", { name: "预览photo.png" }));
-    expect(await screen.findByRole("img", { name: "photo.png" })).toHaveAttribute("src", "blob:attachment");
-    expect(fetchBlob).toHaveBeenCalledWith(api.attachmentBlobUrl(attachment.id));
+    expect(await screen.findByRole("img", { name: "photo.png" })).toHaveAttribute("src", "blob:preview");
+    expect(fetchBlob.mock.calls).toEqual([[api.attachmentBlobUrl(attachment.id)], [api.attachmentBlobUrl(attachment.id)]]);
+    expect(revoke).toHaveBeenCalledWith("blob:thumbnail");
     unmount();
-    expect(revoke).toHaveBeenCalledWith("blob:attachment");
+    expect(revoke).toHaveBeenCalledWith("blob:preview");
   });
 
   it("shows image thumbnails and keeps the preview action available when a thumbnail fails", () => {

@@ -1,18 +1,20 @@
 import { useId, useMemo, useState } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, FileText, ImageOff, Music2, Video, X } from "lucide-react";
-import { api, type Detail, type MessageAttachment } from "./api";
+import type { Detail, MessageAttachment } from "./api";
 import { AttachmentPreviewContent } from "./AttachmentPreviewContent";
 import { formatAttachmentSize } from "./MessageAttachments";
 import { ModalShell } from "./Modal";
 import { useI18n } from "./i18n";
+import { useAttachmentImageSource } from "./useAttachmentImageSource";
 import "./ConversationAttachments.css";
 
 export type ConversationAttachmentEntry = { attachment: MessageAttachment; messageId: string };
 
 function AttachmentThumbnail({ attachment }: { attachment: MessageAttachment }) {
-  const [failed, setFailed] = useState(false);
   const image = attachment.media_type.startsWith("image/");
-  if (image && !failed) return <img className="conversation-attachment-thumbnail" src={api.attachmentBlobUrl(attachment.id)} alt="" loading="lazy" decoding="async" width={64} height={64} onError={() => setFailed(true)} />;
+  const { source, failed, onError } = useAttachmentImageSource(attachment.id, image);
+  if (image && source && !failed) return <img className="conversation-attachment-thumbnail" src={source} alt="" loading="lazy" decoding="async" width={64} height={64} onError={onError} />;
+  if (image && !failed) return <span className="conversation-attachment-thumbnail-placeholder" aria-hidden="true" />;
   const Icon = image ? ImageOff : attachment.media_type.startsWith("video/") ? Video : attachment.media_type.startsWith("audio/") ? Music2 : FileText;
   return <span className="conversation-attachment-thumbnail-placeholder" aria-hidden="true"><Icon size={24} /></span>;
 }

@@ -5,7 +5,6 @@ import { THEME_STORAGE_KEY } from "../product";
 import { I18nProvider } from "../i18n";
 import { LOCALE_STORAGE_KEY } from "../i18n/locale-resolver";
 import { api, ApiError, type Conversation, type Detail, type Profile, type Project, type Run, type RunEvent, type RuntimeRunEvent, type SendResult, type WebAccount } from "../api";
-import { startVoiceRecording } from "../voice-recorder";
 import { startRealtimeSpeech, type RealtimeSpeechCallbacks } from "../realtime-speech";
 
 const mobileUpdaterMocks = vi.hoisted(() => ({
@@ -17,7 +16,6 @@ const mobileUpdaterMocks = vi.hoisted(() => ({
 }));
 vi.mock("../mobile-updater", () => mobileUpdaterMocks);
 
-vi.mock("../voice-recorder", () => ({ startVoiceRecording: vi.fn() }));
 vi.mock("../realtime-speech", () => ({ startRealtimeSpeech: vi.fn() }));
 
 beforeEach(() => {
@@ -155,34 +153,19 @@ describe("MobileApp", () => {
     expect(screen.queryByLabelText("邀请码")).not.toBeInTheDocument();
   });
 
-  it("records directly from a long press on the text input without first selecting the microphone", async () => {
+  it("hides the legacy voice-to-text controls and exposes one real-time voice button", async () => {
     prepareApi();
-    const file = new File(["voice"], "voice.m4a", { type: "audio/mp4" });
-    const stop = vi.fn().mockResolvedValue(file);
-    vi.mocked(startVoiceRecording).mockClear().mockResolvedValue({ stop });
-    const transcribe = vi.spyOn(api, "transcribeVoiceInput").mockResolvedValue("直接长按识别");
-    const send = vi.spyOn(api, "send").mockResolvedValue({} as SendResult);
+    vi.mocked(api.realtimeSpeechStatus).mockResolvedValue({ enabled: true });
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    const input = await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
-    fireEvent.change(input, { target: { value: "已有文字" } });
-    vi.useFakeTimers();
-    try {
-      fireEvent.pointerDown(input, { pointerId: 1, button: 0, isPrimary: true, clientX: 30, clientY: 30 });
-      await act(async () => { await vi.advanceTimersByTimeAsync(349); });
-      expect(startVoiceRecording).not.toHaveBeenCalled();
-      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-      expect(startVoiceRecording).toHaveBeenCalledTimes(1);
-      expect(screen.getByRole("button", { name: "正在录音，松开转文字" })).toBeInTheDocument();
-      await act(async () => { fireEvent.pointerUp(document.querySelector(".mobile-composer-input")!, { pointerId: 1 }); });
-      expect(stop).toHaveBeenCalledWith(false);
-      expect(transcribe).toHaveBeenCalledWith(secondConversation.id, file);
-      expect(screen.getByRole("textbox")).toHaveValue("已有文字 直接长按识别");
-      expect(send).not.toHaveBeenCalled();
-    } finally { vi.useRealTimers(); }
+
+    expect(await screen.findByRole("button", { name: "按住开始实时语音" })).toHaveClass("mobile-icon-button", "realtime-voice-button");
+    expect(document.querySelectorAll(".realtime-voice-button")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "语音输入" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "按住说话" })).not.toBeInTheDocument();
   });
 
-  it("uses live speech on mobile when the real-time provider is enabled", async () => {
+  it("starts live speech while held and finishes it on release", async () => {
     prepareApi();
     vi.mocked(api.realtimeSpeechStatus).mockResolvedValue({ enabled: true });
     let callbacks!: RealtimeSpeechCallbacks;
@@ -196,54 +179,20 @@ describe("MobileApp", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
     const input = await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
     fireEvent.change(input, { target: { value: "已有文字" } });
+    const button = await screen.findByRole("button", { name: "按住开始实时语音" });
     await waitFor(() => expect(api.realtimeSpeechStatus).toHaveBeenCalledWith(secondConversation.id));
-    vi.useFakeTimers();
-    try {
-      fireEvent.pointerDown(input, { pointerId: 1, button: 0, isPrimary: true, clientX: 30, clientY: 30 });
-      await act(async () => { await vi.advanceTimersByTimeAsync(350); });
-      await act(async () => { await Promise.resolve(); });
-      expect(startRealtimeSpeech).toHaveBeenCalledWith(secondConversation.id, expect.any(Object), expect.any(AbortSignal));
-      act(() => callbacks.onInterim("正在识别"));
-      expect(input).toHaveValue("已有文字 正在识别");
-      expect(document.querySelector(".mobile-realtime-voice-status")).toHaveTextContent("正在聆听");
-      act(() => callbacks.onInterim("正在识别并持续更新"));
-      expect(input).toHaveValue("已有文字 正在识别并持续更新");
-      act(() => callbacks.onFinal("实时文本"));
-      fireEvent.pointerUp(document.querySelector(".mobile-composer-input")!, { pointerId: 1 });
-      await act(async () => { await Promise.resolve(); });
-      expect(stop).toHaveBeenCalledWith(false);
-      expect(screen.getByRole("textbox")).toHaveValue("已有文字 实时文本");
-      expect(transcribe).not.toHaveBeenCalled();
-    } finally { vi.useRealTimers(); }
-  });
-
-  it("shows a dedicated real-time speech button that starts and stops streaming", async () => {
-    prepareApi();
-    vi.mocked(api.realtimeSpeechStatus).mockResolvedValue({ enabled: true });
-    vi.mocked(startRealtimeSpeech).mockClear();
-    let callbacks!: RealtimeSpeechCallbacks;
-    const stop = vi.fn().mockResolvedValue(undefined);
-    vi.mocked(startRealtimeSpeech).mockImplementation(async (_id, receivedCallbacks) => {
-      callbacks = receivedCallbacks;
-      return { stop };
-    });
-
-    render(<I18nProvider><MobileApp /></I18nProvider>);
-    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    const input = await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
-    const startButton = await screen.findByRole("button", { name: "开始实时语音输入" });
-    expect(startButton).toHaveClass("mobile-icon-button", "realtime-voice-button");
-    await waitFor(() => expect(api.realtimeSpeechStatus).toHaveBeenCalledWith(secondConversation.id));
-
-    fireEvent.click(startButton);
+    fireEvent.pointerDown(button, { pointerId: 1, button: 0, isPrimary: true });
     await waitFor(() => expect(startRealtimeSpeech).toHaveBeenCalledWith(secondConversation.id, expect.any(Object), expect.any(AbortSignal)));
     act(() => callbacks.onInterim("实时识别中"));
-    expect(input).toHaveValue("实时识别中");
+    expect(input).toHaveValue("已有文字 实时识别中");
+    act(() => callbacks.onFinal("实时文本"));
 
-    const stopButton = await screen.findByRole("button", { name: "结束实时语音输入" });
-    expect(stopButton).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(stopButton);
+    const releaseButton = await screen.findByRole("button", { name: "松开结束实时语音" });
+    expect(releaseButton).toHaveAttribute("aria-pressed", "true");
+    fireEvent.pointerUp(releaseButton, { pointerId: 1 });
     await waitFor(() => expect(stop).toHaveBeenCalledWith(false));
+    expect(screen.getByRole("textbox")).toHaveValue("已有文字 实时文本");
+    expect(transcribe).not.toHaveBeenCalled();
   });
 
   it("explains that real-time speech must be enabled before using its mobile button", async () => {
@@ -255,79 +204,19 @@ describe("MobileApp", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "请先在设置中启用千问云实时语音" })).toBeDisabled());
   });
 
-  it.each(["tap", "move", "cancel"])("keeps ordinary typing without recording for a %s gesture", async (gesture) => {
+  it.each(["tap", "move", "cancel"])("keeps text input separate from a %s voice gesture", async (gesture) => {
     prepareApi();
-    vi.mocked(startVoiceRecording).mockClear();
+    vi.mocked(startRealtimeSpeech).mockClear();
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
     const input = await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
-    vi.useFakeTimers();
-    try {
-      fireEvent.pointerDown(input, { pointerId: 1, button: 0, isPrimary: true, clientX: 30, clientY: 30 });
-      if (gesture === "tap") fireEvent.pointerUp(input, { pointerId: 1 });
-      if (gesture === "move") fireEvent.pointerMove(input, { pointerId: 1, clientX: 60, clientY: 30 });
-      if (gesture === "cancel") fireEvent.pointerCancel(input, { pointerId: 1 });
-      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
-      expect(startVoiceRecording).not.toHaveBeenCalled();
-      fireEvent.change(input, { target: { value: "正常输入" } });
-      expect(screen.getByRole("textbox")).toHaveValue("正常输入");
-    } finally { vi.useRealTimers(); }
-  });
-
-  it("orders the mobile toolbar and transcribes held speech into the existing draft before sending", async () => {
-    prepareApi();
-    const file = new File(["voice"], "voice.m4a", { type: "audio/mp4" });
-    const stop = vi.fn().mockResolvedValue(file);
-    vi.mocked(startVoiceRecording).mockResolvedValue({ stop });
-    let resolve!: (text: string) => void;
-    const transcribe = vi.spyOn(api, "transcribeVoiceInput").mockReturnValue(new Promise<string>((done) => { resolve = done; }));
-    const send = vi.spyOn(api, "send").mockResolvedValue({} as SendResult);
-    render(<I18nProvider><MobileApp /></I18nProvider>);
-    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    const input = await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
-    fireEvent.change(input, { target: { value: "已有草稿" } });
-    const toolbar = document.querySelector(".mobile-composer-controls")!;
-    const buttons = within(toolbar as HTMLElement).getAllByRole("button");
-    expect(buttons[0]).toHaveClass("mobile-chat-access-trigger");
-    expect(buttons[1]).toHaveClass("mobile-attach-button");
-    expect(buttons[1].querySelector("svg")).toHaveClass("lucide-plus");
-    expect(buttons[2]).toHaveAccessibleName("请先在设置中启用千问云实时语音");
-    expect(buttons[2]).toBeDisabled();
-    expect(buttons[3]).toHaveAccessibleName("语音输入");
-    fireEvent.click(buttons[3]);
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    const hold = screen.getByRole("button", { name: "按住说话" });
-    fireEvent.pointerDown(hold, { pointerId: 1, button: 0 });
-    await screen.findByRole("button", { name: "正在录音，松开转文字" });
-    expect(screen.getByRole("button", { name: "文字输入" })).toBeDisabled();
-    fireEvent.pointerUp(hold, { pointerId: 1 });
-    await waitFor(() => expect(transcribe).toHaveBeenCalledWith(secondConversation.id, file));
-    expect(screen.getByRole("button", { name: "正在识别…" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "正在识别…" }).querySelector("svg")).toHaveClass("icon-spin");
-    expect(screen.getByRole("status")).toHaveTextContent("正在识别…");
-    expect(send).not.toHaveBeenCalled();
-    await act(async () => resolve("识别出的文字"));
-    expect(await screen.findByRole("textbox")).toHaveValue("已有草稿 识别出的文字");
-    expect(screen.queryByText("正在识别…")).not.toBeInTheDocument();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it("keeps the draft and voice mode when recognition fails", async () => {
-    prepareApi();
-    vi.mocked(startVoiceRecording).mockResolvedValue({ stop: vi.fn().mockResolvedValue(new File(["voice"], "voice.m4a")) });
-    vi.spyOn(api, "transcribeVoiceInput").mockRejectedValue(new Error("请配置语音转写模型"));
-    render(<I18nProvider><MobileApp /></I18nProvider>);
-    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "保留草稿" } });
-    fireEvent.click(screen.getByRole("button", { name: "语音输入" }));
-    const hold = screen.getByRole("button", { name: "按住说话" });
-    fireEvent.pointerDown(hold, { pointerId: 1, button: 0 });
-    await screen.findByRole("button", { name: "正在录音，松开转文字" });
-    fireEvent.pointerUp(hold, { pointerId: 1 });
-    expect(await screen.findByRole("alert")).toHaveTextContent("请配置语音转写模型");
-    await waitFor(() => expect(screen.getByRole("button", { name: "文字输入" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "文字输入" }));
-    expect(screen.getByRole("textbox")).toHaveValue("保留草稿");
+    fireEvent.pointerDown(input, { pointerId: 1, button: 0, isPrimary: true, clientX: 30, clientY: 30 });
+    if (gesture === "tap") fireEvent.pointerUp(input, { pointerId: 1 });
+    if (gesture === "move") fireEvent.pointerMove(input, { pointerId: 1, clientX: 60, clientY: 30 });
+    if (gesture === "cancel") fireEvent.pointerCancel(input, { pointerId: 1 });
+    expect(startRealtimeSpeech).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "正常输入" } });
+    expect(screen.getByRole("textbox")).toHaveValue("正常输入");
   });
 
   it("opens settings on the account tab and shows the app version", async () => {
@@ -1226,7 +1115,7 @@ describe("MobileApp", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Model failed");
   });
 
-  it("restores the draft and shows a Chinese login hint when sending is unauthorized", async () => {
+  it("clears the expired session and returns to login when sending is unauthorized", async () => {
     prepareApi();
     vi.spyOn(api, "send").mockRejectedValue(new ApiError("Authentication required", null, 401));
     render(<I18nProvider><MobileApp /></I18nProvider>);
@@ -1235,8 +1124,21 @@ describe("MobileApp", () => {
     fireEvent.change(input, { target: { value: "Keep my draft" } });
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("登录状态已失效");
-    expect(input).toHaveValue("Keep my draft");
-    expect(input).toBeEnabled();
+    expect(await screen.findByLabelText("账号")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "发送消息给HydroAgent" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Ready chat/ })).not.toBeInTheDocument();
+  });
+
+  it("clears the local session when the server logout request fails", async () => {
+    prepareApi();
+    vi.spyOn(api.webAuth, "logout").mockRejectedValue(new ApiError("Authentication required", null, 401));
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    await screen.findByRole("button", { name: /Ready chat/ });
+    fireEvent.click(screen.getByRole("button", { name: "设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "账号" }));
+    fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
+    expect(await screen.findByLabelText("账号")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Ready chat/ })).not.toBeInTheDocument();
   });
 
   it("ignores duplicate replay frames and keeps streamed output after completion refresh fails", async () => {

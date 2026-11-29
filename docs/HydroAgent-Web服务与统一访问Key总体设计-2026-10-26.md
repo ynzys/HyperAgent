@@ -405,7 +405,7 @@ cwd、virtual_mode 和用户审批不能替代操作系统沙箱。E2 的 Linux 
 
 有状态模型/MCP 会话、工具发现、附件提取缓存包含资源 scope、project/thread、配置 revision 与出站凭据版本；不能只按 MCP server_id 或模型名跨账号复用。网页和多个 Key 在授权重叠时可复用账号范围的安全缓存，但受限 Key 读取缓存结果前仍须授权。Key/能力/连接撤销要清理相应入口缓存与连接。
 
-checkpoint thread ID 由服务器生成并绑定 Conversation。conversation_history 虚拟目录限定当前 scope + thread 的归档集合，禁止列举/猜测其他对话历史。删除、备份、压缩与导出同时覆盖归档和 checkpoint。
+checkpoint thread ID 由服务器生成并绑定 Conversation。`conversation_history` 虚拟目录仍限定当前 scope + thread 的 checkpoint 归档集合，不用于遍历其他会话。人工交互 Run 另有 `list_conversations` 与 `read_conversation` 两个只读内置工具，按来源项目和会话 ID 读取 Foundation 中已完成的用户/助手消息，不读取其他会话的 checkpoint。Web 读取范围在账号拥有的项目内再与服务访问 Key 的项目范围相交，并在每次工具调用时重新验证。Key 发起的 Run 使用账号、Key 和授权项目范围隔离的 checkpoint；历史工具不会扩大当前 Run 的文件、工具或 checkpoint 权限。删除、备份、压缩与导出仍需覆盖归档和 checkpoint。
 
 ### 11.4 网络出口
 

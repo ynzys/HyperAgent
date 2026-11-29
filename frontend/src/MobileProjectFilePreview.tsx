@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { useI18n } from "./i18n";
+import { AttachmentImageViewer } from "./AttachmentImageViewer";
+import "./AttachmentPreviewContent.css";
 import { ResourceContentView } from "./preview/ResourceContentView";
 import { resourceKind } from "./preview/resource-types";
 import "./preview/PreviewRail.css";
@@ -55,6 +57,7 @@ export function MobileProjectFilePreview({ file, htmlSource }: { file: MobilePro
   if (binary && state.error) return <p role="alert">{t("preview.unableLoadFile")}: {state.error}</p>;
   if (binary && !blobUrl) return <p role="status">{t("mobile.loadingFiles")}</p>;
   if (kind === "pdf") return <Suspense fallback={<p role="status">{t("mobile.loadingFiles")}</p>}><MobilePdfPreview url={blobUrl!} name={file.name} /></Suspense>;
+  if (kind === "image") return <AttachmentImageViewer url={blobUrl!} name={file.name} onError={() => setState({ content: "", loading: false, error: t("preview.imageCouldNotLoad") })} />;
   return <>
     {kind === "html" && !htmlSource && !state.loading && !state.error
       ? <iframe className="resource-html" title={file.name} srcDoc={htmlDocument} sandbox="" />

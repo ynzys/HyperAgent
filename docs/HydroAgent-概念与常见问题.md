@@ -21,9 +21,11 @@ flowchart LR
     P --> C2["Conversation B<br/>project_id"]
     C1 --> B1["RuntimeBinding<br/>thread_id A"]
     C2 --> B2["RuntimeBinding<br/>thread_id B"]
-    P --> M["Project Memory<br/>planned shared knowledge"]
+    P --> M["Root AGENTS.md<br/>auto-loaded project context"]
     B1 --> G["LangGraph checkpoint"]
     B2 --> G
+    C1 -. "explicit history read" .-> H["list_conversations / read_conversation"]
+    H --> D["Foundation message store"]
 ```
 
 `Project` 是工作上下文的所有者；`Conversation` 是用户看到的聊天单元；`thread_id` 只服务于单条会话的恢复。三者不能混为一谈。
@@ -41,16 +43,17 @@ flowchart LR
 
 相关实现：`backend/app/store.py` 中的 `open_project()`、`create_conversation()` 与 `conversations()`。
 
-## 3. Agent 如何自动知道当前工程目录？
+## 3. Run 如何获得项目上下文与文件能力？
 
-它不是让模型猜目录，也不是从 `thread_id` 推导目录。每次 Run 都由 HydroAgent 显式传入：
+它不是让模型猜目录，也不是从 `thread_id` 推导目录。每次 Run 都由 HydroAgent 从 Conversation 关联的 Project 解析项目路径，并将项目根目录的 `AGENTS.md` 作为项目上下文读取：
 
 ```text
 conversation_id
   -> conversation.project_id
   -> Project.canonical_path
   -> RunRequest.project_path
-  -> BaseChat StateBackend（当前不加载工作区工具）
+  -> 根目录 AGENTS.md（存在且读取策略未禁止时加载）
+  -> 按当前 Run 的权限和能力配置装配工具
 ```
 
 伪代码如下：
@@ -63,20 +66,14 @@ binding = store.binding(conversation.id)
 request = RunRequest(
     thread_id=binding["thread_id"],
     project_path=Path(project.canonical_path),
+    project_instructions=project_memory_instructions(...),
     prompt=content,
 )
 ```
 
-当前 BaseChat Runtime 再建立：
+因此，同一 Project 下的新会话自动获得同一份项目规则和记忆上下文。`AGENTS.md` 不存在时不会自动创建。读取项目文件的工具仍按当前 Run 的权限独立控制，`AGENTS.md` 的自动加载不提供通用文件读写能力。Chat only Run 也会收到这份只读上下文。
 
-```python
-backend = StateBackend()
-agent = create_deep_agent(backend=backend, checkpointer=checkpointer, middleware=[no_tools_policy])
-```
-
-所以，同一 Project 下的新会话保留相同的项目绑定；不同 Project 的 Run 保留不同的项目路径。当前模型只知道这是 BaseChat，不能读取、执行或改动该目录；真正的目录工具上下文留待后续能力启用。
-
-相关实现：`backend/app/service.py` 的 `_execute()` 与 `backend/app/runtime.py` 的 `DeepAgentsAdapter.start()`。
+相关实现：`backend/app/project_memory.py`、`backend/app/service.py` 的 `_execute_inner()` 与 `backend/app/runtime.py` 的 `DeepAgentsAdapter.start()`。
 
 ## 4. `thread_id` 是什么？它知道目录吗？
 
@@ -100,7 +97,7 @@ Conversation.id -> RuntimeBinding.thread_id
 - 路径如何映射，是否使用虚拟根；
 - 未来是否改为 Docker、远程沙箱或内存文件系统。
 
-Deep Agents 的 `create_deep_agent()` 原生接收 `backend=`；当前 BaseChat 使用 `StateBackend` 并在模型调用前移除工具 schema。`project_path` 已被保存到 RunRequest，供后续受控工作区能力使用，而不是当前 BaseChat 的工具根目录。
+Deep Agents 的 `create_deep_agent()` 原生接收 `backend=`。BaseChat 使用 `StateBackend`，项目工作区 Run 根据权限选择对应的文件或 Shell backend。原生工具、内置工具、MCP 工具和子 Agent 工具按本次 Run 的有效配置装配。
 
 ```python
 backend = StateBackend()
@@ -122,40 +119,27 @@ agent = create_deep_agent(model=model, backend=backend, middleware=[no_tools_pol
 
 一次 Run 可能调用模型多次，也可能调用文件、Shell、Skill 或 MCP 工具；因此不能将 Run 等同于一次模型请求。
 
-## 7. 新会话会自动继承旧会话的内容吗？
+## 7. 新会话能否按需读取其他会话？
 
-### 当前实现：不会自动继承聊天语义
+Conversation 仍使用各自独立的 `thread_id` 和 checkpoint，不会自动合并或继承其他会话的完整聊天上下文。需要复用过去的讨论时，Run 可使用只读工具显式查询：
 
-同一 Project 的多个 Conversation 共享真实工程目录，因此都能看到同一份文件、Git 状态和后续 Artifact；但它们拥有不同的 `thread_id`，不会把旧会话完整聊天记录自动塞进新会话。
+- `list_conversations` 按项目列出会话 ID 和标题，不返回消息内容，支持游标分页并包含归档会话。
+- `read_conversation` 必须同时提供来源项目和会话 ID。`overview` 读取概览，`recent` 按指定消息数读取近期内容，`search` 按关键词或时间范围查询，`full_summary` 对来源会话原始消息分批总结并返回覆盖范围。
+- 全量总结受每轮批次数、字符数和共享 Run 输出预算限制。中断或预算不足时可用 `resume_summary` 继续，必须依据 `coverage.complete` 判断是否已覆盖全部消息。
+- 普通读取使用游标和片段偏移处理分页及超长消息。工具不会把完整历史自动注入当前上下文，也不会直接读取其他 checkpoint。
 
-这是有意设计：避免一个旧任务的长上下文、错误假设或敏感内容污染新任务。
-
-### 后续设计：Project 级记忆
-
-跨会话共享应由独立的 `ProjectMemory` 层完成，而不是共享或合并 `thread_id`。建议它保存经过筛选的项目事实、决策、约定、已知风险和任务摘要，并保留来源：
-
-```text
-ProjectMemory
-  project_id
-  kind: fact | decision | convention | task_summary | risk
-  content
-  source_conversation_id / source_run_id / artifact_id
-  status: candidate | approved | obsolete
-  related_paths / revision
-```
-
-新会话发起 Run 时，由 SDK 按 Project、当前任务和相关文件检索少量记忆，生成一个简短的项目上下文包后再交给 Agent。不要将整个项目全部聊天记录注入模型。
+桌面人工会话可以访问本机项目中的会话。Web 会话按当前账号拥有的项目和服务访问 Key 的项目范围授权，并在读取时再次校验。IM、定时任务和嵌入式 Agent 会话不自动获得跨会话读取工具。
 
 ## 8. 应把哪些东西当作“记忆”？
 
 | 类型 | 所属范围 | 是否应跨会话共享 |
 | --- | --- | --- |
-| 聊天原文、Agent checkpoint | Conversation | 否，默认隔离 |
-| 项目技术决策、编码约定、风险、待办摘要 | ProjectMemory | 是，按检索注入 |
+| 聊天原文、Agent checkpoint | Conversation | 默认隔离，需要时通过只读历史工具按需读取 |
+| 项目规则与用户明确记录的项目记忆 | Project 根目录 `AGENTS.md` | 每次 Run 自动加载；`## 项目记忆` 内容作为参考背景 |
 | 文件内容、Git 状态、当前 Diff | 用户真实工程目录 | 是，但每次以实时读取为准 |
 | API key、Token | 本地 Secret Store | 否，绝不作为模型记忆 |
 
-项目记忆不能替代真实文件状态。例如“接口在 `src/api.ts`”这类记忆必须带路径与版本/时间信息；实际 Run 仍应读取当前文件再作判断。
+项目记忆不能替代真实文件状态。例如“接口在 `src/api.ts`”这类记忆仍需由 Run 检查当前文件再作判断。`AGENTS.md` 由用户明确指示模型写入或使用通用文件工具修改，不存在单独的项目记忆写入工具。
 
 ## 9. Deep Agents、LangGraph 与 HydroAgent 分别负责什么？
 
@@ -191,7 +175,11 @@ ProjectMemory
 | 离线 Demo 模式（无需 API key 即可演示生命周期） | 已实现 |
 | 工具权限管理与原生工具挂载 | 已实现 |
 | Approval 审批链路（原生 interrupt → ApprovalCard → resume） | 已实现 |
-| Project 级共享语义记忆、自动提炼与检索注入 | 待建设 |
+| 根目录 `AGENTS.md` 自动加载，区分项目规则与 `## 项目记忆` | 已实现 |
+| 基于用户指令写入项目记忆 | 已实现，可通过通用文件工具编辑 `AGENTS.md` |
+| 同一项目及授权项目间按需列出/读取会话 | 已实现，只读工具和有界分批总结 |
+| 自动从对话提炼记忆、向量检索与用户级长期记忆 | 待建设 |
+| `list_available_tools` 当前 Run 工具清单 | 已实现，返回当前实际装配工具及有效审批状态 |
 | Skill M2 目录发现、安装管理与按需加载 | 已实现 |
 | 通用 Capability Registry / 版本化 Skill 懒装配 | 待建设 |
 | MCP Server 管理与按需连接 | 已完成 M3 基础版；已完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证 |

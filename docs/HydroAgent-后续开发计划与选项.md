@@ -155,6 +155,8 @@ OpenAI Chat Completions 仅在官方默认端点且未设置 `OPENAI_BASE_URL`�
 
 首批已在桌面和 Web 普通会话中接入 Skill/Agent/MCP 注册管理内置工具，覆盖列表、读取、安装或注册、更新和删除；同名 Skill/Agent 安装默认整包覆盖，同 ID MCP 注册默认覆盖。工具按当前项目或获授权的 global 范围操作；Web 普通用户无 global 权限，三个列表工具会将误传的 global 范围按当前项目处理。工具清单、安装来源和 MCP 凭证边界见[资源管理内置工具设计](HydroAgent-资源管理内置工具设计.md)。这不代表自然语言编写助手、试用/版本历史或市场分发已完成。
 
+项目 Run 已提供 `list_available_tools` 供模型读取本次 Run 实际装配的工具、来源和有效审批状态。它是运行时诊断工具，不提供 Agent Profile 创作界面或安装前试用流程。
+
 ### 阶段 A：Agent Profile 自定义与试用
 
 - 提供清楚的 Agent 创建/编辑入口，帮助用户编写身份、任务边界和工作方式，并选择已有 Skill 与 MCP 能力。

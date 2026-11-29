@@ -7,8 +7,6 @@ import { ComposerCapabilities } from "./ComposerCapabilities";
 import { ComposerInput } from "./ComposerInput";
 import { RealtimeVoiceButton } from "./RealtimeVoiceButton";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
-import { VoiceRecordButton } from "./VoiceRecordButton";
-import { useVoiceInput } from "./useVoiceInput";
 import { useRealtimeVoiceInput } from "./useRealtimeVoiceInput";
 import type { ComposerSessionState, ComposerSessionUpdater } from "./composer-types";
 import { useI18n } from "./i18n";
@@ -103,12 +101,6 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
   };
   const updateDraft = (next: string | ((current: string) => string)) => updateSessionState((current) => ({ ...current, draft: typeof next === "function" ? next(current.draft) : next }));
   const updatePendingImageAttachments = (next: MessageAttachment[] | ((current: MessageAttachment[]) => MessageAttachment[])) => updateSessionState((current) => ({ ...current, pendingImageAttachments: typeof next === "function" ? next(current.pendingImageAttachments || []) : next }));
-  const voice = useVoiceInput(conversationId, (text) => {
-    historyIndexRef.current = null;
-    draftBeforeHistoryRef.current = "";
-    setAttachmentError(null);
-    updateDraft((current) => current ? `${current.trimEnd()} ${text}` : text);
-  }, setAttachmentError);
   const realtimeVoice = useRealtimeVoiceInput(conversationId, (text) => {
     historyIndexRef.current = null;
     draftBeforeHistoryRef.current = "";
@@ -214,7 +206,7 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
   async function submit(event: FormEvent) {
     event.preventDefault();
     const content = draft.trim();
-    if ((!content && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0 || voice.busy) return;
+    if ((!content && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0) return;
     historyIndexRef.current = null;
     draftBeforeHistoryRef.current = "";
     updateDraft("");
@@ -316,10 +308,9 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
         <span>{realtimeVoice.phase === "requesting-microphone" ? t("chat.realtimeVoiceMicrophone") : realtimeVoice.phase === "starting" ? t("chat.realtimeVoiceStarting") : realtimeVoice.phase === "stopping" ? t("chat.realtimeVoiceFinishing") : t("chat.realtimeVoiceListening")}</span>
       </div>}
       <div className="composer-controls">
-        <RealtimeVoiceButton phase={realtimeVoice.phase} disabled={archived || sendingDisabled || attachmentUploadCount > 0 || voice.busy} start={realtimeVoice.start} stop={realtimeVoice.stop} />
-        <VoiceRecordButton key={conversationId} disabled={archived || sendingDisabled || attachmentUploadCount > 0 || realtimeVoice.phase !== "idle"} className="composer-btn" onFile={voice.transcribe} onError={setAttachmentError} onBusyChange={voice.onBusyChange} />
+        <RealtimeVoiceButton phase={realtimeVoice.phase} disabled={archived || sendingDisabled || attachmentUploadCount > 0} start={realtimeVoice.start} stop={realtimeVoice.stop} />
         <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onFocusDraft={() => textareaRef.current?.focus()} />
-          <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} reasoningLevels={reasoningLevels} modelDefaultReasoningLevel={modelDefaultReasoningLevel} reasoningLevelOverride={reasoningLevelOverride} onReasoningLevelChange={(level) => updateSessionState((current) => ({ ...current, reasoningLevelOverride: level }))} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop && !sendingDisabled} submitDisabled={sendingDisabled || (!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0 || voice.busy || realtimeVoice.phase !== "idle"} onCancel={onCancel} />
+          <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} reasoningLevels={reasoningLevels} modelDefaultReasoningLevel={modelDefaultReasoningLevel} reasoningLevelOverride={reasoningLevelOverride} onReasoningLevelChange={(level) => updateSessionState((current) => ({ ...current, reasoningLevelOverride: level }))} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop && !sendingDisabled} submitDisabled={sendingDisabled || (!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0 || realtimeVoice.phase !== "idle"} onCancel={onCancel} />
       </div>
     </div>
   </form>;

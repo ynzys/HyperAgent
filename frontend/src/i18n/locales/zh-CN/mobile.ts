@@ -165,7 +165,7 @@ export const mobile = {
   "mobile.requestFailed": "请求失败",
   "mobile.networkDisconnected": "网络连接已中断，正在等待恢复；任务可能仍在服务器执行。",
   "mobile.networkSyncing": "连接正在恢复，正在同步回复…",
-  "mobile.authenticationRequired": "登录状态已失效，请退出后重新登录。",
+  "mobile.authenticationRequired": "登录状态已失效，请重新登录。",
   "mobile.runFailed": "运行失败",
   "mobile.uploading": "正在上传...",
   "mobile.uploadFailed": "部分附件上传失败：{files}",

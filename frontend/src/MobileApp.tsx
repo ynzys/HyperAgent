@@ -1,5 +1,5 @@
-import { FormEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CalendarClock, Check, ChevronDown, ChevronRight, Code2, Download, Eye, File, Folder, FolderOpen, Hand, Keyboard, Mic, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, ShieldAlert, Square, Trash2, Upload, X } from "lucide-react";
+import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, CalendarClock, Check, ChevronDown, ChevronRight, Code2, Download, Eye, File, Folder, FolderOpen, Hand, Mic, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, ShieldAlert, Square, Trash2, Upload, X } from "lucide-react";
 import { api, ApiError, type AgentDescriptor, type Conversation, type McpServerDescriptor, type MessageAttachment, type ModelCatalog, type PermissionPolicy, type Profile, type Project, type ReasoningLevelOption, type ReasoningProtocol, type Schedule, type SkillDescriptor, type TreeItem, type VisionInputState, type WebAccount } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { CpuAiIcon } from "./CpuAiIcon";
@@ -19,8 +19,6 @@ import { PRODUCT_NAME, THEME_STORAGE_KEY, viteEnvName } from "./product";
 import { useMobileGestures } from "./useMobileGestures";
 import { MobileProjectManager } from "./MobileProjectManager";
 import { WebBillingSettings } from "./WebBillingSettings";
-import { VoiceRecordButton, type VoiceRecordControl } from "./VoiceRecordButton";
-import { useVoiceInput } from "./useVoiceInput";
 import { useRealtimeVoiceInput } from "./useRealtimeVoiceInput";
 import { RealtimeVoiceButton } from "./RealtimeVoiceButton";
 import { withRealtimeSpeechPreview } from "./realtime-speech-preview";
@@ -322,9 +320,27 @@ export function MobileApp() {
     return ids.map((modelId) => ({ profileId: profile.id, modelId }));
   }), [catalogs, profiles]);
 
-  const showError = (reason: unknown) => setError(reason instanceof ApiError && reason.status === 401
-    ? t("mobile.authenticationRequired")
-    : reason instanceof Error ? reason.message : t("mobile.requestFailed"));
+  function clearSession(message = "") {
+    workspaceVersion.current++;
+    fileRequestVersion.current++;
+    uploadVersion.current++;
+    projectIdRef.current = "";
+    setProjectId(""); setAccount(null); chat.reset();
+    setProjects([]); setProfiles([]); setCatalogs({}); setChoice(null);
+    setPermission(null); setConversationPermission(null); setAgents([]); setSkills([]); setMcpServers([]); setPreferences(EMPTY_PREFERENCES);
+    setDraft(""); setAttachments([]); setUploading(false); setPath(""); setTreeItems([]); setFilePreview(null);
+    setFilePreviewHtmlSource(false); setProjectManagerOpen(false); setConversationMenuOpen(false); setRenameDialogOpen(false);
+    setDeleteTarget(null); setScheduleDialogOpen(false); setConversationSchedule(null); setAttachmentsConversationId(null);
+    setMfaChallenge(""); setMfaCode(""); setPassword(""); setPasswordConfirm(""); setNotice(""); setError(message); setScreen("chats"); setBusy(false);
+  }
+
+  const showError = (reason: unknown) => {
+    if (reason instanceof ApiError && reason.status === 401) {
+      clearSession(t("mobile.authenticationRequired"));
+      return;
+    }
+    setError(reason instanceof Error ? reason.message : t("mobile.requestFailed"));
+  };
 
   async function refreshChats() {
     if (!projectId || refreshingConversations) return;
@@ -530,7 +546,7 @@ export function MobileApp() {
       }
       setNotice(t("mobile.modelSaved"));
     } catch (reason) {
-      if (conversationId) setModelChangeError(reason instanceof Error ? reason.message : t("mobile.requestFailed"));
+      if (conversationId && !(reason instanceof ApiError && reason.status === 401)) setModelChangeError(reason instanceof Error ? reason.message : t("mobile.requestFailed"));
       else showError(reason);
     } finally {
       if (conversationId) setChangingConversationModel(false);
@@ -601,9 +617,6 @@ export function MobileApp() {
     finally { setBusy(false); }
   }
 
-  const voice = useVoiceInput(screen === "chat" ? detail?.conversation.id : null, (text) => {
-    setDraft((current) => current ? `${current.trimEnd()} ${text}` : text);
-  }, setError);
   const realtimeVoice = useRealtimeVoiceInput(screen === "chat" ? detail?.conversation.id : null, (text) => {
     setDraft((current) => current ? `${current}${/\s$/.test(current) ? "" : " "}${text}` : text);
   }, setError, true);
@@ -615,46 +628,6 @@ export function MobileApp() {
     textarea.style.height = `${Math.min(Math.max(textarea.scrollHeight, 44), 128)}px`;
     if (realtimeVoice.interim) textarea.scrollTop = textarea.scrollHeight;
   }, [draft, realtimeVoice.interim, screen]);
-  const voiceRecordControlRef = useRef<VoiceRecordControl | null>(null);
-  const voiceHoldRef = useRef<{ pointerId: number; x: number; y: number; active: boolean; realtime: boolean; timer?: ReturnType<typeof setTimeout> } | null>(null);
-
-  function finishVoiceHold(cancel = false) {
-    const hold = voiceHoldRef.current;
-    if (!hold) return;
-    clearTimeout(hold.timer);
-    voiceHoldRef.current = null;
-    if (!hold.active) return;
-    if (hold.realtime) {
-      void realtimeVoice.stop(cancel).finally(() => {
-        if (!cancel) requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".mobile-composer textarea")?.focus());
-      });
-    } else {
-      void voiceRecordControlRef.current?.stop(cancel);
-    }
-  }
-
-  function beginVoiceHold(event: PointerEvent<HTMLDivElement>) {
-    if (voice.voiceMode || voice.busy || realtimeVoice.phase !== "idle" || running || uploading || !detail || voiceHoldRef.current || event.button !== 0 || event.isPrimary === false || !(event.target instanceof HTMLTextAreaElement)) return;
-    const area = event.currentTarget;
-    const input = event.target;
-    const hold = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, active: false, realtime: false, timer: undefined as ReturnType<typeof setTimeout> | undefined };
-    voiceHoldRef.current = hold;
-    hold.timer = setTimeout(() => {
-      if (voiceHoldRef.current !== hold) return;
-      hold.active = true;
-      area.setPointerCapture?.(hold.pointerId);
-      input.blur();
-      hold.realtime = realtimeVoice.available;
-      if (hold.realtime) {
-        void realtimeVoice.start();
-      } else {
-        voice.setVoiceMode(true);
-        void voiceRecordControlRef.current?.start();
-      }
-    }, 350);
-  }
-
-  useEffect(() => () => finishVoiceHold(true), [screen, detail?.conversation.id]);
   useEffect(() => {
     if (realtimeVoice.phase === "idle") return;
     const stop = () => { void realtimeVoice.stop(false); };
@@ -670,7 +643,7 @@ export function MobileApp() {
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
     const content = draft.trim();
-    if ((!content && !attachments.length) || !detail || running || uploading || voice.busy || realtimeVoice.phase !== "idle") return;
+    if ((!content && !attachments.length) || !detail || running || uploading || realtimeVoice.phase !== "idle") return;
     const refs = [...preferences.mcpRefs, ...(preferences.webSearch ? ["builtin:web-access"] : []), ...(preferences.agent ? [`agent:${preferences.agent}`] : [])];
     const skill = skills.find((item) => `${item.scope}/${item.name}` === preferences.skill);
     const prompt = `${skill ? `/skill ${preferences.skill}\n` : ""}${content}`;
@@ -815,18 +788,11 @@ export function MobileApp() {
     setBusy(true);
     try {
       await api.webAuth.logout();
-      workspaceVersion.current++; fileRequestVersion.current++; uploadVersion.current++;
-      projectIdRef.current = "";
-      setProjectId(""); setAccount(null); chat.reset();
-      setProjects([]); setProfiles([]); setCatalogs({}); setChoice(null);
-      setPermission(null); setConversationPermission(null); setAgents([]); setSkills([]); setMcpServers([]); setPreferences(EMPTY_PREFERENCES);
-      setDraft(""); setAttachments([]); setUploading(false); setPath(""); setTreeItems([]); setFilePreview(null);
-      setProjectManagerOpen(false); setConversationMenuOpen(false); setRenameDialogOpen(false);
-      setDeleteTarget(null); setScheduleDialogOpen(false); setConversationSchedule(null); setAttachmentsConversationId(null);
-      setMfaChallenge(""); setMfaCode(""); setPassword(""); setNotice(""); setError(""); setScreen("chats");
+    } catch {
+      // The local session must still be cleared when the server session has expired.
     }
-    catch (reason) { showError(reason); }
-    finally { setBusy(false); }
+    clearSession();
+    setBusy(false);
   }
 
   const apiOrigin = (() => {
@@ -912,16 +878,8 @@ export function MobileApp() {
       {error && <div className="mobile-inline-error" role="alert">{error}<button type="button" aria-label="Dismiss" onClick={() => setError("")}><X size={16} /></button></div>}
       <form className="mobile-composer" onSubmit={(event) => void sendMessage(event)}>
         <input ref={attachmentInputRef} className="mobile-file-input" type="file" multiple accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,.txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx,.pptx,.mp3,.wav,.mp4" onChange={(event) => void addAttachments(event.target.files)} />
-        <div className="mobile-composer-input" data-mobile-no-gesture onPointerDown={beginVoiceHold}
-          onPointerMove={(event) => { const hold = voiceHoldRef.current; if (hold && event.pointerId === hold.pointerId && !hold.active && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 10) finishVoiceHold(true); }}
-          onPointerUp={(event) => { if (voiceHoldRef.current?.pointerId === event.pointerId) { if (voiceHoldRef.current.active) event.preventDefault(); finishVoiceHold(); } }}
-          onPointerCancel={(event) => { if (voiceHoldRef.current?.pointerId === event.pointerId) finishVoiceHold(true); }}
-          onLostPointerCapture={(event) => { if (event.target === event.currentTarget && voiceHoldRef.current?.pointerId === event.pointerId) finishVoiceHold(true); }}
-          onContextMenu={(event) => { if (voiceHoldRef.current || voice.voiceMode) event.preventDefault(); }}>
-          <div hidden={!voice.voiceMode}><VoiceRecordButton key={detail?.conversation.id} controlRef={voiceRecordControlRef} showLabel className="composer-voice-area" disabled={running || uploading || !detail} onFile={voice.transcribe} onError={setError} onBusyChange={voice.onBusyChange} /></div>
-          {!voice.voiceMode && (
-            <textarea ref={mobileComposerTextareaRef} aria-label={t("mobile.messagePlaceholder")} placeholder={running ? t("mobile.generating") : t("chat.inputPlaceholder")} value={withRealtimeSpeechPreview(draft, realtimeVoice.interim)} onChange={(event) => setDraft(event.target.value)} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} disabled={running || !detail} readOnly={realtimeVoice.phase !== "idle"} rows={1} />
-          )}
+        <div className="mobile-composer-input" data-mobile-no-gesture>
+          <textarea ref={mobileComposerTextareaRef} aria-label={t("mobile.messagePlaceholder")} placeholder={running ? t("mobile.generating") : t("chat.inputPlaceholder")} value={withRealtimeSpeechPreview(draft, realtimeVoice.interim)} onChange={(event) => setDraft(event.target.value)} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} disabled={running || !detail} readOnly={realtimeVoice.phase !== "idle"} rows={1} />
       {(attachments.length > 0 || uploading) && <div className="mobile-attachment-strip">{attachments.map((item) => <span key={item.id}>{(item.kind === "image" || item.media_type.startsWith("image/")) && <img src={api.attachmentBlobUrl(item.id)} alt={item.original_name} />}<span>{item.original_name}</span><button type="button" aria-label={t("mobile.removeAttachment", { name: item.original_name })} onClick={() => setAttachments((current) => current.filter((attachment) => attachment.id !== item.id))}><X size={14} /></button></span>)}{uploading && <span>{t("mobile.uploading")}</span>}</div>}
         </div>
         <div className="mobile-composer-controls">
@@ -936,9 +894,8 @@ export function MobileApp() {
           </div>}
         </div>
 
-        <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} onClick={() => attachmentInputRef.current?.click()} disabled={running || uploading || voice.busy || realtimeVoice.phase !== "idle" || !detail}><Plus size={19} /></button>
-        <RealtimeVoiceButton phase={realtimeVoice.phase} className="mobile-icon-button" disabled={!realtimeVoice.available || running || uploading || voice.busy || voice.voiceMode || !detail} unavailable={!realtimeVoice.available} start={realtimeVoice.start} stop={realtimeVoice.stop} />
-        <button className="mobile-icon-button" type="button" aria-label={t(voice.voiceMode ? "chat.textInput" : "chat.voiceInput")} aria-pressed={voice.voiceMode} disabled={running || uploading || voice.busy || realtimeVoice.phase !== "idle" || !detail} onClick={() => voice.setVoiceMode(!voice.voiceMode)}>{voice.voiceMode ? <Keyboard size={18} /> : <Mic size={18} />}</button>
+        <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} onClick={() => attachmentInputRef.current?.click()} disabled={running || uploading || realtimeVoice.phase !== "idle" || !detail}><Plus size={19} /></button>
+        <RealtimeVoiceButton phase={realtimeVoice.phase} className="mobile-icon-button" disabled={!realtimeVoice.available || running || uploading || !detail} unavailable={!realtimeVoice.available} holdToTalk start={realtimeVoice.start} stop={realtimeVoice.stop} />
         {reasoningLevels.length > 0 && <label className="mobile-reasoning-picker">
           <CpuAiIcon size={16} aria-hidden="true" />
           <select aria-label={t("chat.reasoningLevel")} value={reasoningLevelOverride} disabled={running || !detail} onChange={(event) => {
@@ -951,7 +908,7 @@ export function MobileApp() {
           </select>
         </label>}
         <span className="mobile-composer-spacer" />
-        {running ? <button className="mobile-send-button stop" type="button" aria-label={t("mobile.stopResponse")} onClick={() => void cancelRun()}><Square size={16} fill="currentColor" /></button> : <button className="mobile-send-button" type="submit" aria-label={t("mobile.sendMessage")} disabled={(!draft.trim() && !attachments.length) || uploading || voice.busy || realtimeVoice.phase !== "idle" || !detail}><Send size={18} /></button>}
+        {running ? <button className="mobile-send-button stop" type="button" aria-label={t("mobile.stopResponse")} onClick={() => void cancelRun()}><Square size={16} fill="currentColor" /></button> : <button className="mobile-send-button" type="submit" aria-label={t("mobile.sendMessage")} disabled={(!draft.trim() && !attachments.length) || uploading || realtimeVoice.phase !== "idle" || !detail}><Send size={18} /></button>}
         </div>
       </form>
 

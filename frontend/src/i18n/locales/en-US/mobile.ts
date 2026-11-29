@@ -165,7 +165,7 @@ export const mobile = {
   "mobile.requestFailed": "Request failed",
   "mobile.networkDisconnected": "Connection lost. Waiting to reconnect; the task may still be running on the server.",
   "mobile.networkSyncing": "Reconnecting and syncing the reply…",
-  "mobile.authenticationRequired": "Your session has expired. Please sign out and sign in again.",
+  "mobile.authenticationRequired": "Your session has expired. Please sign in again.",
   "mobile.runFailed": "The run failed",
   "mobile.uploading": "Uploading...",
   "mobile.uploadFailed": "Some attachments failed to upload: {files}",

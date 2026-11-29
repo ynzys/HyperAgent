@@ -14,14 +14,22 @@ $capacitorConfig = Join-Path $PocRoot "capacitor.config.json"
 $capacitorCli = Join-Path $PocRoot "node_modules\@capacitor\cli\bin\capacitor"
 $productConfig = Get-Content -LiteralPath (Join-Path $repoRoot "product.config.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 
-Copy-Item (Join-Path $PSScriptRoot "package.json") $packageJson -Force
-Copy-Item (Join-Path $PSScriptRoot "package-lock.json") $packageLock -Force
+$sourcePackageJson = Join-Path $PSScriptRoot "package.json"
+$sourcePackageLock = Join-Path $PSScriptRoot "package-lock.json"
+$dependenciesChanged = -not (Test-Path $packageJson) -or -not (Test-Path $packageLock)
+if (-not $dependenciesChanged) {
+  $dependenciesChanged = (Get-FileHash -LiteralPath $sourcePackageJson).Hash -ne (Get-FileHash -LiteralPath $packageJson).Hash -or
+    (Get-FileHash -LiteralPath $sourcePackageLock).Hash -ne (Get-FileHash -LiteralPath $packageLock).Hash
+}
+
+Copy-Item $sourcePackageJson $packageJson -Force
+Copy-Item $sourcePackageLock $packageLock -Force
 Copy-Item (Join-Path $PSScriptRoot "capacitor.config.json") $capacitorConfig -Force
 $config = Get-Content -LiteralPath $capacitorConfig -Raw -Encoding UTF8 | ConvertFrom-Json
 $config.appName = $productConfig.productName
 $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $capacitorConfig -Encoding UTF8
 
-if (-not (Test-Path $capacitorCli)) {
+if ($dependenciesChanged -or -not (Test-Path $capacitorCli)) {
   & npm.cmd ci --prefix $PocRoot
   if ($LASTEXITCODE -ne 0) { throw "Capacitor dependency install failed with exit code $LASTEXITCODE" }
 }

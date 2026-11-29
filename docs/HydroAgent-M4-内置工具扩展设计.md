@@ -39,6 +39,8 @@ DeepAgentsAdapter
 - `BuiltinToolCatalog` 仅接受应用组合期显式注册的 `builtin:<name>` 工厂；不扫描用户目录、不加载第三方 Python 代码。
 - `WebProvider` 每个 Run 新建一个只读 HTTP client，不共享搜索计数或连接状态。
 
+`list_available_tools` 是 Runtime 在项目 Run 中额外装配的只读诊断工具，不属于某个 `builtin:*` capability，也不由 `BuiltinToolCatalog` 注册。它报告本次父 Agent 实际装配的工具、来源和按当前权限生效的审批状态。Deep Agents 原生工具也纳入清单；自定义 delegate Run 会列出父 Agent 可用的 `task`。BaseChat 不提供此工具。Agent manifest 所需的能力 ID 仍由 Agent 管理工具 `list_builtin_capabilities` 查询，两者用途不同。
+
 这个最小 catalog 是未来 first-party 内置工具的扩展点。新增工具只需以显式 factory 注册并返回 `ToolBundle`；当前不引入动态插件、工具市场或通用 Provider registry。
 
 ## 3. 当前工具合同

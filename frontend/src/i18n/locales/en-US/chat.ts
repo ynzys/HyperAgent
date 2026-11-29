@@ -10,6 +10,8 @@ export const chat = {
   "chat.realtimeVoiceShortcutHint": "Click the microphone to start or finish live dictation, or hold Ctrl+Shift and release to finish.",
   "chat.realtimeVoiceStart": "Start live voice input",
   "chat.realtimeVoiceStop": "Stop live voice input",
+  "chat.realtimeVoiceHold": "Hold to start live voice input",
+  "chat.realtimeVoiceRelease": "Release to finish live voice input",
   "chat.realtimeVoiceUnavailable": "Enable QwenCloud real-time speech in settings first",
   "chat.textInput": "Text input",
   "chat.voiceInput": "Voice input",

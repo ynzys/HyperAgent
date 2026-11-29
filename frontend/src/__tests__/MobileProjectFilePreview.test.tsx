@@ -27,6 +27,16 @@ describe("mobile project file preview", () => {
     expect(content).not.toHaveBeenCalled();
   });
 
+  it("uses the touch zoom viewer for project images", async () => {
+    vi.spyOn(api, "fetchBinaryUrl").mockResolvedValue(new Blob(["image-bytes"], { type: "image/png" }));
+    render(<I18nProvider><MobileProjectFilePreview file={file("photo.png")} htmlSource={false} /></I18nProvider>);
+
+    expect(await screen.findByRole("img", { name: "photo.png" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "图片缩放" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "放大图片" })).toBeInTheDocument();
+    expect(document.querySelector(".attachment-image-viewport")).toBeInTheDocument();
+  });
+
   it("sandboxes HTML and lets the user inspect its source", async () => {
     vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "index.html", name: "index.html", media_type: "text/html", content: "<h1>Preview</h1>", revision: "r1", encoding: "utf-8" });
     const { rerender } = render(<I18nProvider><MobileProjectFilePreview file={file("index.html")} htmlSource={false} /></I18nProvider>);

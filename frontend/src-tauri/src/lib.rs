@@ -386,14 +386,7 @@ async fn preview_webview_layout(
 
     if let Some(previous_active) = previous_active {
         previous_active
-            .set_bounds(Rect {
-                position: LogicalPosition::new(
-                    PARKED_PREVIEW_COORDINATE,
-                    PARKED_PREVIEW_COORDINATE,
-                )
-                .into(),
-                size: LogicalSize::new(1.0, 1.0).into(),
-            })
+            .hide()
             .map_err(|error| error.to_string())?;
     }
 
@@ -404,17 +397,11 @@ async fn preview_webview_layout(
                 size: LogicalSize::new(width, height).into(),
             })
             .map_err(|error| error.to_string())?;
-        webview.set_zoom(zoom).map_err(|error| error.to_string())
+        webview.set_zoom(zoom).map_err(|error| error.to_string())?;
+        webview.show().map_err(|error| error.to_string())
     } else {
         webview
-            .set_bounds(Rect {
-                position: LogicalPosition::new(
-                    PARKED_PREVIEW_COORDINATE,
-                    PARKED_PREVIEW_COORDINATE,
-                )
-                .into(),
-                size: LogicalSize::new(1.0, 1.0).into(),
-            })
+            .hide()
             .map_err(|error| error.to_string())
     }
 }

@@ -827,6 +827,28 @@ describe("PreviewRail", () => {
     expect(nativePreview.invoke.mock.calls.filter(([command]) => command === "preview_webview_create")).toHaveLength(1);
   });
 
+  it("keeps the native HTML preview visible while a resource context menu is open", async () => {
+    nativePreview.enabled = true;
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "index.html", path: "index.html", kind: "file" }] });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "index.html", name: "index.html", media_type: "text/html", content: "<h1>Preview</h1>", revision: "1" });
+    vi.spyOn(api, "resourcePreviewUrl").mockReturnValue("https://preview.example/index.html");
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("resource-web")
+        ? { x: 480, y: 160, width: 320, height: 420 } as DOMRect
+        : { x: 0, y: 0, width: 320, height: 420 } as DOMRect;
+    });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "index.html" }));
+    await waitFor(() => expect(nativePreview.invoke).toHaveBeenCalledWith("preview_webview_layout", expect.objectContaining({ visible: true })));
+    nativePreview.invoke.mockClear();
+
+    fireEvent.contextMenu(document.querySelector<HTMLButtonElement>('.resource-tree-row[title="index.html"]')!);
+
+    expect(await screen.findByRole("menu", { name: "Actions for index.html" })).toBeInTheDocument();
+    expect(nativePreview.invoke).not.toHaveBeenCalledWith("preview_webview_layout", expect.objectContaining({ visible: false }));
+  });
+
   it("zooms the active web tab without affecting its address or other tabs", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "about:blank" });

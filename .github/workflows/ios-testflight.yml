@@ -1,6 +1,9 @@
-name: HydroAgent iOS TestFlight
+name: HydroAgent iOS release
 
 on:
+  push:
+    tags:
+      - "ios-v*"
   workflow_dispatch:
     inputs:
       version:
@@ -9,7 +12,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-and-upload:
@@ -23,7 +26,6 @@ jobs:
       APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
       APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
       APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-      IOS_APP_VERSION: ${{ inputs.version }}
       IOS_API_URL: https://ha.myseek.fun
     steps:
       - uses: actions/checkout@v5
@@ -33,6 +35,31 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+
+      - name: Resolve iOS version
+        id: resolve-version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ ! "$RELEASE_TAG" =~ ^ios-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+              echo "Invalid iOS release tag: $RELEASE_TAG" >&2
+              exit 1
+            fi
+            version="${BASH_REMATCH[1]}"
+          else
+            version="$INPUT_VERSION"
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "iOS version must be MAJOR.MINOR.PATCH: $version" >&2
+            exit 1
+          fi
+          echo "IOS_APP_VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Validate Apple signing credentials
         shell: bash
@@ -100,7 +127,14 @@ jobs:
 
       - uses: actions/upload-artifact@v5
         with:
-          name: hydroagent-ios-${{ inputs.version }}
-          path: .build/ios-release/HydroAgent-iOS-${{ inputs.version }}.ipa
+          name: hydroagent-ios-${{ steps.resolve-version.outputs.version }}
+          path: .build/ios-release/HydroAgent-iOS-${{ steps.resolve-version.outputs.version }}.ipa
           if-no-files-found: error
           retention-days: 7
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/ios-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: .build/ios-release/HydroAgent-iOS-${{ steps.resolve-version.outputs.version }}.ipa
+          generate_release_notes: true

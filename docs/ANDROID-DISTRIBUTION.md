@@ -1,6 +1,6 @@
-# HydroAgent Android Distribution
+# HydroAgent Mobile App Distribution
 
-Android releases use a separate workflow and OSS namespace from desktop and Web releases.
+Android and iOS mobile release instructions are collected here. Android uses a tagged release workflow and public APK distribution. iOS uses an `ios-vX.Y.Z` release tag, publishes the signed IPA to GitHub Releases, and uploads the build to TestFlight. iOS releases do not upload to OSS.
 
 - Release tags: `android-vX.Y.Z`
 - Signed APK: GitHub Release asset `HydroAgent-Android-X.Y.Z.apk`
@@ -51,3 +51,26 @@ In-app installation is disabled in debug builds. Debug and release APKs use diff
 Open the stable download page on the phone and tap the download button. Open the completed APK from the browser download notification, or find it under Downloads in the file manager. If Android blocks installation, open Settings from its prompt, allow installs from that browser/file manager, return to the installer and tap Install. Android always requires this system confirmation; a web page cannot silently install an APK.
 
 The app previously installed by USB debugging uses a different debug signature. Uninstall that build once before the first formal APK install; this clears local login state and preferences, while server-side projects and messages remain. Later APKs signed with the release keystore can upgrade in place and preserve app-local data.
+
+## iOS TestFlight
+
+For a formal iOS release, push an annotated tag in `ios-vX.Y.Z` format from the release commit. The workflow builds a signed IPA, uploads it to App Store Connect TestFlight, and attaches the IPA to a GitHub Release. It does not upload to OSS or submit the app for public App Store release. TestFlight processing and tester availability are managed in App Store Connect.
+
+```powershell
+git tag -a ios-vX.Y.Z RELEASE_COMMIT -m "HydroAgent iOS X.Y.Z"
+git push origin ios-vX.Y.Z
+```
+
+For a non-tagged build, dispatch `HydroAgent iOS release` from GitHub Actions and enter a marketing version in `X.Y.Z` format. The IPA is uploaded to TestFlight and retained as a workflow artifact for 7 days. A manually dispatched run does not create a GitHub Release.
+
+Configure these repository Actions secrets before dispatching the workflow:
+
+- `IOS_APPLE_TEAM_ID`: Apple Developer team ID
+- `IOS_CERTIFICATE_P12_BASE64`: base64-encoded Apple Distribution certificate in PKCS#12 format
+- `IOS_CERTIFICATE_PASSWORD`: password for the PKCS#12 certificate
+- `IOS_PROVISIONING_PROFILE_BASE64`: base64-encoded App Store provisioning profile for `com.hydroagent.mobile`
+- `APPLE_API_KEY_ID`: App Store Connect API key ID
+- `APPLE_API_ISSUER`: App Store Connect issuer ID
+- `APPLE_API_KEY_P8`: base64-encoded App Store Connect API private key
+
+The iOS build uses `https://ha.myseek.fun` and the version entered at dispatch time. The iOS bundle identifier is `com.hydroagent.mobile`. `CURRENT_PROJECT_VERSION` is set to the GitHub Actions run ID, so each workflow run gets a distinct build number. Keep the distribution certificate, provisioning profile, and API key available for subsequent uploads.

@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.88] - 2026-11-29（iOS App）
+
+- 将 iOS API 主机加入 `WKAppBoundDomains`，改善 WKWebView 的会话 Cookie 保留。
+
 ## [0.2.91] - 2026-11-29（Web）
 
 - 修复 iOS Capacitor WebView 登录时缺少 CSRF Cookie 导致的验证失败。

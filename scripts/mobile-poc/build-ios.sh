@@ -63,16 +63,27 @@ vite_prefix="VITE_$(python3 -c 'import json, sys; print(json.load(open(sys.argv[
 app_icon_dir="$poc_root/ios/App/App/Assets.xcassets/AppIcon.appiconset"
 cp "$repo_root/scripts/mobile-poc/ios-app-icon.png" "$app_icon_dir/AppIcon-512@2x.png"
 
-python3 - "$poc_root/ios/App/App/Info.plist" "$version" <<'PY'
+python3 - "$poc_root/ios/App/App/Info.plist" "$version" "$api_origin" <<'PY'
 import plistlib
 import sys
+from urllib.parse import urlsplit
 
-path, version = sys.argv[1:]
+path, version, api_origin = sys.argv[1:]
+api_hostname = urlsplit(api_origin).hostname
+if not api_hostname:
+    raise SystemExit("IOS_API_URL must include a valid hostname.")
+
 with open(path, "rb") as source:
     info = plistlib.load(source)
 info["NSMicrophoneUsageDescription"] = "HydroAgent uses the microphone when you record a voice message."
 info["CFBundleShortVersionString"] = version
 info["ITSAppUsesNonExemptEncryption"] = False
+app_bound_domains = info.get("WKAppBoundDomains", [])
+if not isinstance(app_bound_domains, list):
+    raise SystemExit("WKAppBoundDomains must be an array.")
+if api_hostname not in app_bound_domains:
+    app_bound_domains.append(api_hostname)
+info["WKAppBoundDomains"] = app_bound_domains
 with open(path, "wb") as destination:
     plistlib.dump(info, destination)
 PY

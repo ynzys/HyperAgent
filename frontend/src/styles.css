@@ -124,6 +124,14 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 
 .shell.shell-hidden { display: none; }
 
+.shell:has(> .notice) {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.shell:has(> .notice) > .pane-resizer {
+  grid-row: 1 / 2;
+}
+
 .runtime-startup {
   position: fixed;
   inset: 0;
@@ -476,10 +484,11 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .settings-toggle:disabled { cursor: not-allowed; opacity: .45; }
 
 .notice {
-  position: fixed;
-  right: calc(var(--preview-width, 0px) + 20px);
-  bottom: 20px;
-  max-width: min(420px, calc(100vw - var(--preview-width, 0px) - 40px));
+  grid-area: 2 / 1 / 3 / -1;
+  justify-self: end;
+  max-width: 420px;
+  min-width: 0;
+  margin: 0 20px 12px;
   padding: 11px;
   display: flex;
   align-items: center;
@@ -501,7 +510,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   white-space: nowrap;
 }
 
-.notice > span { min-width: 0; flex: 1 1 auto; }
+.notice > span { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
 
 .modal-backdrop {
   position: fixed;

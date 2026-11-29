@@ -14,7 +14,7 @@
 
 .shell.preview-maximized .preview-rail.open {
   grid-column: 1 / -1;
-  grid-row: 1;
+  grid-row: 1 / 2;
   position: absolute;
   inset: 0 0 0 var(--sidebar-width);
   z-index: 50;

@@ -1,14 +1,15 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.2.95` 是 `0.2.0` 运行时基线上的补丁版本；Android App 与官网使用独立版本通道。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.2.96` 是 `0.2.0` 运行时基线上的补丁版本；Android App、iOS App 与官网使用独立版本通道。
 
 ## 当前基线
 
-- 当前桌面/Web 源码版本：`0.2.95`
-- 当前 Android App 版本：`0.2.87`
-- 当前 iOS App 版本：`0.2.93`
+- 当前桌面/Web 源码版本：`0.2.96`
+- 当前 Android App 版本：`0.2.88`
+- 当前 iOS App 版本：`0.2.94`
 - iOS App 使用独立版本标签 `ios-vX.Y.Z`；正式发布记录见 GitHub Release，IPA 同时上传至 TestFlight。
 - 当前官网版本：`0.1.8`
+- 桌面版 `v0.2.96`、Web/Linux `web-v0.2.96`、Android App `android-v0.2.88` 与 iOS App `ios-v0.2.94` 由同一提交触发发布；桌面/Web 统一版本递增，移动 App 使用各自独立版本通道。
 - 发布基线提交：`5ba2cb0a2d6edf169d380f258cd33fd435c77d92`（桌面/Web `0.2.83` 发布记录已核验）。
 - Web 发布 tag：`web-v0.2.87`（提交 `5affa4cf666037cf2882f4c2401e6289088def8d`；CI run [46028119730](https://github.com/ynzys/HydroAgent/actions/runs/46028119730) 成功；前后端测试、Linux x86_64/aarch64 构建与冒烟、GitHub Release 和 OSS 清单已核验）。
 - Web tag `web-v0.2.88` 的 CI run [46170502773](https://github.com/ynzys/HydroAgent/actions/runs/46170502773) 在 3 项过期前端测试断言上失败，未创建 GitHub Release 或发布 OSS 包；测试断言修正后使用新版本 tag。

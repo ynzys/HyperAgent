@@ -489,7 +489,9 @@ def test_parent_and_child_share_mcp_session_with_independent_tool_views(tmp_path
     assert approvals == (expected_approvals if controlled else [])
     child, parent = captured[-2:]
     assert {tool.name for tool in child["tools"]} == {shared_name, child_only}
-    expected_parent = {shared_name, parent_only, "mcp__project__parent-extra__inspect"} if parent_selected else set()
+    expected_parent = {"list_available_tools"}
+    if parent_selected:
+        expected_parent.update({shared_name, parent_only, "mcp__project__parent-extra__inspect"})
     assert {tool.name for tool in parent["tools"]} == expected_parent
     assert calls == ([shared_name] if parent_selected else []) + [shared_name, child_only]
     if parent_selected:

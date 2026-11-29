@@ -458,7 +458,7 @@ def test_direct_agent_uses_frozen_instructions_declared_tools_and_verified_scrip
     assert str(script_root.resolve()) in captured["agent"]["system_prompt"]
     assert "Do not use shell heredocs" in captured["agent"]["system_prompt"]
     assert captured["agent"]["subagents"] == []
-    assert [tool.name for tool in captured["agent"]["tools"]] == ["declared_tool"]
+    assert [tool.name for tool in captured["agent"]["tools"]] == ["declared_tool", "list_available_tools"]
     assert captured["backend"]["env"][env_name("AGENT_ROOT")] == str(script_root)
     native_policy = next(
         item
@@ -594,12 +594,15 @@ def test_delegate_agent_is_an_optional_task_subagent_with_parent_tools(tmp_path:
     assert "Frozen delegate instructions." in specialist["system_prompt"]
     assert "run_agent_script" in specialist["system_prompt"]
     assert any(type(item).__name__ == "AgentTurnLimitMiddleware" for item in specialist["middleware"])
-    assert [tool.name for tool in parent["tools"]] == ["parent_tool"]
+    assert [tool.name for tool in parent["tools"]] == ["parent_tool", "list_available_tools"]
     assert parent["checkpointer"] is not None
     assert parent["subagents"][0]["name"] == "industry-intelligence"
     assert parent["subagents"][0]["runnable"] is not None
     assert [item["_gp_enabled"] for item in created_agents] == [False, False]
     assert "Delegate the user request exactly once" not in parent["system_prompt"]
+    tool_list = next(tool for tool in parent["tools"] if tool.name == "list_available_tools")
+    listed_tools = json.loads(tool_list.invoke({}))["tools"]
+    assert any(item["name"] == "task" and item["source"] == "native" for item in listed_tools)
 
     def filtered_tool_names(middleware, tools):
         model_request = SimpleNamespace(
@@ -783,7 +786,7 @@ def test_delegate_mode_compiles_multiple_specialists_without_tool_leakage(tmp_pa
     assert "Create a designed HTML slideshow." in second["system_prompt"]
     assert [item["name"] for item in parent["subagents"]] == ["html-slide-simple", "html-slide-designer"]
     assert all(item["runnable"] is not None for item in parent["subagents"])
-    assert [tool.name for tool in parent["tools"]] == ["parent_tool"]
+    assert [tool.name for tool in parent["tools"]] == ["parent_tool", "list_available_tools"]
 
 
 def test_delegated_agent_only_exposes_frozen_read_only_resources():
@@ -3278,6 +3281,29 @@ def test_mcp_tools_require_approval_unless_the_run_has_full_access():
     assert web_full_access.execute is PermissionDecision.DENY
 
 
+def test_available_tools_reports_effective_external_approval_state():
+    publisher_tool = SimpleNamespace(name="publish_website", description="Publish a website.")
+    bundle = ToolBundle.from_tools([publisher_tool], source="builtin", requires_approval=True)
+
+    full_access_policy = permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
+    full_access_approvals = runtime._effective_tool_approval_names(
+        full_access_policy, bundle, frozenset(), full_access_resume=False,
+    )
+    full_access_list = json.loads(runtime._available_tools_tool(
+        bundle, native_tool_names=frozenset(), approval_names=full_access_approvals,
+    ).invoke({}))["tools"]
+    assert full_access_list[0]["requires_approval"] is False
+
+    controlled_policy = permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
+    controlled_approvals = runtime._effective_tool_approval_names(
+        controlled_policy, bundle, frozenset(), full_access_resume=False,
+    )
+    controlled_list = json.loads(runtime._available_tools_tool(
+        bundle, native_tool_names=frozenset(), approval_names=controlled_approvals,
+    ).invoke({}))["tools"]
+    assert controlled_list[0]["requires_approval"] is True
+
+
 def test_agent_script_approval_tracks_the_independent_script_policy():
     runner = SimpleNamespace(name="run_agent_script")
     controlled = ToolBundle.from_tools([runner], source="builtin", requires_approval=True)
@@ -4087,7 +4113,7 @@ def test_mcp_capability_refs_are_resolved_into_agent_tools_and_closed(tmp_path: 
 
     assert events[-1].kind == "completed"
     assert captured["mcp_init"][1] == ("mcp:global:docs",)
-    assert [tool.name for tool in captured["agent"]["tools"]] == [mcp_tool.name]
+    assert [tool.name for tool in captured["agent"]["tools"]] == [mcp_tool.name, "list_available_tools"]
     assert lifecycle == ["start", "close"]
     assert next(event.payload for event in events if event.kind == "runtime" and event.payload.get("phase") == "mcp_loaded") == {
         "phase": "mcp_loaded",
@@ -4194,7 +4220,7 @@ def test_builtin_tool_bundle_is_injected_and_closed(tmp_path: Path, monkeypatch)
     events = asyncio.run(_collect_runtime_events(adapter, request))
 
     assert events[-1].kind == "completed"
-    assert [tool.name for tool in captured["agent"]["tools"]] == [builtin_tool.name]
+    assert [tool.name for tool in captured["agent"]["tools"]] == [builtin_tool.name, "list_available_tools"]
     assert lifecycle == ["close"]
     assert not stale_temp.exists()
 
@@ -4334,7 +4360,7 @@ def test_nonvisual_attachment_keeps_raw_mcp_tools_visible_and_resolves_the_model
 
     assert not [event for event in events if event.kind.startswith("tool.")]
     agent_tools = captured["agent"]["tools"]
-    assert [tool.name for tool in agent_tools] == [vision_tool.name, publisher_tool.name]
+    assert [tool.name for tool in agent_tools] == [vision_tool.name, publisher_tool.name, "list_available_tools"]
     assert agent_tools[0].args_schema is VisionInputs
 
     class FakeAttachmentRequest:
@@ -4368,7 +4394,7 @@ def test_nonvisual_attachment_keeps_raw_mcp_tools_visible_and_resolves_the_model
         FakeModelRequest([SimpleNamespace(name="glob"), *agent_tools]),
         lambda model_request: model_request,
     )
-    assert [tool.name for tool in allowed.tools] == ["glob", vision_tool.name, publisher_tool.name]
+    assert [tool.name for tool in allowed.tools] == ["glob", vision_tool.name, publisher_tool.name, "list_available_tools"]
 
 
 def test_deep_agents_adapter_records_visual_input_rejection_from_the_production_attachment_middleware(tmp_path: Path, monkeypatch):

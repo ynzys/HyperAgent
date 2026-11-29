@@ -106,6 +106,7 @@ from .schedules import CronExpression, ScheduleScheduler, parse_cron
 from .skills import SkillManager
 from .store import Store
 from .web_access import DEEPSEEK_API_KEY_ENV, TAVILY_API_KEY_ENV
+from .conversation_history import ConversationHistoryScope
 from .web_mode import WebConfigurationError, WebModeConfig, create_web_project_directory, web_mode_enabled
 from .web_process import WebProcessLock, WebProcessLockError
 from .web_static import mount_web_static
@@ -4157,6 +4158,7 @@ async def send_message(conversation_id: str, body: SendMessageRequest):
             tuple(body.capability_refs),
             tuple(body.attachment_ids),
             source="desktop",
+            conversation_history_scope=None if WEB_MODE else ConversationHistoryScope(),
             agent_mode=body.agent_mode,
             explicit_agent=body.explicit_agent,
             **({"reasoning_level": body.reasoning_level} if body.reasoning_level is not None else {}),

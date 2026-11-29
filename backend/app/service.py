@@ -14,6 +14,12 @@ from typing import Any
 
 from .compaction_quality import assess_compaction_summary
 from .context_usage import estimate_context_usage, measured_context_usage
+from .conversation_history import (
+    CONVERSATION_HISTORY_CAPABILITY,
+    ConversationHistory,
+    ConversationHistoryScope,
+    create_conversation_history_bundle,
+)
 from .attachments.service import AttachmentService
 from .attachments.tools import ATTACHMENT_CAPABILITY, create_attachment_tool_bundle
 from .attachments.vision import attachment_marker
@@ -30,17 +36,19 @@ from .models import (
     ModelCapability,
     ModelCapabilitySource,
     ModelProfile,
+    PermissionDecision,
     RequestProtocol,
     RunStatus,
     RuntimeEvent,
     WebSearchProvider,
 )
 from .run_event_payloads import approval_event_payload, approval_tool_review_summaries, tool_action_summaries
-from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest, compaction_summary_text
+from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest, compaction_summary_text, conversation_summary_model
 from .skills import SkillManager, SkillSources, _tree_fingerprint
 from .mcp import McpManager
 from .store import Store
 from .product import PRODUCT_NAME
+from .project_memory import project_memory_instructions
 from .tooling import BuiltinToolCatalog, ToolBundle
 from .publishing import create_publishing_bundle, get_local_publisher
 from .resource_management import (
@@ -108,6 +116,8 @@ class RuntimeService:
         self.mcp_manager = mcp_manager or McpManager(store.path.parent)
         self.agent_manager = agent_manager or AgentManager(store.path.parent)
         self.builtin_tool_catalog = builtin_tool_catalog or BuiltinToolCatalog()
+        if CONVERSATION_HISTORY_CAPABILITY not in self.builtin_tool_catalog.capabilities:
+            self.builtin_tool_catalog.register(CONVERSATION_HISTORY_CAPABILITY, create_conversation_history_bundle)
         if WEB_ACCESS_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(WEB_ACCESS_CAPABILITY, create_web_access_bundle)
         if WEB_RESEARCH_CAPABILITY not in self.builtin_tool_catalog.capabilities:
@@ -583,6 +593,7 @@ class RuntimeService:
         im_source: dict[str, Any] | None = None,
         billing_account_id: str | None = None,
         web_catalog_admin_id: str | None = None,
+        conversation_history_scope: ConversationHistoryScope | None = None,
     ):
         """Synchronous SQLite work for start(), run off the event loop."""
 
@@ -612,6 +623,7 @@ class RuntimeService:
         if selected_agent_mode != "delegate" and len(agent_refs) > 1:
             raise ValueError("Only one explicit Agent capability may be selected for a Run")
         queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
+        history_scope = conversation_history_scope.snapshot() if conversation_history_scope else None
         if queued_run:
             if reasoning_level is not None or use_model_default:
                 queued_capability = queued_run.capability_snapshot.get("model_capability")
@@ -646,8 +658,13 @@ class RuntimeService:
                 existing_explicit_agent = existing_agent.get("explicit_agent") if isinstance(existing_agent, dict) else None
                 if explicit_agent != existing_explicit_agent:
                     raise ValueError("The explicit Agent cannot be changed after a Run is queued")
-            if mcp_refs or builtin_refs or billing_account_id or "web_catalog_admin_id" in queued_run.capability_snapshot:
+            if (mcp_refs or builtin_refs or billing_account_id
+                    or "web_catalog_admin_id" in queued_run.capability_snapshot
+                    or "conversation_history_scope" in queued_run.capability_snapshot):
                 capability_snapshot = dict(queued_run.capability_snapshot)
+                # A coalesced Run can retain read access only if every input shares the original scope.
+                if capability_snapshot.get("conversation_history_scope") != history_scope:
+                    capability_snapshot.pop("conversation_history_scope", None)
                 # Joined inputs must share the original administrator identity to retain global access.
                 if capability_snapshot.get("web_catalog_admin_id") != web_catalog_admin_id:
                     capability_snapshot.pop("web_catalog_admin_id", None)
@@ -724,6 +741,8 @@ class RuntimeService:
             capability_snapshot["billing_context"] = {"account_id": billing_account_id}
         if web_catalog_admin_id is not None:
             capability_snapshot["web_catalog_admin_id"] = web_catalog_admin_id
+        if history_scope is not None:
+            capability_snapshot["conversation_history_scope"] = history_scope
         capability_snapshot["skills"] = skill_sources.audit_payload()
         user_message, run = self.store.begin_run(
             conversation_id,
@@ -750,6 +769,7 @@ class RuntimeService:
         im_source: dict[str, Any] | None = None,
         billing_account_id: str | None = None,
         web_catalog_admin_id: str | None = None,
+        conversation_history_scope: ConversationHistoryScope | None = None,
     ):
         """Persist a Run and start it when it reaches the front of the queue."""
         if self._closing:
@@ -769,6 +789,7 @@ class RuntimeService:
                 im_source=im_source,
                 billing_account_id=billing_account_id,
                 web_catalog_admin_id=web_catalog_admin_id,
+                conversation_history_scope=conversation_history_scope,
             )
             if kind == "queued_join":
                 return user_message, run, True
@@ -993,7 +1014,9 @@ class RuntimeService:
             is_compacted=effective_context is not None,
         )
 
-    async def compact(self, conversation_id: str) -> ManualCompactionResult:
+    async def compact(
+        self, conversation_id: str, *, access_key_scope: ConversationHistoryScope | None = None,
+    ) -> ManualCompactionResult:
         """Compact one idle conversation without creating a user-facing Run."""
         if self._closing:
             raise RuntimeError("Runtime is shutting down")
@@ -1008,11 +1031,14 @@ class RuntimeService:
             profile = self._profile_for_conversation(conversation)
             capability = self.store.model_capability_for_profile(profile.id, profile.model) if profile else None
             binding = self.store.binding(conversation_id)
+            thread_id = binding["thread_id"]
+            if access_key_scope is not None:
+                thread_id = self._isolated_checkpoint_id(thread_id, access_key_scope)
             auto_compact_threshold = self.store.context_settings().auto_compact_threshold
             result = await self.adapter.compact(
                 RunRequest(
                     run_id=f"manual-compact-{conversation_id}",
-                    thread_id=binding["thread_id"],
+                    thread_id=thread_id,
                     project_path=Path(self.store.project(conversation.project_id).canonical_path),
                     prompt="",
                     profile=profile,
@@ -1020,10 +1046,10 @@ class RuntimeService:
                     auto_compact_threshold=auto_compact_threshold,
                 )
             )
-            if result.compacted:
+            if result.compacted and access_key_scope is None:
                 self._record_checkpoint_compaction(
                     conversation_id,
-                    binding["thread_id"],
+                    thread_id,
                     source="manual",
                     summary=result.summary,
                     show_manual_notice=True,
@@ -1473,6 +1499,45 @@ class RuntimeService:
             except Exception:
                 logger.exception("Unable to persist unexpected Run failure run_id=%s", run_id)
 
+    def _isolated_checkpoint_id(self, base_thread_id, scope):
+        if scope is None:
+            # Unattended / mixed-authority Web runs do not share interactive checkpoints.
+            identity = ["background"]
+        else:
+            allowed = scope.allowed_projects(self.store, self.billing_store)
+            identity = [scope.account_id, scope.access_key_id, sorted(allowed or ())]
+        digest = hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode("utf-8")).hexdigest()
+        return f"{base_thread_id}:acl:{digest}"
+
+    def _checkpoint_for_run(self, run, base_thread_id, scope, resuming):
+        if self.billing_store is None or (scope is not None and scope.access_key_id is None):
+            return base_thread_id, ()
+        thread_id = self._isolated_checkpoint_id(base_thread_id, scope)
+        saved = self.store.conn.execute(
+            """SELECT json_extract(payload_json, '$.digest') FROM events
+               WHERE run_id = ? AND kind = 'runtime.checkpoint_scope' ORDER BY sequence DESC LIMIT 1""",
+            (run.id,),
+        ).fetchone()
+        digest = thread_id.rsplit(":", 1)[-1]
+        if resuming and (saved is None or saved[0] != digest):
+            raise RuntimeError("This Run cannot resume because its checkpoint access scope changed.")
+        if saved is None or saved[0] != digest:
+            self.store.add_event(run.id, "runtime.checkpoint_scope", {"digest": digest})
+        rows = self.store.conn.execute(
+            """SELECT m.role, substr(m.content, 1, 1000) AS content
+               FROM messages m JOIN runs r ON r.id = ?
+               JOIN messages trigger ON trigger.id = r.trigger_message_id
+               WHERE m.conversation_id = r.conversation_id AND m.created_at < trigger.created_at
+                 AND m.role IN ('user', 'assistant') AND m.state = 'complete'
+                 AND NOT EXISTS (
+                     SELECT 1 FROM compactions c
+                     WHERE c.conversation_id = m.conversation_id AND c.summary_message_id = m.id
+                 )
+               ORDER BY m.created_at DESC, m.id DESC LIMIT 4""",
+            (run.id,),
+        ).fetchall()
+        return thread_id, tuple(dict(row) for row in reversed(rows))
+
     async def _execute_inner(
         self,
         run_id: str,
@@ -1649,6 +1714,29 @@ class RuntimeService:
                     if self.billing_store is not None and isinstance(billing_account_id, str) and billing_account_id
                     else None
                 )
+                conversation_history = None
+                history_scope = run.capability_snapshot.get("conversation_history_scope")
+                scope = ConversationHistoryScope(**history_scope) if isinstance(history_scope, dict) else None
+                thread_id, history_seed = self._checkpoint_for_run(run, binding["thread_id"], scope, resume is not None)
+                if scope is not None and (agent_mode != "direct" or inherits_parent):
+                    conversation_history = ConversationHistory(
+                        self.store, self.billing_store, scope, conversation_id=conversation.id,
+                        project_id=project.id, run_id=run_id,
+                        context_window=capability.context_window if capability else None,
+                        summary_model=conversation_summary_model(
+                            RunRequest(
+                                run_id=run_id, thread_id=thread_id,
+                                project_path=Path(project.canonical_path), prompt="", profile=profile,
+                                capability=capability, cancel_event=cancel_event,
+                                model_usage_sink=lambda payload: self.store.add_event(run_id, "model_usage", payload),
+                            ),
+                            billing_meter,
+                        ),
+                        cancel_event=cancel_event,
+                    )
+                    builtin_capability_refs = tuple(dict.fromkeys(
+                        (*builtin_capability_refs, CONVERSATION_HISTORY_CAPABILITY),
+                    ))
                 web_catalog_admin_id = run.capability_snapshot.get("web_catalog_admin_id")
 
                 def authorize_web_global_catalog() -> bool:
@@ -1657,9 +1745,14 @@ class RuntimeService:
                     account = self.billing_store.account(web_catalog_admin_id)
                     return account is not None and account.role == "admin" and account.status == "active"
 
+                project_instructions = await asyncio.to_thread(
+                    project_memory_instructions, Path(project.canonical_path), permission_policy,
+                )
                 request = RunRequest(
                     run_id=run_id,
-                    thread_id=binding["thread_id"],
+                    thread_id=thread_id,
+                    project_instructions=project_instructions,
+                    checkpoint_history_seed=history_seed,
                     project_path=Path(project.canonical_path),
                     prompt=content,
                     profile=profile,
@@ -1706,6 +1799,7 @@ class RuntimeService:
                             attachments=attachments,
                             permission_policy=permission_policy,
                             billing_meter=billing_meter,
+                            conversation_history=conversation_history,
                         )
                         if builtin_capability_refs
                         else ToolBundle(),
@@ -1789,8 +1883,9 @@ class RuntimeService:
                         compaction_detected = True
                         continue
                     elif event.kind == "context_summary":
-                        self.store.add_event(run_id, event.kind, event.payload)
-                        pending_compaction_summary = event.payload["summary"]
+                        if thread_id == binding["thread_id"]:
+                            self.store.add_event(run_id, event.kind, event.payload)
+                            pending_compaction_summary = event.payload["summary"]
                     elif event.kind == "tool_interrupt":
                         interrupt = event.payload.get("interrupt")
                         actions = interrupt.get("action_requests", []) if isinstance(interrupt, dict) else []
@@ -1853,10 +1948,10 @@ class RuntimeService:
                         return
                     elif event.kind == "completed":
                         self.store.add_event(run_id, event.kind, event.payload)
-                        if compaction_detected or pending_compaction_summary:
+                        if thread_id == binding["thread_id"] and (compaction_detected or pending_compaction_summary):
                             self._record_checkpoint_compaction(
                                 run.conversation_id,
-                                binding["thread_id"],
+                                thread_id,
                                 source="automatic",
                                 summary=pending_compaction_summary,
                                 run_id=run_id,

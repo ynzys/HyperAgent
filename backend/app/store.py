@@ -72,7 +72,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 38
+SCHEMA_VERSION = 39
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 _UNCHANGED = object()
 
@@ -456,6 +456,13 @@ class Store:
               model_id TEXT, context_window INTEGER, auto_compact_threshold REAL,
               PRIMARY KEY (conversation_id, event_key)
             );
+            CREATE TABLE IF NOT EXISTS conversation_summary_progress (
+              destination_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+              source_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+              progress_json TEXT NOT NULL,
+              PRIMARY KEY (destination_id, source_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_conversation_summary_source ON conversation_summary_progress(source_id);
             CREATE TABLE IF NOT EXISTS approvals (
               id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), status TEXT NOT NULL,
               action_kind TEXT NOT NULL, action_payload_json TEXT NOT NULL, decision TEXT,

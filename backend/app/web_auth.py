@@ -63,6 +63,7 @@ from .models import (
 from .web_access import DEEPSEEK_API_KEY_ENV, TAVILY_API_KEY_ENV
 from .message_exports import read_message_export_body
 from .web_project_resources import WebProjectResourceAccess
+from .conversation_history import ConversationHistoryScope
 from .web_authorization import WebAuthorizationService
 from .web_model_scopes import effective_model_scope_keys, model_scope_key
 from .agent_integration import AppIntegrationManager, IntegrationRequest
@@ -4197,7 +4198,15 @@ def create_web_auth_router(
                     status_code = 402 if "余额不足" in str(exc) else 429
                     raise HTTPException(status_code, str(exc)) from exc
             try:
-                result = await runtime_service.compact(conversation_id)
+                key = getattr(request.state, "web_service_access_key", None)
+                if key is None:
+                    result = await runtime_service.compact(conversation_id)
+                else:
+                    owned_projects = await asyncio.to_thread(authorization.project_ids, account.id)
+                    key_projects = key["project_ids"]
+                    allowed = owned_projects if key_projects is None else owned_projects.intersection(key_projects)
+                    scope = ConversationHistoryScope(account.id, tuple(sorted(allowed)), key["key_id"])
+                    result = await runtime_service.compact(conversation_id, access_key_scope=scope)
             except KeyError as exc:
                 if reservation_id:
                     await asyncio.to_thread(store.release_run_quota_reservation, reservation_id)
@@ -4234,8 +4243,12 @@ def create_web_auth_router(
             raise HTTPException(404, "Approval not found")
         await require_owned_conversation(account, run.conversation_id, request)
         key_identity = getattr(request.state, "web_service_access_key", None)
+        snapshot = run.capability_snapshot if isinstance(run.capability_snapshot, dict) else {}
+        history_scope = snapshot.get("conversation_history_scope")
+        if (key_identity is not None and isinstance(history_scope, dict)
+                and history_scope.get("access_key_id") != key_identity["key_id"]):
+            raise HTTPException(403, "Run was started under a different checkpoint access scope")
         if key_identity is not None and key_identity["allowed_agents"] is not None:
-            snapshot = run.capability_snapshot if isinstance(run.capability_snapshot, dict) else {}
             agent_snapshot = snapshot.get("agent") if isinstance(snapshot.get("agent"), dict) else {}
             agent_refs = agent_snapshot.get("refs") if isinstance(agent_snapshot.get("refs"), list) else []
             agent_names = {ref.removeprefix("agent:") for ref in agent_refs if isinstance(ref, str) and ref.startswith("agent:")}
@@ -4351,6 +4364,15 @@ def create_web_auth_router(
                         or not await model_scope_is_authorized(key_grant, summary.model_profile_id, summary.model_id)):
                     raise HTTPException(403, "Conversation is outside the authorized service scope")
         owned_projects = await asyncio.to_thread(authorization.project_ids, account.id)
+        conversation_history_scope = None
+        if request is not None and not internal_schedule:
+            key_projects = key_identity["project_ids"] if key_identity is not None else None
+            readable_projects = owned_projects if key_projects is None else owned_projects.intersection(key_projects)
+            conversation_history_scope = ConversationHistoryScope(
+                account_id=account.id,
+                project_ids=tuple(sorted(readable_projects)),
+                access_key_id=key_identity["key_id"] if key_identity is not None else None,
+            )
 
         if grant is None:
             grant = await asyncio.to_thread(store.service_grant, account.id)
@@ -4463,6 +4485,7 @@ def create_web_auth_router(
                     use_model_default=body.use_model_default,
                     billing_account_id=account.id,
                     web_catalog_admin_id=web_catalog_admin_id,
+                    conversation_history_scope=conversation_history_scope,
                 )
             except KeyError as exc:
                 if reservation_id:

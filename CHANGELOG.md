@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.89] - 2026-11-29（iOS App）
+
+- 补齐 WKAppBoundDomains 本地来源配置并启用 App-Bound Domains，修复 iOS 登录后会话 Cookie 未保留的问题。
+
 ## [0.2.88] - 2026-11-29（iOS App）
 
 - 将 iOS API 主机加入 `WKAppBoundDomains`，改善 WKWebView 的会话 Cookie 保留。

@@ -108,4 +108,4 @@ iOS 使用同一 Capacitor 前端和 Bundle ID `com.hydroagent.mobile`。Xcode �
 
 仓库 Secrets 需要配置 `IOS_APPLE_TEAM_ID`、`IOS_CERTIFICATE_P12_BASE64`、`IOS_CERTIFICATE_PASSWORD`、`IOS_PROVISIONING_PROFILE_BASE64`，以及现有桌面发布工作流使用的 `APPLE_API_KEY_ID`、`APPLE_API_ISSUER`、`APPLE_API_KEY_P8`。iOS 证书必须是 Apple Distribution，profile 必须是 App Store 类型且 Bundle ID 为 `com.hydroagent.mobile`。`.p12` 和 `.mobileprovision` 内容分别作 Base64 后保存，API `.p8` 沿用现有工作流约定的 Base64 Secret。不要把证书、profile 或 API 私钥提交到仓库。
 
-iOS 的 Capacitor 本地来源固定为 `capacitor://localhost`。Web 后端仅在 Web 模式下允许这个精确来源，并对它签发 `SameSite=None; Secure` 会话与 CSRF Cookie。iOS 构建会把 API 主机加入 `WKAppBoundDomains`，以支持 WKWebView 向远端 API 保留会话 Cookie。TestFlight 真机验收仍需确认登录、项目加载、项目创建、会话恢复、语音录制和附件上传。
+iOS 的 Capacitor 本地来源固定为 `capacitor://localhost`。Web 后端仅在 Web 模式下允许这个精确来源，并对它签发 `SameSite=None; Secure` 会话与 CSRF Cookie。iOS 构建会将 `localhost` 和 API 主机加入 `WKAppBoundDomains`，并启用 `limitsNavigationsToAppBoundDomains`，以支持 WKWebView 向远端 API 保留会话 Cookie。TestFlight 真机验收仍需确认登录、项目加载、项目创建、外部链接、会话恢复、语音录制和附件上传。

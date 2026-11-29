@@ -30,17 +30,19 @@ cp "$repo_root/scripts/mobile-poc/package-lock.json" "$poc_root/package-lock.jso
 cp "$repo_root/scripts/mobile-poc/capacitor.config.json" "$poc_root/capacitor.config.json"
 npm ci --prefix "$poc_root"
 
-node --input-type=module - "$repo_root" "$poc_root" <<'NODE'
+ios_hostname="localhost"
+node --input-type=module - "$repo_root" "$poc_root" "$ios_hostname" <<'NODE'
 import fs from 'node:fs';
 import path from 'node:path';
 
-const [repoRoot, pocRoot] = process.argv.slice(2);
+const [repoRoot, pocRoot, iosHostname] = process.argv.slice(2);
 const product = JSON.parse(fs.readFileSync(path.join(repoRoot, 'product.config.json'), 'utf8'));
 const configPath = path.join(pocRoot, 'capacitor.config.json');
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 config.appName = product.productName;
-config.server.hostname = 'localhost';
+config.server.hostname = iosHostname;
 config.server.cleartext = false;
+config.ios = { ...config.ios, limitsNavigationsToAppBoundDomains: true };
 fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
 NODE
 
@@ -63,12 +65,12 @@ vite_prefix="VITE_$(python3 -c 'import json, sys; print(json.load(open(sys.argv[
 app_icon_dir="$poc_root/ios/App/App/Assets.xcassets/AppIcon.appiconset"
 cp "$repo_root/scripts/mobile-poc/ios-app-icon.png" "$app_icon_dir/AppIcon-512@2x.png"
 
-python3 - "$poc_root/ios/App/App/Info.plist" "$version" "$api_origin" <<'PY'
+python3 - "$poc_root/ios/App/App/Info.plist" "$version" "$ios_hostname" "$api_origin" <<'PY'
 import plistlib
 import sys
 from urllib.parse import urlsplit
 
-path, version, api_origin = sys.argv[1:]
+path, version, local_hostname, api_origin = sys.argv[1:]
 api_hostname = urlsplit(api_origin).hostname
 if not api_hostname:
     raise SystemExit("IOS_API_URL must include a valid hostname.")
@@ -81,8 +83,9 @@ info["ITSAppUsesNonExemptEncryption"] = False
 app_bound_domains = info.get("WKAppBoundDomains", [])
 if not isinstance(app_bound_domains, list):
     raise SystemExit("WKAppBoundDomains must be an array.")
-if api_hostname not in app_bound_domains:
-    app_bound_domains.append(api_hostname)
+for hostname in (local_hostname, api_hostname):
+    if hostname not in app_bound_domains:
+        app_bound_domains.append(hostname)
 info["WKAppBoundDomains"] = app_bound_domains
 with open(path, "wb") as destination:
     plistlib.dump(info, destination)

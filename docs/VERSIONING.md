@@ -6,7 +6,7 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.
 
 - 当前桌面/Web 源码版本：`0.2.91`
 - 当前 Android App 版本：`0.2.87`
-- 当前 iOS App 版本：`0.2.88`
+- 当前 iOS App 版本：`0.2.89`
 - iOS App 使用独立版本标签 `ios-vX.Y.Z`；正式发布记录见 GitHub Release，IPA 同时上传至 TestFlight。
 - 当前官网版本：`0.1.8`
 - 发布基线提交：`5ba2cb0a2d6edf169d380f258cd33fd435c77d92`（桌面/Web `0.2.83` 发布记录已核验）。
@@ -49,6 +49,7 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.
 - Web `0.2.90`：允许 iOS Capacitor 来源访问 Web API，并为原生 WebView 配置跨站安全 Cookie；修正 DeepSeek 默认搜索提供方对应的运行快照测试。
 - Web `0.2.91`：修复 iOS Capacitor WebView 登录时缺少 CSRF Cookie 导致的验证失败。
 - iOS App `0.2.88`：将 iOS API 主机加入 WKAppBoundDomains，改善 WKWebView 的会话 Cookie 保留。
+- iOS App `0.2.89`：将 localhost 与 iOS API 主机加入 WKAppBoundDomains，并启用 App-Bound Domains。
 - Android App `0.2.87`：移动端同步已批准运行的完整访问控制展示与交互。
 - 官网 `0.1.6`：官网桌面下载子页与安装帮助页的 HydroAgent 品牌标识可返回首页，并同步桌面 `0.2.83`；已发布官网包和 OSS 索引。
 - 官网 `0.1.7`：官网桌面下载页同步桌面 `0.2.84` 的 Windows/macOS 安装包与更新地址。

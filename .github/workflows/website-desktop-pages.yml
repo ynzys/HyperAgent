@@ -3,7 +3,9 @@ name: Refresh stable desktop download pages
 on:
   workflow_run:
     workflows:
-      - Cross-platform release
+      - Windows desktop release
+      - macOS Apple Silicon release
+      - macOS Intel release
     types:
       - completed
 
@@ -15,7 +17,7 @@ jobs:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
-      startsWith(github.event.workflow_run.head_branch, 'v')
+      (startsWith(github.event.workflow_run.head_branch, 'v') || startsWith(github.event.workflow_run.head_branch, 'macos-'))
     runs-on: ubuntu-latest
     env:
       OSS_ENDPOINT: ${{ vars.OSS_ENDPOINT }}
@@ -60,9 +62,15 @@ jobs:
           mkdir -p release-manifests release-artifacts website/desktop
           python scripts/collect-release-manifests.py --ossutil /tmp/ossutil --out release-manifests --keep 3
           manifests=()
+          declare -A downloaded_tags=()
           for manifest in release-manifests/*.json; do
             manifests+=(--manifest "$manifest")
-            tag="$(basename "$manifest" .json)"
+            version="$(python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$manifest")"
+            tag="v${version}"
+            if [[ -n "${downloaded_tags[$tag]:-}" ]]; then
+              continue
+            fi
+            downloaded_tags[$tag]=1
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.dmg' --dir release-artifacts
           done
           website_base="${UPDATE_BASE_URL%/releases}/website"

@@ -68,6 +68,7 @@ def main() -> int:
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--notes", default="")
     parser.add_argument("--changelog", default="", type=Path, help="CHANGELOG.md path; the section for --version fills empty --notes.")
+    parser.add_argument("--channel", choices=tuple(dict.fromkeys(item[0] for item in SEARCH_ORDER)), help="Emit only one platform channel")
     args = parser.parse_args()
 
     if not args.tag:
@@ -81,6 +82,8 @@ def main() -> int:
 
     platforms: dict[str, dict[str, str]] = {}
     for platform, suffix, name_hint in SEARCH_ORDER:
+        if args.channel and platform != args.channel:
+            continue
         if platform in platforms:
             continue
         artifact = find_artifact(args.dist, suffix, name_hint, args.version)

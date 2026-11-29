@@ -36,6 +36,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True, help="Release version to write into tauri.conf.json")
     parser.add_argument("--clamav-dir", type=Path, help="Prepared macOS ClamAV resource directory")
+    parser.add_argument(
+        "--channel",
+        choices=("windows-x86_64", "darwin-aarch64", "darwin-x86_64"),
+        help="Updater target channel for this build",
+    )
     args = parser.parse_args()
 
     public_key = os.environ.get("TAURI_UPDATER_PUBLIC_KEY", "").strip()
@@ -47,9 +52,15 @@ def main() -> None:
     apply_product_identity(document, clamav_dir=args.clamav_dir)
     document["version"] = args.version
     plugins = document.setdefault("plugins", {})
+    channel_endpoint = endpoint
+    if args.channel:
+        endpoint_root, endpoint_name = endpoint.rsplit("/", 1)
+        if endpoint_name != "latest.json":
+            raise SystemExit("TAURI_UPDATER_ENDPOINT must end with latest.json")
+        channel_endpoint = f"{endpoint_root}/latest-{args.channel}.json"
     plugins["updater"] = {
         "pubkey": public_key,
-        "endpoints": [endpoint],
+        "endpoints": [channel_endpoint],
         "dangerousInsecureTransportProtocol": False,
     }
     document.setdefault("bundle", {})["createUpdaterArtifacts"] = True

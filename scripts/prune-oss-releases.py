@@ -33,6 +33,14 @@ def version_key(name: str) -> tuple[int, int, int]:
     return tuple(int(part) for part in match.groups())  # type: ignore[return-value]
 
 
+def release_dirs_to_prune(
+    directories: list[str], *, keep: int, protected_versions: set[tuple[int, int, int]]
+) -> list[str]:
+    newest = directories[-keep:] if keep else []
+    keep_versions = {version_key(directory) for directory in newest} | protected_versions
+    return [directory for directory in directories if version_key(directory) not in keep_versions]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep", type=int, default=3, help="Number of newest versions to keep")
@@ -94,7 +102,33 @@ def main() -> int:
         print(f"Keeping all {len(dirs)} version(s); nothing to prune")
         return 0
 
-    to_remove = dirs[:-args.keep]
+    protected_versions: set[tuple[int, int, int]] = set()
+    manifest_names = (
+        "latest.json",
+        "latest-windows-x86_64.json",
+        "latest-darwin-aarch64.json",
+        "latest-darwin-x86_64.json",
+    )
+    for manifest_name in manifest_names:
+        destination = Path(f"/tmp/{manifest_name}")
+        completed = subprocess.run(
+            common + ["cp", f"oss://{bucket}/{oss_prefix}/{manifest_name}", str(destination)],
+            capture_output=True,
+            text=True,
+        )
+        if completed.returncode != 0:
+            print("Could not inspect all platform manifests; skipping pruning to preserve referenced artifacts")
+            return 0
+        try:
+            manifest = json.loads(destination.read_text(encoding="utf-8"))
+            protected_versions.add(version_key(str(manifest["version"])))
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+            raise SystemExit(f"Could not read platform manifest {destination}: {error}")
+
+    to_remove = release_dirs_to_prune(dirs, keep=args.keep, protected_versions=protected_versions)
+    if not to_remove:
+        print("All older release directories are referenced by current platform channels")
+        return 0
     print(f"Found {len(dirs)} version dirs; keeping newest {args.keep}, removing {len(to_remove)}:")
     for directory in to_remove:
         if args.dry_run:

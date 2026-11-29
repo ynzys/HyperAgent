@@ -1,0 +1,246 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "validate-desktop-release-version.py"
+SPEC = importlib.util.spec_from_file_location("validate_desktop_release_version", SCRIPT)
+assert SPEC and SPEC.loader
+version_policy = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(version_policy)
+PRUNER_SPEC = importlib.util.spec_from_file_location("prune_oss_releases", ROOT / "scripts" / "prune-oss-releases.py")
+assert PRUNER_SPEC and PRUNER_SPEC.loader
+pruner = importlib.util.module_from_spec(PRUNER_SPEC)
+PRUNER_SPEC.loader.exec_module(pruner)
+
+
+def test_leading_platform_increments_and_lagging_platform_catches_up() -> None:
+    versions = {
+        "windows-x86_64": "0.2.97",
+        "darwin-aarch64": "0.2.96",
+        "darwin-x86_64": "0.2.95",
+    }
+
+    assert version_policy.expected_release_version(versions, "windows-x86_64") == "0.2.98"
+    assert version_policy.expected_release_version(versions, "darwin-aarch64") == "0.2.97"
+    assert version_policy.expected_release_version(versions, "darwin-x86_64") == "0.2.97"
+
+
+def test_platforms_at_the_same_latest_version_increment_patch() -> None:
+    versions = {
+        "windows-x86_64": "0.2.98",
+        "darwin-aarch64": "0.2.98",
+        "darwin-x86_64": "0.2.98",
+    }
+
+    assert version_policy.expected_release_version(versions, "darwin-x86_64") == "0.2.99"
+
+
+def test_legacy_manifest_urls_seed_each_platform_version_independently(tmp_path: Path, monkeypatch) -> None:
+    legacy = {
+        "version": "0.2.97",
+        "platforms": {
+            "windows-x86_64": {"url": "https://example.test/releases/v0.2.97/Windows.exe"},
+            "darwin-aarch64": {"url": "https://example.test/releases/v0.2.96/HydroAgent_aarch64.app.tar.gz"},
+            "darwin-x86_64": {"url": "https://example.test/releases/v0.2.95/HydroAgent_x86_64.app.tar.gz"},
+        },
+    }
+    response = tmp_path / "legacy.json"
+    response.write_text(json.dumps(legacy), encoding="utf-8")
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self):
+            return response.read_bytes()
+
+    monkeypatch.setattr(version_policy.urllib.request, "urlopen", lambda *_args, **_kwargs: FakeResponse())
+
+    assert version_policy.load_channel_version("https://example.test/latest.json", "windows-x86_64", "0.2.97") == "0.2.97"
+    assert version_policy.load_channel_version("https://example.test/latest.json", "darwin-aarch64", "0.2.97") == "0.2.96"
+    assert version_policy.load_channel_version("https://example.test/latest.json", "darwin-x86_64", "0.2.97") == "0.2.95"
+
+
+def test_oss_pruning_preserves_each_platforms_current_artifact_directory() -> None:
+    directories = ["v0.2.80", "v0.2.81", "v0.2.82", "v0.2.83"]
+
+    removable = pruner.release_dirs_to_prune(
+        directories,
+        keep=2,
+        protected_versions={(0, 2, 80)},
+    )
+
+    assert removable == ["v0.2.81"]
+
+
+def test_equal_version_channel_manifests_merge(tmp_path: Path) -> None:
+    merge_script = ROOT / "scripts" / "merge-update-manifests.py"
+    manifests = []
+    for channel, platform in (
+        ("windows-x86_64", "windows-x86_64"),
+        ("darwin-aarch64", "darwin-aarch64"),
+        ("darwin-x86_64", "darwin-x86_64"),
+    ):
+        path = tmp_path / f"{channel}.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "version": "0.2.99",
+                    "notes": "release notes",
+                    "pub_date": "2026-11-29T00:00:00Z",
+                    "platforms": {platform: {"url": f"https://example.test/{platform}", "signature": "sig"}},
+                }
+            ),
+            encoding="utf-8",
+        )
+        manifests.append(path)
+
+    output = tmp_path / "merged-desktop-manifest.json"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(merge_script),
+            *[argument for path in manifests for argument in ("--manifest", str(path))],
+            "--out",
+            str(output),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    merged = json.loads(output.read_text(encoding="utf-8"))
+    assert merged["version"] == "0.2.99"
+    assert set(merged["platforms"]) == {"windows-x86_64", "darwin-aarch64", "darwin-x86_64"}
+
+
+def test_legacy_manifest_only_includes_platforms_at_the_highest_version(tmp_path: Path) -> None:
+    manifests = []
+    for platform, version in (("windows-x86_64", "0.2.98"), ("darwin-x86_64", "0.2.97")):
+        path = tmp_path / f"{platform}.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "version": version,
+                    "notes": "release notes",
+                    "pub_date": "2026-11-29T00:00:00Z",
+                    "platforms": {platform: {"url": f"https://example.test/{platform}", "signature": "sig"}},
+                }
+            ),
+            encoding="utf-8",
+        )
+        manifests.append(path)
+
+    output = tmp_path / "latest.json"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "merge-update-manifests.py"),
+            *[argument for path in manifests for argument in ("--manifest", str(path))],
+            "--out",
+            str(output),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    merged = json.loads(output.read_text(encoding="utf-8"))
+    assert merged["version"] == "0.2.98"
+    assert set(merged["platforms"]) == {"windows-x86_64"}
+
+
+def test_updater_manifest_can_be_limited_to_one_target(tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    artifact = dist / "HydroAgent_0.2.99_x64-setup.exe"
+    artifact.write_bytes(b"windows installer")
+    artifact.with_name(f"{artifact.name}.sig").write_text("signature", encoding="utf-8")
+    output = tmp_path / "latest-windows.json"
+    generator = ROOT / "scripts" / "make-update-manifest.py"
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(generator),
+            "--version",
+            "0.2.99",
+            "--tag",
+            "v0.2.99",
+            "--channel",
+            "windows-x86_64",
+            "--base-url",
+            "https://example.test/hydroagent/releases",
+            "--dist",
+            str(dist),
+            "--out",
+            str(output),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    manifest = json.loads(output.read_text(encoding="utf-8"))
+    assert set(manifest["platforms"]) == {"windows-x86_64"}
+
+
+def test_download_page_combines_platform_manifests_at_the_same_version(tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    manifests = []
+    for platform in ("windows-x86_64", "darwin-aarch64", "darwin-x86_64"):
+        path = tmp_path / f"{platform}.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "version": "0.2.99",
+                    "notes": "",
+                    "pub_date": "2026-11-29T00:00:00Z",
+                    "platforms": {
+                        platform: {
+                            "url": f"https://example.test/releases/v0.2.99/{platform}.tar.gz",
+                            "signature": "signature",
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        manifests.extend(("--manifest", str(path)))
+    (dist / "HydroAgent_0.2.99_aarch64.dmg").write_bytes(b"arm installer")
+    (dist / "HydroAgent_0.2.99_x86_64.dmg").write_bytes(b"intel installer")
+    output = tmp_path / "download.html"
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "make-download-page.py"),
+            *manifests,
+            "--dist",
+            str(dist),
+            "--base-url",
+            "https://example.test/hydroagent/releases",
+            "--out",
+            str(output),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    page = output.read_text(encoding="utf-8")
+    assert page.count("Version 0.2.99") == 1
+    assert "Windows x64" in page
+    assert "macOS (Apple Silicon)" in page
+    assert "macOS (Intel)" in page

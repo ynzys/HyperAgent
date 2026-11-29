@@ -64,6 +64,7 @@ def test_display_name_stays_out_of_packaging() -> None:
     download_page = (ROOT / "scripts" / "make-download-page.py").read_text(encoding="utf-8")
     build_release = (ROOT / "scripts" / "build-release.py").read_text(encoding="utf-8")
     release_yml = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    desktop_release_workflow = (ROOT / ".github" / "workflows" / "desktop-platform-release.yml").read_text(encoding="utf-8")
     sidebar = (ROOT / "frontend" / "src" / "WorkspaceSidebar.tsx").read_text(encoding="utf-8")
     config = json.loads((ROOT / "product.config.json").read_text(encoding="utf-8"))
 
@@ -74,7 +75,7 @@ def test_display_name_stays_out_of_packaging() -> None:
     assert "displayName" not in prepare
     assert 'PRODUCT_NAME = PRODUCT["productName"]' in download_page
     assert 'PRODUCT_NAME = PRODUCT["productName"]' in build_release
-    assert "python scripts/product-config.py productName" in release_yml
+    assert "python scripts/product-config.py productName" in desktop_release_workflow
     assert "displayName" not in release_yml
     assert "PRODUCT_DISPLAY_NAME" in sidebar
 

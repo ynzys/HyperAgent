@@ -1,10 +1,11 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.2.97` 是 `0.2.0` 运行时基线上的补丁版本；Android App、iOS App 与官网使用独立版本通道。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面三个发布目标按各自最新成功发布版本推进；Android App、iOS App 与官网使用独立版本通道。
 
 ## 当前基线
 
-- 当前桌面/Web 源码版本：`0.2.97`
+- 当前桌面发布版本：Windows `0.2.85`；Apple Silicon 与 Intel 初始基线 `0.2.84`
+- Web 最新发布版本：`0.2.97`
 - 当前 Android App 版本：`0.2.90`
 - 当前 iOS App 版本：`0.2.96`
 - iOS App 使用独立版本标签 `ios-vX.Y.Z`；正式发布记录见 GitHub Release，IPA 同时上传至 TestFlight。
@@ -172,18 +173,25 @@ MAJOR.MINOR.PATCH
 
 ## 统一口令
 
+桌面发布拆分为 Windows、macOS Apple Silicon、macOS Intel 三个独立目标，细节见 [`桌面三目标独立发布方案.md`](桌面macOS独立发布方案.md)。
+
 | 口令 | 目标与触发方式 |
 |------|----------------|
-| `发布桌面版 X.Y.Z` | 创建 annotated tag `vX.Y.Z`，通过 tag push 触发 `release.yml`，构建 Windows x86_64、macOS Apple Silicon（aarch64）与 Intel（x86_64），执行正式发布 |
+| `发布 Windows 桌面版 X.Y.Z` | 创建 annotated tag `vX.Y.Z`，通过 tag push 触发 `release.yml`，仅构建和发布 Windows x86_64 |
+| `发布 macOS Apple Silicon 版 X.Y.Z` | 创建 annotated tag `macos-aarch64-vX.Y.Z`，指向对应 `vX.Y.Z` 的同一提交，仅构建和发布 Apple Silicon |
+| `发布 macOS Intel 版 X.Y.Z` | 创建 annotated tag `macos-x86_64-vX.Y.Z`，指向对应 `vX.Y.Z` 的同一提交，仅构建和发布 Intel |
 | `发布 Web 版 X.Y.Z` | 创建 annotated tag `web-vX.Y.Z`，通过 tag push 触发 `web-release.yml`，构建 Linux x86_64 与 aarch64，执行正式发布 |
 | `发布 Android App X.Y.Z` | 创建 annotated tag `android-vX.Y.Z`，通过 tag push 触发 `android-app-release.yml`，构建正式签名 APK 并发布到 GitHub Release 与 OSS 下载页 |
 | `发布 iOS App X.Y.Z` | 创建 annotated tag `ios-vX.Y.Z`，通过 tag push 触发 `ios-testflight.yml`，构建签名 IPA、发布到 GitHub Release 并上传到 TestFlight，不上传 OSS |
 | `发布官网版 X.Y.Z` | 创建 annotated tag `website-vX.Y.Z`，通过 tag push 触发 `website-release.yml`，构建并冒烟测试 Docker 镜像，发布官网 Docker 部署包到 GitHub Release 与 OSS |
-| `全端发布 X.Y.Z` | 在同一发布提交上创建上述两个标签，触发两套正式发布流程 |
-| `验证桌面构建` | 手动触发 `release.yml`，指定 `mode=validate`；不升版、不创建标签、不发布 |
+| `全桌面发布 X.Y.Z` | 在同一发布提交上创建 Windows、Apple Silicon 和 Intel 三个目标标签，逐个推送并跟踪三个发布流程 |
+| `全端发布 X.Y.Z` | 在同一发布提交上创建 Windows、Apple Silicon、Intel 和 Web 标签，逐个推送并跟踪四套发布流程 |
+| `验证 Windows 桌面构建` | 手动触发 `release.yml`，指定 `mode=validate`；不升版、不创建标签、不发布 |
+| `验证 macOS Apple Silicon 构建` | 手动触发 Apple Silicon 工作流的 `mode=validate`；不升版、不创建标签、不发布 |
+| `验证 macOS Intel 构建` | 手动触发 Intel 工作流的 `mode=validate`；不升版、不创建标签、不发布 |
 | `验证 Web 构建` | 手动触发 `web-linux-package.yml`；不升版、不创建标签、不发布 |
 
-正式发布省略 `X.Y.Z` 时，桌面/Web 使用仓库当前统一版本的 PATCH 加一；Android App 和 iOS App 各自使用其独立版本 PATCH 加一；官网使用官网发布通道当前版本的 PATCH 加一，尚无成功发布版本时从 `0.1.0` 开始。iOS 非正式构建可手动派发工作流并输入版本。指定版本时使用指定版本；若版本字段不一致，先定位差异，不能自行取其中一个。未指定发布目标且会话中没有明确目标时，先询问桌面、Web、Android App、iOS App、官网或全端，不根据本机系统或最近操作猜测。
+桌面三个目标分别记录最新成功发布版本。发布目标落后于其他桌面目标时追到当前最高版本；目标与当前最高版本持平或领先时，在最高版本上增加 PATCH。版本标签由工作流校验。Web 使用仓库当前统一版本的 PATCH 加一；Android App 和 iOS App 各自使用其独立版本 PATCH 加一；官网使用官网发布通道当前版本的 PATCH 加一，尚无成功发布版本时从 `0.1.0` 开始。iOS 非正式构建可手动派发工作流并输入版本。指定版本时使用指定版本；若版本字段不一致，先定位差异，不能自行取其中一个。未指定发布目标且会话中没有明确目标时，先询问 Windows、Apple Silicon、Intel、Web、Android App、iOS App、官网或全端，不根据本机系统或最近操作猜测。
 
 发布口令授权执行完整流程，包括版本更新、必要检查、提交、推送、创建标签及正式发布，无需逐步重复确认。讨论方案、修改规范或仅要求修改版本字段，不自动触发发布。
 
@@ -203,13 +211,17 @@ MAJOR.MINOR.PATCH
 6. 先推送发布提交，再按目标在该提交上创建 annotated tag。以下示例中的 `RELEASE_COMMIT` 替换为已核对的发布提交 SHA；全端发布执行两条命令：
 
 ```powershell
-# 桌面版
+# Windows 桌面版
 git tag -a vX.Y.Z RELEASE_COMMIT -m "HydroAgent X.Y.Z"
+# macOS Apple Silicon，必须指向同一发布提交
+git tag -a macos-aarch64-vX.Y.Z RELEASE_COMMIT -m "HydroAgent macOS Apple Silicon X.Y.Z"
+# macOS Intel，必须指向同一发布提交
+git tag -a macos-x86_64-vX.Y.Z RELEASE_COMMIT -m "HydroAgent macOS Intel X.Y.Z"
 # Web 版
 git tag -a web-vX.Y.Z RELEASE_COMMIT -m "HydroAgent Web X.Y.Z"
 ```
 
-7. 核对标签指向，然后显式推送所选标签，避免 `git push --tags` 带出无关标签。每个标签必须单独运行一次 `git push origin TAG`。GitHub 在一次 push 创建超过 3 个标签时不会创建 tag push 事件。桌面版推送 `vX.Y.Z`，Web 版推送 `web-vX.Y.Z`，全端发布逐个推送全部目标标签。
+7. 核对标签指向，然后显式推送所选标签，避免 `git push --tags` 带出无关标签。每个标签必须单独运行一次 `git push origin TAG`。GitHub 在一次 push 创建超过 3 个标签时不会创建 tag push 事件。Windows 推送 `vX.Y.Z`，Apple Silicon 推送 `macos-aarch64-vX.Y.Z`，Intel 推送 `macos-x86_64-vX.Y.Z`。
 8. 查询 GitHub Actions，确认对应工作流的事件为 `push`、标签名正确、`headSha` 与发布提交一致。普通分支推送或手动验证不能替代正式 tag 发布。
 9. 跟踪本次 CI 到结束。成功后核对相应 GitHub Release、各目标平台安装包或归档，以及工作流负责的签名、公证、更新清单和 OSS 上传步骤。失败、取消或跳过必要任务时，报告具体任务和原因，不宣称发布成功。
 10. 交付版本号、标签、提交 SHA、CI 链接、发布页链接及最终结果。修复工作流后直接重跑旧标签的 CI 仍使用旧提交配置；要包含修复，必须创建新版本标签。
@@ -228,7 +240,7 @@ gh workflow run release.yml --ref BRANCH -f mode=validate
 gh workflow run web-linux-package.yml --ref BRANCH
 ```
 
-按口令只执行对应一条命令，并核对运行提交、跟踪结果和构建产物。验证桌面构建必须显式传 `mode=validate`，因为 `release.yml` 的手动默认模式为正式发布。验证不创建发布标签，不更新正式下载通道。
+按口令只执行对应一条命令，并核对运行提交、跟踪结果和构建产物。桌面验证分别派发目标工作流，验证模式不创建发布标签、不更新正式下载通道。日常 macOS Intel 测试只需运行 Intel 工作流。
 
 ## 本地发布入口
 

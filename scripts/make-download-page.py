@@ -134,7 +134,23 @@ def main() -> int:
     args = parser.parse_args()
 
     manifests = [load_manifest(path) for path in args.manifest]
-    by_version = {str(document["version"]): document for document in manifests}
+    by_version: dict[str, dict[str, object]] = {}
+    for document in manifests:
+        version = str(document["version"])
+        previous = by_version.get(version)
+        if previous is None:
+            by_version[version] = document
+            continue
+        previous_platforms = previous["platforms"]
+        document_platforms = document["platforms"]
+        assert isinstance(previous_platforms, dict)
+        assert isinstance(document_platforms, dict)
+        duplicate_platforms = previous_platforms.keys() & document_platforms.keys()
+        if duplicate_platforms:
+            raise ValueError(
+                f"Duplicate platforms for version {version}: {', '.join(sorted(duplicate_platforms))}"
+            )
+        previous_platforms.update(document_platforms)
     releases = sorted(by_version.values(), key=lambda document: version_key(str(document["version"])), reverse=True)
     sections = []
     for document in releases:

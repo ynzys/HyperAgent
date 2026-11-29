@@ -1,0 +1,28 @@
+name: macOS Apple Silicon release
+
+on:
+  push:
+    tags:
+      - "macos-aarch64-v*"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Build and validate without publishing"
+        required: true
+        default: validate
+        type: choice
+        options:
+          - validate
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/desktop-platform-release.yml
+    with:
+      platform: macos
+      target: aarch64-apple-darwin
+      runner: macos-15
+      channel: darwin-aarch64
+    secrets: inherit

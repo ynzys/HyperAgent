@@ -10,6 +10,7 @@ from pathlib import Path
 import json
 
 VERSION_DIR_RE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+CHANNELS = ("windows-x86_64", "darwin-aarch64", "darwin-x86_64")
 
 
 def require_env(name: str) -> str:
@@ -60,9 +61,47 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     for version in newest:
         tag = f"v{version[0]}.{version[1]}.{version[2]}"
-        destination = args.out / f"{tag}.json"
-        run(common + ["cp", f"{base}/{tag}/latest.json", str(destination)])
-        print(f"downloaded {tag} manifest")
+        downloaded = 0
+        for channel in CHANNELS:
+            destination = args.out / f"{tag}-{channel}.json"
+            result = subprocess.run(
+                common + ["cp", f"{base}/{tag}/latest-{channel}.json", str(destination)],
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode == 0:
+                downloaded += 1
+                print(f"downloaded {tag} {channel} manifest")
+            else:
+                destination.unlink(missing_ok=True)
+
+        if downloaded == 0:
+            destination = args.out / f"{tag}-legacy.json"
+            run(common + ["cp", f"{base}/{tag}/latest.json", str(destination)])
+            print(f"downloaded legacy {tag} manifest")
+
+    retained = set(newest)
+    for channel in CHANNELS:
+        destination = args.out / f"current-{channel}.json"
+        result = subprocess.run(
+            common + ["cp", f"oss://{bucket}/{oss_prefix}/latest-{channel}.json", str(destination)],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            destination.unlink(missing_ok=True)
+            continue
+        manifest = json.loads(destination.read_text(encoding="utf-8"))
+        version = manifest.get("version") if isinstance(manifest, dict) else None
+        if not isinstance(version, str):
+            raise SystemExit(f"Platform manifest has no version: {destination}")
+        match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version)
+        if match is None:
+            raise SystemExit(f"Invalid platform manifest version: {version}")
+        if tuple(int(part) for part in match.groups()) in retained:
+            destination.unlink()
+        else:
+            print(f"downloaded current {channel} manifest from retained history")
     return 0
 
 

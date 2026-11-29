@@ -7,6 +7,14 @@ on:
         description: "Release tag to sync to OSS (default: latest)"
         required: false
         default: latest
+      channel:
+        description: "Target platform channel"
+        required: true
+        type: choice
+        options:
+          - windows-x86_64
+          - darwin-aarch64
+          - darwin-x86_64
 
 permissions:
   contents: read
@@ -51,12 +59,13 @@ jobs:
           python scripts/make-update-manifest.py \
             --version "${{ steps.resolve.outputs.version }}" \
             --tag "${{ steps.resolve.outputs.tag }}" \
+            --channel "${{ github.event.inputs.channel }}" \
             --base-url "${{ vars.UPDATE_BASE_URL }}" \
             --dist release-artifacts \
             --changelog CHANGELOG.md \
-            --out release-artifacts/latest.json
+            --out "release-artifacts/latest-${{ github.event.inputs.channel }}.json"
       - name: Verify updater manifest
-        run: python scripts/test-upgrade-contract.py --manifest release-artifacts/latest.json
+        run: python scripts/test-upgrade-contract.py --manifest "release-artifacts/latest-${{ github.event.inputs.channel }}.json"
       - name: Install ossutil
         run: |
           wget -q https://gosspublic.alicdn.com/ossutil/v2/2.2.1/ossutil-2.2.1-linux-amd64.zip -O /tmp/ossutil.zip
@@ -76,7 +85,8 @@ jobs:
               --bigfile-threshold 8M --part-size 8M --parallel 8
           '
 
-          /tmp/ossutil cp -f release-artifacts/latest.json "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/latest.json" \
+          MANIFEST="latest-${{ github.event.inputs.channel }}.json"
+          /tmp/ossutil cp -f "release-artifacts/${MANIFEST}" "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/${MANIFEST}" \
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
             --sign-version v4 --region "${OSS_REGION}" \
             --cache-control no-cache

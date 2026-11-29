@@ -112,7 +112,9 @@ def test_website_release_generates_and_packages_desktop_pages() -> None:
     assert "Publish stable website files to Aliyun OSS" in workflow
     assert 'href="https://hdupdate.myseek.fun/hydroagent/website/desktop/windows-download.html"' in download_page
     assert 'href="https://hdupdate.myseek.fun/hydroagent/website/desktop/macos-download.html"' in download_page
-    assert "Cross-platform release" in refresh_workflow
+    assert "Windows desktop release" in refresh_workflow
+    assert "macOS Apple Silicon release" in refresh_workflow
+    assert "macOS Intel release" in refresh_workflow
     assert "collect-release-manifests.py" in refresh_workflow
     assert "--keep 3" in refresh_workflow
     assert "Publish stable desktop pages to Aliyun OSS" in refresh_workflow

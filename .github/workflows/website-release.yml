@@ -43,9 +43,15 @@ jobs:
           mkdir -p release-artifacts release-manifests website/desktop
           python scripts/collect-release-manifests.py --ossutil /tmp/ossutil --out release-manifests --keep 3
           manifests=()
+          declare -A downloaded_tags=()
           for manifest in release-manifests/*.json; do
             manifests+=(--manifest "$manifest")
-            tag="$(basename "$manifest" .json)"
+            version="$(python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$manifest")"
+            tag="v${version}"
+            if [[ -n "${downloaded_tags[$tag]:-}" ]]; then
+              continue
+            fi
+            downloaded_tags[$tag]=1
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.dmg' --dir release-artifacts
           done
           for platform in all macos windows; do

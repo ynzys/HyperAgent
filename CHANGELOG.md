@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.91] - 2026-11-29（Web）
+
+- 修复 iOS Capacitor WebView 登录时缺少 CSRF Cookie 导致的验证失败。
+
 ## [0.2.90] - 2026-11-29（Web）
 
 - 支持 iOS App 的 Capacitor 来源访问 Web API，并为原生 WebView 使用跨站安全 Cookie，修复登录后项目数据加载失败。

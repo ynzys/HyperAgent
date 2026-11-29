@@ -5470,15 +5470,21 @@ def _cookie_same_site(request: Request) -> Literal["lax", "none"]:
 def _csrf_valid(request: Request, csrf_cookie: str) -> bool:
     if getattr(request.state, "web_service_access_key", None) is not None:
         return True
-    cookie = request.cookies.get(csrf_cookie, "")
     header = request.headers.get(_CSRF_HEADER, "")
-    if not cookie or not header or not hmac.compare_digest(cookie, header):
+    if not header:
         return False
     origin = request.headers.get("origin")
     if not origin:
         return False
     allowed_origins = getattr(request.app.state, "web_csrf_origins", {request.app.state.web_public_origin})
-    return origin in allowed_origins
+    if origin not in allowed_origins:
+        return False
+    cookie = request.cookies.get(csrf_cookie, "")
+    if origin == _IOS_CAPACITOR_ORIGIN and not cookie:
+        # WKWebView may omit cross-site cookies even when SameSite=None is set.
+        # The custom Capacitor origin and required non-simple header still gate native requests.
+        return True
+    return bool(cookie) and hmac.compare_digest(cookie, header)
 
 
 def _service_access_key_scope(path: str, method: str) -> str | None:

@@ -70,6 +70,11 @@ def test_csrf_origin_allows_only_public_and_explicitly_configured_origins():
     assert _csrf_valid(request("http://10.0.2.2", {ORIGIN, "http://10.0.2.2"}), "csrf")
     assert _csrf_valid(request("capacitor://localhost", {ORIGIN, "capacitor://localhost"}), "csrf")
     assert not _csrf_valid(request("http://attacker.test", {ORIGIN, "http://10.0.2.2"}), "csrf")
+    native_without_cookie = request("capacitor://localhost", {ORIGIN, "capacitor://localhost"})
+    native_without_cookie.cookies = {}
+    assert _csrf_valid(native_without_cookie, "csrf")
+    native_without_cookie.headers["origin"] = "http://attacker.test"
+    assert not _csrf_valid(native_without_cookie, "csrf")
 
 
 def test_ios_capacitor_auth_uses_cross_site_cookies(tmp_path):
@@ -84,6 +89,7 @@ def test_ios_capacitor_auth_uses_cross_site_cookies(tmp_path):
     csrf = client.get("/api/web/v1/auth/csrf", headers={"origin": native_origin})
     assert csrf.status_code == 200
     assert "SameSite=none" in csrf.headers["set-cookie"]
+    client.cookies.clear()
 
     account, verification_token = store.create_pending_account(
         login="ios-user", email="ios-user@example.com", display_name="iOS User",

@@ -37,10 +37,13 @@ export function locateAttachmentMessage(container: HTMLElement | null, messageId
 }
 
 /** Mount with a conversation key: selection cannot leak into another chat/account. */
-export function ConversationAttachments({ detail, onClose, onLocate }: { detail: Detail; onClose: () => void; onLocate: (messageId: string) => void }) {
+export function ConversationAttachments({ detail, onClose, onLocate, attachmentIds, onChoose }: { detail: Detail; onClose: () => void; onLocate: (messageId: string) => void; attachmentIds?: string[]; onChoose?: (attachment: MessageAttachment) => void }) {
   const { t, formatDateTime } = useI18n();
   const titleId = useId();
-  const entries = useMemo(() => conversationAttachmentEntries(detail), [detail.messages]);
+  const entries = useMemo(() => {
+    const attachments = conversationAttachmentEntries(detail);
+    return attachmentIds ? attachments.filter(({ attachment }) => attachmentIds.includes(attachment.id)) : attachments;
+  }, [detail.messages, attachmentIds]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedIndex = entries.findIndex((entry) => entry.attachment.id === selectedId);
   const selected = entries[selectedIndex];
@@ -63,7 +66,7 @@ export function ConversationAttachments({ detail, onClose, onLocate }: { detail:
     </> : <div className="conversation-attachments-list">
       {!entries.length && <p role="status">{t("chat.noConversationAttachments")}</p>}
       {entries.map(({ attachment, messageId }) => <div className="conversation-attachment-row" key={attachment.id}>
-        <button type="button" className="conversation-attachment-open" onClick={() => setSelectedId(attachment.id)} aria-label={t("chat.previewAttachment", { name: attachment.original_name })}>
+        <button type="button" className="conversation-attachment-open" onClick={() => onChoose ? onChoose(attachment) : setSelectedId(attachment.id)} aria-label={t("chat.previewAttachment", { name: attachment.original_name })}>
           <AttachmentThumbnail attachment={attachment} /><span className="conversation-attachment-summary"><strong>{attachment.original_name}</strong><small>{attachment.media_type} · {formatAttachmentSize(attachment.byte_size)} · <time dateTime={attachment.created_at}>{formatDateTime(attachment.created_at, { dateStyle: "short", timeStyle: "short" })}</time></small></span>
         </button>
         <button type="button" className="conversation-attachment-locate" onClick={() => onLocate(messageId)} aria-label={t("chat.locateNamedAttachment", { name: attachment.original_name })}>{t("chat.locateAttachmentMessage")}</button>

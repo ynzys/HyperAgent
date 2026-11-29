@@ -203,6 +203,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const activePreviewWorkspaceKey = previewWorkspaceKey(state.project?.id, state.selectedConversationId);
   const previewOpen = Boolean(activePreviewWorkspaceKey && state.previewOpenByWorkspace[activePreviewWorkspaceKey]);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
+  const [attachmentChoices, setAttachmentChoices] = useState<{ conversationId: string; ids: string[] } | null>(null);
   const previewOccluded = Boolean(attachmentsOpen || state.showSettings || state.pendingDeletion || pendingProjectDeletion || pendingProjectArchive || pendingProjectRemoval || scheduleDialog || activeProjectDragId || activeConversationDrag);
   const startupUpdate = useStartupUpdateCheck();
 
@@ -453,20 +454,30 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   );
 
   function openMessageReference(reference: ChatReference, anchor?: ChatReferenceAnchor) {
-    const conversationId = state.conversation?.conversation.id;
-    if (!conversationId || !activePreviewWorkspaceKey) return;
+    const detail = state.conversation;
+    if (!detail || !activePreviewWorkspaceKey) return;
+    const conversationId = detail.conversation.id;
     if (reference.kind === "url") {
       dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: true });
       setPreviewOpenRequest({ kind: "web", url: reference.value, requestId: crypto.randomUUID(), conversationId });
       return;
     }
-    const normalizedReference = reference.value.replace(/\\/g, "/").split("/").filter(Boolean).at(-1)?.toLocaleLowerCase();
-    const matchingAttachments = (state.conversation?.messages || []).flatMap((message) => message.attachments || [])
-      .filter((attachment) => attachment.original_name.toLocaleLowerCase() === reference.value.toLocaleLowerCase()
-        || attachment.original_name.replace(/\\/g, "/").split("/").at(-1)?.toLocaleLowerCase() === normalizedReference);
-    if (IS_WEB_MODE && matchingAttachments.length === 1) {
-      window.open(attachmentOpenUrl(matchingAttachments[0]), "_blank", "noopener,noreferrer");
-      return;
+    if (IS_WEB_MODE && !/[\\/]/.test(reference.value)) {
+      const name = reference.value.toLocaleLowerCase();
+      const matches = new Map<string, MessageAttachment>();
+      for (const message of detail.messages) {
+        for (const attachment of message.attachments || []) {
+          if (attachment.original_name.toLocaleLowerCase() === name) matches.set(attachment.id, attachment);
+        }
+      }
+      if (matches.size === 1) {
+        window.open(attachmentOpenUrl(matches.values().next().value!), "_blank", "noopener,noreferrer");
+        return;
+      }
+      if (matches.size > 1) {
+        setAttachmentChoices({ conversationId, ids: [...matches.keys()] });
+        return;
+      }
     }
     const project = state.project;
     // The project root has no preview of its own, so it opens in the file manager
@@ -1278,6 +1289,9 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     {!shellLayout.sidebarCollapsed && <div className="pane-resizer sidebar-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizeSidebar")} tabIndex={0} onPointerDown={beginPaneResize("sidebar")} onKeyDown={handlePaneResizeKey("sidebar")} />}
     <ConversationWorkbench
       onAttachmentsOpenChange={setAttachmentsOpen}
+      attachmentChoices={attachmentChoices?.conversationId === state.conversation?.conversation.id ? attachmentChoices?.ids : undefined}
+      onChooseAttachment={(attachment) => window.open(attachmentOpenUrl(attachment), "_blank", "noopener,noreferrer")}
+      onDismissAttachmentChoices={() => setAttachmentChoices(null)}
       project={state.project}
       detail={state.conversation}
       imBindings={state.conversation ? imBindingsByConversation[state.conversation.conversation.id] || [] : []}

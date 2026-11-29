@@ -73,9 +73,12 @@ type ConversationWorkbenchProps = {
   onTogglePreview: () => void;
   onTogglePreviewMaximized: () => void;
   onAttachmentsOpenChange?: (open: boolean) => void;
+  attachmentChoices?: string[];
+  onChooseAttachment?: (attachment: MessageAttachment) => void;
+  onDismissAttachmentChoices?: () => void;
 };
 
-export function ConversationWorkbench({ project, detail, imBindings, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onCreateConversation, onOpenProject, onImBindingsChanged, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized, onAttachmentsOpenChange }: ConversationWorkbenchProps) {
+export function ConversationWorkbench({ project, detail, imBindings, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onCreateConversation, onOpenProject, onImBindingsChanged, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized, onAttachmentsOpenChange, attachmentChoices, onChooseAttachment, onDismissAttachmentChoices }: ConversationWorkbenchProps) {
   const { t } = useI18n();
   const transcriptRef = useRef<HTMLDivElement>(null);
   const transcriptContentRef = useRef<HTMLDivElement>(null);
@@ -89,7 +92,7 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
   const [atBottom, setAtBottom] = useState(true);
   const [imBindingsOpen, setImBindingsOpen] = useState(false);
   const [attachmentsConversationId, setAttachmentsConversationId] = useState<string | null>(null);
-  const attachmentsOpen = !hidden && !loading && Boolean(detail && attachmentsConversationId === detail.conversation.id);
+  const attachmentsOpen = !hidden && !loading && Boolean(detail && (attachmentChoices || attachmentsConversationId === detail.conversation.id));
   useEffect(() => {
     onAttachmentsOpenChange?.(attachmentsOpen);
     return () => onAttachmentsOpenChange?.(false);
@@ -370,7 +373,11 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
         </button>}
       </div>
       <Composer {...composerProps} queueCount={queuedMessageCount} archived={archived} messageHistory={messageHistory} />
-      {!hidden && attachmentsConversationId === detail.conversation.id && <ConversationAttachments key={detail.conversation.id} detail={detail} onClose={() => setAttachmentsConversationId(null)} onLocate={(messageId) => {
+      {attachmentsOpen && <ConversationAttachments key={detail.conversation.id} detail={detail} attachmentIds={attachmentChoices} onChoose={attachmentChoices ? onChooseAttachment : undefined} onClose={() => {
+        onDismissAttachmentChoices?.();
+        setAttachmentsConversationId(null);
+      }} onLocate={(messageId) => {
+        onDismissAttachmentChoices?.();
         setAttachmentsConversationId(null);
         setFollowState(false);
         smoothScrollRef.current = false;

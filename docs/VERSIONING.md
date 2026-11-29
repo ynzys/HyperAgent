@@ -5,8 +5,8 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.
 ## 当前基线
 
 - 当前桌面/Web 源码版本：`0.2.97`
-- 当前 Android App 版本：`0.2.89`
-- 当前 iOS App 版本：`0.2.95`
+- 当前 Android App 版本：`0.2.90`
+- 当前 iOS App 版本：`0.2.96`
 - iOS App 使用独立版本标签 `ios-vX.Y.Z`；正式发布记录见 GitHub Release，IPA 同时上传至 TestFlight。
 - 当前官网版本：`0.1.8`
 - 标签 `v0.2.96`、`web-v0.2.96`、`android-v0.2.88` 与 `ios-v0.2.94` 已推送，但一次推送包含 4 个标签，超过 [GitHub push 事件的标签数限制](https://docs.github.com/en/webhooks/webhook-events-and-payloads#push)，因此没有触发构建或生成发布产物；本次使用新版本重新发布。

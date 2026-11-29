@@ -73,6 +73,8 @@ export const mobile = {
   "mobile.nextPage": "Next page",
   "mobile.attachmentPreviewUnavailable": "This attachment cannot be previewed in the app yet. Open the original file in the Web version.",
   "mobile.messagePlaceholder": "Message {productName}",
+  "mobile.composerPlaceholder": "Type a message",
+  "mobile.composerVoicePlaceholder": "Type a message or hold the mic to speak",
   "mobile.uploadFiles": "Upload files",
   "mobile.stopResponse": "Stop response",
   "mobile.sendMessage": "Send message",

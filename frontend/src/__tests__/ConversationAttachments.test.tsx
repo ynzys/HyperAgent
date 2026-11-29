@@ -1,15 +1,29 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Detail, MessageAttachment } from "../api";
+import { api, type Detail, type MessageAttachment } from "../api";
+import { viteEnvName } from "../product";
 import { ConversationAttachments, conversationAttachmentEntries, locateAttachmentMessage } from "../ConversationAttachments";
 import { LOCALE_STORAGE_KEY } from '../i18n/locale-resolver';
 import { I18nProvider } from "../i18n";
 
 const attachment: MessageAttachment = { id: "a1", original_name: "photo.png", media_type: "image/png", byte_size: 1024, width: 10, height: 10, created_at: "2026-11-08T01:00:00Z" };
 const detail = { conversation: { id: "c1" }, messages: [{ id: "m1", attachments: [attachment] }], runs: [], approvals: [], artifacts: [] } as unknown as Detail;
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); });
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); });
 
 describe("conversation attachments", () => {
+  it("opens iOS attachment previews through the native binary request", async () => {
+    vi.stubEnv(viteEnvName("IOS_APP"), "true");
+    const fetchBlob = vi.spyOn(api, "fetchBinaryUrl").mockResolvedValue(new Blob(["image"], { type: "image/png" }));
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:attachment");
+    const revoke = vi.spyOn(URL, "revokeObjectURL");
+    const { unmount } = render(<I18nProvider><ConversationAttachments detail={detail} onClose={vi.fn()} onLocate={vi.fn()} /></I18nProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "预览photo.png" }));
+    expect(await screen.findByRole("img", { name: "photo.png" })).toHaveAttribute("src", "blob:attachment");
+    expect(fetchBlob).toHaveBeenCalledWith(api.attachmentBlobUrl(attachment.id));
+    unmount();
+    expect(revoke).toHaveBeenCalledWith("blob:attachment");
+  });
+
   it("shows image thumbnails and keeps the preview action available when a thumbnail fails", () => {
     render(<I18nProvider><ConversationAttachments detail={detail} onClose={vi.fn()} onLocate={vi.fn()} /></I18nProvider>);
     const thumbnail = document.querySelector<HTMLImageElement>(".conversation-attachment-thumbnail")!;

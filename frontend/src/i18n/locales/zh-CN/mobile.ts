@@ -73,6 +73,8 @@ export const mobile = {
   "mobile.nextPage": "下一页",
   "mobile.attachmentPreviewUnavailable": "此附件暂不支持在 App 内预览，请在 Web 端打开原文件。",
   "mobile.messagePlaceholder": "发送消息给{productName}",
+  "mobile.composerPlaceholder": "输入消息",
+  "mobile.composerVoicePlaceholder": "输入消息，或按住麦克风说话",
   "mobile.uploadFiles": "上传文件",
   "mobile.stopResponse": "停止回复",
   "mobile.sendMessage": "发送消息",

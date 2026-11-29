@@ -71,15 +71,18 @@ export type ModalShellProps = {
   role?: "dialog" | "alertdialog";
   /** Focus the first enabled input on open instead of the dialog panel. */
   focusInput?: boolean;
+  dismissOnBackdrop?: boolean;
   onClose: () => void;
   children: ReactNode;
 };
 
 /** The backdrop, the panel and the keyboard contract every modal in the app shares. */
-export function ModalShell({ className, labelledBy, role = "dialog", focusInput = false, onClose, children }: ModalShellProps) {
+export function ModalShell({ className, labelledBy, role = "dialog", focusInput = false, dismissOnBackdrop = false, onClose, children }: ModalShellProps) {
   const ref = useRef<HTMLElement>(null);
   useModalFocus(ref, onClose, focusInput);
-  return <div className="modal-backdrop" role="presentation">
+  return <div className="modal-backdrop" role="presentation" onClick={dismissOnBackdrop ? (event) => {
+    if (event.target === event.currentTarget) onClose();
+  } : undefined}>
     <section ref={ref} className={className} role={role} aria-modal="true" aria-labelledby={labelledBy} tabIndex={-1}>
       {children}
     </section>

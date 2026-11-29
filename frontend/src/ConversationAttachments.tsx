@@ -42,7 +42,7 @@ export function ConversationAttachments({ detail, onClose, onLocate }: { detail:
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedIndex = entries.findIndex((entry) => entry.attachment.id === selectedId);
   const selected = entries[selectedIndex];
-  return <ModalShell className="conversation-attachments-dialog" labelledBy={titleId} onClose={onClose}>
+  return <ModalShell className="conversation-attachments-dialog" labelledBy={titleId} onClose={onClose} dismissOnBackdrop>
     <header>
       {selected && <button type="button" className="attachment-icon-button" aria-label={t("chat.backToAttachments")} onClick={() => setSelectedId(null)}><ArrowLeft size={20} /></button>}
       <h2 id={titleId}>{selected?.attachment.original_name || t("chat.conversationAttachments")}</h2>

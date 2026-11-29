@@ -105,6 +105,8 @@ def test_website_release_generates_and_packages_desktop_pages() -> None:
     docker_build = workflow.index("docker build --pull --tag")
     assert generation < packaging < docker_build
     assert "gh release download \"$tag\"" in workflow
+    assert "gh release view \"$tag\" --repo \"$GITHUB_REPOSITORY\" --json assets" in workflow
+    assert "grep -q" in workflow and ".dmg$" in workflow
     assert "--platform \"$platform\"" in workflow
     assert "--brand-href ../index.html" in workflow
     assert "desktop/ /usr/share/nginx/html/desktop/" in dockerfile
@@ -115,6 +117,7 @@ def test_website_release_generates_and_packages_desktop_pages() -> None:
     assert "Windows desktop release" in refresh_workflow
     assert "macOS Apple Silicon release" in refresh_workflow
     assert "macOS Intel release" in refresh_workflow
+    assert "workflow_dispatch:" in refresh_workflow
     assert "collect-release-manifests.py" in refresh_workflow
     assert "--keep 3" in refresh_workflow
     assert "Publish stable desktop pages to Aliyun OSS" in refresh_workflow

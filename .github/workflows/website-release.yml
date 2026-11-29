@@ -52,7 +52,9 @@ jobs:
               continue
             fi
             downloaded_tags[$tag]=1
-            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.dmg' --dir release-artifacts
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -q '\.dmg$'; then
+              gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.dmg' --dir release-artifacts
+            fi
           done
           for platform in all macos windows; do
             case "$platform" in

@@ -220,7 +220,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 27
+    SCHEMA_VERSION = 28
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -987,6 +987,56 @@ class WebIdentityStore:
                     """
                 )
                 version = 27
+
+            if version < 28:
+                self._conn.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS realtime_speech_tickets (
+                        token_hash TEXT PRIMARY KEY,
+                        session_hash TEXT NOT NULL,
+                        conversation_id TEXT NOT NULL,
+                        origin TEXT NOT NULL,
+                        expires_at TEXT NOT NULL
+                    );
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(28,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+
+    def create_realtime_speech_ticket(self, session_token: str, conversation_id: str, origin: str) -> str:
+        """Issue a one-use, 60-second credential bound to the current session and conversation."""
+        if self.account_for_session(session_token, touch=False) is None:
+            raise IdentityError("Session is no longer valid")
+        token = secrets.token_urlsafe(32)
+        now = _utcnow()
+        with self._lock:
+            self._conn.execute("DELETE FROM realtime_speech_tickets WHERE expires_at<=?", (_stamp(now),))
+            self._conn.execute(
+                "INSERT INTO realtime_speech_tickets VALUES(?,?,?,?,?)",
+                (_token_digest(token), _token_digest(session_token), conversation_id, origin, _stamp(now + timedelta(seconds=60))),
+            )
+        return token
+
+    def consume_realtime_speech_ticket(self, token: str, conversation_id: str, origin: str) -> WebAccount | None:
+        """Atomically consume the credential and recheck session revocation and account status."""
+        now = _utcnow()
+        with self._lock:
+            ticket = self._conn.execute(
+                "DELETE FROM realtime_speech_tickets WHERE token_hash=? RETURNING *", (_token_digest(token),),
+            ).fetchone()
+            if (ticket is None or ticket["expires_at"] <= _stamp(now)
+                    or ticket["conversation_id"] != conversation_id or ticket["origin"] != origin
+                    or self._revocations.contains(ticket["session_hash"])):
+                return None
+            row = self._conn.execute(
+                "SELECT a.* FROM auth_sessions s JOIN web_accounts a ON a.id=s.account_id "
+                "WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? "
+                "AND s.last_interaction_at>? AND a.status='active'",
+                (ticket["session_hash"], _stamp(now), _stamp(now - _SESSION_IDLE_TTL)),
+            ).fetchone()
+            return self._account(row) if row else None
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:

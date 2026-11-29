@@ -1,5 +1,6 @@
 import { isRunEventKind, RUN_EVENT_SOURCE_KINDS, parseRunEventFrame, type RunEvent } from "./run-events";
 import { IS_WEB_MODE, PRODUCT, PRODUCT_NAME, RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "./product";
+import { iosBinaryFetch } from "./ios-http";
 
 const API = (import.meta.env[viteEnvName("API_URL")] as string | undefined) || (IS_WEB_MODE ? window.location.origin : `http://127.0.0.1:${import.meta.env.DEV ? PRODUCT.ports.developmentRuntime : PRODUCT.ports.installedRuntime}`);
 const IOS_CAPACITOR_ORIGIN = "capacitor://localhost";
@@ -1252,7 +1253,9 @@ async function webSessionFetch(url: string, init?: RequestInit): Promise<Respons
     headers.set("X-HydroAgent-CSRF", csrf);
     if (!(init?.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   }
-  const send = () => fetch(url, { ...init, headers, credentials: "include" });
+  const send = () => IS_IOS_CAPACITOR_APP && (init?.body instanceof Blob || init?.body instanceof FormData)
+    ? iosBinaryFetch(url, init, headers)
+    : fetch(url, { ...init, headers, credentials: "include" });
   const response = await send();
   if (csrf && response.status === 403) {
     const body = await response.clone().json().catch(() => null);

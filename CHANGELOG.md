@@ -6,6 +6,14 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.93] - 2026-11-29（Web）
+
+- 修复 iOS 附件上传与图片/Markdown 导出；为原生 WebSocket 发放绑定登录会话、来源和会话 ID 的一次性短时票据，修复实时语音握手。
+
+## [0.2.91] - 2026-11-29（iOS App）
+
+- 修复 iPhone 安全区顶部覆盖；通过 Capacitor 原生 HTTP 正确发送附件 multipart 与导出二进制；接入实时语音短时 WebSocket 票据。
+
 ## [0.2.92] - 2026-11-29（Web）
 
 - 兼容 iOS 原生 HTTP 请求缺失 `Origin` 的情况，通过受限来源标记执行 CSRF 校验并签发跨站会话 Cookie。

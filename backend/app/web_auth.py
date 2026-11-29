@@ -1867,16 +1867,23 @@ def create_web_auth_router(
             api_key = env_store.value(api_key_env) or os.environ.get(api_key_env, "")
             if not api_key:
                 raise RuntimeError("qwencloud_profile_missing_or_invalid")
-            origin = request.headers.get("origin", public_origin)
+            origin = _request_origin(request) or public_origin
             allowed_origins = getattr(request.app.state, "web_csrf_origins", {public_origin})
             if origin not in allowed_origins:
                 raise HTTPException(403, "Origin is not allowed")
             parsed_origin = urlsplit(origin)
             parsed_api_origin = urlsplit(str(request.base_url))
             websocket_path = request.url.path.rsplit("/realtime-speech-session", 1)[0] + "/realtime-speech"
-            websocket_scheme = "wss" if parsed_origin.scheme == "https" else "ws"
+            websocket_scheme = "wss" if (
+                parsed_origin.scheme == "https" or origin == _IOS_CAPACITOR_ORIGIN
+            ) else "ws"
             websocket_netloc = parsed_api_origin.netloc
             websocket_url = f"{websocket_scheme}://{websocket_netloc}{websocket_path}"
+            if origin == _IOS_CAPACITOR_ORIGIN:
+                ticket = await asyncio.to_thread(
+                    store.create_realtime_speech_ticket, request.cookies.get(session_cookie, ""), conversation_id, origin,
+                )
+                websocket_url += f"?ticket={ticket}"
             response.headers["Cache-Control"] = "no-store"
             return {
                 "provider": "qianwen_cloud",
@@ -1893,8 +1900,12 @@ def create_web_auth_router(
         if origin not in allowed_origins:
             await websocket.close(code=4403)
             return
-        session_token = websocket.cookies.get(session_cookie, "")
-        account = await asyncio.to_thread(store.account_for_session, session_token) if session_token else None
+        ticket = websocket.query_params.get("ticket", "")
+        if ticket:
+            account = await asyncio.to_thread(store.consume_realtime_speech_ticket, ticket, conversation_id, origin)
+        else:
+            session_token = websocket.cookies.get(session_cookie, "")
+            account = await asyncio.to_thread(store.account_for_session, session_token) if session_token else None
         if account is None:
             await websocket.close(code=4401)
             return

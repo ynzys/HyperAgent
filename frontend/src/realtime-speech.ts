@@ -144,8 +144,9 @@ export async function startRealtimeSpeech(
     socket = new WebSocket(session.websocket_url);
     await new Promise<void>((resolve, reject) => {
       const opened = () => { cleanup(); resolve(); };
-      const failed = () => { cleanup(); reject(new Error("WebSocket 握手失败，可能是反向代理未转发 WebSocket Upgrade")); };
-      const closed = (event: CloseEvent) => { cleanup(); reject(new Error(`WebSocket 握手未完成（${event.code}${event.reason ? `：${event.reason}` : ""}）`)); };
+      // Browsers emit error before close; keep listening so we retain the close code.
+      const failed = () => {};
+      const closed = (event: CloseEvent) => { cleanup(); reject(new Error(`实时语音连接失败（${event.code}${event.reason ? `：${event.reason}` : ""}），请检查登录授权及服务器连接`)); };
       const abort = () => { cleanup(); socket?.close(); reject(new DOMException("Voice start cancelled", "AbortError")); };
       const timeout = window.setTimeout(() => { cleanup(); socket?.close(); reject(new Error("WebSocket 连接超时，请检查 Web 反向代理是否支持 Upgrade")); }, STARTUP_TIMEOUT_MS);
       const cleanup = () => { window.clearTimeout(timeout); socket?.removeEventListener("open", opened); socket?.removeEventListener("error", failed); socket?.removeEventListener("close", closed); signal.removeEventListener("abort", abort); };

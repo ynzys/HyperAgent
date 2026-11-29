@@ -4,6 +4,7 @@ vi.mock("../product", async (importOriginal) => ({
   ...await importOriginal<typeof import("../product")>(),
   IS_WEB_MODE: true,
 }));
+vi.mock("../ios-http", () => ({ iosBinaryFetch: vi.fn() }));
 
 let api: (typeof import("../api"))["api"];
 
@@ -18,6 +19,37 @@ afterEach(() => {
 });
 
 describe("Web attachment API", () => {
+  it("routes iOS binary uploads and exports through the Capacitor bridge with auth headers", async () => {
+    vi.stubEnv("VITE_HYDROAGENT_IOS_APP", "true");
+    vi.resetModules();
+    const iosHttp = await import("../ios-http");
+    const freshApi = await import("../api");
+    const nativeRequest = vi.mocked(iosHttp.iosBinaryFetch);
+    nativeRequest.mockResolvedValue(new Response(JSON.stringify({
+      id: "ios-file", original_name: "notes.txt", media_type: "text/plain", byte_size: 4,
+      kind: "file", created_at: "2026-11-29T00:00:00Z",
+    }), { status: 200 }));
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ csrf_token: "ios-csrf" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(freshApi.api.uploadFileAttachment("chat-1", new File(["test"], "notes.txt", { type: "text/plain" })))
+      .resolves.toMatchObject({ id: "ios-file" });
+    expect(nativeRequest).toHaveBeenCalledTimes(1);
+    expect(nativeRequest.mock.calls[0][0]).toBe(`${window.location.origin}/api/web/v1/conversations/chat-1/attachments/files`);
+    expect(nativeRequest.mock.calls[0][1]).toMatchObject({ method: "POST", body: expect.any(FormData) });
+    expect(nativeRequest.mock.calls[0][2].get("X-HydroAgent-CSRF")).toBe("ios-csrf");
+    expect(nativeRequest.mock.calls[0][2].get("X-HydroAgent-Native-Origin")).toBe("capacitor://localhost");
+
+    nativeRequest.mockResolvedValueOnce(new Response(JSON.stringify({ path: "exports/result.md", name: "result.md" }), { status: 200 }));
+    await expect(freshApi.api.saveMessageExport("project-1", "message-1", "md", new Blob(["hello"])))
+      .resolves.toEqual({ path: "exports/result.md", name: "result.md" });
+    expect(nativeRequest.mock.calls[1][0]).toBe(`${window.location.origin}/api/web/v1/projects/project-1/message-exports?message_id=message-1&file_kind=md`);
+    expect(nativeRequest.mock.calls[1][1]).toMatchObject({ method: "PUT", body: expect.any(Blob) });
+    expect(nativeRequest.mock.calls[1][2].get("X-HydroAgent-CSRF")).toBe("ios-csrf");
+    expect(nativeRequest.mock.calls[1][2].get("X-HydroAgent-Native-Origin")).toBe("capacitor://localhost");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("marks iOS native session requests for the backend when Origin is unavailable", async () => {
     vi.stubEnv("VITE_HYDROAGENT_IOS_APP", "true");
     vi.resetModules();

@@ -687,7 +687,7 @@ def test_native_billing_defaults_fill_zero_rates_and_preserve_custom_prices(tmp_
     store._conn.execute(
         "INSERT INTO web_audit_events(id,actor_account_id,action,result,created_at) VALUES('price-configured','account','billing.price.update','success','2026-11-16T00:00:00Z')"
     )
-    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26,27)")
+    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26,27,28)")
     store._conn.commit()
     store.close()
 
@@ -714,7 +714,7 @@ def test_native_billing_defaults_repair_legacy_all_zero_prices_after_audit(tmp_p
         "INSERT INTO web_audit_events(id,actor_account_id,action,result,created_at) "
         "VALUES('legacy-price-configured','account','billing.price.update','success','2026-11-16T00:00:00Z')"
     )
-    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26,27)")
+    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26,27,28)")
     store._conn.commit()
     store.close()
 

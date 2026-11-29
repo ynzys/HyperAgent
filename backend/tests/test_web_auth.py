@@ -863,6 +863,19 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         assert dev_session.json()["websocket_url"] == (
             f"ws://127.0.0.1:8768/api/web/v1/conversations/{conversation.id}/realtime-speech"
         )
+        native_origin = "capacitor://localhost"
+        app.state.web_csrf_origins.add(native_origin)
+        native_csrf = client.get(
+            "/api/web/v1/auth/csrf", headers={"x-hydroagent-native-origin": native_origin},
+        ).json()["csrf_token"]
+        native_session = client.post(
+            session_route,
+            headers={"x-hydroagent-native-origin": native_origin, "x-hydroagent-csrf": native_csrf, "host": api_host},
+        )
+        assert native_session.status_code == 200, native_session.text
+        native_ws_url = native_session.json()["websocket_url"]
+        assert native_ws_url.startswith(f"wss://{api_host}/api/web/v1/conversations/{conversation.id}/realtime-speech?ticket=")
+        native_ticket = native_ws_url.split("?ticket=", 1)[1]
 
         async def proxy_test_websocket(websocket, *, on_audio_bytes, **_kwargs):
             await websocket.accept()
@@ -877,15 +890,21 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         ) as websocket:
             assert websocket.receive_text() == "proxy connected"
 
+        with client.websocket_connect(
+            f"/api/web/v1/conversations/{conversation.id}/realtime-speech?ticket={native_ticket}",
+            headers={"origin": native_origin},
+        ) as websocket:
+            assert websocket.receive_text() == "proxy connected"
+
         audio_usage = [
             item for item in identity.billing_account(admin_id)["transactions"]
             if item["service_category"] == "audio"
         ]
-        assert len(audio_usage) == 1
-        assert audio_usage[0]["meter_quantity"] == 1000
-        assert audio_usage[0]["meter_unit"] == "millisecond"
-        assert audio_usage[0]["provider"] == "qianwen_cloud"
-        assert audio_usage[0]["model"] == "qwen3-asr-flash-realtime"
+        assert len(audio_usage) == 2
+        assert all(item["meter_quantity"] == 1000 for item in audio_usage)
+        assert all(item["meter_unit"] == "millisecond" for item in audio_usage)
+        assert all(item["provider"] == "qianwen_cloud" for item in audio_usage)
+        assert all(item["model"] == "qwen3-asr-flash-realtime" for item in audio_usage)
 
         speech_status = client.get(f"/api/web/v1/conversations/{conversation.id}/realtime-speech-status")
         assert speech_status.status_code == 200

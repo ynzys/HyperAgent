@@ -42,7 +42,7 @@ const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 config.appName = product.productName;
 config.server.hostname = iosHostname;
 config.server.cleartext = false;
-config.ios = { ...config.ios, limitsNavigationsToAppBoundDomains: true };
+config.ios = { ...config.ios, contentInset: 'never', limitsNavigationsToAppBoundDomains: true };
 config.plugins = {
   ...config.plugins,
   CapacitorHttp: { ...config.plugins?.CapacitorHttp, enabled: true },

@@ -156,4 +156,31 @@ describe("QwenCloud real-time speech protocol helpers", () => {
     await assertion;
     expect(createSession).not.toHaveBeenCalled();
   });
+
+  it("keeps the WebSocket close status when the connection is rejected during handshake", async () => {
+    vi.stubGlobal("AudioContext", class {});
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true, value: { getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [] }) },
+    });
+    vi.spyOn(api, "realtimeSpeechSession").mockResolvedValue({
+      websocket_url: "wss://api.test/speech?ticket=one-use", vad_silence_duration_ms: 800,
+    } as Awaited<ReturnType<typeof api.realtimeSpeechSession>>);
+    let socket: MockWebSocket | null = null;
+    class MockWebSocket {
+      static OPEN = 1;
+      readyState = 0;
+      listeners = new Map<string, EventListener[]>();
+      constructor(public url: string) { socket = this; }
+      addEventListener(type: string, listener: EventListener) { this.listeners.set(type, [...(this.listeners.get(type) || []), listener]); }
+      removeEventListener(type: string, listener: EventListener) { this.listeners.set(type, (this.listeners.get(type) || []).filter((item) => item !== listener)); }
+      dispatch(type: string, event: Event) { for (const listener of this.listeners.get(type) || []) listener(event); }
+      close() {}
+    }
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    const started = startRealtimeSpeech("chat-1", { onInterim: vi.fn(), onFinal: vi.fn(), onError: vi.fn() }, new AbortController().signal);
+    await vi.waitFor(() => expect(socket).not.toBeNull());
+    socket!.dispatch("error", new Event("error"));
+    socket!.dispatch("close", Object.assign(new Event("close"), { code: 4401, reason: "session unavailable" }));
+    await expect(started).rejects.toThrow("实时语音连接失败（4401：session unavailable）");
+  });
 });

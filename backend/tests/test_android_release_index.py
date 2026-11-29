@@ -35,7 +35,7 @@ def test_android_release_index_copies_apk_and_records_hash(tmp_path: Path) -> No
     manifest = json.loads((output / "latest.json").read_text(encoding="utf-8"))
     artifact = manifest["artifact"]
     assert artifact["versionCode"] == 20071
-    assert artifact["downloadUrl"] == "HydroAgentApp.apk"
+    assert artifact["downloadUrl"] == artifact["url"] == "releases/android-v0.2.71/HydroAgent-Android-0.2.71.apk"
     assert artifact["sha256"] == hashlib.sha256((output / artifact["artifact"]).read_bytes()).hexdigest()
     assert (output / "latest.apk").read_bytes() == apk.read_bytes()
     assert (output / "HydroAgentApp.apk").read_bytes() == apk.read_bytes()

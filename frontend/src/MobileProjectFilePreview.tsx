@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { useI18n } from "./i18n";
 import { AttachmentImageViewer } from "./AttachmentImageViewer";
+import { viteEnvName } from "./product";
 import "./AttachmentPreviewContent.css";
 import { ResourceContentView } from "./preview/ResourceContentView";
 import { resourceKind } from "./preview/resource-types";
@@ -16,6 +17,7 @@ export function MobileProjectFilePreview({ file, htmlSource }: { file: MobilePro
   const kind = resourceKind(file.path);
   const text = ["text", "markdown", "html"].includes(kind);
   const binary = ["image", "audio", "video", "pdf"].includes(kind);
+  const nativeMedia = import.meta.env[viteEnvName("IOS_APP")] === "true" && (kind === "audio" || kind === "video");
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [state, setState] = useState<{ content: string; loading: boolean; error: string | null; encoding?: string }>({ content: "", loading: text || binary, error: null });
   const htmlDocument = useMemo(() => {
@@ -33,7 +35,21 @@ export function MobileProjectFilePreview({ file, htmlSource }: { file: MobilePro
     let objectUrl: string | null = null;
     setBlobUrl(null);
     setState({ content: "", loading: true, error: null });
-    void api.fetchBinaryUrl(api.resourceBlobUrl(file.projectId, file.path))
+    const url = api.resourceBlobUrl(file.projectId, file.path);
+    if (nativeMedia) {
+      const controller = new AbortController();
+      let dispose: (() => Promise<void>) | undefined;
+      void api.downloadBinaryFile(url, file.name, controller.signal).then((download) => {
+        if (controller.signal.aborted) { void download.dispose(); return; }
+        dispose = download.dispose;
+        setBlobUrl(download.previewUrl);
+        setState({ content: "", loading: false, error: null });
+      }).catch((error: Error) => {
+        if (!controller.signal.aborted) setState({ content: "", loading: false, error: error.message });
+      });
+      return () => { controller.abort(); void dispose?.(); };
+    }
+    void api.fetchBinaryUrl(url)
       .then((content) => {
         if (!active) return;
         objectUrl = URL.createObjectURL(content);
@@ -42,7 +58,7 @@ export function MobileProjectFilePreview({ file, htmlSource }: { file: MobilePro
       })
       .catch((error: Error) => { if (active) setState({ content: "", loading: false, error: error.message }); });
     return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [binary, file.projectId, file.path]);
+  }, [binary, nativeMedia, file.projectId, file.path, file.name]);
 
   useEffect(() => {
     if (!text) return;

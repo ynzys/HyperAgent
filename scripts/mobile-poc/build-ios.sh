@@ -4,7 +4,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 poc_root="${POC_ROOT:-$repo_root/.build/mobile-master}"
 api_url="${IOS_API_URL:-https://ha.myseek.fun}"
-version="${IOS_APP_VERSION:-$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$repo_root/frontend/package.json")}" 
+version="${IOS_APP_VERSION:-$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$repo_root/frontend/package.json")}"
 
 if [[ ! "$api_url" =~ ^https://[^/]+(/.*)?$ ]]; then
   echo "IOS_API_URL must be an HTTPS URL." >&2
@@ -70,31 +70,8 @@ vite_prefix="VITE_$(python3 -c 'import json, sys; print(json.load(open(sys.argv[
 app_icon_dir="$poc_root/ios/App/App/Assets.xcassets/AppIcon.appiconset"
 cp "$repo_root/scripts/mobile-poc/ios-app-icon.png" "$app_icon_dir/AppIcon-512@2x.png"
 
-python3 - "$poc_root/ios/App/App/Info.plist" "$version" "$ios_hostname" "$api_origin" <<'PY'
-import plistlib
-import sys
-from urllib.parse import urlsplit
-
-path, version, local_hostname, api_origin = sys.argv[1:]
-api_hostname = urlsplit(api_origin).hostname
-if not api_hostname:
-    raise SystemExit("IOS_API_URL must include a valid hostname.")
-
-with open(path, "rb") as source:
-    info = plistlib.load(source)
-info["NSMicrophoneUsageDescription"] = "HydroAgent uses the microphone when you record a voice message."
-info["CFBundleShortVersionString"] = version
-info["ITSAppUsesNonExemptEncryption"] = False
-app_bound_domains = info.get("WKAppBoundDomains", [])
-if not isinstance(app_bound_domains, list):
-    raise SystemExit("WKAppBoundDomains must be an array.")
-for hostname in (local_hostname, api_hostname):
-    if hostname not in app_bound_domains:
-        app_bound_domains.append(hostname)
-info["WKAppBoundDomains"] = app_bound_domains
-with open(path, "wb") as destination:
-    plistlib.dump(info, destination)
-PY
+ios_source="$repo_root/scripts/mobile-poc/ios"
+python3 "$ios_source/configure-project.py" "$poc_root/ios/App" "$ios_source" "$version" "$ios_hostname" "$api_origin"
 
 archive_path="$poc_root/build/HydroAgent.xcarchive"
 export_path="$poc_root/build/export"
@@ -141,5 +118,6 @@ xcodebuild -exportArchive\
   -exportOptionsPlist "$export_options_path"
 
 mkdir -p "$repo_root/.build/ios-release"
+python3 "$ios_source/verify-ipa.py" "$export_path/App.ipa" "$version" "$api_origin"
 cp "$export_path/App.ipa" "$repo_root/.build/ios-release/HydroAgent-iOS-$version.ipa"
 shasum -a 256 "$repo_root/.build/ios-release/HydroAgent-iOS-$version.ipa"

@@ -50,6 +50,7 @@ function formatTime(value: string, locale: string) {
 
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
 const MOBILE_TOAST_DURATION_MS = 3000;
+type LoadStatus = "loading" | "unavailable" | "ready";
 
 export function MobileApp() {
   const { locale, preference, setPreference, t } = useI18n();
@@ -114,11 +115,14 @@ export function MobileApp() {
   const [preferences, setPreferences] = useState<MobilePreferences>(EMPTY_PREFERENCES);
   const [path, setPath] = useState("");
   const [treeItems, setTreeItems] = useState<Array<{ name: string; path: string; kind: "directory" | "file" }>>([]);
+  const [nextFileOffset, setNextFileOffset] = useState<number | null>(null);
+  const [filesBusy, setFilesBusy] = useState(false);
   const [filePreview, setFilePreview] = useState<MobileProjectFile | null>(null);
   const [filePreviewHtmlSource, setFilePreviewHtmlSource] = useState(false);
   const [resourceDeleteTarget, setResourceDeleteTarget] = useState<TreeItem | null>(null);
   const [resourceDeleteBusy, setResourceDeleteBusy] = useState(false);
   const fileRequestVersion = useRef(0);
+  const screenRef = useRef<Screen>("chats");
   const [draft, setDraft] = useState("");
   const [reasoningLevelOverrides, setReasoningLevelOverrides] = useState<Record<string, string>>({});
   const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
@@ -145,7 +149,10 @@ export function MobileApp() {
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
   const [scheduleLoading, setScheduleLoading] = useState(false);
   const [conversationSchedule, setConversationSchedule] = useState<Schedule | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [sessionStatus, setSessionStatus] = useState<LoadStatus>("loading");
+  const [workspaceStatus, setWorkspaceStatus] = useState<LoadStatus>("loading");
+  const [logoutError, setLogoutError] = useState(false);
+  const loading = sessionStatus === "loading" || (!!account && workspaceStatus === "loading");
   const authPageRef = useRef<HTMLElement>(null);
   const authPanelRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -266,6 +273,16 @@ export function MobileApp() {
     composingRef.current = false;
   }, [account?.id, detail?.conversation.id]);
 
+  function changeScreen(next: Screen) {
+    if (screenRef.current === "files" && next !== "files") {
+      fileRequestVersion.current++;
+      setFilesBusy(false);
+      setResourceDeleteTarget(null);
+    }
+    screenRef.current = next;
+    setScreen(next);
+  }
+
   function navigateBack(): boolean {
     // Shared modal focus handling dismisses the topmost dialog, including nested previews.
     if (document.querySelector('[aria-modal="true"]')) {
@@ -278,14 +295,14 @@ export function MobileApp() {
     if (gestures.swipe.id) { gestures.closeSwipe(); return true; }
     if (screen === "files" && filePreview) { setFilePreview(null); return true; }
     if (screen === "files" && path) { void openDirectory(path.split("/").slice(0, -1).join("/")); return true; }
-    if (screen !== "chats") { if (screen === "chat") chat.leaveConversation(); setScreen("chats"); return true; }
+    if (screen !== "chats") { if (screen === "chat") chat.leaveConversation(); changeScreen("chats"); return true; }
     return false;
   }
   const gestures = useMobileGestures(appRef, {
     enabled: !!account && !loading,
     canBack: () => screen !== "chats" || !!document.querySelector('[aria-modal="true"]') || conversationMenuOpen || !!gestures.swipe.id,
     onBack: navigateBack,
-    canRefresh: (list) => !!projectId && !document.querySelector('[aria-modal="true"]') && (list === "chats" ? screen === "chats" && !refreshingConversations && !chat.loading && !busy : screen === "files" && !filePreview && !busy),
+    canRefresh: (list) => !!projectId && !document.querySelector('[aria-modal="true"]') && (list === "chats" ? screen === "chats" && !refreshingConversations && !chat.loading && !busy : screen === "files" && !filePreview && !filesBusy),
     onRefresh: (list) => list === "chats" ? refreshChats() : openDirectory(path),
   });
   useEffect(() => { gestures.closeSwipe(); }, [screen, projectId]);
@@ -297,6 +314,7 @@ export function MobileApp() {
     chat.leaveConversation();
     setConversations([]);
     setDraft(""); setAttachments([]); setFilePreview(null); setTreeItems([]); setPath(""); setBusy(false);
+    setFilesBusy(false); setNextFileOffset(null);
     fileRequestVersion.current++;
     projectIdRef.current = id;
     setProjectId(id);
@@ -306,21 +324,21 @@ export function MobileApp() {
     setProjects(next);
     const current = preferredId || projectIdRef.current;
     selectProject(next.some((project) => project.id === current) ? current : next[0]?.id || "");
-    setScreen("chats");
+    changeScreen("chats");
   }
-  useWorkspaceSync(account && !loading ? account.id : null, `${projectId}:${detail?.conversation.id || ""}:${chat.loading}`, async (current) => {
+  useWorkspaceSync(account && workspaceStatus === "ready" ? account.id : null, `${projectId}:${detail?.conversation.id || ""}:${chat.loading}`, async (current) => {
     const snapshot = await readWorkspaceSnapshot("active", "active", projectId ? [projectId] : [], projectId, detail?.conversation.id);
     if (!current()) return;
     setProjects(snapshot.projects);
     if (projectId && (!snapshot.project || snapshot.project.archived || snapshot.project.removed)) {
       selectProject(snapshot.projects[0]?.id || "");
-      setScreen("chats"); setNotice(t("chat.syncedProjectUnavailable"));
+      changeScreen("chats"); setNotice(t("chat.syncedProjectUnavailable"));
       return;
     }
     if (projectId) setConversations(snapshot.lists[projectId] || []);
     if (detail && !chat.loading) {
       if (!snapshot.conversation || snapshot.conversation.lifecycle_state !== "active") {
-        chat.leaveConversation(); setScreen("chats");
+        chat.leaveConversation(); changeScreen("chats");
         setConversationMenuOpen(false); setRenameDialogOpen(false); setScheduleDialogOpen(false);
         setAttachmentsConversationId(null); setNotice(t("chat.syncedConversationUnavailable"));
       } else {
@@ -367,9 +385,10 @@ export function MobileApp() {
     setProjects([]); setProfiles([]); setCatalogs({}); setChoice(null);
     setPermission(null); setConversationPermission(null); setAgents([]); setSkills([]); setMcpServers([]); setPreferences(EMPTY_PREFERENCES);
     setDraft(""); setAttachments([]); setUploading(false); setPath(""); setTreeItems([]); setFilePreview(null);
+    setFilesBusy(false); setNextFileOffset(null); setLogoutError(false); setWorkspaceStatus("loading");
     setFilePreviewHtmlSource(false); setProjectManagerOpen(false); setConversationMenuOpen(false); setRenameDialogOpen(false);
     setDeleteTarget(null); setScheduleDialogOpen(false); setConversationSchedule(null); setAttachmentsConversationId(null);
-    setMfaChallenge(""); setMfaCode(""); setPassword(""); setPasswordConfirm(""); setNotice(""); setError(message); setScreen("chats"); setBusy(false);
+    setMfaChallenge(""); setMfaCode(""); setPassword(""); setPasswordConfirm(""); setNotice(""); setError(message); changeScreen("chats"); setBusy(false);
   }
 
   const showError = (reason: unknown) => {
@@ -397,14 +416,15 @@ export function MobileApp() {
       setProjectId(next.conversation.project_id);
       setDraft("");
       setAttachments([]);
-      setScreen("chat");
+      changeScreen("chat");
     } catch (reason) { showError(reason); }
   }
 
-  const reloadWorkspace = useCallback(async () => {
+  const reloadWorkspace = useCallback(async (current: () => boolean) => {
     const [nextProjects, nextProfiles, defaultModel] = await Promise.all([
       api.projects("active"), api.profiles(), api.webAuth.defaultModel().catch(() => ({ default_model: null })),
     ]);
+    if (!current()) return;
     setProjects(nextProjects);
     const currentProjectId = projectIdRef.current;
     const nextProjectId = nextProjects.some((item) => item.id === currentProjectId) ? currentProjectId : nextProjects[0]?.id || "";
@@ -415,21 +435,47 @@ export function MobileApp() {
     setProfiles(nextProfiles);
     setChoice(nextChoice);
     const results = await Promise.allSettled(nextProfiles.map(async (profile) => [profile.id, await api.profileModels(profile.id)] as const));
+    if (!current()) return;
     setCatalogs(Object.fromEntries(results.flatMap((result) => result.status === "fulfilled" ? [result.value] : [])));
-    if (nextProjectId) await refreshConversationList(nextProjectId);
-  }, [refreshConversationList]);
+  }, []);
 
   useEffect(() => {
+    if (sessionStatus !== "loading") return;
     let active = true;
-    void api.webAuth.me().then(async ({ account: current }) => {
+    void api.webAuth.me().then(({ account: current }) => {
       if (!active) return;
       setAccount(current);
-      await reloadWorkspace();
-    }).catch(() => {
-      if (active) setAccount(null);
-    }).finally(() => { if (active) setLoading(false); });
+      setSessionStatus("ready");
+    }).catch((reason: unknown) => {
+      if (active) setSessionStatus(reason instanceof ApiError && reason.status === 401 ? "ready" : "unavailable");
+    });
     return () => { active = false; };
-  }, [reloadWorkspace]);
+  }, [sessionStatus]);
+
+  useEffect(() => {
+    if (!account || workspaceStatus !== "loading") return;
+    let active = true;
+    const version = workspaceVersion.current;
+    const current = () => active && version === workspaceVersion.current;
+    void reloadWorkspace(current).then(() => {
+      if (current()) setWorkspaceStatus("ready");
+    }).catch((reason: unknown) => {
+      if (!current()) return;
+      if (reason instanceof ApiError && reason.status === 401) clearSession(t("mobile.authenticationRequired"));
+      else setWorkspaceStatus("unavailable");
+    });
+    return () => { active = false; };
+  }, [account, workspaceStatus, reloadWorkspace]);
+
+  const retryStartup = useCallback(() => {
+    setSessionStatus((status) => status === "unavailable" ? "loading" : status);
+    setWorkspaceStatus((status) => status === "unavailable" ? "loading" : status);
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("online", retryStartup);
+    return () => window.removeEventListener("online", retryStartup);
+  }, [retryStartup]);
 
   useEffect(() => {
     if (!account || !projectId) return;
@@ -502,7 +548,6 @@ export function MobileApp() {
       authenticated = true;
       if ("mfa_required" in result) { setMfaChallenge(result.challenge_token); return; }
       setAccount(result.account);
-      await reloadWorkspace();
     } catch (reason) {
       if (!authenticated && reason instanceof ApiError && reason.status === 401) setError(t("mobile.invalidCredentials"));
       else showError(reason);
@@ -541,7 +586,6 @@ export function MobileApp() {
       authenticated = true;
       setAccount(result.account);
       setMfaChallenge("");
-      await reloadWorkspace();
     } catch (reason) {
       if (!authenticated && reason instanceof ApiError && reason.status === 401) setError(t("mobile.invalidVerificationCode"));
       else showError(reason);
@@ -638,7 +682,7 @@ export function MobileApp() {
       if (chat.isSelectedConversation(target.id)) chat.leaveConversation();
       setDeleteTarget(null);
       gestures.closeSwipe();
-      setScreen("chats");
+      changeScreen("chats");
       setNotice(t("mobile.conversationDeleted"));
     } catch (reason) { showError(reason); }
     finally { setDeleteBusy(false); }
@@ -709,13 +753,20 @@ export function MobileApp() {
     const selectedFiles = Array.from(files);
     setUploading(true); setError("");
     try {
-      const results = await Promise.allSettled(selectedFiles.map((file) => (file.type.startsWith("image/") || /\.(?:png|jpe?g|webp|heic|heif)$/i.test(file.name))
-        ? api.uploadImageAttachment(detail.conversation.id, file)
-        : api.uploadFileAttachment(detail.conversation.id, file)));
+      const uploaded: MessageAttachment[] = [];
+      const failures: string[] = [];
+      for (const file of selectedFiles) {
+        if (version !== uploadVersion.current || !chat.isSelectedConversation(conversationId)) return;
+        try {
+          const image = file.type.startsWith("image/") || /\.(?:png|jpe?g|webp|heic|heif)$/i.test(file.name);
+          uploaded.push(await (image ? api.uploadImageAttachment : api.uploadFileAttachment)(conversationId, file));
+        } catch (reason) {
+          if (reason instanceof ApiError && reason.status === 401) throw reason;
+          failures.push(`${file.name}: ${reason instanceof Error ? reason.message : t("mobile.requestFailed")}`);
+        }
+      }
       if (version !== uploadVersion.current || !chat.isSelectedConversation(conversationId)) return;
-      const uploaded = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
       setAttachments((current) => [...current, ...uploaded]);
-      const failures = results.flatMap((result, index) => result.status === "rejected" ? [`${selectedFiles[index].name}: ${result.reason instanceof Error ? result.reason.message : t("mobile.requestFailed")}`] : []);
       if (failures.length) setError(t("mobile.uploadFailed", { files: failures.join("; ") }));
     } catch (reason) { if (version === uploadVersion.current && chat.isSelectedConversation(conversationId)) showError(reason); }
     finally {
@@ -733,68 +784,66 @@ export function MobileApp() {
 
   async function openFiles() {
     if (!projectId) return;
-    const version = ++fileRequestVersion.current;
-    const targetProjectId = projectId;
-    setFilePreview(null); setScreen("files"); setBusy(true); setError("");
-    try { const result = await api.tree(targetProjectId, ""); if (version === fileRequestVersion.current && projectIdRef.current === targetProjectId) { setPath(""); setTreeItems(visibleProjectTreeItems(result.items)); } }
-    catch (reason) { if (version === fileRequestVersion.current) showError(reason); }
-    finally { if (version === fileRequestVersion.current) setBusy(false); }
+    changeScreen("files");
+    await openDirectory("");
   }
 
   async function openDirectory(nextPath: string) {
+    setFilePreview(null);
+    await loadFilePage(projectId, nextPath);
+  }
+
+  async function loadFilePage(targetProjectId: string, nextPath: string, offset?: number) {
     const version = ++fileRequestVersion.current;
-    const targetProjectId = projectId;
-    setBusy(true); setFilePreview(null); setError("");
-    try { const result = await api.tree(targetProjectId, nextPath); if (version === fileRequestVersion.current && projectIdRef.current === targetProjectId) { setPath(nextPath); setTreeItems(visibleProjectTreeItems(result.items)); } }
-    catch (reason) { if (version === fileRequestVersion.current) showError(reason); }
-    finally { if (version === fileRequestVersion.current) setBusy(false); }
+    const current = () => version === fileRequestVersion.current && screenRef.current === "files" && projectIdRef.current === targetProjectId;
+    setFilesBusy(true); setError("");
+    try {
+      const result = offset === undefined ? await api.tree(targetProjectId, nextPath) : await api.tree(targetProjectId, nextPath, offset);
+      if (!current()) return;
+      const items = visibleProjectTreeItems(result.items);
+      setPath(nextPath);
+      setTreeItems((previous) => offset === undefined ? items : [...previous, ...items.filter((item) => !previous.some((known) => known.path === item.path))]);
+      setNextFileOffset(result.next_offset ?? null);
+    } catch (reason) { if (current()) showError(reason); }
+    finally { if (version === fileRequestVersion.current) setFilesBusy(false); }
   }
 
   async function deleteProjectResource() {
     if (!resourceDeleteTarget || resourceDeleteBusy) return;
     const target = resourceDeleteTarget;
     const targetProjectId = projectId;
+    const version = fileRequestVersion.current;
+    const current = () => screenRef.current === "files" && projectIdRef.current === targetProjectId && fileRequestVersion.current === version;
     setResourceDeleteBusy(true);
     try {
       await api.deleteResource(targetProjectId, target.path);
-      if (projectIdRef.current !== targetProjectId) return;
+      if (!current()) return;
       setResourceDeleteTarget(null);
       gestures.closeSwipe();
       setNotice(t("mobile.projectResourceDeleted"));
       await openDirectory(path);
-    } catch (reason) { showError(reason); }
+    } catch (reason) { if (current()) showError(reason); }
     finally { setResourceDeleteBusy(false); }
   }
 
   function openFile(item: { name: string; path: string }) {
     fileRequestVersion.current++;
-    setBusy(false); setError("");
+    setFilesBusy(false); setError("");
     setFilePreviewHtmlSource(false);
     setFilePreview({ projectId, path: item.path, name: item.name });
   }
 
   function openExportFile(targetProjectId: string, path: string, name: string) {
     if (!targetProjectId) return;
-    const version = ++fileRequestVersion.current;
     const directoryPath = path.split("/").slice(0, -1).join("/");
-    setBusy(true);
-    setError("");
-    setScreen("files");
+    if (targetProjectId !== projectIdRef.current) selectProject(targetProjectId);
+    changeScreen("files");
     setPath(directoryPath);
+    setTreeItems([]);
+    setNextFileOffset(null);
     setFilePreviewHtmlSource(false);
     setFilePreview({ projectId: targetProjectId, path, name });
-    void api.tree(targetProjectId, directoryPath)
-      .then((result) => {
-        if (version === fileRequestVersion.current && projectIdRef.current === targetProjectId) {
-          setTreeItems(visibleProjectTreeItems(result.items));
-        }
-      })
-      .catch((reason) => {
-        if (version === fileRequestVersion.current) showError(reason);
-      })
-      .finally(() => {
-        if (version === fileRequestVersion.current) setBusy(false);
-      });
+    void loadFilePage(targetProjectId, directoryPath);
   }
 
   async function saveToolPreset(next: "controlled" | "full_access") {
@@ -824,13 +873,16 @@ export function MobileApp() {
 
   async function logout() {
     setBusy(true);
+    setLogoutError(false);
     try {
       await api.webAuth.logout();
-    } catch {
-      // The local session must still be cleared when the server session has expired.
+      clearSession();
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) clearSession();
+      else setLogoutError(true);
+    } finally {
+      setBusy(false);
     }
-    clearSession();
-    setBusy(false);
   }
 
   const apiOrigin = (() => {
@@ -839,6 +891,10 @@ export function MobileApp() {
   })();
 
   if (loading) return <main data-theme={resolvedTheme} className="mobile-app mobile-loading" aria-busy="true"><LoaderCircle className="spin" size={22} /><span>{t("mobile.connecting")}</span></main>;
+  if (sessionStatus === "unavailable" || (account && workspaceStatus === "unavailable")) return <main data-theme={resolvedTheme} className="mobile-app mobile-loading mobile-load-error">
+    <span role="alert">{t(sessionStatus === "unavailable" ? "mobile.sessionLoadFailed" : "mobile.workspaceLoadFailed")}</span>
+    <button type="button" className="mobile-update-button" onClick={retryStartup}><RefreshCw size={18} />{t("mobile.retryConnection")}</button>
+  </main>;
   if (!account) return <main ref={authPageRef} data-theme={resolvedTheme} className="mobile-app mobile-auth">
     <header className="mobile-brand"><span className="mobile-brand-mark">{PRODUCT_NAME.slice(0, 1)}</span><div><strong>{PRODUCT_NAME}</strong><small>{t("mobile.mobileWorkspace")}</small></div></header>
     <section ref={authPanelRef} className="mobile-auth-panel">
@@ -957,9 +1013,9 @@ export function MobileApp() {
         <button className="mobile-icon-button" type="button" aria-label={t("mobile.renderedPreview")} title={t("mobile.renderedPreview")} aria-pressed={!filePreviewHtmlSource} onClick={() => setFilePreviewHtmlSource(false)}><Eye size={19} /></button>
         <button className="mobile-icon-button" type="button" aria-label={t("mobile.sourceCode")} title={t("mobile.sourceCode")} aria-pressed={filePreviewHtmlSource} onClick={() => setFilePreviewHtmlSource(true)}><Code2 size={19} /></button>
       </div>}{filePreview && <button className="mobile-icon-button" type="button" aria-label={t("mobile.closePreview")} title={t("mobile.closePreview")} onClick={() => setFilePreview(null)}><X size={19} /></button>}</header>
-      {!filePreview ? <><div className="mobile-file-breadcrumb"><button type="button" onClick={() => void openDirectory("")}>{activeProject?.display_name || "Project"}</button>{path.split("/").filter(Boolean).map((segment, index, parts) => <span key={`${segment}-${index}`}><ChevronRight size={14} /><button type="button" onClick={() => void openDirectory(parts.slice(0, index + 1).join("/"))}>{segment}</button></span>)}</div><section key="file-list" className="mobile-file-list" data-mobile-refresh="files" aria-busy={busy}>
+      {!filePreview ? <><div className="mobile-file-breadcrumb"><button type="button" onClick={() => void openDirectory("")}>{activeProject?.display_name || "Project"}</button>{path.split("/").filter(Boolean).map((segment, index, parts) => <span key={`${segment}-${index}`}><ChevronRight size={14} /><button type="button" onClick={() => void openDirectory(parts.slice(0, index + 1).join("/"))}>{segment}</button></span>)}</div><section key="file-list" className="mobile-file-list" data-mobile-refresh="files" aria-busy={filesBusy}>
         {gestures.pull.list === "files" && <div className="mobile-pull-status" role="status"><RefreshCw size={16} />{t(gestures.pull.distance >= 64 ? "mobile.releaseToRefresh" : "mobile.pullToRefresh")}</div>}
-        {busy && <div className="mobile-inline-status"><LoaderCircle className="spin" size={16} /> {t("mobile.loadingFiles")}</div>}
+        {filesBusy && <div className="mobile-inline-status"><LoaderCircle className="spin" size={16} /> {t("mobile.loadingFiles")}</div>}
         {treeItems.map((item) => {
           const swipeId = `file:${item.path}`;
           const isSwiped = gestures.swipe.id === swipeId && gestures.swipe.offset === -88;
@@ -968,7 +1024,8 @@ export function MobileApp() {
             <button type="button" className="mobile-file-row" style={{ transform: `translateX(${gestures.swipe.id === swipeId ? gestures.swipe.offset : 0}px)` }} onClick={() => { if (gestures.swipe.id) gestures.closeSwipe(); else if (item.kind === "directory") void openDirectory(item.path); else openFile(item); }}>{item.kind === "directory" ? <Folder size={19} /> : <File size={18} />}<span>{item.name}</span>{item.kind === "directory" && <ChevronRight size={16} />}</button>
           </div>;
         })}
-        {!busy && !treeItems.length && <div className="mobile-empty"><FolderOpen size={22} /><strong>{t("mobile.folderEmpty")}</strong></div>}
+        {nextFileOffset !== null && <button type="button" className="mobile-update-button mobile-file-more" disabled={filesBusy} onClick={() => void loadFilePage(projectId, path, nextFileOffset)}><Plus size={18} />{t("mobile.loadMoreFiles")}</button>}
+        {!filesBusy && !treeItems.length && nextFileOffset === null && <div className="mobile-empty"><FolderOpen size={22} /><strong>{t("mobile.folderEmpty")}</strong></div>}
       </section></> : <section key="file-preview" className="mobile-file-preview">
         <MobileProjectFilePreview key={`${filePreview.projectId}:${filePreview.path}`} file={filePreview} htmlSource={filePreviewHtmlSource} />
       </section>}
@@ -1037,15 +1094,16 @@ export function MobileApp() {
             <option value="light">{t("settings.light")}</option><option value="dark">{t("settings.dark")}</option><option value="system">{t("settings.followSystem")}</option>
           </select></label>
           <button type="button" className="mobile-logout-button" onClick={() => void logout()} disabled={busy}><LogOut size={18} /> {t("mobile.signOut")}</button>
+          {logoutError && <p className="mobile-error" role="alert">{t("mobile.signOutFailed")}</p>}
         </>}
         {settingsSection === "myBilling" && <div className="mobile-billing-settings"><WebBillingSettings /></div>}
       </section>
     </>}
 
     {screen !== "chat" && <nav className="mobile-bottom-nav" aria-label={t("mobile.settingsSections")}>
-      <button type="button" className={screen === "chats" ? "selected" : ""} onClick={() => setScreen("chats")}><MessageSquare size={19} /><span>{t("mobile.chats")}</span></button>
+      <button type="button" className={screen === "chats" ? "selected" : ""} onClick={() => changeScreen("chats")}><MessageSquare size={19} /><span>{t("mobile.chats")}</span></button>
       <button type="button" className={screen === "files" ? "selected" : ""} onClick={() => void openFiles()} disabled={!projectId}><Folder size={19} /><span>{t("mobile.files")}</span></button>
-      <button type="button" className={screen === "settings" ? "selected" : ""} onClick={() => { setSettingsSection("account"); setScreen("settings"); }}><Settings2 size={19} /><span>{t("mobile.settings")}</span></button>
+      <button type="button" className={screen === "settings" ? "selected" : ""} onClick={() => { setSettingsSection("account"); changeScreen("settings"); }}><Settings2 size={19} /><span>{t("mobile.settings")}</span></button>
     </nav>}
     {projectManagerOpen && <MobileProjectManager sessionKey={account.id} selectedId={projectId} onClose={() => setProjectManagerOpen(false)} onChanged={refreshProjects} />}
     {modelPickerOpen && detail && <ModalShell className="mobile-model-picker-dialog" labelledBy="mobile-model-picker-title" onClose={() => { if (!changingConversationModel) setModelPickerOpen(false); }}>

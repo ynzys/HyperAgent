@@ -48,7 +48,7 @@ def main() -> int:
         "versionCode": version_code,
         "artifact": filename,
         "url": f"releases/{args.tag}/{filename}",
-        "downloadUrl": stable_apk,
+        "downloadUrl": f"releases/{args.tag}/{filename}",
         "sha256": digest,
         "size": release_path.stat().st_size,
     }

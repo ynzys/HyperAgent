@@ -3,9 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SavePreviewFileButton } from "../preview/SavePreviewFileButton";
 import { api } from "../api";
 
-const native = vi.hoisted(() => ({ tauri: false, capacitor: false }));
+const native = vi.hoisted(() => ({ tauri: false, capacitor: false, platform: "android" }));
 
-vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => native.capacitor } }));
+vi.mock("@capacitor/core", () => ({
+  Capacitor: { isNativePlatform: () => native.capacitor, getPlatform: () => native.platform },
+  registerPlugin: vi.fn(),
+}));
 vi.mock("@capacitor/filesystem", () => ({ Directory: { Cache: "CACHE" }, Filesystem: { writeFile: vi.fn() } }));
 vi.mock("@capacitor/share", () => ({ Share: { share: vi.fn() } }));
 
@@ -21,6 +24,7 @@ import { Share } from "@capacitor/share";
 afterEach(() => {
   native.tauri = false;
   native.capacitor = false;
+  native.platform = "android";
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.mocked(Filesystem.writeFile).mockReset();
@@ -28,6 +32,20 @@ afterEach(() => {
 });
 
 describe("SavePreviewFileButton", () => {
+  it("shares the iOS native download without loading the file into JavaScript", async () => {
+    native.capacitor = true;
+    native.platform = "ios";
+    const url = "https://api.test/api/web/v1/projects/project-1/resources/blob?path=report.json";
+    vi.spyOn(api, "downloadBinaryFile").mockResolvedValue({
+      uri: "file:///cache/report.json", previewUrl: "capacitor://localhost/report.json", dispose: vi.fn(),
+    });
+    vi.mocked(Share.share).mockResolvedValue({});
+    render(<SavePreviewFileButton projectId="project-1" tab={{ id: "report.json", kind: "file", path: "report.json", name: "report.json", previewUrl: url }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save to device" }));
+    await waitFor(() => expect(Share.share).toHaveBeenCalledWith({ files: ["file:///cache/report.json"], title: "report.json", dialogTitle: "report.json" }));
+    expect(api.downloadBinaryFile).toHaveBeenCalledWith(url, "report.json");
+    expect(Filesystem.writeFile).not.toHaveBeenCalled();
+  });
   it("downloads a project file in browser mode", async () => {
     const createObjectURL = vi.fn(() => "blob:preview-download");
     const revokeObjectURL = vi.fn();

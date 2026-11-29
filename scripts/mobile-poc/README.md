@@ -104,6 +104,8 @@ Android 按住录音通过 VoiceRecorder 原生插件实现，不依赖 HTTP LAN
 
 ## iOS TestFlight
 
+iOS 最低支持版本为 16.4。发布构建在上传前检查实际 IPA 的最低系统版本、原生文件传输和 Filesystem 隐私清单。
+
 iOS 使用同一 Capacitor 前端和 Bundle ID `com.hydroagent.mobile`。Xcode 构建在 GitHub Actions 的 macOS runner 上运行，本地 Windows 环境负责代码与工作流维护。工作流为手动触发 `.github/workflows/ios-testflight.yml`，输入三段式版本号后会签名、生成 IPA、上传到 App Store Connect TestFlight，并保留 7 天构建产物。
 
 仓库 Secrets 需要配置 `IOS_APPLE_TEAM_ID`、`IOS_CERTIFICATE_P12_BASE64`、`IOS_CERTIFICATE_PASSWORD`、`IOS_PROVISIONING_PROFILE_BASE64`，以及现有桌面发布工作流使用的 `APPLE_API_KEY_ID`、`APPLE_API_ISSUER`、`APPLE_API_KEY_P8`。iOS 证书必须是 Apple Distribution，profile 必须是 App Store 类型且 Bundle ID 为 `com.hydroagent.mobile`。`.p12` 和 `.mobileprovision` 内容分别作 Base64 后保存，API `.p8` 沿用现有工作流约定的 Base64 Secret。不要把证书、profile 或 API 私钥提交到仓库。

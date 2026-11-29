@@ -12,7 +12,8 @@ import type { ResourceTab } from "./resource-types";
 const IS_MOBILE_APP = import.meta.env[viteEnvName("MOBILE_APP")] === "true";
 
 function safeFileName(name: string) {
-  return name.replaceAll("\\", "/").split("/").pop() || "file";
+  const fileName = name.replaceAll("\\", "/").split("/").pop();
+  return fileName && fileName !== "." && fileName !== ".." ? fileName : "file";
 }
 
 function blobToBase64(file: Blob) {
@@ -47,6 +48,18 @@ export function SavePreviewFileButton({ tab, projectId, className }: { tab: Reso
       const url = tab.previewUrl || (tab.source === "local"
         ? api.localPreviewBlobUrl(tab.path)
         : api.resourceBlobUrl(projectId, tab.path));
+      if (nativeMobileSave && Capacitor.getPlatform() === "ios" && /^https:\/\//i.test(url)) {
+        const saved = await api.downloadBinaryFile(url, fileName);
+        setStatus(t("preview.preparingFileShare"));
+        try {
+          await Share.share({ files: [saved.uri], title: fileName, dialogTitle: fileName });
+        } catch (error) {
+          await saved.dispose();
+          throw error;
+        }
+        setStatus(t("preview.fileShareReady"));
+        return;
+      }
       const file = await api.fetchBinaryUrl(url);
 
       if (desktopSave) {

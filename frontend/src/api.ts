@@ -1,6 +1,6 @@
 import { isRunEventKind, RUN_EVENT_SOURCE_KINDS, parseRunEventFrame, type RunEvent } from "./run-events";
 import { IS_WEB_MODE, PRODUCT, PRODUCT_NAME, RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "./product";
-import { iosBinaryFetch, iosBinaryGet } from "./ios-http";
+import { iosBinaryFetch, iosBinaryGet, iosDownloadFile } from "./ios-http";
 
 const API = (import.meta.env[viteEnvName("API_URL")] as string | undefined) || (IS_WEB_MODE ? window.location.origin : `http://127.0.0.1:${import.meta.env.DEV ? PRODUCT.ports.developmentRuntime : PRODUCT.ports.installedRuntime}`);
 const IOS_CAPACITOR_ORIGIN = "capacitor://localhost";
@@ -1311,6 +1311,16 @@ async function fetchBinaryUrl(url: string): Promise<Blob> {
   return response.blob();
 }
 
+async function downloadBinaryFile(url: string, fileName: string, signal?: AbortSignal) {
+  const download = await iosDownloadFile(url, fileName, signal);
+  if (!download.response.ok || !download.uri || !download.previewUrl) {
+    await download.dispose();
+    if (!download.response.ok) throw await runtimeError(download.response);
+    throw new Error("The native download returned no file");
+  }
+  return { uri: download.uri, previewUrl: download.previewUrl, dispose: download.dispose };
+}
+
 function webProjectAsDesktopProject(project: WebProjectSummary): Project {
   return { id: project.id, canonical_path: "", display_name: project.display_name, trust_state: "trusted", archived: project.archived, removed: project.removed };
 }
@@ -1750,6 +1760,7 @@ export const api = {
     ? `${API}/api/web/v1/projects/${encodeURIComponent(projectId)}/resources/blob?path=${encodeURIComponent(path)}`
     : `${API}/projects/${projectId}/resources/blob?path=${encodeURIComponent(path)}`,
   fetchBinaryUrl,
+  downloadBinaryFile,
   localPreviewBlobUrl: (path: string) => IS_WEB_MODE ? "" : `${API}/local-preview/blob?path=${encodeURIComponent(path)}`,
   attachmentBlobUrl: (attachmentId: string) => IS_WEB_MODE
     ? `${API}/api/web/v1/attachments/${encodeURIComponent(attachmentId)}/blob`

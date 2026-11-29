@@ -17,9 +17,8 @@ export function AttachmentPreviewContent({ attachment }: { attachment: MessageAt
   const audio = attachment.media_type.startsWith("audio/");
   const video = attachment.media_type.startsWith("video/");
   const pdf = attachment.media_type === "application/pdf";
-  // Capacitor parses JSON responses before honoring a requested binary response type.
-  const native = import.meta.env[viteEnvName("IOS_APP")] === "true"
-    && ((text && attachment.media_type !== "application/json") || image || audio || video || pdf);
+  const native = import.meta.env[viteEnvName("IOS_APP")] === "true" && (text || image || audio || video || pdf);
+  const nativeMedia = native && (audio || video);
   const [content, setContent] = useState<string | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -28,6 +27,15 @@ export function AttachmentPreviewContent({ attachment }: { attachment: MessageAt
     if (!text && !native) return;
     const controller = new AbortController();
     let objectUrl: string | undefined;
+    let dispose: (() => Promise<void>) | undefined;
+    if (nativeMedia) {
+      void api.downloadBinaryFile(url, attachment.original_name, controller.signal).then((download) => {
+        if (controller.signal.aborted) { void download.dispose(); return; }
+        dispose = download.dispose;
+        setBlobUrl(download.previewUrl);
+      }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+      return () => { controller.abort(); void dispose?.(); };
+    }
     const response = native ? api.fetchBinaryUrl(url) : fetch(url, { credentials: "include", signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(String(response.status));
@@ -47,7 +55,7 @@ export function AttachmentPreviewContent({ attachment }: { attachment: MessageAt
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [url, text, native]);
+  }, [url, text, native, nativeMedia, attachment.original_name]);
   if (failed) return <p role="alert">{t("chat.attachmentUnavailable", { name: attachment.original_name })}</p>;
   const previewUrl = native && !text ? blobUrl : url;
   if (!previewUrl) return <p role="status">{t("mobile.loading")}</p>;

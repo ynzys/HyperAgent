@@ -51,6 +51,56 @@ function touch(node: Element, type: string, x: number, y: number, count = 1) {
 }
 
 describe("MobileApp", () => {
+  it("retries the workspace when the network returns without discarding the verified session", async () => {
+    prepareApi();
+    vi.mocked(api.projects).mockRejectedValueOnce(new TypeError("offline"));
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    expect(await screen.findByRole("button", { name: "重试连接" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "登录" })).not.toBeInTheDocument();
+    act(() => { window.dispatchEvent(new Event("online")); });
+    expect(await screen.findByRole("button", { name: /Ready chat/ })).toBeInTheDocument();
+    expect(api.webAuth.me).toHaveBeenCalledOnce();
+  });
+
+  it("waits for sign-out confirmation and allows retrying a network failure", async () => {
+    prepareApi();
+    const logout = vi.spyOn(api.webAuth, "logout").mockRejectedValueOnce(new TypeError("offline")).mockResolvedValueOnce({ ok: true });
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("退出登录未完成");
+    expect(screen.queryByRole("heading", { name: "登录" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
+    expect(await screen.findByRole("heading", { name: "登录" })).toBeInTheDocument();
+    expect(logout).toHaveBeenCalledTimes(2);
+  });
+
+  it("loads the next directory page and keeps the first page visible", async () => {
+    prepareApi();
+    const tree = vi.spyOn(api, "tree")
+      .mockResolvedValueOnce({ path: "", items: [{ name: "first.txt", path: "first.txt", kind: "file" }], next_offset: 250 })
+      .mockResolvedValueOnce({ path: "", items: [{ name: "last.txt", path: "last.txt", kind: "file" }], next_offset: null });
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "文件" }));
+    fireEvent.click(await screen.findByRole("button", { name: "加载更多文件" }));
+    expect(await screen.findByRole("button", { name: "last.txt" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "first.txt" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "加载更多文件" })).not.toBeInTheDocument();
+    expect(tree).toHaveBeenLastCalledWith(project.id, "", 250);
+  });
+
+  it("ignores errors from a directory request after leaving Files", async () => {
+    prepareApi();
+    let fail!: (reason: unknown) => void;
+    vi.spyOn(api, "tree").mockReturnValue(new Promise((_resolve, reject) => { fail = reject; }));
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "文件" }));
+    fireEvent.click(screen.getByRole("button", { name: "设置" }));
+    await act(async () => { fail(new Error("late file error")); });
+    expect(screen.getByRole("heading", { name: "账号" })).toBeInTheDocument();
+    expect(screen.queryByText("late file error")).not.toBeInTheDocument();
+  });
+
   it("opens Settings on the Account tab by default", async () => {
     prepareApi();
     render(<I18nProvider><MobileApp /></I18nProvider>);

@@ -76,6 +76,15 @@ jobs:
           if (-not $apksigner) { throw "Android apksigner was not found in the SDK." }
           & $apksigner.FullName verify --verbose --print-certs $apk
           if ($LASTEXITCODE -ne 0) { throw "APK signature verification failed." }
+          $aapt2 = Join-Path $apksigner.DirectoryName "aapt2.exe"
+          $resources = & $aapt2 dump resources $apk | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "Could not inspect APK resources." }
+          $pathsResource = [regex]::Match($resources, 'xml/file_paths\r?\n\s+\(\) \(file\) (\S+)')
+          if (-not $pathsResource.Success) { throw "FileProvider paths are missing from the APK." }
+          $paths = & $aapt2 dump xmltree $apk --file $pathsResource.Groups[1].Value | Out-String
+          if ($LASTEXITCODE -ne 0 -or $paths -notmatch 'path="preview-downloads/"' -or $paths -notmatch 'path="updates/"') {
+            throw "The APK must expose both preview sharing and updates through FileProvider."
+          }
           python scripts/make-android-release-index.py --apk $apk --version $env:ANDROID_VERSION --tag "android-v$env:ANDROID_VERSION" --out-dir release-artifacts
 
       - uses: actions/upload-artifact@v5
@@ -88,6 +97,9 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-22.04
+    concurrency:
+      group: android-oss-release
+      cancel-in-progress: false
     env:
       OSS_ENDPOINT: ${{ vars.OSS_ENDPOINT }}
       OSS_REGION: ${{ vars.OSS_REGION }}
@@ -122,12 +134,6 @@ jobs:
           mv /tmp/ossutil2/ossutil-2.2.1-linux-amd64/ossutil /tmp/ossutil
           chmod +x /tmp/ossutil
 
-      - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: release-artifacts/*
-          generate_release_notes: true
-
       - name: Publish Android downloads to Aliyun OSS
         shell: bash
         run: |
@@ -137,18 +143,44 @@ jobs:
           release="$base/releases/$tag"
           apk="$(find release-artifacts -maxdepth 1 -type f -name 'HydroAgent-Android-*.apk' -print -quit)"
           test -n "$apk"
-          /tmp/ossutil cp -f "$apk" "$release/$(basename "$apk")" \
-            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
-            --sign-version v4 --region "$OSS_REGION" --bigfile-threshold 8M --part-size 8M --parallel 8
-          /tmp/ossutil cp -f release-artifacts/HydroAgentApp.apk "$base/HydroAgentApp.apk" \
-            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
-            --sign-version v4 --region "$OSS_REGION" --cache-control no-cache
-          /tmp/ossutil cp -f release-artifacts/latest.apk "$base/latest.apk" \
-            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
-            --sign-version v4 --region "$OSS_REGION" --cache-control no-cache
-          /tmp/ossutil cp -f release-artifacts/latest.json "$base/latest.json" \
-            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
-            --sign-version v4 --region "$OSS_REGION" --cache-control no-cache
-          /tmp/ossutil cp -f release-artifacts/download.html "$base/download.html" \
-            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
-            --sign-version v4 --region "$OSS_REGION" --cache-control no-cache
+          oss() {
+            /tmp/ossutil "$@" -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+              --sign-version v4 --region "$OSS_REGION"
+          }
+          read_object() {
+            if oss cp -f "$1" "$2" >"$RUNNER_TEMP/android-oss.log" 2>&1; then
+              return 0
+            fi
+            if grep -q 'NoSuchKey' "$RUNNER_TEMP/android-oss.log"; then
+              return 1
+            fi
+            cat "$RUNNER_TEMP/android-oss.log" >&2
+            exit 1
+          }
+
+          object="$release/$(basename "$apk")"
+          existing="$RUNNER_TEMP/current-version.apk"
+          if read_object "$object" "$existing"; then
+            cmp "$apk" "$existing" || { echo "Versioned Android APK already exists with different bytes" >&2; exit 1; }
+          else
+            oss cp -f "$apk" "$object" --bigfile-threshold 8M --part-size 8M --parallel 8
+          fi
+
+          current="$RUNNER_TEMP/current-android-latest.json"
+          new_code="$(jq -er '.artifact.versionCode | numbers' release-artifacts/latest.json)"
+          if read_object "$base/latest.json" "$current"; then
+            current_code="$(jq -er '.artifact.versionCode | numbers' "$current")"
+            if (( current_code > new_code )); then
+              echo "Android version $current_code is already current. Kept the versioned APK for $tag."
+              exit 0
+            fi
+          fi
+          for name in HydroAgentApp.apk latest.apk download.html latest.json; do
+            oss cp -f "release-artifacts/$name" "$base/$name" --cache-control no-cache
+          done
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-artifacts/*
+          generate_release_notes: true

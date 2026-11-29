@@ -75,6 +75,17 @@ def test_csrf_origin_allows_only_public_and_explicitly_configured_origins():
     assert _csrf_valid(native_without_cookie, "csrf")
     native_without_cookie.headers["origin"] = "http://attacker.test"
     assert not _csrf_valid(native_without_cookie, "csrf")
+    native_header = request(None, {ORIGIN, "capacitor://localhost"})
+    native_header.headers.pop("origin")
+    native_header.headers["x-hydroagent-native-origin"] = "capacitor://localhost"
+    assert _csrf_valid(native_header, "csrf")
+    native_header.cookies = {}
+    assert _csrf_valid(native_header, "csrf")
+    native_header.headers["origin"] = "http://attacker.test"
+    assert not _csrf_valid(native_header, "csrf")
+    missing_origin = request(None)
+    missing_origin.headers.pop("origin")
+    assert not _csrf_valid(missing_origin, "csrf")
 
 
 def test_ios_capacitor_auth_uses_cross_site_cookies(tmp_path):
@@ -103,6 +114,34 @@ def test_ios_capacitor_auth_uses_cross_site_cookies(tmp_path):
     )
     assert login.status_code == 200, login.text
     assert all("SameSite=none" in value for value in login.headers.get_list("set-cookie"))
+
+
+def test_ios_native_http_auth_uses_marker_when_origin_header_is_missing(tmp_path):
+    native_marker = {"x-hydroagent-native-origin": "capacitor://localhost"}
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.state.web_csrf_origins = {ORIGIN, "capacitor://localhost"}
+    app.include_router(create_web_auth_router(store, public_origin=ORIGIN, secure_cookies=True))
+    client = TestClient(app, base_url="https://testserver")
+
+    csrf = client.get("/api/web/v1/auth/csrf", headers=native_marker)
+    assert csrf.status_code == 200
+    assert "SameSite=none" in csrf.headers["set-cookie"]
+
+    account, verification_token = store.create_pending_account(
+        login="ios-native-user", email="ios-native-user@example.com", display_name="iOS Native User",
+        password="a-long-test-password",
+    )
+    store.verify_email(verification_token)
+    login = client.post(
+        "/api/web/v1/auth/login",
+        headers={**native_marker, "x-hydroagent-csrf": csrf.json()["csrf_token"]},
+        json={"login": account.login_key, "password": "a-long-test-password"},
+    )
+    assert login.status_code == 200, login.text
+    assert all("SameSite=none" in value for value in login.headers.get_list("set-cookie"))
+    assert client.get("/api/web/v1/auth/me", headers=native_marker).status_code == 200
 
 
 def test_platform_agent_authorization_uses_frozen_profile_scopes():

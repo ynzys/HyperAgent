@@ -84,6 +84,7 @@ CSRF_COOKIE = "__Host-hydroagent_csrf"
 SESSION_COOKIE_MAX_AGE_SECONDS = 8 * 60 * 60
 _CSRF_HEADER = "x-hydroagent-csrf"
 _IOS_CAPACITOR_ORIGIN = "capacitor://localhost"
+_IOS_CAPACITOR_ORIGIN_HEADER = "x-hydroagent-native-origin"
 _GENERIC_REGISTER_MESSAGE = "If registration can proceed, check the supplied address for next steps."
 _BUSINESS_CONTEXT_MARKER = "<business-context>\n"
 _BUSINESS_CONTEXT_SUFFIX = "\n</business-context>\n\n"
@@ -5464,7 +5465,16 @@ def _permission_request_payload(item) -> dict[str, object]:
 
 
 def _cookie_same_site(request: Request) -> Literal["lax", "none"]:
-    return "none" if request.headers.get("origin") == _IOS_CAPACITOR_ORIGIN else "lax"
+    return "none" if _request_origin(request) == _IOS_CAPACITOR_ORIGIN else "lax"
+
+
+def _request_origin(request: Request) -> str | None:
+    origin = request.headers.get("origin")
+    if origin:
+        return origin
+    if request.headers.get(_IOS_CAPACITOR_ORIGIN_HEADER) == _IOS_CAPACITOR_ORIGIN:
+        return _IOS_CAPACITOR_ORIGIN
+    return None
 
 
 def _csrf_valid(request: Request, csrf_cookie: str) -> bool:
@@ -5473,7 +5483,7 @@ def _csrf_valid(request: Request, csrf_cookie: str) -> bool:
     header = request.headers.get(_CSRF_HEADER, "")
     if not header:
         return False
-    origin = request.headers.get("origin")
+    origin = _request_origin(request)
     if not origin:
         return False
     allowed_origins = getattr(request.app.state, "web_csrf_origins", {request.app.state.web_public_origin})

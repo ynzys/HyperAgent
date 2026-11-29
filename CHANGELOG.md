@@ -6,6 +6,14 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.92] - 2026-11-29（Web）
+
+- 兼容 iOS 原生 HTTP 请求缺失 `Origin` 的情况，通过受限来源标记执行 CSRF 校验并签发跨站会话 Cookie。
+
+## [0.2.90] - 2026-11-29（iOS App）
+
+- 启用 Capacitor 原生 HTTP，并为认证和项目 API 请求附加 iOS 来源标记，保持登录会话可用。
+
 ## [0.2.89] - 2026-11-29（iOS App）
 
 - 补齐 WKAppBoundDomains 本地来源配置并启用 App-Bound Domains，修复 iOS 登录后会话 Cookie 未保留的问题。

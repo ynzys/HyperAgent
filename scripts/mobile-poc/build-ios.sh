@@ -43,6 +43,10 @@ config.appName = product.productName;
 config.server.hostname = iosHostname;
 config.server.cleartext = false;
 config.ios = { ...config.ios, limitsNavigationsToAppBoundDomains: true };
+config.plugins = {
+  ...config.plugins,
+  CapacitorHttp: { ...config.plugins?.CapacitorHttp, enabled: true },
+};
 fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
 NODE
 
@@ -56,6 +60,7 @@ vite_prefix="VITE_$(python3 -c 'import json, sys; print(json.load(open(sys.argv[
   "${vite_prefix}API_URL=$api_origin" \
   "${vite_prefix}MODE=web" \
   "${vite_prefix}MOBILE_APP=true" \
+  "${vite_prefix}IOS_APP=true" \
   "$repo_root/frontend/node_modules/.bin/vite" build \
   --config "$repo_root/scripts/mobile-poc/vite.ios.config.ts" \
   --mode web --outDir "$poc_root/www" --emptyOutDir)

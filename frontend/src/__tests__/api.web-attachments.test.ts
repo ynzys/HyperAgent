@@ -12,9 +12,28 @@ beforeEach(async () => {
   ({ api } = await import("../api"));
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 describe("Web attachment API", () => {
+  it("marks iOS native session requests for the backend when Origin is unavailable", async () => {
+    vi.stubEnv("VITE_HYDROAGENT_IOS_APP", "true");
+    vi.resetModules();
+    ({ api } = await import("../api"));
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "ios-csrf" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ account: { id: "ios-account" } }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.webAuth.login("ios-user", "password")).resolves.toMatchObject({ account: { id: "ios-account" } });
+
+    expect(new Headers(fetchMock.mock.calls[0][1].headers).get("X-HydroAgent-Native-Origin")).toBe("capacitor://localhost");
+    expect(new Headers(fetchMock.mock.calls[1][1].headers).get("X-HydroAgent-Native-Origin")).toBe("capacitor://localhost");
+  });
+
   it("routes administrator context settings through the Web catalog", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ auto_compact_threshold: 0.85 }), { status: 200 }))

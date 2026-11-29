@@ -2,6 +2,9 @@ import { isRunEventKind, RUN_EVENT_SOURCE_KINDS, parseRunEventFrame, type RunEve
 import { IS_WEB_MODE, PRODUCT, PRODUCT_NAME, RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "./product";
 
 const API = (import.meta.env[viteEnvName("API_URL")] as string | undefined) || (IS_WEB_MODE ? window.location.origin : `http://127.0.0.1:${import.meta.env.DEV ? PRODUCT.ports.developmentRuntime : PRODUCT.ports.installedRuntime}`);
+const IOS_CAPACITOR_ORIGIN = "capacitor://localhost";
+const IOS_CAPACITOR_ORIGIN_HEADER = "X-HydroAgent-Native-Origin";
+const IS_IOS_CAPACITOR_APP = import.meta.env[viteEnvName("IOS_APP")] === "true";
 let webCsrfToken: string | null = null;
 let webCsrfRequest: Promise<string> | null = null;
 const SMOKE_PROJECT_PATH = (import.meta.env[viteEnvName("SMOKE_PROJECT_PATH")] as string | undefined)?.trim();
@@ -1242,6 +1245,7 @@ export type WebAccessKeyUpdate = Pick<WebAccessKeyCreate, "password" | "scopes" 
 async function webSessionFetch(url: string, init?: RequestInit): Promise<Response> {
   const method = (init?.method || "GET").toUpperCase();
   const headers = new Headers(init?.headers);
+  if (IS_IOS_CAPACITOR_APP) headers.set(IOS_CAPACITOR_ORIGIN_HEADER, IOS_CAPACITOR_ORIGIN);
   let csrf: string | null = null;
   if (method !== "GET") {
     csrf = await webAuth.csrf();
@@ -1343,7 +1347,9 @@ const webAuth = {
     if (webCsrfToken) return Promise.resolve(webCsrfToken);
     if (webCsrfRequest) return webCsrfRequest;
     webCsrfRequest = (async () => {
-      const response = await fetch(`${API}/api/web/v1/auth/csrf`, { credentials: "include", cache: "no-store" });
+      const headers = new Headers();
+      if (IS_IOS_CAPACITOR_APP) headers.set(IOS_CAPACITOR_ORIGIN_HEADER, IOS_CAPACITOR_ORIGIN);
+      const response = await fetch(`${API}/api/web/v1/auth/csrf`, { headers, credentials: "include", cache: "no-store" });
       if (!response.ok) throw await runtimeError(response);
       const body = await response.json() as { csrf_token?: unknown };
       if (typeof body.csrf_token !== "string" || !body.csrf_token) throw new Error("Web authentication returned an invalid CSRF token");

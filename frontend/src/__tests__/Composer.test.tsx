@@ -552,6 +552,20 @@ describe("Composer image attachments", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("", [], [attachment]));
   });
 
+  it("accepts iPhone HEIC images even when iOS reports a generic file MIME type", async () => {
+    const heicAttachment = { ...attachment, id: "heic-image", original_name: "IMG_2436.HEIC", media_type: "image/jpeg" };
+    const upload = vi.spyOn(api, "uploadImageAttachment").mockResolvedValue(heicAttachment);
+    renderComposer();
+    const file = new File(["heif"], "IMG_2436.HEIC", { type: "application/octet-stream" });
+    const input = document.querySelector(".composer-image-input") as HTMLInputElement;
+
+    expect(input.accept).toContain("image/heic");
+    expect(input.accept).toContain(".heif");
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() => expect(upload).toHaveBeenCalledWith("conversation-1", file));
+  });
+
   it("uploads a supported document and clearly marks it as unreadable by the AI", async () => {
     const fileAttachment = { ...attachment, id: "file-1", original_name: "report.pdf", media_type: "application/pdf", kind: "file" as const, width: null, height: null };
     const upload = vi.spyOn(api, "uploadFileAttachment").mockResolvedValue(fileAttachment);

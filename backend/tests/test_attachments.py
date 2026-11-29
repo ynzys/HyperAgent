@@ -38,6 +38,23 @@ def webp_bytes(*, size: tuple[int, int] = (8, 6)) -> bytes:
     return output.getvalue()
 
 
+def heif_bytes(*, size: tuple[int, int] = (8, 6)) -> bytes:
+    output = BytesIO()
+    Image.new("RGB", size, (12, 180, 90)).save(output, format="HEIF")
+    return output.getvalue()
+
+
+def test_iphone_heif_is_normalized_to_safe_jpeg():
+    normalized = normalize_image(heif_bytes())
+    assert normalized.media_type == "image/jpeg"
+    assert normalized.extension == ".jpg"
+    assert normalized.width == 8
+    assert normalized.height == 6
+    with Image.open(BytesIO(normalized.content)) as image:
+        assert image.format == "JPEG"
+        assert image.size == (8, 6)
+
+
 def test_convert_image_to_png_keeps_conversion_in_memory():
     converted = convert_image_to_png(webp_bytes())
 

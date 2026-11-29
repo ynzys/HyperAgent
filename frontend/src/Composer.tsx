@@ -52,7 +52,9 @@ const MAX_ZIP_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const MAX_FILE_ATTACHMENT_BYTES = 100 * 1024 * 1024;
 const MAX_VIDEO_ATTACHMENT_BYTES = 500 * 1024 * 1024;
 const MAX_MESSAGE_ATTACHMENT_BYTES = 500 * 1024 * 1024;
-const SUPPORTED_IMAGE_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const SUPPORTED_IMAGE_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence"]);
+const SUPPORTED_IMAGE_EXTENSIONS = /\.(?:png|jpe?g|webp|heic|heif)$/i;
+const isSupportedImage = (file: File) => SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type.toLowerCase()) || SUPPORTED_IMAGE_EXTENSIONS.test(file.name);
 const SUPPORTED_FILE_EXTENSIONS = new Set([".txt", ".md", ".csv", ".json", ".html", ".htm", ".pdf", ".docx", ".xlsx", ".pptx", ".zip"]);
 const SUPPORTED_MEDIA_EXTENSIONS = new Set([".aac", ".flac", ".m4a", ".mp3", ".oga", ".ogg", ".opus", ".wav", ".weba", ".avi", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".webm"]);
 const VIDEO_MEDIA_EXTENSIONS = new Set([".avi", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".webm"]);
@@ -247,10 +249,12 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
 
   async function addImageFiles(files: File[]) {
     if (archived || attachmentUploadCount > 0) return;
-    const imageFiles = files.filter((file) => file.type.startsWith("image/"));
-    const images = imageFiles.filter((file) => SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type));
-    const unsupportedImages = imageFiles.filter((file) => !SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type));
-    const regularFiles = files.filter((file) => !file.type.startsWith("image/"));
+    // iOS may expose HEIC/HEIF photos as application/octet-stream. Treat a
+    // recognized image extension as an image even when the browser MIME is generic.
+    const imageFiles = files.filter((file) => file.type.startsWith("image/") || SUPPORTED_IMAGE_EXTENSIONS.test(file.name));
+    const images = imageFiles.filter(isSupportedImage);
+    const unsupportedImages = imageFiles.filter((file) => !isSupportedImage(file));
+    const regularFiles = files.filter((file) => !imageFiles.includes(file));
     const audioVideoFiles = regularFiles.filter((file) => SUPPORTED_MEDIA_EXTENSIONS.has(`.${file.name.split(".").pop()?.toLowerCase() || ""}`));
     const supportedFiles = regularFiles.filter((file) => SUPPORTED_FILE_EXTENSIONS.has(`.${file.name.split(".").pop()?.toLowerCase() || ""}`) || audioVideoFiles.includes(file));
     const unsupported = regularFiles.filter((file) => !supportedFiles.includes(file));
@@ -274,7 +278,7 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
     if (!candidates.length) { setAttachmentError(validationErrors.join(" ") || t("chat.selectAttachment")); return; }
     setAttachmentUploadCount(candidates.length); setAttachmentError(validationErrors.join(" ") || null);
     try {
-      const outcomes = await Promise.allSettled(candidates.map((file) => SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type) ? api.uploadImageAttachment(conversationId, file) : api.uploadFileAttachment(conversationId, file)));
+      const outcomes = await Promise.allSettled(candidates.map((file) => isSupportedImage(file) ? api.uploadImageAttachment(conversationId, file) : api.uploadFileAttachment(conversationId, file)));
       const uploaded = outcomes.filter((outcome): outcome is PromiseFulfilledResult<MessageAttachment> => outcome.status === "fulfilled").map((outcome) => outcome.value);
       if (uploaded.length) updatePendingImageAttachments((current) => [...current, ...uploaded]);
       const rejected = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");

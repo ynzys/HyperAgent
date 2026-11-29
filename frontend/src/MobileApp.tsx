@@ -698,7 +698,7 @@ export function MobileApp() {
     const selectedFiles = Array.from(files);
     setUploading(true); setError("");
     try {
-      const results = await Promise.allSettled(selectedFiles.map((file) => file.type.startsWith("image/")
+      const results = await Promise.allSettled(selectedFiles.map((file) => (file.type.startsWith("image/") || /\.(?:png|jpe?g|webp|heic|heif)$/i.test(file.name))
         ? api.uploadImageAttachment(detail.conversation.id, file)
         : api.uploadFileAttachment(detail.conversation.id, file)));
       if (version !== uploadVersion.current || !chat.isSelectedConversation(conversationId)) return;
@@ -911,7 +911,7 @@ export function MobileApp() {
       {chat.connectionStatus && <div className="mobile-inline-status" role="status" aria-live="polite">{t(chat.connectionStatus === "offline" ? "mobile.networkDisconnected" : "mobile.networkSyncing")}</div>}
       {error && <div className="mobile-inline-error" role="alert">{error}<button type="button" aria-label="Dismiss" onClick={() => setError("")}><X size={16} /></button></div>}
       <form className="mobile-composer" onSubmit={(event) => void sendMessage(event)}>
-        <input ref={attachmentInputRef} className="mobile-file-input" type="file" multiple accept="image/png,image/jpeg,image/webp,.txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx,.pptx,.mp3,.wav,.mp4" onChange={(event) => void addAttachments(event.target.files)} />
+        <input ref={attachmentInputRef} className="mobile-file-input" type="file" multiple accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,.txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx,.pptx,.mp3,.wav,.mp4" onChange={(event) => void addAttachments(event.target.files)} />
         <div className="mobile-composer-input" data-mobile-no-gesture onPointerDown={beginVoiceHold}
           onPointerMove={(event) => { const hold = voiceHoldRef.current; if (hold && event.pointerId === hold.pointerId && !hold.active && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 10) finishVoiceHold(true); }}
           onPointerUp={(event) => { if (voiceHoldRef.current?.pointerId === event.pointerId) { if (voiceHoldRef.current.active) event.preventDefault(); finishVoiceHold(); } }}

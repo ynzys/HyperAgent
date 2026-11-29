@@ -24,7 +24,7 @@ private final class TransferRedirectPolicy: NSObject, URLSessionTaskDelegate {
 final class HydroAgentTransfers: CAPPlugin, CAPBridgedPlugin {
     let identifier = "HydroAgentTransfers"
     let jsName = "HydroAgentTransfers"
-    let pluginMethods = [
+    let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "upload", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "download", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),

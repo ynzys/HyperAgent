@@ -6,11 +6,14 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-## [0.2.98] - 2026-11-29（Windows、Web、iOS App）
+## [0.2.99] - 2026-11-29（iOS App）
+
+- 修复冷启动断网恢复、退出状态和文件目录分页。原生下载保留 JSON 文件原始字节，大附件分块写入后由原生网络层上传。最低系统版本为 iOS 16.4，发布前检查 IPA 和隐私清单。
+
+## [0.2.98] - 2026-11-29（Windows、Web）
 
 - Windows：修复桌面预览在打开右键菜单时被遮挡的问题。桌面发布保留历史 GitHub Release 和标签。
 - Web：修复同名聊天附件的定位，避免工作区通知遮挡输入框。
-- iOS：修复冷启动断网恢复、退出状态和文件目录分页。原生下载保留 JSON 文件原始字节，大附件分块写入后由原生网络层上传。最低系统版本为 iOS 16.4，发布前检查 IPA 和隐私清单。
 
 ## [0.2.93] - 2026-11-29（Android App）
 

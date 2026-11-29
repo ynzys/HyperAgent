@@ -690,18 +690,3 @@ jobs:
       - name: Prune old OSS releases (keep newest 3)
         run: |
           python scripts/prune-oss-releases.py --keep 3
-      - name: Prune old GitHub releases (keep newest 20)
-        run: |
-          gh release list --limit 100 --json tagName,createdAt --jq '.[].tagName' > /tmp/all_tags.txt
-          gh release list --limit 20 --json tagName --jq '.[].tagName' > /tmp/keep_tags.txt
-          for manifest in channel-manifests/*.json; do
-            version="$(python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$manifest")"
-            echo "v${version}" >> /tmp/keep_tags.txt
-          done
-          sort -u -o /tmp/keep_tags.txt /tmp/keep_tags.txt
-          comm -23 <(sort /tmp/all_tags.txt) <(sort /tmp/keep_tags.txt) | while read -r tag; do
-            echo "Deleting old release: $tag"
-            gh release delete "$tag" --repo "${{ github.repository }}" --yes --cleanup-tag
-          done
-        env:
-          GH_TOKEN: ${{ github.token }}

@@ -1,14 +1,16 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.2.89` 是 `0.2.0` 运行时基线上的补丁版本；Android App 与官网使用独立版本通道。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.2.90` 是 `0.2.0` 运行时基线上的补丁版本；Android App 与官网使用独立版本通道。
 
 ## 当前基线
 
-- 当前桌面/Web 源码版本：`0.2.89`
+- 当前桌面/Web 源码版本：`0.2.90`
 - 当前 Android App 版本：`0.2.87`
 - 当前官网版本：`0.1.8`
 - 发布基线提交：`5ba2cb0a2d6edf169d380f258cd33fd435c77d92`（桌面/Web `0.2.83` 发布记录已核验）。
 - Web 发布 tag：`web-v0.2.87`（提交 `5affa4cf666037cf2882f4c2401e6289088def8d`；CI run [46028119730](https://github.com/ynzys/HydroAgent/actions/runs/46028119730) 成功；前后端测试、Linux x86_64/aarch64 构建与冒烟、GitHub Release 和 OSS 清单已核验）。
+- Web tag `web-v0.2.88` 的 CI run [46170502773](https://github.com/ynzys/HydroAgent/actions/runs/46170502773) 在 3 项过期前端测试断言上失败，未创建 GitHub Release 或发布 OSS 包；测试断言修正后使用新版本 tag。
+- Web tag `web-v0.2.89` 的 CI run [46171717241](https://github.com/ynzys/HydroAgent/actions/runs/46171717241) 在 DeepSeek 搜索提供方快照的过期后端测试断言上失败，未创建 GitHub Release 或发布 OSS 包；测试断言修正后使用新版本 tag。
 - Web tag `web-v0.2.88` 的 CI run [46170502773](https://github.com/ynzys/HydroAgent/actions/runs/46170502773) 在 3 项过期前端测试断言上失败，未创建 GitHub Release 或发布 OSS 包；测试断言修正后使用新版本 tag。
 - Web Linux x86_64 包 SHA-256：`37147ae2ea1bc00596d8a6ce3ea2417a285ea241a24e632f214bcc131cc2b645`；aarch64 包 SHA-256：`0fd30e5b51bc94c29650198cd5c52a3ab4e2081b383e6edd4499f3148671b227`。
 - Android App 发布 tag：`android-v0.2.87`（提交 `155b10f03af7bb09c65e714293dae4e9a6593423`；CI run [46021628178](https://github.com/ynzys/HydroAgent/actions/runs/46021628178) 成功；APK 签名与 GitHub Release、OSS 下载页已核验。APK SHA-256：`611f8733b14395c4b9edbbdff51392bc051fe98bcb75e9f96574ad2413ebf7c5`）。
@@ -42,7 +44,7 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面/Web 源码版本 `0.
 - Android App `0.2.86`：为 WebView 实时录音补充 `MODIFY_AUDIO_SETTINGS` Manifest 权限。
 - Web `0.2.85`：完善账号与 API Key 控制、已批准运行的完整访问流程，并为模型为空的旧会话绑定账号当前获授权的默认模型。
 - Web `0.2.87`：为 App WebView 的虚拟来源生成指向 API 主机的实时语音 WebSocket 地址。
-- Web `0.2.89`：允许 iOS Capacitor 来源访问 Web API，并为原生 WebView 配置跨站安全 Cookie。
+- Web `0.2.90`：允许 iOS Capacitor 来源访问 Web API，并为原生 WebView 配置跨站安全 Cookie；修正 DeepSeek 默认搜索提供方对应的运行快照测试。
 - Android App `0.2.87`：移动端同步已批准运行的完整访问控制展示与交互。
 - 官网 `0.1.6`：官网桌面下载子页与安装帮助页的 HydroAgent 品牌标识可返回首页，并同步桌面 `0.2.83`；已发布官网包和 OSS 索引。
 - 官网 `0.1.7`：官网桌面下载页同步桌面 `0.2.84` 的 Windows/macOS 安装包与更新地址。

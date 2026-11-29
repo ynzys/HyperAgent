@@ -86,8 +86,9 @@ def test_web_access_run_snapshots_the_configured_search_budget(tmp_path: Path):
         "refs": [WEB_ACCESS_CAPABILITY],
     }
     assert run.capability_snapshot["web_access"] == {
-        "version": "web_access.v1",
+        "version": "web_access.v2",
         "max_search_calls_per_run": 3,
+        "search_provider": "deepseek",
     }
 
     store.save_application_settings(web_search_max_calls_per_run=7)

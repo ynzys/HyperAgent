@@ -4,11 +4,12 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面三个发布目标按
 
 ## 当前基线
 
-- 当前桌面发布版本：Windows `0.2.86`；Apple Silicon 与 Intel 初始基线 `0.2.84`
-- Web 最新发布版本：`0.2.97`
-- 当前 Android App 版本：`0.2.92`
-- 当前 iOS App 版本：`0.2.97`
-- 待发布版本：Windows / Web `0.2.98`、Android App `0.2.93`、iOS App `0.2.99`。macOS Apple Silicon 与 Intel 沿用现有发布版本。
+- 当前桌面发布版本：Windows `0.2.98`；Apple Silicon 与 Intel 初始基线 `0.2.84`
+- Web 最新发布版本：`0.2.98`
+- 当前 Android App 版本：`0.2.93`
+- 当前 iOS App 版本：`0.2.99`
+- Windows `v0.2.98`、Web `web-v0.2.98`、Android `android-v0.2.93` 指向 `bd420c48004e96543f1798bdb526724d99505ae0`。三个发布工作流均成功，GitHub Release 与 OSS 更新清单已核验。[Windows CI](https://github.com/ynzys/HydroAgent/actions/runs/46277655132) · [Web CI](https://github.com/ynzys/HydroAgent/actions/runs/46276115082) · [Android CI](https://github.com/ynzys/HydroAgent/actions/runs/46276107902)
+- iOS `ios-v0.2.99` 指向 `465b3c892cd188f39c7982555fb4c9233512447f`。签名 IPA、包内配置检查、GitHub Release 和 TestFlight 上传均通过。[iOS CI](https://github.com/ynzys/HydroAgent/actions/runs/46276396078)
 - iOS App `0.2.98` 在 Swift 插件协议校验失败，未生成 IPA 或上传 TestFlight。修复使用新版本 `0.2.99`。[CI 记录](https://github.com/ynzys/HydroAgent/actions/runs/46276122012)
 - iOS App 使用独立版本标签 `ios-vX.Y.Z`；正式发布记录见 GitHub Release，IPA 同时上传至 TestFlight。
 - 当前官网版本：`0.1.8`

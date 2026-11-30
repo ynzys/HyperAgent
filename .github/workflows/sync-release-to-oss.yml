@@ -82,7 +82,7 @@ jobs:
         run: |
           # See release.yml: multipart + parallel uploads keep one stalled
           # cross-border stream from pinning a whole 49 MiB artifact.
-          find release-artifacts -type f ! -name "download.html" -print0 | xargs -0 -P 3 -I{} bash -c '
+          find release-artifacts -type f -print0 | xargs -0 -P 3 -I{} bash -c '
             set -eo pipefail
             NAME=$(basename "{}")
             /tmp/ossutil cp -f "{}" "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/releases/${{ steps.resolve.outputs.tag }}/${NAME}" \

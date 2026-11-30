@@ -178,6 +178,14 @@ def test_website_release_generates_and_packages_desktop_pages() -> None:
     assert "Publish stable desktop pages to Aliyun OSS" in refresh_workflow
 
 
+def test_release_sync_uploads_download_page_to_its_oss_version_directory() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "sync-release-to-oss.yml").read_text(encoding="utf-8")
+
+    assert 'find release-artifacts -type f -print0' in workflow
+    assert 'releases/${{ steps.resolve.outputs.tag }}/${NAME}' in workflow
+    assert '! -name "download.html"' not in workflow
+
+
 def test_macos_updater_artifact_is_normalized_for_its_target(tmp_path: Path, monkeypatch) -> None:
     build_release = load_script("build-release.py")
     monkeypatch.setattr(build_release, "ROOT", tmp_path)

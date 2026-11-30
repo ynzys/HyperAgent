@@ -6,6 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.101] - 2026-11-30（macOS Intel）
+
+- 修复 macOS 实时语音麦克风权限声明，并区分麦克风采集接口与实时音频处理接口不可用时的提示。
+- 将实时语音入口图标统一为麦克风，并改进聊天输入区在窄面板中的布局。
+
 ## [0.2.100] - 2026-11-30（iOS App）
 
 - 修复聊天消息内的视频和音频附件无法直接播放。iOS 改为先通过原生下载桥读取附件，再由播放器打开应用内文件；Android 和 Web 保持原播放路径。

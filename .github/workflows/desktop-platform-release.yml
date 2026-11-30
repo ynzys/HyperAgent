@@ -377,6 +377,12 @@ jobs:
               codesign -dv --verbose=4 "$target" 2>&1 || true
               exit 1
             fi
+            local audio_input_entitlement
+            audio_input_entitlement="$(codesign -d --entitlements :- "$target" 2>/dev/null | python -c 'import plistlib, sys; print(str(plistlib.loads(sys.stdin.buffer.read()).get("com.apple.security.device.audio-input", False)).lower())')"
+            if [ "$audio_input_entitlement" != "true" ]; then
+              echo "::error::$label is missing the macOS microphone audio-input entitlement"
+              exit 1
+            fi
             stapler_validate "$target"
             if ! spctl --assess --type execute --verbose=4 "$target" 2>&1 | grep -q 'source=Notarized Developer ID'; then
               echo "::error::$label did not pass Gatekeeper assessment"

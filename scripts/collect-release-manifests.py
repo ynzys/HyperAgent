@@ -31,6 +31,15 @@ def version_key(version: tuple[int, int, int]) -> tuple[int, int, int]:
     return version
 
 
+def retain_current_manifest(destination: Path, channel: str, version: str, retained: set[tuple[int, int, int]]) -> bool:
+    version_parts = tuple(int(part) for part in version.split("."))
+    retained_manifest = destination.with_name(f"v{version}-{channel}.json")
+    if version_parts in retained and retained_manifest.is_file():
+        destination.unlink()
+        return False
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ossutil", required=True, type=Path)
@@ -98,9 +107,7 @@ def main() -> int:
         match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version)
         if match is None:
             raise SystemExit(f"Invalid platform manifest version: {version}")
-        if tuple(int(part) for part in match.groups()) in retained:
-            destination.unlink()
-        else:
+        if retain_current_manifest(destination, channel, version, retained):
             print(f"downloaded current {channel} manifest from retained history")
     return 0
 

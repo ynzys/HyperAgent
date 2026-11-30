@@ -62,6 +62,61 @@ def test_download_pages_filter_installers_by_platform(tmp_path: Path) -> None:
     assert "macOS" not in windows
 
 
+def test_current_channel_manifest_fills_a_missing_retained_version_manifest(tmp_path: Path) -> None:
+    collector = load_script("collect-release-manifests.py")
+    retained = {(0, 2, 100), (0, 2, 98), (0, 2, 84)}
+    apple_silicon = tmp_path / "current-darwin-aarch64.json"
+    intel = tmp_path / "current-darwin-x86_64.json"
+    apple_silicon.write_text('{"version":"0.2.84"}\n', encoding="utf-8")
+    intel.write_text('{"version":"0.2.100"}\n', encoding="utf-8")
+    (tmp_path / "v0.2.100-darwin-x86_64.json").write_text('{"version":"0.2.100"}\n', encoding="utf-8")
+
+    assert collector.retain_current_manifest(apple_silicon, "darwin-aarch64", "0.2.84", retained)
+    assert apple_silicon.is_file()
+    assert not collector.retain_current_manifest(intel, "darwin-x86_64", "0.2.100", retained)
+    assert not intel.exists()
+
+
+def test_macos_download_page_keeps_latest_links_for_both_architectures(tmp_path: Path, monkeypatch) -> None:
+    download_page = load_script("make-download-page.py")
+    manifests = []
+    for filename, version, platform, artifact in (
+        ("apple-silicon.json", "0.2.84", "darwin-aarch64", "HydroAgent_aarch64.app.tar.gz"),
+        ("intel.json", "0.2.100", "darwin-x86_64", "HydroAgent_x86_64-apple-darwin.app.tar.gz"),
+    ):
+        manifest = tmp_path / filename
+        manifest.write_text(
+            json.dumps({"version": version, "platforms": {platform: {"url": f"https://updates.example.test/releases/v{version}/{artifact}", "signature": "signature"}}}),
+            encoding="utf-8",
+        )
+        manifests.append(manifest)
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "HydroAgent_0.2.84_aarch64.dmg").touch()
+    (dist / "HydroAgent_0.2.100_x64.dmg").touch()
+    output = tmp_path / "macos-download.html"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "make-download-page.py",
+            "--manifest", str(manifests[0]),
+            "--manifest", str(manifests[1]),
+            "--dist", str(dist),
+            "--base-url", "https://updates.example.test/releases",
+            "--platform", "macos",
+            "--out", str(output),
+        ],
+    )
+
+    assert download_page.main() == 0
+    page = output.read_text(encoding="utf-8")
+    assert "macOS (Apple Silicon)" in page
+    assert "macOS (Intel)" in page
+    assert "HydroAgent_0.2.84_aarch64.dmg" in page
+    assert "HydroAgent_0.2.100_x64.dmg" in page
+
+
 def test_install_help_uses_shared_release_page_design(tmp_path: Path) -> None:
     install_help = load_script("make-install-help.py")
     source = ROOT / "scripts" / "macos-install.html"

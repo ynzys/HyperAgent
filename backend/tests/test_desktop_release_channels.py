@@ -92,6 +92,10 @@ def test_manifest_without_a_target_platform_does_not_use_global_version(monkeypa
 def test_release_validation_uses_target_artifact_version_from_channel_manifests(monkeypatch, capsys) -> None:
     endpoint = "https://example.test/hydroagent/latest.json"
     documents = {
+        endpoint: {
+            "version": "0.2.98",
+            "platforms": {"windows-x86_64": {"url": "https://example.test/releases/v0.2.98/Windows.exe"}},
+        },
         "https://example.test/hydroagent/latest-windows-x86_64.json": {
             "version": "0.2.98",
             "platforms": {"windows-x86_64": {"url": "https://example.test/releases/v0.2.98/Windows.exe"}},
@@ -132,6 +136,39 @@ def test_release_validation_uses_target_artifact_version_from_channel_manifests(
 
     assert version_policy.main() == 0
     assert "darwin-x86_64': '0.2.84'" in capsys.readouterr().out
+
+
+def test_release_validation_falls_back_to_legacy_version_when_channel_manifest_is_missing(monkeypatch, capsys) -> None:
+    endpoint = "https://example.test/hydroagent/latest.json"
+    legacy = {
+        "version": "0.2.98",
+        "platforms": {"windows-x86_64": {"url": "https://example.test/releases/v0.2.98/Windows.exe"}},
+    }
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps(legacy).encode()
+
+    def open_manifest(url: str, **_kwargs):
+        if url == endpoint:
+            return FakeResponse()
+        raise version_policy.urllib.error.HTTPError(url, 404, "missing", {}, None)
+
+    monkeypatch.setattr(version_policy.urllib.request, "urlopen", open_manifest)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["validate-desktop-release-version.py", "--channel", "darwin-x86_64", "--tag", "macos-x86_64-v0.2.99", "--endpoint", endpoint],
+    )
+
+    assert version_policy.main() == 0
+    assert "darwin-x86_64': '0.2.98'" in capsys.readouterr().out
 
 
 def test_oss_pruning_preserves_each_platforms_current_artifact_directory() -> None:

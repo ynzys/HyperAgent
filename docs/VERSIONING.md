@@ -6,6 +6,7 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面三个发布目标按
 
 - 当前桌面发布版本：Windows `0.2.98`；Apple Silicon 与 Intel 最新成功版本 `0.2.84`
 - macOS Intel `macos-x86_64-v0.2.98` 于 2026-11-30 被版本校验拒绝，未生成产物；标签已占用，修复发布须使用下一个未占用版本。
+- macOS Intel `macos-x86_64-v0.2.99` 的首次运行因 OSS 缺少 Apple Silicon 专属清单而未通过版本校验，未生成产物；标签已占用。
 - Web 最新发布版本：`0.2.98`
 - 当前 Android App 版本：`0.2.93`
 - 当前 iOS App 版本：`0.2.101`

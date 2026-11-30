@@ -54,8 +54,7 @@ export function ComposerActions({ conversationId, profiles, modelIdsByProfile, s
     restoreTriggerFocus(reasoningTriggerRef);
   }
 
-  return <>
-    <div className="composer-controls-spacer" />
+  return <div className="composer-actions">
     {reasoningLevels.length > 0 && <div className="composer-reasoning-picker" ref={reasoningRootRef}>
       <button
         type="button"
@@ -101,5 +100,5 @@ export function ComposerActions({ conversationId, profiles, modelIdsByProfile, s
         ? <button type="button" className="composer-btn cancelling" disabled title={t("chat.stopping")} aria-label={t("chat.stopping")}>{t("chat.stopping")}</button>
         : <button type="button" className="composer-btn stop" onClick={onCancel} disabled={!canStop} title={t("chat.stopRun")} aria-label={t("chat.stopRun")}><CircleStop size={28} strokeWidth={1.5} /></button>)
       : <button type="submit" className="composer-btn send" disabled={submitDisabled} title={t("chat.sendMessage")} aria-label={t("chat.sendMessage")}><CircleArrowUp size={28} strokeWidth={1.5} /></button>}
-  </>;
+  </div>;
 }

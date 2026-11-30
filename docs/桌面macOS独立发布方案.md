@@ -46,6 +46,10 @@ OSS 保留策略必须额外保留三个目标清单所引用的版本目录，�
 
 Windows、Apple Silicon 或 Intel 工作流成功发布后，官网刷新工作流读取各目标清单并更新上述稳定页面。页面根据目标分别显示最新版本和实际存在的安装包。静态官网包使用相同的下载页生成器。
 
+下载页生成会读取 OSS 中最近三个版本目录的架构清单，并补入根目录各架构的当前清单。当前架构版本没有对应的历史清单文件时，必须保留根目录当前清单，作为独立版本继续显示；不能因为该版本号落在最近版本范围内就丢弃它。这样 Intel 和 Apple Silicon 的当前版本可以不同，页面仍分别显示两者的有效链接。
+
+每个桌面 Release 都包含版本级 `download.html`，同时 OSS 根目录维护通用下载页，官网稳定地址单独维护平台筛选页。手动从 GitHub Release 回填架构清单时，使用 `sync-release-to-oss.yml` 指定 Release 标签和目标架构。该流程同步该版本 Release 资产、更新目标架构清单并重建 OSS 根目录下载页。随后运行 `website-desktop-pages.yml`，更新官网稳定的 Windows 与 macOS 下载页。手动 OSS 回填不会自动触发官网稳定页刷新。
+
 ## 发布完整性
 
 - 普通提交和 PR 不启动 macOS runner。
@@ -67,6 +71,7 @@ Windows、Apple Silicon 或 Intel 工作流成功发布后，官网刷新工作�
 - [macOS Intel 发布入口](../.github/workflows/macos-intel-release.yml)
 - [共用平台构建流程](../.github/workflows/desktop-platform-release.yml)
 - [官网稳定下载页刷新](../.github/workflows/website-desktop-pages.yml)
+- [GitHub Release 与 OSS 手动同步](../.github/workflows/sync-release-to-oss.yml)
 - [Tauri 发布配置](../scripts/prepare-tauri-release-config.py)
 - [平台更新清单生成](../scripts/make-update-manifest.py)
 - [版本顺序校验](../scripts/validate-desktop-release-version.py)

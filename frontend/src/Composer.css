@@ -1,5 +1,6 @@
 .composer {
   flex: 0 0 auto;
+  container: composer / inline-size;
   width: min(790px, calc(100% - 48px));
   margin: 0 auto;
   padding: 16px 0 22px;
@@ -150,12 +151,20 @@
 .composer-controls {
   min-height: 42px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 4px 6px 6px;
 }
 
-.composer-controls-spacer { flex: 1 1 auto; }
+.composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
 
 .composer-btn {
   flex: 0 0 auto;
@@ -398,8 +407,8 @@
 
 .composer-reasoning-picker {
   position: relative;
-  flex: 0 0 auto;
-  min-width: 0;
+  flex: 0 1 auto;
+  min-width: 64px;
   width: max-content;
   max-width: min(180px, calc(100vw - 40px));
   display: flex;
@@ -471,7 +480,8 @@
 .model-picker {
   position: relative;
   flex: 0 1 196px;
-  min-width: 0;
+  width: 196px;
+  min-width: 104px;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -746,7 +756,6 @@
 
 @container (max-width: 570px) {
   .composer-controls { flex-wrap: wrap; }
-  .composer-controls-spacer { display: none; }
   .composer-controls .model-picker { flex-basis: 196px; margin-left: auto; }
 }
 
@@ -758,12 +767,23 @@
 @media (max-width: 570px) {
   .composer-status-row { align-items: flex-end; }
   .context-usage { margin-left: auto; }
-  .composer-network-menu {
-    position: fixed;
-    right: 16px;
-    bottom: 69px;
-    left: 16px;
-    width: auto;
+}
+
+@container composer (max-width: 560px) {
+  .composer-controls { position: relative; }
+
+  .composer-tool-menu-anchor,
+  .composer-skill-menu-anchor,
+  .composer-reasoning-picker,
+  .model-picker,
+  .model-picker-vision { position: static; }
+
+  .composer-skill-menu,
+  .composer-capability-menu,
+  .composer-reasoning-menu,
+  .model-picker-menu,
+  .model-picker-vision-menu {
+    max-width: 100%;
   }
 }
 

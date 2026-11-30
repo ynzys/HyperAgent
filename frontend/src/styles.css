@@ -544,7 +544,8 @@ button:disabled { cursor: not-allowed; opacity: .45; }
     grid-template-rows: minmax(0, 1fr);
   }
 
-  .shell.preview-open {
+  .shell.preview-open,
+  .shell.sidebar-collapsed.preview-open {
     grid-template-columns: minmax(0, 1fr);
   }
 

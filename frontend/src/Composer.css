@@ -14,6 +14,7 @@
 }
 
 .composer-input-wrap {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -743,10 +744,18 @@
   .composer { width: min(100% - 32px, 790px); }
 }
 
-@media (max-width: 570px) {
+@container (max-width: 570px) {
   .composer-controls { flex-wrap: wrap; }
   .composer-controls-spacer { display: none; }
   .composer-controls .model-picker { flex-basis: 196px; margin-left: auto; }
+}
+
+@container (max-width: 360px) {
+  .composer-controls .model-picker { flex-basis: 124px; }
+  .composer-controls .model-picker-trigger { max-width: 100%; }
+}
+
+@media (max-width: 570px) {
   .composer-status-row { align-items: flex-end; }
   .context-usage { margin-left: auto; }
   .composer-network-menu {
@@ -756,11 +765,6 @@
     left: 16px;
     width: auto;
   }
-}
-
-@media (max-width: 360px) {
-  .composer-controls .model-picker { flex-basis: 124px; }
-  .composer-controls .model-picker-trigger { max-width: 100%; }
 }
 
 .composer textarea { font-size: var(--font-size-body); line-height: 1.5; }

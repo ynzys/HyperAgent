@@ -112,8 +112,11 @@ export async function startRealtimeSpeech(
   callbacks: RealtimeSpeechCallbacks,
   signal: AbortSignal,
 ): Promise<RealtimeSpeechConnection> {
-  if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined") {
-    throw new Error("当前环境不支持实时语音输入");
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error("当前环境未提供麦克风采集接口，无法录音");
+  }
+  if (typeof AudioContext === "undefined") {
+    throw new Error("当前环境未提供实时音频处理接口，无法实时语音识别");
   }
   const stream = await requestMicrophoneStream(signal);
   let audioContext: AudioContext | null = null;

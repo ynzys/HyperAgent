@@ -20,11 +20,12 @@ function mountComposer() {
   return onSend;
 }
 
-it("hides legacy press-to-transcribe while keeping real-time voice input", () => {
+it("shows one microphone icon for live voice input and hides press-to-transcribe", () => {
   mountComposer();
 
+  const liveVoiceButton = screen.getByRole("button", { name: "Start live voice input" });
+  expect(liveVoiceButton.querySelector("svg")).toHaveClass("lucide-mic");
   expect(screen.queryByRole("button", { name: "Hold to record" })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Start live voice input" })).toBeInTheDocument();
 });
 
 it("keeps sending the current draft and attachments", async () => {

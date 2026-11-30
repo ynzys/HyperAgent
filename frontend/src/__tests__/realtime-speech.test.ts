@@ -157,6 +157,17 @@ describe("QwenCloud real-time speech protocol helpers", () => {
     expect(createSession).not.toHaveBeenCalled();
   });
 
+  it("identifies when the WebView lacks real-time audio processing support", async () => {
+    vi.stubGlobal("AudioContext", undefined);
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true, value: { getUserMedia: vi.fn() },
+    });
+
+    await expect(startRealtimeSpeech("chat-1", {
+      onInterim: vi.fn(), onFinal: vi.fn(), onError: vi.fn(),
+    }, new AbortController().signal)).rejects.toThrow("当前环境未提供实时音频处理接口");
+  });
+
   it("keeps the WebSocket close status when the connection is rejected during handshake", async () => {
     vi.stubGlobal("AudioContext", class {});
     Object.defineProperty(navigator, "mediaDevices", {

@@ -7,7 +7,8 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面三个发布目标按
 - 当前桌面发布版本：Windows `0.2.98`；Apple Silicon 与 Intel 初始基线 `0.2.84`
 - Web 最新发布版本：`0.2.98`
 - 当前 Android App 版本：`0.2.93`
-- 当前 iOS App 版本：`0.2.100`
+- 当前 iOS App 版本：`0.2.101`
+- iOS `ios-v0.2.101` 指向 `be23e094fd5b47cc3651a80fbc9f2938f2e9610d`。签名 IPA 已核验包含 `HydroAgentTransfers` 原生注册项，TestFlight 上传与 GitHub Release 均成功。[iOS CI](https://github.com/ynzys/HydroAgent/actions/runs/46352825648)
 - iOS `ios-v0.2.100` 指向 `6f67ce2e0f488b3f370bc9864bd320629be43669`。签名 IPA、TestFlight 上传和 Release 包配置检查均成功。[iOS CI](https://github.com/ynzys/HydroAgent/actions/runs/46348514310)
 - Windows `v0.2.98`、Web `web-v0.2.98`、Android `android-v0.2.93` 指向 `bd420c48004e96543f1798bdb526724d99505ae0`。三个发布工作流均成功，GitHub Release 与 OSS 更新清单已核验。[Windows CI](https://github.com/ynzys/HydroAgent/actions/runs/46277655132) · [Web CI](https://github.com/ynzys/HydroAgent/actions/runs/46276115082) · [Android CI](https://github.com/ynzys/HydroAgent/actions/runs/46276107902)
 - iOS `ios-v0.2.99` 指向 `465b3c892cd188f39c7982555fb4c9233512447f`。签名 IPA、包内配置检查、GitHub Release 和 TestFlight 上传均通过。[iOS CI](https://github.com/ynzys/HydroAgent/actions/runs/46276396078)

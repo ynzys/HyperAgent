@@ -1,12 +1,6 @@
 import Capacitor
 import Foundation
 
-final class HydroAgentViewController: CAPBridgeViewController {
-    override func capacitorDidLoad() {
-        bridge?.registerPluginInstance(HydroAgentTransfers())
-    }
-}
-
 private final class TransferRedirectPolicy: NSObject, URLSessionTaskDelegate {
     func urlSession(
         _ session: URLSession,

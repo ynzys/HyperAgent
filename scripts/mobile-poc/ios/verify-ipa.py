@@ -25,6 +25,8 @@ def verify(ipa: str, version: str, api_origin: str) -> None:
             raise SystemExit(f"Invalid {key} in IPA: expected {value!r}, got {info.get(key)!r}")
     if config.get("plugins", {}).get("CapacitorHttp", {}).get("enabled") is not True:
         raise SystemExit("Capacitor HTTP is required by the iOS app.")
+    if "HydroAgentTransfers" not in config.get("packageClassList", []):
+        raise SystemExit("HydroAgentTransfers is missing from the native plugin registration list.")
     if b"HydroAgentTransfers" not in executable:
         raise SystemExit("Native file transfers are missing from the IPA.")
     if not any(

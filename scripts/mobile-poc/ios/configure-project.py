@@ -1,3 +1,4 @@
+import json
 import plistlib
 import re
 import shutil
@@ -24,14 +25,15 @@ def configure(app_root: Path, source: Path, version: str, local_hostname: str, a
     with info_path.open("wb") as handle:
         plistlib.dump(info, handle)
 
-    storyboard = app / "Base.lproj" / "Main.storyboard"
-    old_controller = 'customClass="CAPBridgeViewController" customModule="Capacitor"'
-    new_controller = 'customClass="HydroAgentViewController" customModule="App" customModuleProvider="target"'
-    layout = storyboard.read_text(encoding="utf-8")
-    if new_controller not in layout:
-        if layout.count(old_controller) != 1:
-            raise SystemExit("Could not find the generated Capacitor view controller.")
-        storyboard.write_text(layout.replace(old_controller, new_controller), encoding="utf-8")
+    capacitor_config = app / "capacitor.config.json"
+    with capacitor_config.open("r", encoding="utf-8") as handle:
+        config = json.load(handle)
+    package_classes = config.setdefault("packageClassList", [])
+    if "HydroAgentTransfers" not in package_classes:
+        package_classes.append("HydroAgentTransfers")
+    with capacitor_config.open("w", encoding="utf-8") as handle:
+        json.dump(config, handle, indent="\t")
+        handle.write("\n")
 
     project = app_root / "App.xcodeproj" / "project.pbxproj"
     settings = project.read_text(encoding="utf-8")

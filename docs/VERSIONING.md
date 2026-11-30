@@ -4,7 +4,8 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面三个发布目标按
 
 ## 当前基线
 
-- 当前桌面发布版本：Windows `0.2.98`；Apple Silicon 与 Intel 最新成功版本 `0.2.84`
+- 当前桌面发布版本：Windows `0.2.98`；Apple Silicon `0.2.84`；Intel `0.2.100`
+- macOS Intel `macos-x86_64-v0.2.100` 指向 `d157e64ddae7311f4a4c30d5ef73036a01e90a4d`。构建、签名、公证、OSS 更新清单与下载页刷新均成功。[Intel CI](https://github.com/ynzys/HydroAgent/actions/runs/46396956177) · [下载页刷新 CI](https://github.com/ynzys/HydroAgent/actions/runs/46399385832) · [GitHub Release](https://github.com/ynzys/HydroAgent/releases/tag/macos-x86_64-v0.2.100)
 - macOS Intel `macos-x86_64-v0.2.98` 于 2026-11-30 被版本校验拒绝，未生成产物；标签已占用，修复发布须使用下一个未占用版本。
 - macOS Intel `macos-x86_64-v0.2.99` 的首次运行因 OSS 缺少 Apple Silicon 专属清单而未通过版本校验，未生成产物；标签已占用。
 - Web 最新发布版本：`0.2.98`

@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.100] - 2026-11-30（iOS App）
+
+- 修复聊天消息内的视频和音频附件无法直接播放。iOS 改为先通过原生下载桥读取附件，再由播放器打开应用内文件；Android 和 Web 保持原播放路径。
+
 ## [0.2.99] - 2026-11-29（iOS App）
 
 - 修复冷启动断网恢复、退出状态和文件目录分页。原生下载保留 JSON 文件原始字节，大附件分块写入后由原生网络层上传。最低系统版本为 iOS 16.4，发布前检查 IPA 和隐私清单。

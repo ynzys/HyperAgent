@@ -2,6 +2,7 @@ import { FileText } from "lucide-react";
 import { api, type MessageAttachment } from "./api";
 import { useI18n } from "./i18n";
 import { useAttachmentImageSource } from "./useAttachmentImageSource";
+import { useAttachmentMediaSource } from "./useAttachmentMediaSource";
 import "./MessageAttachments.css";
 
 const TEXT_ATTACHMENT_MEDIA_TYPES = new Set([
@@ -31,8 +32,12 @@ export function MessageAttachments({ attachments, onOpen }: { attachments: Messa
 function MessageAttachmentCard({ attachment, kind, onOpen }: { attachment: MessageAttachment; kind: NonNullable<MessageAttachment["kind"]>; onOpen?: (attachment: MessageAttachment) => void }) {
   const { t } = useI18n();
   const { source, failed, onError } = useAttachmentImageSource(attachment.id, kind === "image");
-  if (kind === "audio") return <div className="message-media-attachment"><audio className="message-audio-attachment" controls preload="none" src={source ?? undefined} aria-label={attachment.original_name} /><small>{attachment.original_name}</small></div>;
-  if (kind === "video") return <div className="message-media-attachment"><video className="message-video-attachment" controls preload="metadata" src={source ?? undefined} aria-label={attachment.original_name} /><small>{attachment.original_name}</small></div>;
+  const media = kind === "audio" || kind === "video";
+  const mediaSource = useAttachmentMediaSource(attachment.id, attachment.original_name, media);
+  if (media && mediaSource.failed) return <p className="message-media-attachment-error" role="alert">{t("chat.attachmentUnavailable", { name: attachment.original_name })}</p>;
+  if (media && !mediaSource.source) return <p className="message-media-attachment-status" role="status">{t("mobile.loading")}</p>;
+  if (kind === "audio") return <div className="message-media-attachment"><audio className="message-audio-attachment" controls preload="none" src={mediaSource.source ?? undefined} aria-label={attachment.original_name} onError={mediaSource.onError} /><small>{attachment.original_name}</small></div>;
+  if (kind === "video") return <div className="message-media-attachment"><video className="message-video-attachment" controls preload="metadata" src={mediaSource.source ?? undefined} aria-label={attachment.original_name} onError={mediaSource.onError} /><small>{attachment.original_name}</small></div>;
   const file = kind === "file";
   const unavailable = !file && failed;
   const label = t(file ? "chat.openAttachment" : unavailable ? "chat.attachmentUnavailable" : "chat.previewAttachment", { name: attachment.original_name });

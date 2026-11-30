@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.102] - 2026-12-01（macOS Intel）
+
+- 为 macOS 桌面签名包增加麦克风音频输入 entitlement，并在 CI 中验证应用包和 updater 包均包含该权限。
+
 ## [0.2.101] - 2026-11-30（macOS Intel）
 
 - 修复 macOS 实时语音麦克风权限声明，并区分麦克风采集接口与实时音频处理接口不可用时的提示。

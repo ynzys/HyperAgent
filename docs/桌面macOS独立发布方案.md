@@ -12,7 +12,7 @@
 
 三个入口调用共用的 `desktop-platform-release.yml`。验证模式只构建和核验所选目标，不发布、不写入 OSS、不改变版本标签。正式发布只由目标标签的 push 触发。
 
-macOS 正式标签必须指向对应 Windows 版本标签的同一提交。Windows 创建规范版本 GitHub Release，macOS 发布向同一个 `vX.Y.Z` Release 补充自己的架构产物。`macos-aarch64-vX.Y.Z` 和 `macos-x86_64-vX.Y.Z` 只选择构建目标，不创建独立公开 Release。
+macOS 正式发布不依赖 Windows 标签或 Windows Release。macOS 标签创建对应架构的 GitHub Release，并将产物发布到该版本的 OSS 目录及架构更新清单。Windows 仍使用 `vX.Y.Z` 标签创建 Windows Release。各目标版本相同时应使用同一源提交，方便后续补发其他目标。
 
 ## 版本规则
 
@@ -20,7 +20,7 @@ macOS 正式标签必须指向对应 Windows 版本标签的同一提交。Windo
 
 例如 Windows 为 `0.2.97`、Apple Silicon 为 `0.2.96`、Intel 为 `0.2.95`：发布 Windows 使用 `0.2.98`；发布 Apple Silicon 或 Intel 使用 `0.2.97`。如果 Windows 随后发布 `0.2.98`，两个 macOS 目标的后续发布都追到 `0.2.98`。版本校验读取各目标最新更新清单，并拒绝不符合序列的正式标签。
 
-版本相同的目标必须由同一源代码提交构建。macOS 标签需要指向其规范 Windows `vX.Y.Z` 标签的 commit，保证相同产品版本对应一致代码。
+目标版本落后时使用其他桌面目标的最高成功版本。目标与最高版本相等时升一个 PATCH。该版本序列不要求先发布 Windows。版本号被失败或取消的标签占用时，修复使用下一个未占用版本。
 
 ## 更新清单与客户端兼容
 
@@ -52,10 +52,11 @@ Windows、Apple Silicon 或 Intel 工作流成功发布后，官网刷新工作�
 - Windows 标签只构建、签名、发布 Windows x64。
 - Apple Silicon 标签只启动 `macos-15`，Intel 标签只启动 `macos-15-intel`。
 - Intel 日常验证只运行 Intel 入口的 `workflow_dispatch` 验证模式。
+- macOS 发布不要求 Windows `vX.Y.Z` 标签或 Release 已存在。
 - macOS 必须完成 Developer ID 签名、公证和 Gatekeeper 检查后才发布。
-- 发布前校验标签版本规则；macOS 发布还校验规范 Windows Release 已存在且源提交一致。
+- 发布前校验标签版本规则；各平台按自己的标签独立触发发布。
 - 更新清单与平台文件名、下载 URL、签名和架构一致。
-- 同版本各目标 GitHub Release 资产和 OSS 目录合并保存，不能覆盖其他目标文件。
+- 各目标使用独立 GitHub Release。相同版本的 macOS 架构产物写入同一 OSS 版本目录，不能覆盖其他目标文件。
 - 官网各稳定页面在任一目标发布后刷新，历史页面不展示尚未发布的安装包。
 - 旧客户端 `latest.json` 仅在三个目标版本收敛后更新。
 

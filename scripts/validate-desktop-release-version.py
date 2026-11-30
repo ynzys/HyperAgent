@@ -24,20 +24,7 @@ def version_key(version: str) -> tuple[int, int, int]:
     return tuple(int(part) for part in match.groups())  # type: ignore[return-value]
 
 
-def load_version(url: str) -> str | None:
-    try:
-        with urllib.request.urlopen(url, timeout=20) as response:
-            document = json.load(response)
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, json.JSONDecodeError):
-        return None
-    version = document.get("version") if isinstance(document, dict) else None
-    if not isinstance(version, str):
-        return None
-    version_key(version)
-    return version
-
-
-def load_channel_version(url: str, channel: str, fallback: str) -> str:
+def load_channel_version(url: str, channel: str, fallback: str | None = None) -> str | None:
     try:
         with urllib.request.urlopen(url, timeout=20) as response:
             document = json.load(response)
@@ -45,6 +32,8 @@ def load_channel_version(url: str, channel: str, fallback: str) -> str:
         return fallback
     platforms = document.get("platforms") if isinstance(document, dict) else None
     entry = platforms.get(channel) if isinstance(platforms, dict) else None
+    if not isinstance(entry, dict):
+        return fallback
     artifact_url = entry.get("url") if isinstance(entry, dict) else None
     if isinstance(artifact_url, str):
         match = re.search(r"/v(\d+\.\d+\.\d+)/", artifact_url)
@@ -86,14 +75,15 @@ def main() -> int:
     if endpoint_name != "latest.json":
         raise SystemExit("The updater endpoint must end with latest.json")
 
-    legacy_version = load_version(args.endpoint)
-    if legacy_version is None:
-        raise SystemExit(f"Could not read the existing updater manifest at {args.endpoint}")
-
     published = {}
     for channel in CHANNELS:
-        channel_version = load_version(f"{endpoint_root}/latest-{channel}.json")
-        published[channel] = channel_version or load_channel_version(args.endpoint, channel, legacy_version)
+        channel_url = f"{endpoint_root}/latest-{channel}.json"
+        channel_version = load_channel_version(channel_url, channel)
+        if channel_version is None:
+            channel_version = load_channel_version(args.endpoint, channel)
+        if channel_version is None:
+            raise SystemExit(f"Could not determine the published version for {channel} from {channel_url} or {args.endpoint}")
+        published[channel] = channel_version
 
     expected_version = expected_release_version(published, args.channel)
 

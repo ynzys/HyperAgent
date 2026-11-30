@@ -45,13 +45,19 @@ jobs:
           if [ -z "$TAG" ] || [ "$TAG" = "latest" ]; then
             TAG="$(gh release view --repo "${{ github.repository }}" --json tagName --jq .tagName)"
           fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          if [[ "$TAG" == macos-* ]]; then
+            VERSION="${TAG##*-v}"
+          else
+            VERSION="${TAG#v}"
+          fi
+          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Download release assets
         run: |
-          gh release download "${{ steps.resolve.outputs.tag }}" --repo "${{ github.repository }}" --clobber --dir release-artifacts
+          gh release download "${{ steps.resolve.outputs.release_tag }}" --repo "${{ github.repository }}" --clobber --dir release-artifacts
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Generate updater manifest

@@ -69,14 +69,27 @@ jobs:
           for manifest in release-manifests/*.json; do
             manifests+=(--manifest "$manifest")
             version="$(python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$manifest")"
-            tag="v${version}"
-            if [[ -n "${downloaded_tags[$tag]:-}" ]]; then
+            if [[ -n "${downloaded_tags[$version]:-}" ]]; then
               continue
             fi
-            downloaded_tags[$tag]=1
-            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -q '\.dmg$'; then
-              gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.dmg' --dir release-artifacts
-            fi
+            downloaded_tags[$version]=1
+            for architecture in aarch64 x86_64; do
+              if [[ "$architecture" == "aarch64" ]]; then
+                tag="macos-aarch64-v${version}"
+                pattern='*aarch64*.dmg'
+              else
+                tag="macos-x86_64-v${version}"
+                pattern='*x64*.dmg'
+              fi
+              assets="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+              if ! grep -q '\.dmg$' <<< "$assets"; then
+                tag="v${version}"
+                assets="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+              fi
+              if grep -q '\.dmg$' <<< "$assets"; then
+                gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$pattern" --clobber --dir release-artifacts
+              fi
+            done
           done
           website_base="${UPDATE_BASE_URL%/releases}/website"
           for platform in all macos windows; do

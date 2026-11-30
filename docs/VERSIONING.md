@@ -4,7 +4,8 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面三个发布目标按
 
 ## 当前基线
 
-- 当前桌面发布版本：Windows `0.2.98`；Apple Silicon 与 Intel 初始基线 `0.2.84`
+- 当前桌面发布版本：Windows `0.2.98`；Apple Silicon 与 Intel 最新成功版本 `0.2.84`
+- macOS Intel `macos-x86_64-v0.2.98` 于 2026-11-30 被版本校验拒绝，未生成产物；标签已占用，修复发布须使用下一个未占用版本。
 - Web 最新发布版本：`0.2.98`
 - 当前 Android App 版本：`0.2.93`
 - 当前 iOS App 版本：`0.2.101`
@@ -178,13 +179,13 @@ MAJOR.MINOR.PATCH
 
 ## 统一口令
 
-桌面发布拆分为 Windows、macOS Apple Silicon、macOS Intel 三个独立目标，细节见 [`桌面三目标独立发布方案.md`](桌面macOS独立发布方案.md)。
+桌面发布拆分为 Windows、macOS Apple Silicon、macOS Intel 三个独立目标，macOS 发布不依赖 Windows Release，细节见 [`桌面三目标独立发布方案.md`](桌面macOS独立发布方案.md)。
 
 | 口令 | 目标与触发方式 |
 |------|----------------|
 | `发布 Windows 桌面版 X.Y.Z` | 创建 annotated tag `vX.Y.Z`，通过 tag push 触发 `release.yml`，仅构建和发布 Windows x86_64 |
-| `发布 macOS Apple Silicon 版 X.Y.Z` | 创建 annotated tag `macos-aarch64-vX.Y.Z`，指向对应 `vX.Y.Z` 的同一提交，仅构建和发布 Apple Silicon |
-| `发布 macOS Intel 版 X.Y.Z` | 创建 annotated tag `macos-x86_64-vX.Y.Z`，指向对应 `vX.Y.Z` 的同一提交，仅构建和发布 Intel |
+| `发布 macOS Apple Silicon 版 X.Y.Z` | 创建 annotated tag `macos-aarch64-vX.Y.Z`，独立构建并发布 Apple Silicon Release |
+| `发布 macOS Intel 版 X.Y.Z` | 创建 annotated tag `macos-x86_64-vX.Y.Z`，独立构建并发布 Intel Release |
 | `发布 Web 版 X.Y.Z` | 创建 annotated tag `web-vX.Y.Z`，通过 tag push 触发 `web-release.yml`，构建 Linux x86_64 与 aarch64，执行正式发布 |
 | `发布 Android App X.Y.Z` | 创建 annotated tag `android-vX.Y.Z`，通过 tag push 触发 `android-app-release.yml`，构建正式签名 APK 并发布到 GitHub Release 与 OSS 下载页 |
 | `发布 iOS App X.Y.Z` | 创建 annotated tag `ios-vX.Y.Z`，通过 tag push 触发 `ios-testflight.yml`，构建签名 IPA、发布到 GitHub Release 并上传到 TestFlight，不上传 OSS |
@@ -196,7 +197,7 @@ MAJOR.MINOR.PATCH
 | `验证 macOS Intel 构建` | 手动触发 Intel 工作流的 `mode=validate`；不升版、不创建标签、不发布 |
 | `验证 Web 构建` | 手动触发 `web-linux-package.yml`；不升版、不创建标签、不发布 |
 
-桌面三个目标分别记录最新成功发布版本。发布目标落后于其他桌面目标时追到当前最高版本；目标与当前最高版本持平或领先时，在最高版本上增加 PATCH。若该版本号已经被失败或取消的发布标签占用，则使用下一个未占用版本。工作流校验发布版本不低于规则计算出的最小版本。Web 使用仓库当前统一版本的 PATCH 加一；Android App 和 iOS App 各自使用其独立版本 PATCH 加一；官网使用官网发布通道当前版本的 PATCH 加一，尚无成功发布版本时从 `0.1.0` 开始。iOS 非正式构建可手动派发工作流并输入版本。指定版本时使用指定版本；若版本字段不一致，先定位差异，不能自行取其中一个。未指定发布目标且会话中没有明确目标时，先询问 Windows、Apple Silicon、Intel、Web、Android App、iOS App、官网或全端，不根据本机系统或最近操作猜测。
+桌面三个目标分别记录最新成功发布版本。发布目标落后于其他桌面目标时追到当前最高版本；目标与当前最高版本持平或领先时，在最高版本上增加 PATCH。macOS 可独立发布，不要求先创建 Windows 标签或 Release。相同版本的目标应尽量使用同一源提交。若该版本号已经被失败或取消的发布标签占用，则使用下一个未占用版本。工作流校验发布版本不低于规则计算出的最小版本。Web 使用仓库当前统一版本的 PATCH 加一；Android App 和 iOS App 各自使用其独立版本 PATCH 加一；官网使用官网发布通道当前版本的 PATCH 加一，尚无成功发布版本时从 `0.1.0` 开始。iOS 非正式构建可手动派发工作流并输入版本。指定版本时使用指定版本；若版本字段不一致，先定位差异，不能自行取其中一个。未指定发布目标且会话中没有明确目标时，先询问 Windows、Apple Silicon、Intel、Web、Android App、iOS App、官网或全端，不根据本机系统或最近操作猜测。
 
 发布口令授权执行完整流程，包括版本更新、必要检查、提交、推送、创建标签及正式发布，无需逐步重复确认。讨论方案、修改规范或仅要求修改版本字段，不自动触发发布。
 
@@ -218,9 +219,9 @@ MAJOR.MINOR.PATCH
 ```powershell
 # Windows 桌面版
 git tag -a vX.Y.Z RELEASE_COMMIT -m "HydroAgent X.Y.Z"
-# macOS Apple Silicon，必须指向同一发布提交
+# macOS Apple Silicon 独立发布
 git tag -a macos-aarch64-vX.Y.Z RELEASE_COMMIT -m "HydroAgent macOS Apple Silicon X.Y.Z"
-# macOS Intel，必须指向同一发布提交
+# macOS Intel 独立发布
 git tag -a macos-x86_64-vX.Y.Z RELEASE_COMMIT -m "HydroAgent macOS Intel X.Y.Z"
 # Web 版
 git tag -a web-vX.Y.Z RELEASE_COMMIT -m "HydroAgent Web X.Y.Z"

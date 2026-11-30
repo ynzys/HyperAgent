@@ -73,6 +73,67 @@ def test_legacy_manifest_urls_seed_each_platform_version_independently(tmp_path:
     assert version_policy.load_channel_version("https://example.test/latest.json", "darwin-x86_64", "0.2.97") == "0.2.95"
 
 
+def test_manifest_without_a_target_platform_does_not_use_global_version(monkeypatch) -> None:
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps({"version": "0.2.98", "platforms": {"windows-x86_64": {"url": "https://example.test/releases/v0.2.98/Windows.exe"}}}).encode()
+
+    monkeypatch.setattr(version_policy.urllib.request, "urlopen", lambda *_args, **_kwargs: FakeResponse())
+
+    assert version_policy.load_channel_version("https://example.test/latest.json", "darwin-x86_64") is None
+
+
+def test_release_validation_uses_target_artifact_version_from_channel_manifests(monkeypatch, capsys) -> None:
+    endpoint = "https://example.test/hydroagent/latest.json"
+    documents = {
+        "https://example.test/hydroagent/latest-windows-x86_64.json": {
+            "version": "0.2.98",
+            "platforms": {"windows-x86_64": {"url": "https://example.test/releases/v0.2.98/Windows.exe"}},
+        },
+        "https://example.test/hydroagent/latest-darwin-aarch64.json": {
+            "version": "0.2.98",
+            "platforms": {"darwin-aarch64": {"url": "https://example.test/releases/v0.2.84/HydroAgent_aarch64.app.tar.gz"}},
+        },
+        "https://example.test/hydroagent/latest-darwin-x86_64.json": {
+            "version": "0.2.98",
+            "platforms": {"darwin-x86_64": {"url": "https://example.test/releases/v0.2.84/HydroAgent_x86_64.app.tar.gz"}},
+        },
+    }
+
+    class FakeResponse:
+        def __init__(self, document: dict[str, object]) -> None:
+            self.document = document
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps(self.document).encode()
+
+    monkeypatch.setattr(
+        version_policy.urllib.request,
+        "urlopen",
+        lambda url, **_kwargs: FakeResponse(documents[url]),
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["validate-desktop-release-version.py", "--channel", "darwin-x86_64", "--tag", "macos-x86_64-v0.2.98", "--endpoint", endpoint],
+    )
+
+    assert version_policy.main() == 0
+    assert "darwin-x86_64': '0.2.84'" in capsys.readouterr().out
+
+
 def test_oss_pruning_preserves_each_platforms_current_artifact_directory() -> None:
     directories = ["v0.2.80", "v0.2.81", "v0.2.82", "v0.2.83"]
 

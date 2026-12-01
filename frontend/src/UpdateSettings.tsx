@@ -8,8 +8,10 @@ import {
   checkUpdate,
   clearUpdateProgress,
   downloadUpdate,
+  DEFAULT_UPDATE_URL,
   getStoredUpdateProgress,
   getConfiguredUpdateUrl,
+  getStoredUpdateUrl,
   onUpdateDownloadProgress,
   setConfiguredUpdateUrl,
   storeUpdateProgress,
@@ -23,7 +25,8 @@ import { useUpdateReadyReload } from "./useUpdateReadyReload";
 export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: UpdateCheckInfo | null }) {
   const { t } = useI18n();
   const [currentVersion, setCurrentVersion] = useState<string | null>(null);
-  const [updateUrl, setUpdateUrl] = useState<string>(getConfiguredUpdateUrl());
+  const [updateUrl, setUpdateUrl] = useState<string>(getStoredUpdateUrl() || "");
+  const [updateUrlReady, setUpdateUrlReady] = useState(false);
   const [saved, setSaved] = useState(false);
   const [checking, setChecking] = useState(false);
   // Persisted so returning to this panel after switching away still shows the
@@ -41,12 +44,27 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
   const [progress, setProgress] = useState<UpdateDownloadProgress | null>(() => getStoredUpdateProgress());
   const updateReady = useUpdateReadyReload();
   const autoCheckedRef = useRef(false);
+  const updateUrlEditedRef = useRef(false);
 
   const [urlError, setUrlError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!UPDATES_ENABLED) return;
     void getVersion().then(setCurrentVersion).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!UPDATES_ENABLED) {
+      setUpdateUrlReady(true);
+      return;
+    }
+    let disposed = false;
+    void getConfiguredUpdateUrl().then((url) => {
+      if (disposed) return;
+      if (!updateUrlEditedRef.current) setUpdateUrl(url);
+      setUpdateUrlReady(true);
+    });
+    return () => { disposed = true; };
   }, []);
 
   async function saveUrl() {
@@ -71,7 +89,17 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
     if (!updateUrl) return null;
     try {
       const parsed = new URL(updateUrl);
-      parsed.pathname = parsed.pathname.replace(/\/[^/]*$/, "/download.html");
+      const defaultUpdate = new URL(DEFAULT_UPDATE_URL);
+      const officialUpdateRoot = defaultUpdate.pathname.replace(/\/latest\.json$/i, "");
+      const isOfficialUpdateSource = parsed.origin === defaultUpdate.origin
+        && parsed.pathname.startsWith(`${officialUpdateRoot}/`);
+      if (isOfficialUpdateSource && /\/latest-darwin-(?:aarch64|x86_64)\.json$/i.test(parsed.pathname)) {
+        parsed.pathname = parsed.pathname.replace(/\/latest-darwin-(?:aarch64|x86_64)\.json$/i, "/website/desktop/macos-download.html");
+      } else if (isOfficialUpdateSource && /\/latest-windows-x86_64\.json$/i.test(parsed.pathname)) {
+        parsed.pathname = parsed.pathname.replace(/\/latest-windows-x86_64\.json$/i, "/website/desktop/windows-download.html");
+      } else {
+        parsed.pathname = parsed.pathname.replace(/\/[^/]*$/, "/download.html");
+      }
       return parsed.toString();
     } catch {
       return null;
@@ -82,7 +110,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
     if (!UPDATES_ENABLED || initialUpdate || autoCheckedRef.current) return;
     autoCheckedRef.current = true;
     void (async () => {
-      const url = getConfiguredUpdateUrl();
+      const url = await getConfiguredUpdateUrl();
       if (!url) return;
       try {
         const nextUpdate = await checkUpdate(url);
@@ -172,8 +200,8 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
           type="url"
           value={updateUrl}
           placeholder={t("settings.updateUrlPlaceholder")}
-          onChange={(event) => setUpdateUrl(event.target.value)}
-          disabled={checking || (installing && update?.available === true)}
+          onChange={(event) => { updateUrlEditedRef.current = true; setUpdateUrl(event.target.value); }}
+          disabled={!updateUrlReady || checking || (installing && update?.available === true)}
         />
         <small>{t("settings.updateUrlHint")}</small>
       </label>
@@ -183,7 +211,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
         </button>
       </p>}
       <footer className="settings-save-footer">
-        <button type="button" className="primary" onClick={() => void saveUrl()} disabled={checking || (installing && update?.available === true)}>
+        <button type="button" className="primary" onClick={() => void saveUrl()} disabled={!updateUrlReady || checking || (installing && update?.available === true)}>
           <Save size={16} /> {saved ? t("settings.saved") : t("settings.saveUpdateUrl")}
         </button>
       </footer>
@@ -212,10 +240,10 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
       </div>}
       {installing && !updateReady.ready.ready && !progress?.total && <div className="settings-status" role="status">{t("settings.installingUpdate")}</div>}
       <footer className="settings-save-footer">
-        <button type="button" className="primary" onClick={() => void checkForUpdates()} disabled={checking || (installing && update?.available === true)}>
+        <button type="button" className="primary" onClick={() => void checkForUpdates()} disabled={!updateUrlReady || checking || (installing && update?.available === true)}>
           <RefreshCw size={16} /> {checking ? t("settings.checkingUpdates") : t("settings.checkForUpdates")}
         </button>
-        {update?.available && !updateReady.ready.ready && <button type="button" className="primary" onClick={() => void installUpdateAndRelaunch()} disabled={checking || installing}>
+        {update?.available && !updateReady.ready.ready && <button type="button" className="primary" onClick={() => void installUpdateAndRelaunch()} disabled={!updateUrlReady || checking || installing}>
           <Download size={16} /> {installing ? t("settings.installingUpdate") : t("settings.installUpdate")}
         </button>}
       </footer>

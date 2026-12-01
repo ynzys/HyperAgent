@@ -6,9 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-## [0.2.103] - 2026-12-01（macOS Intel）
+## [0.2.103] - 2026-12-01（macOS Intel、Apple Silicon）
 
 - 修复 macOS 打包 Runtime 未使用系统信任证书，导致 HTTPS 证书验证失败的问题。
+- 修复后台更新页和启动检查对 macOS 架构更新清单的选择，并将下载入口指向 macOS 专用页面。
 
 ## [0.2.102] - 2026-12-01（macOS Intel）
 

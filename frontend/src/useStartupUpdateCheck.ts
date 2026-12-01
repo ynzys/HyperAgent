@@ -68,12 +68,28 @@ export function clearUpdateProgress(): void {
   }
 }
 
-export function getConfiguredUpdateUrl(): string {
+export function getStoredUpdateUrl(): string | null {
   try {
-    return readStorageItem(window.localStorage, UPDATE_URL_STORAGE_KEY, LEGACY_UPDATE_URL_STORAGE_KEY)?.trim() || DEFAULT_UPDATE_URL;
+    return readStorageItem(window.localStorage, UPDATE_URL_STORAGE_KEY, LEGACY_UPDATE_URL_STORAGE_KEY)?.trim() || null;
   } catch {
-    return DEFAULT_UPDATE_URL;
+    return null;
   }
+}
+
+export async function getConfiguredUpdateUrl(): Promise<string> {
+  const storedUrl = getStoredUpdateUrl();
+  if (storedUrl && storedUrl !== DEFAULT_UPDATE_URL) return storedUrl;
+
+  if (isTauri()) {
+    try {
+      const endpoint = await invoke<string>("get_default_update_url");
+      if (endpoint?.trim()) return endpoint.trim();
+    } catch {
+      // Older app builds may not expose the embedded endpoint command.
+    }
+  }
+
+  return storedUrl || DEFAULT_UPDATE_URL;
 }
 
 export function setConfiguredUpdateUrl(url: string): void {
@@ -128,34 +144,27 @@ export function useStartupUpdateCheck(): UpdateCheckInfo | null {
       if (disposed) callback();
       else unlisten = callback;
     });
-    const checkWhenIdle = () => {
-      const url = getConfiguredUpdateUrl();
-      void checkUpdate(url)
-        .then((next) => {
-          if (next?.available) {
-            setUpdate(next);
-            if (isUpdateInstalling()) {
-              void getPendingUpdate()
-                .then((pending) => {
-                  if (pending) {
-                    clearUpdateProgress();
-                    return;
-                  }
-                  clearUpdateProgress();
-                  return downloadUpdate(url);
-                })
-                .catch(() => {
-                  // A resumed download can be retried from the Updates page.
-                });
-            }
-          } else {
-            clearUpdateInstalling();
+    const checkWhenIdle = async () => {
+      try {
+        const url = await getConfiguredUpdateUrl();
+        if (disposed) return;
+        const next = await checkUpdate(url);
+        if (disposed) return;
+        if (next?.available) {
+          setUpdate(next);
+          if (isUpdateInstalling()) {
+            const pending = await getPendingUpdate();
+            if (disposed) return;
             clearUpdateProgress();
+            if (!pending) await downloadUpdate(url);
           }
-        })
-        .catch(() => {
-          // Startup checks are best-effort and run only after the initial UI is idle.
-        });
+        } else {
+          clearUpdateInstalling();
+          clearUpdateProgress();
+        }
+      } catch {
+        // Startup checks are best-effort; manual checking remains available.
+      }
     };
     const idleCallback = window.requestIdleCallback?.(checkWhenIdle, { timeout: 10_000 });
     const fallbackTimer = idleCallback === undefined

@@ -706,6 +706,27 @@ fn build_updater(app: &AppHandle, url: &str) -> Result<tauri_plugin_updater::Upd
         .map_err(|error| error.to_string())
 }
 
+fn configured_update_endpoint(updater_config: &serde_json::Value) -> Option<&str> {
+    updater_config
+        .get("endpoints")?
+        .as_array()?
+        .first()?
+        .as_str()
+}
+
+#[tauri::command]
+fn get_default_update_url(app: AppHandle) -> Result<String, String> {
+    let updater_config = app
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .ok_or_else(|| "No updater configuration is available".to_string())?;
+    configured_update_endpoint(updater_config)
+        .map(str::to_owned)
+        .ok_or_else(|| "No updater endpoint is configured".to_string())
+}
+
 #[tauri::command]
 async fn check_update(app: AppHandle, url: String) -> Result<UpdateCheckInfo, String> {
     let updater = build_updater(&app, &url)?;
@@ -915,6 +936,7 @@ pub fn run() {
             preview_webview_reload,
             preview_webview_close_all,
             preview_webview_close,
+            get_default_update_url,
             check_update,
             get_pending_update,
             download_update,
@@ -1040,6 +1062,18 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_architecture_specific_updater_endpoint_from_app_config() {
+        let updater_config = serde_json::json!({
+            "endpoints": ["https://updates.example.test/latest-darwin-aarch64.json"]
+        });
+
+        assert_eq!(
+            configured_update_endpoint(&updater_config),
+            Some("https://updates.example.test/latest-darwin-aarch64.json")
+        );
+    }
 
     fn parsed(value: &str) -> tauri::Url {
         tauri::Url::parse(value).expect("test URL should parse")

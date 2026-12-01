@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../api";
 
 const nativeUpdate = vi.hoisted(() => {
   const listeners = new Map<string, Set<(event: { payload: unknown }) => void>>();
@@ -26,9 +27,10 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: nativeUpdate.listen }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: nativeUpdate.relaunch }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn().mockResolvedValue("0.2.20") }));
 
-import { useStartupUpdateCheck } from "../useStartupUpdateCheck";
+import { getConfiguredUpdateUrl, useStartupUpdateCheck } from "../useStartupUpdateCheck";
 import { useUpdateReadyReload } from "../useUpdateReadyReload";
 import { UpdateSettings } from "../UpdateSettings";
+import { DEFAULT_UPDATE_URL, UPDATE_URL_STORAGE_KEY } from "../product";
 
 function UpdateReadyProbe() {
   const { ready, restart } = useUpdateReadyReload();
@@ -51,6 +53,41 @@ describe("update ready state", () => {
     nativeUpdate.listeners.clear();
     nativeUpdate.relaunch.mockClear();
     window.localStorage.clear();
+  });
+
+  it("uses the packaged architecture endpoint instead of the shared legacy manifest", async () => {
+    const endpoint = "https://hdupdate.myseek.fun/hydroagent/latest-darwin-aarch64.json";
+    nativeUpdate.invoke.mockImplementation((command: string) => command === "get_default_update_url"
+      ? Promise.resolve(endpoint)
+      : Promise.resolve(undefined));
+    window.localStorage.setItem(UPDATE_URL_STORAGE_KEY, DEFAULT_UPDATE_URL);
+
+    await expect(getConfiguredUpdateUrl()).resolves.toBe(endpoint);
+    expect(nativeUpdate.invoke).toHaveBeenCalledWith("get_default_update_url");
+  });
+
+  it("keeps a custom update URL instead of replacing it with the packaged endpoint", async () => {
+    const customEndpoint = "https://updates.example.test/latest.json";
+    window.localStorage.setItem(UPDATE_URL_STORAGE_KEY, customEndpoint);
+
+    await expect(getConfiguredUpdateUrl()).resolves.toBe(customEndpoint);
+    expect(nativeUpdate.invoke).not.toHaveBeenCalled();
+  });
+
+  it.each(["aarch64", "x86_64"])("opens the stable macOS download page for the %s update source", async (architecture) => {
+    const endpoint = `https://hdupdate.myseek.fun/hydroagent/latest-darwin-${architecture}.json`;
+    const openExternalUrl = vi.spyOn(api, "openExternalUrl").mockResolvedValue({ ok: true });
+    nativeUpdate.invoke.mockImplementation((command: string) => {
+      if (command === "get_default_update_url") return Promise.resolve(endpoint);
+      if (command === "check_update") return Promise.resolve({ available: false, version: null, currentVersion: "0.2.103", body: null });
+      return Promise.resolve(null);
+    });
+
+    render(<UpdateSettings />);
+    const downloadPageButton = await screen.findByRole("button", { name: "View latest installer downloads" });
+    fireEvent.click(downloadPageButton);
+
+    await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith("https://hdupdate.myseek.fun/hydroagent/website/desktop/macos-download.html"));
   });
 
   it("restores a staged update from the Rust-managed pending store", async () => {

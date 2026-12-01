@@ -42,6 +42,8 @@ def main() -> int:
         # the import; without these the packaged Runtime cannot resolve any task time zone.
         "--hidden-import",
         "tzdata",
+        "--collect-submodules",
+        "truststore",
         "--collect-data",
         "tzdata",
         "--collect-binaries",

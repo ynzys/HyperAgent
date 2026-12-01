@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.103] - 2026-12-01（macOS Intel）
+
+- 修复 macOS 打包 Runtime 未使用系统信任证书，导致 HTTPS 证书验证失败的问题。
+
 ## [0.2.102] - 2026-12-01（macOS Intel）
 
 - 为 macOS 桌面签名包增加麦克风音频输入 entitlement，并在 CI 中验证应用包和 updater 包均包含该权限。

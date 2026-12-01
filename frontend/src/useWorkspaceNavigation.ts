@@ -389,7 +389,9 @@ export function useWorkspaceNavigation({
     dispatch({ type: "SET", key: "renamingConversationId", value: null });
     dispatch({ type: "SET", key: "isLoadingConversations", value: true });
     try {
-      await forEachWithConcurrency([...stateRef.current.expandedProjectIds], 4, (projectId) => loadProjectConversations(projectId, nextState).then(() => undefined));
+      const visibleProjectIds = new Set(stateRef.current.projects.map((project) => project.id));
+      const expandedVisibleProjectIds = [...stateRef.current.expandedProjectIds].filter((projectId) => visibleProjectIds.has(projectId));
+      await forEachWithConcurrency(expandedVisibleProjectIds, 4, (projectId) => loadProjectConversations(projectId, nextState).then(() => undefined));
     } catch (error) {
       updateConversationListState(previousState);
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });

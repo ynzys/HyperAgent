@@ -1335,6 +1335,35 @@ describe("App transcript scrolling", () => {
     await waitFor(() => expect(conversations.mock.calls.some(([projectId, stateFilter]) => projectId === project.id && stateFilter === "archived")).toBe(true));
     await waitFor(() => expect(conversations.mock.calls.some(([projectId, stateFilter]) => projectId === project.id && stateFilter === "active")).toBe(true));
   });
+
+  it("skips expanded projects hidden by the current project filter", async () => {
+    const archivedProject = { ...secondProject, archived: true };
+    let archivedProjectDeleted = false;
+    vi.spyOn(api, "projects").mockImplementation(async (state = "active") => state === "archived" ? [archivedProject] : [project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    const conversations = vi.spyOn(api, "conversations").mockImplementation(async (projectId) => {
+      if (projectId === archivedProject.id && archivedProjectDeleted) throw new Error("Project not found");
+      return [];
+    });
+
+    render(<App />);
+
+    await screen.findByText("Demo", { selector: ".project-select span" });
+    fireEvent.click(screen.getByRole("button", { name: "Show archived projects" }));
+    await screen.findByText("Second", { selector: ".project-select span" });
+    fireEvent.click(await screen.findByLabelText("Expand chats for Second"));
+    await waitFor(() => expect(conversations).toHaveBeenCalledWith(archivedProject.id, "active"));
+
+    archivedProjectDeleted = true;
+    fireEvent.click(screen.getByRole("button", { name: "Show active projects" }));
+    await screen.findByText("Demo", { selector: ".project-select span" });
+    const previousRequestCount = conversations.mock.calls.length;
+    fireEvent.click(screen.getByRole("switch", { name: "Conversation state" }));
+
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Conversation state" })).toHaveAttribute("aria-checked", "false"));
+    expect(conversations.mock.calls.slice(previousRequestCount)).toEqual([[project.id, "archived"]]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 });
 
 describe("App scheduled chat markers", () => {

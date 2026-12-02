@@ -7,7 +7,7 @@ HyperAgent 以 `0.2.103` 作为从 HydroAgent 派生后的首个产品基线。�
 The release entries below record the source HydroAgent history. They are not HyperAgent releases. The new HyperAgent repository starts from source version `0.2.103` and validates its own per-target version sequence. If its updater channel is empty, the first desktop release starts at `0.2.104` or later, based on that source version.
 
 - HyperAgent `v0.2.104`、`macos-x86_64-v0.2.104`、`macos-aarch64-v0.2.104` 的构建成功，但发布 job 在生成更新清单时因下载根地址输出为空而失败，未创建 GitHub Release 或上传 OSS。三个失败标签已占用，修复发布使用 `0.2.105`。
-- HyperAgent Web 的 `web-v0.2.105` 已触发独立发布工作流；成功状态与产物待 CI 核验。
+- HyperAgent Web 首发 `web-v0.2.105` 指向提交 `b14f85de9cb209fc7233184dd1d05ba6116f72e5`。CI 的前后端测试、Linux x86_64/aarch64 打包与冒烟测试、GitHub Release 和 OSS 下载清单均已核验成功。两个架构产物 SHA-256 分别为 x86_64 `9bc183818e908d98243c7019a2d2f054a6e2046012cf9f2ddd0b4e53860c30bf`、aarch64 `e401357c0f2ca19168575cf152e6f046b535fe973ef208f01a25ddd7701f9d09`。[CI #46875530438](https://github.com/ynzys/HyperAgent/actions/runs/46875530438) · [GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/web-v0.2.105) · [OSS 下载页](https://hdupdate.myseek.fun/hyperagent/web/download.html) · [OSS latest.json](https://hdupdate.myseek.fun/hyperagent/web/latest.json)
 
 - 当前桌面发布版本：Windows `0.2.98`；Apple Silicon `0.2.103`；Intel `0.2.103`
 - macOS Intel `macos-x86_64-v0.2.100` 指向 `d157e64ddae7311f4a4c30d5ef73036a01e90a4d`。构建、签名、公证、OSS 更新清单与 Release 资产均成功。[Intel CI](https://github.com/ynzys/HydroAgent/actions/runs/46396956177) · [GitHub Release](https://github.com/ynzys/HydroAgent/releases/tag/macos-x86_64-v0.2.100)

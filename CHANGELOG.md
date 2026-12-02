@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.105] - 2026-12-02（HyperAgent Web 首发）
+
+- 发布面向 Linux x86_64 与 aarch64 的 HyperAgent Web 发行包，包含运行时依赖、服务启动检查和部署所需文件。
+
 ## [0.2.104] - 2026-12-02（HyperAgent Windows 首发）
 
 - HyperAgent 作为独立安装的产品发布，使用独立的应用标识、用户数据路径、Runtime 端口、Linux 服务名、下载目录和更新签名密钥。

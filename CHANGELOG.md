@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.106] - 2026-12-02（HyperAgent Web 模式修复）
+
+- 修正 Web 前端构建模式变量名，使 Linux Web 安装包显示账号登录界面并使用 Web API。
+
 ## [0.2.105] - 2026-12-02（HyperAgent 首发）
 
 - HyperAgent 作为独立安装的产品发布，使用独立的应用标识、用户数据路径、Runtime 端口、Linux 服务名、下载目录和更新签名密钥。

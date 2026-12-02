@@ -6,6 +6,8 @@ HyperAgent 以 `0.2.103` 作为从 HydroAgent 派生后的首个产品基线。�
 
 The release entries below record the source HydroAgent history. They are not HyperAgent releases. The new HyperAgent repository starts from source version `0.2.103` and validates its own per-target version sequence. If its updater channel is empty, the first desktop release starts at `0.2.104` or later, based on that source version.
 
+- HyperAgent Windows 桌面首发版本：0.2.104（正式发布结果以对应 GitHub Actions 与 Release 核验为准）。
+
 - 当前桌面发布版本：Windows `0.2.98`；Apple Silicon `0.2.103`；Intel `0.2.103`
 - macOS Intel `macos-x86_64-v0.2.100` 指向 `d157e64ddae7311f4a4c30d5ef73036a01e90a4d`。构建、签名、公证、OSS 更新清单与 Release 资产均成功。[Intel CI](https://github.com/ynzys/HydroAgent/actions/runs/46396956177) · [GitHub Release](https://github.com/ynzys/HydroAgent/releases/tag/macos-x86_64-v0.2.100)
 - Apple Silicon 与 Intel `0.2.103` 的 DMG、updater 归档、签名、公证和架构更新清单均已发布。修复后台更新页的架构清单选择与 macOS 下载入口。官网稳定下载页已核验同时显示两个架构的 `0.2.103` 安装包。[Apple Silicon CI](https://github.com/ynzys/HydroAgent/actions/runs/46605546777) · [Intel CI](https://github.com/ynzys/HydroAgent/actions/runs/46573385882) · [官网页刷新 CI](https://github.com/ynzys/HydroAgent/actions/runs/46606798914) · [Apple Silicon Release](https://github.com/ynzys/HydroAgent/releases/tag/macos-aarch64-v0.2.103) · [Intel Release](https://github.com/ynzys/HydroAgent/releases/tag/macos-x86_64-v0.2.103) · [macOS 下载页](https://hdupdate.myseek.fun/hydroagent/website/desktop/macos-download.html)

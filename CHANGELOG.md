@@ -6,8 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Establish HyperAgent as an independently installed product with its own bundle IDs, user data paths, runtime ports, Linux service names, download prefix, and updater signing key.
-- Separate desktop, Web, Android, iOS, and website release assets under the HyperAgent OSS prefix.
+## [0.2.104] - 2026-12-02（HyperAgent Windows 首发）
+
+- HyperAgent 作为独立安装的产品发布，使用独立的应用标识、用户数据路径、Runtime 端口、Linux 服务名、下载目录和更新签名密钥。
+- 桌面、Web、Android、iOS 和官网发布产物使用独立的 HyperAgent OSS 路径.
 
 ## [0.2.103] - 2026-12-01（macOS Intel、Apple Silicon）
 

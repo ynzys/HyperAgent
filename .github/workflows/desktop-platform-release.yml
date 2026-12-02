@@ -566,7 +566,17 @@ jobs:
         shell: bash
         run: |
           echo "name=$(python scripts/product-config.py productName)" >> "$GITHUB_OUTPUT"
-          echo "ossPrefix=$(python scripts/product-config.py update.ossPrefix)" >> "$GITHUB_OUTPUT"
+          oss_prefix="$(python scripts/product-config.py update.ossPrefix)"
+          echo "ossPrefix=$oss_prefix" >> "$GITHUB_OUTPUT"
+          default_endpoint="$(python scripts/product-config.py update.defaultUrl)"
+          default_base="${default_endpoint%/latest.json}/releases"
+          update_base="${{ vars.UPDATE_BASE_URL }}"
+          if [[ -z "$update_base" ]]; then update_base="$default_base"; fi
+          if [[ "$update_base" != *"/$oss_prefix/releases" ]]; then
+            echo "UPDATE_BASE_URL must end with /$oss_prefix/releases for this product." >&2
+            exit 1
+          fi
+          echo "updateBaseUrl=$update_base" >> "$GITHUB_OUTPUT"
       - name: Resolve release tag
         id: resolve
         run: |

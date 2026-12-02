@@ -6,7 +6,7 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-## [0.2.106] - 2026-12-02（HyperAgent Web 模式修复）
+## [0.2.106] - 2026-12-03（HyperAgent Web 模式修复）
 
 - 修正 Web 前端构建模式变量名，使 Linux Web 安装包显示账号登录界面并使用 Web API。
 

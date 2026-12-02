@@ -70,9 +70,9 @@ def test_message_exports_are_saved_inside_the_project_and_return_a_preview_path(
     )
 
     assert saved_markdown.status_code == 200
-    assert saved_markdown.json() == {"path": "hydrogen-expert/hydroagent-message-message-1.md", "name": "hydroagent-message-message-1.md"}
+    assert saved_markdown.json() == {"path": "hydrogen-expert/hyperagent-message-message-1.md", "name": "hyperagent-message-message-1.md"}
     assert saved_image.status_code == 200
-    assert saved_image.json() == {"path": "hydrogen-expert/hydroagent-message-message-1.png", "name": "hydroagent-message-message-1.png"}
+    assert saved_image.json() == {"path": "hydrogen-expert/hyperagent-message-message-1.png", "name": "hyperagent-message-message-1.png"}
     assert (workspace / saved_markdown.json()["path"]).read_bytes() == markdown
     assert (workspace / saved_image.json()["path"]).read_bytes() == image
 
@@ -297,13 +297,13 @@ def test_localhost_preview_origin_exposes_only_project_preview_resources(tmp_pat
 def test_runtime_origin_writes_require_the_instance_request_token(tmp_path: Path, monkeypatch):
     client = resource_client(tmp_path, monkeypatch)
     # Explicit wrong token overrides the conftest auto-injection to exercise the rejection path.
-    runtime_headers = {"host": "127.0.0.1", "x-hydroagent-request-token": "missing"}
+    runtime_headers = {"host": "127.0.0.1", "x-hyperagent-request-token": "missing"}
 
     rejected = client.put("/application-settings", headers=runtime_headers, json={"default_web_url": "https://example.com/rejected"})
     token = client.get("/runtime/request-token", headers=runtime_headers)
     accepted = client.put(
         "/application-settings",
-        headers={**runtime_headers, "x-hydroagent-request-token": token.json()["token"]},
+        headers={**runtime_headers, "x-hyperagent-request-token": token.json()["token"]},
         json={"default_web_url": "https://example.com/accepted"},
     )
 

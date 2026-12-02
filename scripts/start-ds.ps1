@@ -1,4 +1,4 @@
-﻿# HydroAgent 一键启动：后端 + Vite + Tauri App
+﻿# HyperAgent 一键启动：后端 + Vite + Tauri App
 param(
     [switch]$RebuildSidecar
 )
@@ -22,8 +22,8 @@ foreach ($name in @($viteModeVariable, $viteApiVariable, $viteMobileVariable)) {
     $current = Get-Item -Path "Env:$name" -ErrorAction SilentlyContinue
     $previousViteEnvironment[$name] = if ($current) { [pscustomobject]@{ Exists = $true; Value = $current.Value } } else { [pscustomobject]@{ Exists = $false; Value = $null } }
 }
-$env:HYDROAGENT_MODE = "desktop"
-$env:HYDROAGENT_ENVIRONMENT = "desktop-development"
+$env:HYPERAGENT_MODE = "desktop"
+$env:HYPERAGENT_ENVIRONMENT = "desktop-development"
 Set-ProductEnvValue "RUNTIME_PORT" "$runtimePort"
 
 $backendLog = Join-Path $logRoot "backend.log"

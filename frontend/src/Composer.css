@@ -370,6 +370,10 @@
   cursor: pointer;
 }
 
+.composer-capability-readonly {
+  cursor: default;
+}
+
 .composer-capability-option:hover:not(:disabled),
 .composer-capability-option.selected {
   background: var(--surface-hover);

@@ -19,7 +19,7 @@ from .delivery_errors import ImDeliveryError
 from ..models import ApprovalDecision
 from ..attachments.vision import attachment_marker
 
-logger = logging.getLogger("hydroagent.im.gateway")
+logger = logging.getLogger("hyperagent.im.gateway")
 
 
 class ImTransport(Protocol):

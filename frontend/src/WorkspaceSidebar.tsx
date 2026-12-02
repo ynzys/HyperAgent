@@ -1,5 +1,4 @@
 import { type ReactNode } from "react";
-import { PRODUCT_DISPLAY_NAME } from "./product";
 import { Archive, FolderOpen, FolderPlus, LogOut, Monitor, Moon, PanelLeftClose, RefreshCw, Settings, Sun, Trash2 } from "lucide-react";
 import type { ConversationState, ProjectListState } from "./api";
 import type { ThemePreference } from "./appearance-types";
@@ -32,7 +31,7 @@ export function WorkspaceSidebar({ projectListState, isChoosingFolder, isLoading
   const showingActive = conversationListState === "active";
 
   return <aside className="navigation-rail">
-    <div className="brand"><span>{IS_WEB_MODE ? "Hydro Cloud" : PRODUCT_DISPLAY_NAME}</span><button type="button" className="sidebar-collapse-button" onClick={onCollapse} title={t("workspace.collapseSidebar")} aria-label={t("workspace.collapseSidebar")}><PanelLeftClose size={16} /></button></div>
+    <div className="brand"><span>{IS_WEB_MODE ? "HyperCloud" : "HyperDesktop"}</span><button type="button" className="sidebar-collapse-button" onClick={onCollapse} title={t("workspace.collapseSidebar")} aria-label={t("workspace.collapseSidebar")}><PanelLeftClose size={16} /></button></div>
     <div className="rail-head"><div className="rail-tools" role="group" aria-label={t("workspace.projectState")}>
       <button type="button" className={`rail-tool${projectListState === "active" ? " active" : ""}`} onClick={() => onProjectListStateChange("active")} aria-label={t("workspace.showActiveProjects")} aria-pressed={projectListState === "active"} title={t("workspace.showActiveProjects")}><FolderOpen size={16} /></button>
       <button type="button" className={`rail-tool${projectListState === "archived" ? " active" : ""}`} onClick={() => onProjectListStateChange("archived")} aria-label={t("workspace.showArchivedProjects")} aria-pressed={projectListState === "archived"} title={t("workspace.showArchivedProjects")}><Archive size={16} /></button>

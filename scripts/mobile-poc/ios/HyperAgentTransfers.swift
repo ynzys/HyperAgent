@@ -14,10 +14,10 @@ private final class TransferRedirectPolicy: NSObject, URLSessionTaskDelegate {
     }
 }
 
-@objc(HydroAgentTransfers)
-final class HydroAgentTransfers: CAPPlugin, CAPBridgedPlugin {
-    let identifier = "HydroAgentTransfers"
-    let jsName = "HydroAgentTransfers"
+@objc(HyperAgentTransfers)
+final class HyperAgentTransfers: CAPPlugin, CAPBridgedPlugin {
+    let identifier = "HyperAgentTransfers"
+    let jsName = "HyperAgentTransfers"
     let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "upload", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "download", returnType: CAPPluginReturnPromise),
@@ -62,7 +62,7 @@ final class HydroAgentTransfers: CAPPlugin, CAPBridgedPlugin {
 
     private func apiURL(_ value: String?) -> URL? {
         guard let value, let target = URLComponents(string: value),
-              let originValue = Bundle.main.object(forInfoDictionaryKey: "HydroAgentAPIOrigin") as? String,
+              let originValue = Bundle.main.object(forInfoDictionaryKey: "HyperAgentAPIOrigin") as? String,
               let origin = URLComponents(string: originValue),
               target.scheme == "https",
               target.host?.lowercased() == origin.host?.lowercased(),
@@ -117,9 +117,9 @@ final class HydroAgentTransfers: CAPPlugin, CAPBridgedPlugin {
 
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.setValue("capacitor://localhost", forHTTPHeaderField: "X-HydroAgent-Native-Origin")
+        request.setValue("capacitor://localhost", forHTTPHeaderField: "X-HyperAgent-Native-Origin")
         for (header, value) in call.getObject("headers") ?? [:] {
-            if ["content-type", "x-hydroagent-csrf"].contains(header.lowercased()), let value = value as? String {
+            if ["content-type", "x-hyperagent-csrf"].contains(header.lowercased()), let value = value as? String {
                 request.setValue(value, forHTTPHeaderField: header)
             }
         }
@@ -144,7 +144,7 @@ final class HydroAgentTransfers: CAPPlugin, CAPBridgedPlugin {
 
         let directory = directory(id)
         var request = URLRequest(url: url)
-        request.setValue("capacitor://localhost", forHTTPHeaderField: "X-HydroAgent-Native-Origin")
+        request.setValue("capacitor://localhost", forHTTPHeaderField: "X-HyperAgent-Native-Origin")
         let task = session.downloadTask(with: request) { [self] temporary, response, error in
             finish(id)
             guard let temporary, let response = response as? HTTPURLResponse, error == nil else {

@@ -58,7 +58,7 @@ def main() -> int:
         )
     downloads_html = "\n".join(download_rows)
     install_commands = "\n".join(
-        f"tar -xzf {item['artifact']}\ncd hydroagent-web-{args.version}-linux-{item['platform'].removeprefix('linux-')}\n./check-server.sh\nsudo ./install.sh\nsystemctl status hydroagent-web"
+        f"tar -xzf {item['artifact']}\ncd hyperagent-web-{args.version}-linux-{item['platform'].removeprefix('linux-')}\n./check-server.sh\nsudo ./install.sh\nsystemctl status hyperagent-web"
         for item in archives
     )
     escaped_version = html.escape(args.version)
@@ -75,10 +75,10 @@ def main() -> int:
       <p class="requirements">系统要求：Linux x86_64、Python 3.11+、SQLite 3.35+、Python venv 与 systemd。</p>
     </section>"""
     page = render_release_page(
-        title="HydroAgent Linux Web 下载",
+        title="HyperAgent Linux Web 下载",
         eyebrow="LINUX WEB RELEASE",
         heading="Linux Web 发行包",
-        description="在自己的 Linux 服务器部署 HydroAgent。选择与你的服务器架构匹配的发行包，并按页面命令完成安装。",
+        description="在自己的 Linux 服务器部署 HyperAgent。选择与你的服务器架构匹配的发行包，并按页面命令完成安装。",
         content=page_content,
     )
     (output / "download.html").write_text(page, encoding="utf-8")

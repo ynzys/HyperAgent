@@ -12,6 +12,11 @@ describe("localizeNetworkError", () => {
     expect(translate).toHaveBeenCalledOnce();
   });
 
+  it("localizes the no-authorized-model response", () => {
+    expect(localizeNetworkError("No authorized model is available", () => "Network request failed", () => "当前没有可用的授权模型"))
+      .toBe("当前没有可用的授权模型");
+  });
+
   it("preserves details from other errors", () => {
     const translate = vi.fn(() => "网络请求失败");
     expect(localizeNetworkError("SDK request failed (429)", translate)).toBe("SDK request failed (429)");

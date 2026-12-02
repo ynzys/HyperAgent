@@ -68,15 +68,15 @@ def test_web_startup_skips_legacy_sessions_for_deleted_apps(tmp_path):
     }), encoding="utf-8")
     child_env = {
         key: value for key, value in os.environ.items()
-        if not key.startswith(("HYDROAGENT_", "HYPERAGENT_"))
+        if not key.startswith(("HYPERAGENT_", "HYPERAGENT_"))
     }
     child_env.update({
-        "HYDROAGENT_MODE": "web",
-        "HYDROAGENT_WEB_DATA_DIR": str(data_dir),
-        "HYDROAGENT_WEB_PROJECT_ROOT": str(tmp_path / "projects"),
-        "HYDROAGENT_WEB_PUBLIC_ORIGIN": "https://hydroagent.example",
-        "HYDROAGENT_WEB_SMTP_HOST": "mail.example",
-        "HYDROAGENT_WEB_SMTP_FROM": "noreply@hydroagent.example",
+        "HYPERAGENT_MODE": "web",
+        "HYPERAGENT_WEB_DATA_DIR": str(data_dir),
+        "HYPERAGENT_WEB_PROJECT_ROOT": str(tmp_path / "projects"),
+        "HYPERAGENT_WEB_PUBLIC_ORIGIN": "https://hyperagent.example",
+        "HYPERAGENT_WEB_SMTP_HOST": "mail.example",
+        "HYPERAGENT_WEB_SMTP_FROM": "noreply@hyperagent.example",
         "PYTHONIOENCODING": "utf-8",
     })
     startup = subprocess.run(
@@ -133,7 +133,7 @@ def test_embedded_agent_sessions_are_owned_by_registered_app_keys(monkeypatch, t
     denied = client.post("/agent/v1/sessions", json={"external_key": external_key})
     assert denied.status_code == 401
 
-    headers = {"X-HydroAgent-App-Key": app_key}
+    headers = {"X-HyperAgent-App-Key": app_key}
     created = client.post(
         "/agent/v1/sessions",
         headers=headers,
@@ -175,7 +175,7 @@ def test_embedded_agent_sessions_are_owned_by_registered_app_keys(monkeypatch, t
         headers=admin_headers,
         json={"name": "Another Authorized App"},
     ).json()
-    other_headers = {"X-HydroAgent-App-Key": second_app["api_key"]}
+    other_headers = {"X-HyperAgent-App-Key": second_app["api_key"]}
     same_external_key = client.post(
         "/agent/v1/sessions",
         headers=other_headers,
@@ -199,7 +199,7 @@ def test_embedded_agent_sessions_can_be_deleted_only_by_their_owner(monkeypatch,
     registered = client.post(
         "/admin/agent-service-apps", headers=admin_headers, json={"name": "Session Delete Test"}
     ).json()
-    session_headers = {"X-HydroAgent-App-Key": registered["api_key"]}
+    session_headers = {"X-HyperAgent-App-Key": registered["api_key"]}
     created = client.post(
         "/agent/v1/sessions",
         headers=session_headers,
@@ -208,7 +208,7 @@ def test_embedded_agent_sessions_can_be_deleted_only_by_their_owner(monkeypatch,
     other_app = client.post(
         "/admin/agent-service-apps", headers=admin_headers, json={"name": "Different Session Owner"}
     ).json()
-    other_headers = {"X-HydroAgent-App-Key": other_app["api_key"]}
+    other_headers = {"X-HyperAgent-App-Key": other_app["api_key"]}
 
     async def delete_conversation(conversation_id: str):
         main.store.delete_conversation(conversation_id)
@@ -240,7 +240,7 @@ def test_agent_service_app_keys_are_one_time_and_rotation_invalidates_old_key(mo
     assert rotated["api_key"].startswith(rotated["app"]["credential_prefix"])
     assert client.post(
         "/agent/v1/sessions",
-        headers={"X-HydroAgent-App-Key": old_key},
+        headers={"X-HyperAgent-App-Key": old_key},
         json={"external_key": "rotation-test"},
     ).status_code == 401
 
@@ -292,12 +292,12 @@ def test_agent_service_and_admin_cors_preflights_reach_cors_middleware(monkeypat
     from app import main
 
     monkeypatch.setattr(main, "WEB_MODE", True)
-    origin = "http://localhost:7173"
+    origin = "http://localhost:7273"
     client = _legacy_client(main, monkeypatch)
 
     for path, requested_headers, method in (
-        ("/admin/agent-service-apps", "x-hydroagent-runtime-token", "GET"),
-        ("/agent/v1/sessions", "x-hydroagent-app-key,content-type", "POST"),
+        ("/admin/agent-service-apps", "x-hyperagent-runtime-token", "GET"),
+        ("/agent/v1/sessions", "x-hyperagent-app-key,content-type", "POST"),
     ):
         response = client.options(
             path,

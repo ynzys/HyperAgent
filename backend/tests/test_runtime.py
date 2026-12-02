@@ -409,7 +409,7 @@ def test_direct_agent_uses_frozen_instructions_declared_tools_and_verified_scrip
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -432,7 +432,7 @@ def test_direct_agent_uses_frozen_instructions_declared_tools_and_verified_scrip
         agent_mode="direct",
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
         adapter,
@@ -540,7 +540,7 @@ def test_delegate_agent_is_an_optional_task_subagent_with_parent_tools(tmp_path:
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -562,7 +562,7 @@ def test_delegate_agent_is_an_optional_task_subagent_with_parent_tools(tmp_path:
         agent_mode="delegate",
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
         adapter,
@@ -728,7 +728,7 @@ def test_delegate_mode_compiles_multiple_specialists_without_tool_leakage(tmp_pa
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -746,7 +746,7 @@ def test_delegate_mode_compiles_multiple_specialists_without_tool_leakage(tmp_pa
         agent_mode="delegate",
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
         adapter,
@@ -1604,7 +1604,7 @@ def test_provider_native_chat_model_uses_langchain_provider_boundary(tmp_path: P
             base_url="https://gateway.example.test/gemini",
             model="gemini-2.5-pro",
                 model_parameter_config={"temperature_supported": True},
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -1639,7 +1639,7 @@ def test_google_genai_shared_parameters_apply_with_or_without_selected_level(tmp
         name="Gemini",
         provider=ModelProvider.GOOGLE_GENAI,
         model="gemini-4-neon",
-        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
         model_parameter_config=ModelParameterConfig(
             shared_parameters={"include_thoughts": True},
             reasoning_levels=[
@@ -1690,7 +1690,7 @@ def test_anthropic_shared_thinking_parameter_applies_with_or_without_selected_le
         name="Anthropic",
         provider=ModelProvider.ANTHROPIC,
         model="claude-sonnet-5-5",
-        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
         model_parameter_config=ModelParameterConfig(
             shared_parameters={"include_thoughts": True},
             anthropic_shared_parameters={
@@ -1750,7 +1750,7 @@ def test_anthropic_shared_thinking_is_limited_to_claude_5_5_and_newer(tmp_path: 
         name="Anthropic",
         provider=ModelProvider.ANTHROPIC,
         model=model_id,
-        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
         model_parameter_config=ModelParameterConfig(
             anthropic_shared_parameters={
                 "thinking": {"type": "adaptive", "display": "summarized"},
@@ -1803,7 +1803,7 @@ def test_openai_compatible_chat_model_uses_langchain_provider_boundary(tmp_path:
                 model="gpt-compatible",
                 request_protocol="responses",
                 model_parameter_config={"temperature_supported": True},
-                api_key_env="HYDROAGENT_TEST_API_KEY",
+                api_key_env="HYPERAGENT_TEST_API_KEY",
                 api_key_configured=True,
                 created_at=now,
                 updated_at=now,
@@ -2137,7 +2137,7 @@ def test_anthropic_provider_reuses_scoped_direct_http_client(tmp_path: Path):
             provider=ModelProvider.ANTHROPIC,
             base_url="https://api.deepseek.com/anthropic",
             model="deepseek-v4-pro",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -2167,7 +2167,7 @@ def _openai_compatible_request(tmp_path: Path, *, request_protocol: str = "chat_
             provider=ModelProvider.OPENAI_COMPATIBLE,
             base_url="https://relay.example.test",
             model="relay-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             request_protocol=request_protocol,
             api_key_configured=True,
             created_at=now,
@@ -2303,7 +2303,7 @@ def test_anthropic_model_transport_uses_profile_route_and_is_scoped(monkeypatch,
             base_url="https://api.deepseek.com/anthropic",
             model="deepseek-v4-pro",
             transport_mode="direct",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -2339,7 +2339,7 @@ def test_kimi_responses_transport_completes_in_progress_reasoning_items(monkeypa
             name="Kimi",
             base_url="https://api.moonshot.ai/v1",
             model="kimi-k2.5",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             request_protocol=RequestProtocol.RESPONSES,
             created_at=now,
@@ -2404,7 +2404,7 @@ def test_google_genai_transport_is_forwarded_to_provider_sdk(
             model="gemini-2.5-pro",
             transport_mode=transport_mode,
             proxy_url=proxy_url,
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -2436,7 +2436,7 @@ def test_google_genai_runtime_strips_legacy_api_version_base_url(tmp_path: Path,
             provider=ModelProvider.GOOGLE_GENAI,
             base_url="https://generativelanguage.googleapis.com/v1beta",
             model="gemini-2.5-pro",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -3486,7 +3486,7 @@ def test_local_shell_backend_converts_grep_parser_failures_to_recoverable_errors
 def test_local_shell_backend_inherits_host_environment_and_injects_skill_roots(tmp_path: Path, monkeypatch):
     from deepagents.backends import LocalShellBackend
 
-    monkeypatch.setenv("HYDROAGENT_TEST_HOST_CLI", "available")
+    monkeypatch.setenv("HYPERAGENT_TEST_HOST_CLI", "available")
     skill_sources = SimpleNamespace(
         enabled=True,
         global_root=tmp_path / "global-skills",
@@ -3499,10 +3499,10 @@ def test_local_shell_backend_inherits_host_environment_and_injects_skill_roots(t
         skill_sources=skill_sources,
     )
 
-    assert backend._env["HYDROAGENT_TEST_HOST_CLI"] == "available"
-    assert backend._env["HYDROAGENT_SKILLS_GLOBAL_ROOT"] == str(skill_sources.global_root)
-    assert backend._env["HYDROAGENT_SKILLS_PROJECT_ROOT"] == str(skill_sources.project_root)
-    var_ref = "%HYDROAGENT_TEST_HOST_CLI%" if os.name == "nt" else "$HYDROAGENT_TEST_HOST_CLI"
+    assert backend._env["HYPERAGENT_TEST_HOST_CLI"] == "available"
+    assert backend._env["HYPERAGENT_SKILLS_GLOBAL_ROOT"] == str(skill_sources.global_root)
+    assert backend._env["HYPERAGENT_SKILLS_PROJECT_ROOT"] == str(skill_sources.project_root)
+    var_ref = "%HYPERAGENT_TEST_HOST_CLI%" if os.name == "nt" else "$HYPERAGENT_TEST_HOST_CLI"
     command_result = backend.execute(f"echo {var_ref}")
     assert command_result.exit_code == 0
     assert "available" in command_result.output
@@ -3743,7 +3743,7 @@ def test_adapter_uses_native_backends_and_interrupt_configuration(
         yield object()
 
     if web_mode:
-        monkeypatch.setenv("HYDROAGENT_MODE", "web")
+        monkeypatch.setenv("HYPERAGENT_MODE", "web")
         selected_preset = (
             ProjectPermissionPreset.FULL_ACCESS
             if policy.execute is PermissionDecision.ALLOW
@@ -3758,7 +3758,7 @@ def test_adapter_uses_native_backends_and_interrupt_configuration(
             }
             expected_interrupts["run_agent_script"] = True
     else:
-        monkeypatch.setenv("HYDROAGENT_MODE", "desktop")
+        monkeypatch.setenv("HYPERAGENT_MODE", "desktop")
 
     now = datetime.now(timezone.utc)
     request = RunRequest(
@@ -3770,7 +3770,7 @@ def test_adapter_uses_native_backends_and_interrupt_configuration(
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -3778,7 +3778,7 @@ def test_adapter_uses_native_backends_and_interrupt_configuration(
         permission_policy=policy,
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
         adapter,
@@ -3868,7 +3868,7 @@ def test_enabled_general_purpose_subagent_is_injected_for_project_chat(tmp_path:
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -3877,7 +3877,7 @@ def test_enabled_general_purpose_subagent_is_injected_for_project_chat(tmp_path:
         enable_general_purpose_subagent=True,
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
         adapter,
@@ -3981,7 +3981,7 @@ def test_missing_policy_uses_base_chat_without_native_tools(tmp_path: Path, monk
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -3989,7 +3989,7 @@ def test_missing_policy_uses_base_chat_without_native_tools(tmp_path: Path, monk
         permission_policy=None,
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
         adapter,
@@ -4081,7 +4081,7 @@ def test_mcp_capability_refs_are_resolved_into_agent_tools_and_closed(tmp_path: 
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -4091,7 +4091,7 @@ def test_mcp_capability_refs_are_resolved_into_agent_tools_and_closed(tmp_path: 
         mcp_manager=object(),
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "McpRunToolSet", FakeMcpRunToolSet)
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
@@ -4181,7 +4181,7 @@ def test_builtin_tool_bundle_is_injected_and_closed(tmp_path: Path, monkeypatch)
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -4195,12 +4195,12 @@ def test_builtin_tool_bundle_is_injected_and_closed(tmp_path: Path, monkeypatch)
         ),
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    stale_temp = tmp_path / "media" / ".hydroagent-vision-stale"
+    stale_temp = tmp_path / "media" / ".hyperagent-vision-stale"
     stale_temp.mkdir(parents=True)
     (stale_temp / "image.png").write_bytes(b"stale")
     old_timestamp = datetime.now(timezone.utc).timestamp() - runtime._TEMP_ATTACHMENT_MAX_AGE_SECONDS - 1
     os.utime(stale_temp, (old_timestamp, old_timestamp))
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
         adapter,
@@ -4326,7 +4326,7 @@ def test_nonvisual_attachment_keeps_raw_mcp_tools_visible_and_resolves_the_model
             id="profile-1",
             name="Text model",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -4338,7 +4338,7 @@ def test_nonvisual_attachment_keeps_raw_mcp_tools_visible_and_resolves_the_model
         attachment_reader=lambda _key: b"png!",
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "McpRunToolSet", FakeMcpRunToolSet)
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
@@ -4481,7 +4481,7 @@ def test_deep_agents_adapter_records_visual_input_rejection_from_the_production_
             id="profile-1",
             name="Visual model",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -4500,7 +4500,7 @@ def test_deep_agents_adapter_records_visual_input_rejection_from_the_production_
         attachment_reader=lambda _key: b"png!",
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
         adapter,
@@ -4523,7 +4523,7 @@ def test_deep_agents_adapter_records_visual_input_rejection_from_the_production_
     assert len(rejections) == 1
     assert rejections[0].payload == {
         "code": "vision_input_rejected",
-        "message": "The selected model endpoint rejected image input, so HydroAgent continued once with text-only image details.",
+        "message": "The selected model endpoint rejected image input, so HyperAgent continued once with text-only image details.",
     }
 
 
@@ -4569,7 +4569,7 @@ def test_deep_agents_adapter_streams_only_visible_assistant_text(tmp_path: Path,
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -4577,7 +4577,7 @@ def test_deep_agents_adapter_streams_only_visible_assistant_text(tmp_path: Path,
         permission_policy=None,
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
         adapter,
@@ -4650,7 +4650,7 @@ def test_adapter_publishes_reasoning_before_a_batched_visible_delta(tmp_path: Pa
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -4658,7 +4658,7 @@ def test_adapter_publishes_reasoning_before_a_batched_visible_delta(tmp_path: Pa
         permission_policy=None,
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
         adapter,
@@ -4939,7 +4939,7 @@ def test_deep_agents_adapter_wires_tool_callbacks_into_agent_stream(tmp_path: Pa
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -4947,7 +4947,7 @@ def test_deep_agents_adapter_wires_tool_callbacks_into_agent_stream(tmp_path: Pa
         permission_policy=None,
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
         adapter,
@@ -5006,14 +5006,14 @@ def test_deep_agents_controlled_local_shell_read_resumes_the_real_tool_call(tmp_
         id="profile-1",
         name="Test profile",
         model="test-model",
-        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
         api_key_configured=True,
         created_at=now,
         updated_at=now,
     )
     policy = permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
 
@@ -5084,7 +5084,7 @@ def test_deep_agents_run_full_access_after_approval_does_not_interrupt_next_tool
         id="profile-1",
         name="Test profile",
         model="test-model",
-        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
         api_key_configured=True,
         created_at=now,
         updated_at=now,
@@ -5092,7 +5092,7 @@ def test_deep_agents_run_full_access_after_approval_does_not_interrupt_next_tool
     controlled_policy = permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
     full_access_policy = permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
 
@@ -5160,7 +5160,7 @@ def test_deep_agents_local_shell_interrupt_executes_only_after_approval(tmp_path
         id="profile-1",
         name="Test profile",
         model="test-model",
-        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
         api_key_configured=True,
         created_at=now,
         updated_at=now,
@@ -5172,7 +5172,7 @@ def test_deep_agents_local_shell_interrupt_executes_only_after_approval(tmp_path
         execute=PermissionDecision.INTERRUPT,
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
 
@@ -5236,13 +5236,13 @@ def _mcp_failure_run(
         id="profile-1",
         name="Test profile",
         model="test-model",
-        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
         api_key_configured=True,
         created_at=now,
         updated_at=now,
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "McpRunToolSet", FakeMcpRunToolSet)
     monkeypatch.setattr(runtime, "_init_langchain_chat_model", lambda **_kwargs: _ToolBindingFakeModel(messages=responses))
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
@@ -5364,13 +5364,13 @@ def test_deep_agents_mcp_tool_interrupts_until_approved(tmp_path: Path, monkeypa
         id="profile-1",
         name="Test profile",
         model="test-model",
-        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
         api_key_configured=True,
         created_at=now,
         updated_at=now,
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "McpRunToolSet", FakeMcpRunToolSet)
     monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
@@ -5454,7 +5454,7 @@ def test_skill_shell_resource_executes_only_after_approval_and_resumes(tmp_path:
                     "type": "function",
                     "function": {
                         "name": "execute",
-                        "arguments": '{"command":"call \\\"%HYDROAGENT_SKILLS_GLOBAL_ROOT%\\\\release-notes\\\\scripts\\\\publish.cmd\\\""}',
+                        "arguments": '{"command":"call \\\"%HYPERAGENT_SKILLS_GLOBAL_ROOT%\\\\release-notes\\\\scripts\\\\publish.cmd\\\""}',
                     },
                 }],
             },
@@ -5474,14 +5474,14 @@ def test_skill_shell_resource_executes_only_after_approval_and_resumes(tmp_path:
         id="profile-1",
         name="Test profile",
         model="test-model",
-        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
         api_key_configured=True,
         created_at=now,
         updated_at=now,
     )
     policy = permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
 
@@ -5613,7 +5613,7 @@ def test_deep_agents_adapter_reports_runtime_before_dependency_loading(tmp_path:
         id="profile-1",
         name="Test profile",
         model="test-model",
-        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
         api_key_configured=True,
         created_at=now,
         updated_at=now,
@@ -5625,7 +5625,7 @@ def test_deep_agents_adapter_reports_runtime_before_dependency_loading(tmp_path:
         prompt="hello",
         profile=profile,
     )
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
 
     async def stream_events():
         adapter = DeepAgentsAdapter(tmp_path / "runtime")
@@ -5661,7 +5661,7 @@ def test_deep_agents_adapter_allows_a_stream_consumer_to_detach_during_dependenc
         id="profile-1",
         name="Test profile",
         model="test-model",
-        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
         api_key_configured=True,
         created_at=now,
         updated_at=now,
@@ -5673,7 +5673,7 @@ def test_deep_agents_adapter_allows_a_stream_consumer_to_detach_during_dependenc
         prompt="hello",
         profile=profile,
     )
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
 
     async def detach_stream():
         adapter = DeepAgentsAdapter(tmp_path / "runtime")
@@ -5727,13 +5727,13 @@ def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Pat
 
     monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     now = datetime.now(timezone.utc)
     profile = ModelProfile(
         id="profile-1",
         name="Test profile",
         model="test-model",
-        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
         api_key_configured=True,
         request_protocol=request_protocol,
         transport_mode="proxy",
@@ -5828,7 +5828,7 @@ def test_deep_agents_adapter_emits_a_summary_only_for_a_new_checkpoint(tmp_path:
         event_fingerprint=(4, "Confirmed summary"),
     )
     contexts = iter([previous_context, current_context, current_context])
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(adapter, "effective_context", lambda _thread_id: next(contexts))
     fingerprints = iter([
@@ -5860,7 +5860,7 @@ def test_deep_agents_adapter_emits_a_summary_only_for_a_new_checkpoint(tmp_path:
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -5960,7 +5960,7 @@ def test_deep_agents_adapter_emits_provider_usage_when_available(tmp_path: Path,
 
     now = datetime.now(timezone.utc)
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(adapter, "_checkpoint_event_fingerprint", lambda _thread_id: (None, None))
     monkeypatch.setattr(
@@ -5987,7 +5987,7 @@ def test_deep_agents_adapter_emits_provider_usage_when_available(tmp_path: Path,
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -6111,7 +6111,7 @@ def test_manual_compaction_uses_the_sdk_summarizer_and_skips_the_reply_model(tmp
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
@@ -6127,7 +6127,7 @@ def test_manual_compaction_uses_the_sdk_summarizer_and_skips_the_reply_model(tmp
         auto_compact_threshold=0.72,
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(runtime, "_install_summarization_override", lambda: captured.setdefault("summary_override", True))
     monkeypatch.setattr(
@@ -6185,7 +6185,7 @@ def test_manual_compaction_commits_a_real_deep_agents_checkpoint_event(tmp_path:
         id="profile-1",
         name="Test profile",
         model="test-model",
-        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
         api_key_configured=True,
         created_at=now,
         updated_at=now,
@@ -6199,7 +6199,7 @@ def test_manual_compaction_commits_a_real_deep_agents_checkpoint_event(tmp_path:
         updated_at=now,
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
 
@@ -6306,7 +6306,7 @@ def test_deep_agents_adapter_uses_global_compaction_only_when_context_is_known(
         id="profile-1",
         name="Test profile",
         model="test-model",
-        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
         api_key_configured=True,
         created_at=now,
         updated_at=now,
@@ -6321,7 +6321,7 @@ def test_deep_agents_adapter_uses_global_compaction_only_when_context_is_known(
         auto_compact_threshold=0.72,
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
         adapter,
@@ -6445,14 +6445,14 @@ def test_deep_agents_adapter_error_event_carries_the_exception_type(tmp_path: Pa
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
         ),
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
         adapter,
@@ -6540,14 +6540,14 @@ def test_failed_run_restores_checkpoint_state_before_the_next_run(tmp_path: Path
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
         ),
         cancel_event=threading.Event(),
     )
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
         adapter,
@@ -6624,14 +6624,14 @@ def test_base_chat_error_flushes_trailing_guard_text(tmp_path: Path, monkeypatch
             id="profile-1",
             name="Test profile",
             model="test-model",
-            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
             api_key_configured=True,
             created_at=now,
             updated_at=now,
         ),
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
         adapter,

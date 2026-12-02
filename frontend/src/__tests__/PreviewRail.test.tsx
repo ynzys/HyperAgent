@@ -310,10 +310,10 @@ describe("PreviewRail", () => {
   it("opens a message attachment as a preview-only image tab and collapses the file explorer", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
 
-    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} messageImagePreview={{ id: "attachment-1", name: "chat-image.png", url: "http://127.0.0.1:8765/attachments/attachment-1/blob", requestId: "request-1" }} />);
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} messageImagePreview={{ id: "attachment-1", name: "chat-image.png", url: "http://127.0.0.1:8865/attachments/attachment-1/blob", requestId: "request-1" }} />);
 
     expect(await screen.findByRole("tab", { name: "chat-image.png" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByAltText("chat-image.png")).toHaveAttribute("src", "http://127.0.0.1:8765/attachments/attachment-1/blob");
+    expect(screen.getByAltText("chat-image.png")).toHaveAttribute("src", "http://127.0.0.1:8865/attachments/attachment-1/blob");
     expect(screen.getByText("Chat attachment")).toBeInTheDocument();
     expect(screen.queryByText("Demo")).not.toBeInTheDocument();
     expect(document.querySelector(".resource-explorer")).not.toBeInTheDocument();
@@ -560,7 +560,7 @@ describe("PreviewRail", () => {
   it("shows a clear status when a chat attachment preview can no longer load", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
 
-    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} messageImagePreview={{ id: "missing-attachment", name: "missing.png", url: "http://127.0.0.1:8765/attachments/missing-attachment/blob", requestId: "missing-request" }} />);
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} messageImagePreview={{ id: "missing-attachment", name: "missing.png", url: "http://127.0.0.1:8865/attachments/missing-attachment/blob", requestId: "missing-request" }} />);
     fireEvent.error(await screen.findByAltText("missing.png"));
 
     expect(screen.getByText("Attachment data is no longer available")).toBeInTheDocument();

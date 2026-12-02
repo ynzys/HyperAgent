@@ -1,4 +1,4 @@
-﻿# HydroAgent 实验 Web 启动：Python HTTP 服务 + 同一套 React/Vite 前端
+﻿# HyperAgent 实验 Web 启动：Python HTTP 服务 + 同一套 React/Vite 前端
 # 默认本机开发；-ListenOnLan 同时允许手机通过局域网访问 API。
 param(
     [string]$BootstrapAdminLogin = "admin",
@@ -54,19 +54,19 @@ $viteLog = Join-Path $logRoot "vite.log"
 $viteErrorLog = Join-Path $logRoot "vite.error.log"
 
 New-Item -ItemType Directory -Force -Path $dataRoot, $projectRoot, $logRoot | Out-Null
-$env:HYDROAGENT_MODE = "web"
-$env:HYDROAGENT_ENVIRONMENT = "web-development"
-$env:HYDROAGENT_DATA_DIR = $dataRoot
-$env:HYDROAGENT_WEB_DATA_DIR = $dataRoot
-$env:HYDROAGENT_WEB_PROJECT_ROOT = $projectRoot
-$env:HYDROAGENT_WEB_HOST = $backendHost
-$env:HYDROAGENT_WEB_PORT = "$backendPort"
-$env:HYDROAGENT_RUNTIME_PORT = "$backendPort"
-$env:HYDROAGENT_WEB_ORIGIN = "http://127.0.0.1:$vitePort"
-$env:HYDROAGENT_WEB_CSRF_ORIGINS = "http://10.0.2.2,http://127.0.0.1"
-if ($ListenOnLan) { $env:HYDROAGENT_WEB_CSRF_ORIGINS += ",http://$LanAddress,http://${LanAddress}:$backendPort" }
-Remove-Item Env:HYDROAGENT_WEB_SECURE_COOKIES -ErrorAction SilentlyContinue
-$env:HYDROAGENT_LOG_DIR = $logRoot
+$env:HYPERAGENT_MODE = "web"
+$env:HYPERAGENT_ENVIRONMENT = "web-development"
+$env:HYPERAGENT_DATA_DIR = $dataRoot
+$env:HYPERAGENT_WEB_DATA_DIR = $dataRoot
+$env:HYPERAGENT_WEB_PROJECT_ROOT = $projectRoot
+$env:HYPERAGENT_WEB_HOST = $backendHost
+$env:HYPERAGENT_WEB_PORT = "$backendPort"
+$env:HYPERAGENT_RUNTIME_PORT = "$backendPort"
+$env:HYPERAGENT_WEB_ORIGIN = "http://127.0.0.1:$vitePort"
+$env:HYPERAGENT_WEB_CSRF_ORIGINS = "http://10.0.2.2,http://127.0.0.1"
+if ($ListenOnLan) { $env:HYPERAGENT_WEB_CSRF_ORIGINS += ",http://$LanAddress,http://${LanAddress}:$backendPort" }
+Remove-Item Env:HYPERAGENT_WEB_SECURE_COOKIES -ErrorAction SilentlyContinue
+$env:HYPERAGENT_LOG_DIR = $logRoot
 Set-ProductEnvValue "DATA_DIR" $dataRoot
 Set-ProductEnvValue "LOG_DIR" $logRoot
 Set-ProductEnvValue "RUNTIME_PORT" "$backendPort"
@@ -83,16 +83,16 @@ try {
 } finally {
     Pop-Location
 }
-$env:HYDROAGENT_WEB_STATIC_DIR = Join-Path $root "frontend\dist"
+$env:HYPERAGENT_WEB_STATIC_DIR = Join-Path $root "frontend\dist"
 Set-Item -Path "Env:${viteEnvPrefix}API_URL" -Value "http://127.0.0.1:$backendPort"
 Set-Item -Path "Env:${viteEnvPrefix}MODE" -Value "web"
 if ($BootstrapAdminPassword) {
-    $env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN = $BootstrapAdminLogin
-    $env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL = $BootstrapAdminEmail
-    $env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME = $BootstrapAdminDisplayName
-    $env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD = $BootstrapAdminPassword
+    $env:HYPERAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN = $BootstrapAdminLogin
+    $env:HYPERAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL = $BootstrapAdminEmail
+    $env:HYPERAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME = $BootstrapAdminDisplayName
+    $env:HYPERAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD = $BootstrapAdminPassword
 } else {
-    Remove-Item Env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN, Env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL, Env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME, Env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD -ErrorAction SilentlyContinue
+    Remove-Item Env:HYPERAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN, Env:HYPERAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL, Env:HYPERAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME, Env:HYPERAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD -ErrorAction SilentlyContinue
 }
 
 function Start-WebProcess {

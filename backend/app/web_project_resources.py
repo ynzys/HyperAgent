@@ -137,7 +137,7 @@ class WebProjectResourceAccess:
                     raise HTTPException(413, "Text files larger than 2 MB cannot be opened inline")
                 revision = f"{info.st_mtime_ns}:{info.st_size}"
                 if expected_revision and expected_revision != revision:
-                    raise HTTPException(409, "The file changed outside HydroAgent. Reload it before saving.")
+                    raise HTTPException(409, "The file changed outside HyperAgent. Reload it before saving.")
                 current_bytes = target.read_bytes()
                 _, encoding = self._decode_text(current_bytes)
                 newline = "\r\n" if b"\r\n" in current_bytes else "\r" if b"\r" in current_bytes else "\n"

@@ -78,28 +78,28 @@ class WebModeConfig:
     data_dir: Path
     project_root: Path
     host: str = "127.0.0.1"
-    port: int = 8766
+    port: int = 8866
     static_dir: Path | None = None
 
     @classmethod
     def from_env(cls, environ: dict[str, str] | None = None) -> "WebModeConfig":
         values = os.environ if environ is None else environ
-        data_dir = _resolved(values.get("HYDROAGENT_WEB_DATA_DIR", ""), name="HYDROAGENT_WEB_DATA_DIR")
-        project_root = _resolved(values.get("HYDROAGENT_WEB_PROJECT_ROOT", ""), name="HYDROAGENT_WEB_PROJECT_ROOT")
+        data_dir = _resolved(values.get("HYPERAGENT_WEB_DATA_DIR", ""), name="HYPERAGENT_WEB_DATA_DIR")
+        project_root = _resolved(values.get("HYPERAGENT_WEB_PROJECT_ROOT", ""), name="HYPERAGENT_WEB_PROJECT_ROOT")
         if _overlaps(data_dir, project_root):
             raise WebConfigurationError("Web data directory and project root must be separate, non-overlapping directories")
 
-        host = values.get("HYDROAGENT_WEB_HOST", "127.0.0.1").strip()
+        host = values.get("HYPERAGENT_WEB_HOST", "127.0.0.1").strip()
         if not host:
-            raise WebConfigurationError("HYDROAGENT_WEB_HOST must not be empty")
+            raise WebConfigurationError("HYPERAGENT_WEB_HOST must not be empty")
         try:
-            port = int(values.get("HYDROAGENT_WEB_PORT", "8766"))
+            port = int(values.get("HYPERAGENT_WEB_PORT", "8866"))
         except ValueError as exc:
-            raise WebConfigurationError("HYDROAGENT_WEB_PORT must be an integer") from exc
+            raise WebConfigurationError("HYPERAGENT_WEB_PORT must be an integer") from exc
         if not 1 <= port <= 65535:
-            raise WebConfigurationError("HYDROAGENT_WEB_PORT must be between 1 and 65535")
-        static_value = values.get("HYDROAGENT_WEB_STATIC_DIR", "").strip()
-        static_dir = _resolved(static_value, name="HYDROAGENT_WEB_STATIC_DIR") if static_value else None
+            raise WebConfigurationError("HYPERAGENT_WEB_PORT must be between 1 and 65535")
+        static_value = values.get("HYPERAGENT_WEB_STATIC_DIR", "").strip()
+        static_dir = _resolved(static_value, name="HYPERAGENT_WEB_STATIC_DIR") if static_value else None
         return cls(data_dir=data_dir, project_root=project_root, host=host, port=port, static_dir=static_dir)
 
     def prepare_directories(self) -> None:
@@ -111,4 +111,4 @@ class WebModeConfig:
 
 def web_mode_enabled(environ: dict[str, str] | None = None) -> bool:
     values = os.environ if environ is None else environ
-    return values.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web"
+    return values.get("HYPERAGENT_MODE", "desktop").strip().lower() == "web"

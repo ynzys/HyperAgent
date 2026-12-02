@@ -1,7 +1,7 @@
 from dataclasses import asdict
 from datetime import UTC, datetime
 
-import hydroagent_runtime as runtime
+import hyperagent_runtime as runtime
 
 
 def test_public_contracts_are_importable_without_desktop_modules() -> None:

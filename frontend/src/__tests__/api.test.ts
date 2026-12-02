@@ -43,7 +43,7 @@ describe("api.send", () => {
 
     await api.send("conversation-1", "Read the project");
     expect(fetchMock).toHaveBeenNthCalledWith(2,
-      "http://127.0.0.1:8765/conversations/conversation-1/messages",
+      "http://127.0.0.1:8865/conversations/conversation-1/messages",
       expect.objectContaining({ body: JSON.stringify({ content: "Read the project", capability_refs: [], attachment_ids: [] }) }),
     );
   });
@@ -58,7 +58,7 @@ describe("api.send", () => {
     await api.send("conversation-1", "List published pages", ["mcp:global:publisher"]);
 
     expect(fetchMock).toHaveBeenNthCalledWith(2,
-      "http://127.0.0.1:8765/conversations/conversation-1/messages",
+      "http://127.0.0.1:8865/conversations/conversation-1/messages",
       expect.objectContaining({ body: JSON.stringify({ content: "List published pages", capability_refs: ["mcp:global:publisher"], attachment_ids: [] }) }),
     );
   });
@@ -73,7 +73,7 @@ describe("api.send", () => {
     await api.send("conversation-1", "Describe this", [], ["attachment-1"]);
 
     expect(fetchMock).toHaveBeenNthCalledWith(2,
-      "http://127.0.0.1:8765/conversations/conversation-1/messages",
+      "http://127.0.0.1:8865/conversations/conversation-1/messages",
       expect.objectContaining({ body: JSON.stringify({ content: "Describe this", capability_refs: [], attachment_ids: ["attachment-1"] }) }),
     );
   });
@@ -88,7 +88,7 @@ describe("api.send", () => {
     await api.send("conversation-1", "Use low effort", [], [], undefined, undefined, "low");
 
     expect(fetchMock).toHaveBeenNthCalledWith(2,
-      "http://127.0.0.1:8765/conversations/conversation-1/messages",
+      "http://127.0.0.1:8865/conversations/conversation-1/messages",
       expect.objectContaining({ body: JSON.stringify({ content: "Use low effort", capability_refs: [], attachment_ids: [], reasoning_level: "low" }) }),
     );
   });
@@ -103,7 +103,7 @@ describe("api.send", () => {
     await api.send("conversation-1", "Use the endpoint default", [], [], undefined, undefined, undefined, true);
 
     expect(fetchMock).toHaveBeenNthCalledWith(2,
-      "http://127.0.0.1:8765/conversations/conversation-1/messages",
+      "http://127.0.0.1:8865/conversations/conversation-1/messages",
       expect.objectContaining({ body: JSON.stringify({ content: "Use the endpoint default", capability_refs: [], attachment_ids: [], use_model_default: true }) }),
     );
   });
@@ -155,7 +155,7 @@ describe("IM binding APIs", () => {
       .resolves.toMatchObject({ snapshot, join_status: "delivered" });
 
     expect(fetchMock).toHaveBeenNthCalledWith(2,
-      "http://127.0.0.1:8765/im/conversations/conversation-1/bindings",
+      "http://127.0.0.1:8865/im/conversations/conversation-1/bindings",
       expect.objectContaining({ method: "POST", body: JSON.stringify({ endpoint_key: JSON.stringify(["feishu", "bot-local", "group", "room-1"]) }) }),
     );
     expectRuntimeToken(fetchMock.mock.calls[1][1]);
@@ -321,9 +321,9 @@ describe("api.previewProfileModels", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(api.previewProfileModels({ name: "LocalLM", model: "", base_url: "http://127.0.0.1:1234/v1", api_key: "temporary-key" })).resolves.toEqual(catalog);
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/runtime/request-token");
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8865/runtime/request-token");
     expect(fetchMock).toHaveBeenNthCalledWith(2,
-      "http://127.0.0.1:8765/model-profiles/models/preview",
+      "http://127.0.0.1:8865/model-profiles/models/preview",
       expect.objectContaining({ method: "POST" }),
     );
     expectRuntimeToken(fetchMock.mock.calls[1][1]);
@@ -345,9 +345,9 @@ describe("api.saveModelCapability", () => {
       context_window: 32768,
       vision_state: "supported",
     })).resolves.toEqual(capability);
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/runtime/request-token");
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8865/runtime/request-token");
     expect(fetchMock).toHaveBeenNthCalledWith(2,
-      "http://127.0.0.1:8765/model-profiles/profile-1/model-capabilities",
+      "http://127.0.0.1:8865/model-profiles/profile-1/model-capabilities",
       expect.objectContaining({
         method: "PUT",
         body: JSON.stringify({ model_id: "qwen", context_window: 32768, vision_state: "supported" }),
@@ -368,9 +368,9 @@ describe("api.deleteModelCapability", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(api.deleteModelCapability("profile-1", "meta-llama/Llama-3")).resolves.toEqual(catalog);
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/runtime/request-token");
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8865/runtime/request-token");
     expect(fetchMock).toHaveBeenNthCalledWith(2,
-      "http://127.0.0.1:8765/model-profiles/profile-1/model-capabilities?model_id=meta-llama%2FLlama-3",
+      "http://127.0.0.1:8865/model-profiles/profile-1/model-capabilities?model_id=meta-llama%2FLlama-3",
       expect.objectContaining({ method: "DELETE" }),
     );
     expectRuntimeToken(fetchMock.mock.calls[1][1]);
@@ -390,9 +390,9 @@ describe("api.contextSettings", () => {
 
     await expect(api.contextSettings()).resolves.toEqual({ auto_compact_threshold: 0.85 });
     await expect(api.saveContextSettings({ auto_compact_threshold: 0.8 })).resolves.toEqual({ auto_compact_threshold: 0.8 });
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/context-settings", undefined);
-    expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8765/runtime/request-token");
-    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8765/context-settings", expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8865/context-settings", undefined);
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8865/runtime/request-token");
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8865/context-settings", expect.objectContaining({
       method: "PUT",
       body: JSON.stringify({ auto_compact_threshold: 0.8 }),
     }));
@@ -413,9 +413,9 @@ describe("api.applicationSettings", () => {
 
     await expect(api.applicationSettings()).resolves.toEqual({ default_web_url: "https://www.baidu.com" });
     await expect(api.saveApplicationSettings({ default_web_url: "https://example.com" })).resolves.toEqual({ default_web_url: "https://example.com" });
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/application-settings", undefined);
-    expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8765/runtime/request-token");
-    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8765/application-settings", expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8865/application-settings", undefined);
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8865/runtime/request-token");
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8865/application-settings", expect.objectContaining({
       method: "PUT",
       body: JSON.stringify({ default_web_url: "https://example.com" }),
     }));
@@ -440,7 +440,7 @@ describe("api.saveProjectPermissionPreset", () => {
 
     await expect(api.saveProjectPermissionPreset("project-1", "full_access")).resolves.toEqual(savedPolicy);
     expect(fetchMock).toHaveBeenNthCalledWith(2,
-      "http://127.0.0.1:8765/projects/project-1/permission-policy",
+      "http://127.0.0.1:8865/projects/project-1/permission-policy",
       expect.objectContaining({
         method: "PUT",
         body: JSON.stringify({ preset: "full_access" }),
@@ -461,7 +461,7 @@ describe("api.contextUsage", () => {
 
     await expect(api.contextUsage("conversation-1", "Draft message")).resolves.toMatchObject({ estimated_prompt_tokens: 12400, context_window: 32000 });
     expect(fetchMock).toHaveBeenNthCalledWith(2,
-      "http://127.0.0.1:8765/conversations/conversation-1/context-usage",
+      "http://127.0.0.1:8865/conversations/conversation-1/context-usage",
       expect.objectContaining({ method: "POST", body: JSON.stringify({ draft: "Draft message" }) }),
     );
     expectRuntimeToken(fetchMock.mock.calls[1][1]);
@@ -479,7 +479,7 @@ describe("api.compactConversation", () => {
 
     await expect(api.compactConversation("conversation-1")).resolves.toEqual({ compacted: true, summarized_message_count: 12 });
     expect(fetchMock).toHaveBeenNthCalledWith(2,
-      "http://127.0.0.1:8765/conversations/conversation-1/compact",
+      "http://127.0.0.1:8865/conversations/conversation-1/compact",
       expect.objectContaining({ method: "POST" }),
     );
     expectRuntimeToken(fetchMock.mock.calls[1][1]);
@@ -507,7 +507,7 @@ describe("api.chooseProjectFolder", () => {
 
     await expect(smokeApi.chooseProjectFolder()).resolves.toMatchObject({ cancelled: false, project: { id: "project-1" } });
     expect(fetchMock).toHaveBeenNthCalledWith(2,
-      "http://127.0.0.1:8765/projects/open",
+      "http://127.0.0.1:8865/projects/open",
       expect.objectContaining({ method: "POST", body: JSON.stringify({ path: "C:/workspace/smoke" }) }),
     );
     expectRuntimeToken(fetchMock.mock.calls[1][1]);
@@ -528,9 +528,9 @@ describe("api.webSettings", () => {
 
     await expect(api.webSettings()).resolves.toEqual({ provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false });
     await expect(api.saveWebSettings({ provider: "tavily", max_search_calls_per_run: 4, tavily_api_key: "local-key" })).resolves.toEqual(response);
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/web-settings", undefined);
-    expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8765/runtime/request-token");
-    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8765/web-settings", expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8865/web-settings", undefined);
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8865/runtime/request-token");
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8865/web-settings", expect.objectContaining({
       method: "PUT",
       body: JSON.stringify({ provider: "tavily", max_search_calls_per_run: 4, tavily_api_key: "local-key" }),
     }));
@@ -551,8 +551,8 @@ describe("api.environmentSettings", () => {
 
     await expect(api.environmentSettings()).resolves.toEqual({ variables: [], storage: "local_runtime_env" });
     await expect(api.saveEnvironmentVariable("MCP_TOKEN", "secret")).resolves.toEqual(response);
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/environment-settings", undefined);
-    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8765/environment-settings", expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8865/environment-settings", undefined);
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8865/environment-settings", expect.objectContaining({
       method: "PUT",
       body: JSON.stringify({ name: "MCP_TOKEN", value: "secret" }),
     }));
@@ -566,8 +566,8 @@ describe("api.environmentSettings", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(api.environmentVariableValue("MCP_TOKEN")).resolves.toEqual({ value: "secret" });
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/runtime/request-token");
-    expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8765/environment-settings/MCP_TOKEN/value", expect.anything());
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8865/runtime/request-token");
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8865/environment-settings/MCP_TOKEN/value", expect.anything());
     expectRuntimeToken(fetchMock.mock.calls[1][1]);
   });
 });
@@ -615,11 +615,11 @@ describe("api MCP sensitive values", () => {
     await api.mcpServerSettings("global", "publisher", undefined, true);
     await api.mcpServerConfig("global", "publisher", undefined, true);
 
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/mcp/servers/global/publisher/settings?", undefined);
-    expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8765/runtime/request-token");
-    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8765/mcp/servers/global/publisher/settings?reveal_sensitive=true", expect.anything());
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8865/mcp/servers/global/publisher/settings?", undefined);
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8865/runtime/request-token");
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8865/mcp/servers/global/publisher/settings?reveal_sensitive=true", expect.anything());
     expectRuntimeToken(fetchMock.mock.calls[2][1]);
-    expect(fetchMock).toHaveBeenNthCalledWith(4, "http://127.0.0.1:8765/mcp/servers/global/publisher/config?reveal_sensitive=true", expect.anything());
+    expect(fetchMock).toHaveBeenNthCalledWith(4, "http://127.0.0.1:8865/mcp/servers/global/publisher/config?reveal_sensitive=true", expect.anything());
     expectRuntimeToken(fetchMock.mock.calls[3][1]);
   });
 });
@@ -635,7 +635,7 @@ describe("api.chooseSkillDirectory", () => {
 
     await expect(api.chooseSkillDirectory()).resolves.toBe("C:/Skills/release-notes");
     expect(fetchMock).toHaveBeenNthCalledWith(2,
-      "http://127.0.0.1:8765/skills/choose-directory",
+      "http://127.0.0.1:8865/skills/choose-directory",
       expect.objectContaining({ method: "POST" }),
     );
     expectRuntimeToken(fetchMock.mock.calls[1][1]);
@@ -654,7 +654,7 @@ describe("api runtime request tokens", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(api.saveApplicationSettings({ default_web_url: "https://example.com" })).resolves.toEqual({ default_web_url: "https://example.com" });
-    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8765/runtime/request-token");
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8865/runtime/request-token");
     expect(new Headers((fetchMock.mock.calls[3][1] as RequestInit).headers).get(RUNTIME_WRITE_TOKEN_HEADER)).toBe("after-restart");
   });
 });
@@ -679,9 +679,9 @@ describe("api reasoning templates", () => {
     await expect(api.reasoningTemplates()).resolves.toEqual({ templates });
     await expect(api.saveReasoningTemplates(templates)).resolves.toEqual({ templates });
 
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/reasoning-templates", undefined);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8865/reasoning-templates", undefined);
     expect(fetchMock).toHaveBeenNthCalledWith(3,
-      "http://127.0.0.1:8765/reasoning-templates",
+      "http://127.0.0.1:8865/reasoning-templates",
       expect.objectContaining({ method: "PUT", body: JSON.stringify({ templates }) }),
     );
     expect(new Headers((fetchMock.mock.calls[2][1] as RequestInit).headers).get("Content-Type")).toBe("application/json");

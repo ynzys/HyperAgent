@@ -130,7 +130,7 @@ def main() -> int:
     parser.add_argument("--base-url", required=True, help="Public base URL for installer artifacts")
     parser.add_argument("--out", required=True, type=Path, help="Output download.html path")
     parser.add_argument("--platform", choices=("all", "macos", "windows"), default="all")
-    parser.add_argument("--brand-href", help="Optional destination for the HydroAgent header link")
+    parser.add_argument("--brand-href", help="Optional destination for the HyperAgent header link")
     args = parser.parse_args()
 
     manifests = [load_manifest(path) for path in args.manifest]

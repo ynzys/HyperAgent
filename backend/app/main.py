@@ -42,7 +42,6 @@ from .product import (
     PRODUCT,
     PRODUCT_NAME,
     RUNTIME_WRITE_TOKEN_HEADER as PRODUCT_WRITE_TOKEN_HEADER,
-    adopt_legacy_process_env,
     env,
     resolve_log_root,
     resolve_state_root,
@@ -134,11 +133,11 @@ if WEB_CONFIG is not None:
     try:
         WEB_PROCESS_LOCK.acquire()
     except WebProcessLockError:
-        logger.critical("Web data directory is already in use by another HydroAgent Web process")
+        logger.critical("Web data directory is already in use by another HyperAgent Web process")
         raise
     # Resolve the Web profile before the module-level Store is constructed. This
     # keeps Web state isolated even when the launcher only supplies WEB_* vars.
-    os.environ["HYDROAGENT_DATA_DIR"] = str(WEB_CONFIG.data_dir)
+    os.environ["HYPERAGENT_DATA_DIR"] = str(WEB_CONFIG.data_dir)
     WEB_IDENTITY_STORE = WebIdentityStore(WEB_CONFIG.data_dir / "web-security.sqlite3")
     WEB_ENV_STORE = LocalEnvStore(WEB_CONFIG.data_dir / ".env")
     WEB_ENV_STORE.load_into_process()
@@ -244,7 +243,6 @@ class AgentServiceProjectVisibilityRequest(BaseModel):
 
 # env_name("DATA_DIR") names the exact local state directory. Keep DATA_ROOT as
 # a public health-check alias while the runtime state lives directly beneath it.
-adopt_legacy_process_env()
 STATE_ROOT = resolve_state_root()
 DATA_ROOT = STATE_ROOT
 LOG_ROOT = resolve_log_root(STATE_ROOT)
@@ -266,7 +264,7 @@ def _migrate_attachment_profile_key_envs() -> None:
     ]
     ocr_profile = next((profile for profile in store.ocr_profiles() if profile["id"] == "ocr-qwen-35"), None)
     if ocr_profile and ocr_profile["api_key_env"] == "DASHSCOPE_API_KEY":
-        migrations.append(("HYDROAGENT_QWEN_OCR_API_KEY", "DASHSCOPE_API_KEY"))
+        migrations.append(("HYPERAGENT_QWEN_OCR_API_KEY", "DASHSCOPE_API_KEY"))
     for old_name, new_name in migrations:
         if old_name and old_name != new_name:
             old_value = local_env.value(old_name)
@@ -394,7 +392,7 @@ TEXT_RESOURCE_SUFFIXES = {
 
 
 def _feishu_secret_env_name(channel_id: str) -> str:
-    return f"HYDROAGENT_IM_FEISHU_{channel_id.upper()}_APP_SECRET"
+    return f"HYPERAGENT_IM_FEISHU_{channel_id.upper()}_APP_SECRET"
 
 
 def _feishu_runtime_configurations() -> list[dict[str, Any]]:
@@ -565,17 +563,17 @@ ALLOWED_ORIGINS = [
 _web_csrf_origins: list[str] = []
 # The browser development profile has its own Vite origin. Keep this opt-in so
 # the desktop profile's CORS surface remains unchanged.
-if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
-    web_development = os.environ.get("HYDROAGENT_ENVIRONMENT", "").strip().lower() in {"development", "web-development", "test"}
-    web_origin = os.environ.get("HYDROAGENT_WEB_ORIGIN", "").strip()
+if os.environ.get("HYPERAGENT_MODE", "desktop").strip().lower() == "web":
+    web_development = os.environ.get("HYPERAGENT_ENVIRONMENT", "").strip().lower() in {"development", "web-development", "test"}
+    web_origin = os.environ.get("HYPERAGENT_WEB_ORIGIN", "").strip()
     if web_origin and web_origin not in ALLOWED_ORIGINS:
         ALLOWED_ORIGINS.append(web_origin)
-    public_web_origin = os.environ.get("HYDROAGENT_WEB_PUBLIC_ORIGIN", "").strip()
+    public_web_origin = os.environ.get("HYPERAGENT_WEB_PUBLIC_ORIGIN", "").strip()
     if public_web_origin and public_web_origin not in ALLOWED_ORIGINS:
         ALLOWED_ORIGINS.append(public_web_origin)
     _web_csrf_origins = [
         origin.strip()
-        for origin in os.environ.get("HYDROAGENT_WEB_CSRF_ORIGINS", "").split(",")
+        for origin in os.environ.get("HYPERAGENT_WEB_CSRF_ORIGINS", "").split(",")
         if origin.strip()
     ]
     if _IOS_CAPACITOR_ORIGIN not in _web_csrf_origins:
@@ -694,15 +692,15 @@ def _bootstrap_web_admin() -> None:
         return
 
     keys = (
-        "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN",
-        "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL",
-        "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME",
-        "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD",
+        "HYPERAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN",
+        "HYPERAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL",
+        "HYPERAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME",
+        "HYPERAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD",
     )
     configured = {key: os.environ.get(key, "").strip() for key in keys}
     supplied = [bool(value) for value in configured.values()]
     if any(supplied) and not all(supplied):
-        raise RuntimeError("All HYDROAGENT_WEB_BOOTSTRAP_ADMIN_* values must be configured together")
+        raise RuntimeError("All HYPERAGENT_WEB_BOOTSTRAP_ADMIN_* values must be configured together")
 
     credentials_path = WEB_CONFIG.data_dir / "initial-admin-credentials.json"
     created_credentials_file = False
@@ -747,7 +745,7 @@ def _bootstrap_web_admin() -> None:
 
     if all(supplied):
         logger.warning(
-            "Created the initial Web administrator '%s'; remove HYDROAGENT_WEB_BOOTSTRAP_ADMIN_* values after first login",
+            "Created the initial Web administrator '%s'; remove HYPERAGENT_WEB_BOOTSTRAP_ADMIN_* values after first login",
             account.login_key,
         )
     else:
@@ -887,31 +885,31 @@ async def add_web_security_headers(request: Request, call_next):
     return response
 
 if WEB_MODE and WEB_CONFIG is not None and WEB_IDENTITY_STORE is not None:
-    _web_public_origin = os.environ.get("HYDROAGENT_WEB_PUBLIC_ORIGIN", "").strip()
-    _web_development = os.environ.get("HYDROAGENT_ENVIRONMENT", "").lower() in {"development", "web-development", "test"}
+    _web_public_origin = os.environ.get("HYPERAGENT_WEB_PUBLIC_ORIGIN", "").strip()
+    _web_development = os.environ.get("HYPERAGENT_ENVIRONMENT", "").lower() in {"development", "web-development", "test"}
     if not _web_public_origin:
         if _web_development:
-            _web_public_origin = os.environ.get("HYDROAGENT_WEB_ORIGIN", "").strip()
+            _web_public_origin = os.environ.get("HYPERAGENT_WEB_ORIGIN", "").strip()
         else:
-            raise WebConfigurationError("HYDROAGENT_WEB_PUBLIC_ORIGIN must be configured for Web authentication")
+            raise WebConfigurationError("HYPERAGENT_WEB_PUBLIC_ORIGIN must be configured for Web authentication")
     if not _web_public_origin:
-        raise WebConfigurationError("HYDROAGENT_WEB_PUBLIC_ORIGIN or development HYDROAGENT_WEB_ORIGIN is required")
+        raise WebConfigurationError("HYPERAGENT_WEB_PUBLIC_ORIGIN or development HYPERAGENT_WEB_ORIGIN is required")
     _parsed_web_origin = urlsplit(_web_public_origin)
     if _parsed_web_origin.scheme not in ({"http", "https"} if _web_development else {"https"}) or not _parsed_web_origin.netloc:
         raise WebConfigurationError("Web public origin must be an absolute HTTPS URL (HTTP is allowed only in development)")
-    if not _web_development and not all(os.environ.get(key, "").strip() for key in ("HYDROAGENT_WEB_SMTP_HOST", "HYDROAGENT_WEB_SMTP_FROM")):
-        raise WebConfigurationError("Production Web mode requires HYDROAGENT_WEB_SMTP_HOST and HYDROAGENT_WEB_SMTP_FROM")
+    if not _web_development and not all(os.environ.get(key, "").strip() for key in ("HYPERAGENT_WEB_SMTP_HOST", "HYPERAGENT_WEB_SMTP_FROM")):
+        raise WebConfigurationError("Production Web mode requires HYPERAGENT_WEB_SMTP_HOST and HYPERAGENT_WEB_SMTP_FROM")
     for _csrf_origin in _web_csrf_origins:
         _parsed_csrf_origin = urlsplit(_csrf_origin)
         allowed_schemes = {"http", "https"} if _web_development else {"https"}
         is_ios_capacitor_origin = _csrf_origin == _IOS_CAPACITOR_ORIGIN
         if (not is_ios_capacitor_origin and _parsed_csrf_origin.scheme not in allowed_schemes) or not _parsed_csrf_origin.netloc or _parsed_csrf_origin.path or _parsed_csrf_origin.query or _parsed_csrf_origin.fragment:
             scheme_description = "HTTP(S)" if _web_development else "HTTPS"
-            raise WebConfigurationError(f"HYDROAGENT_WEB_CSRF_ORIGINS must contain exact {scheme_description} origins")
+            raise WebConfigurationError(f"HYPERAGENT_WEB_CSRF_ORIGINS must contain exact {scheme_description} origins")
     app.state.web_development = _web_development
     app.state.web_public_origin = _web_public_origin
     app.state.web_csrf_origins = {_web_public_origin, *_web_csrf_origins}
-    _web_secure_cookies = not _web_development or os.environ.get("HYDROAGENT_WEB_SECURE_COOKIES", "").strip().lower() in {"1", "true", "yes", "on"}
+    _web_secure_cookies = not _web_development or os.environ.get("HYPERAGENT_WEB_SECURE_COOKIES", "").strip().lower() in {"1", "true", "yes", "on"}
     app.include_router(create_web_auth_router(
         WEB_IDENTITY_STORE,
         public_origin=_web_public_origin,
@@ -1092,11 +1090,11 @@ def provision_embedded_agent_integration(body: IntegrationRequest, request: Requ
     app_id = str(request.state.agent_service_app_id)
     # Use a sync endpoint: discovery and its asyncio session run in this worker thread.
     def authorize():
-        if _authenticate_agent_service_key(request.headers.get("X-HydroAgent-App-Key", "")) != app_id:
+        if _authenticate_agent_service_key(request.headers.get("X-HyperAgent-App-Key", "")) != app_id:
             raise HTTPException(401, "Agent Service app key is no longer valid")
         app_record = store.agent_service_app(app_id)
         if not app_record["manage_integration"]:
-            raise HTTPException(403, "请在 HydroAgent 应用接入中开启‘管理本应用助手配置’权限")
+            raise HTTPException(403, "请在 HyperAgent 应用接入中开启‘管理本应用助手配置’权限")
     with _embedded_agent_lock:
         authorize()
         project = _embedded_agent_project(app_id)
@@ -1537,7 +1535,7 @@ def _is_web_disabled_runtime_route(request: Request) -> bool:
 async def _web_admin_account(request: Request):
     if WEB_IDENTITY_STORE is None:
         return None
-    for cookie_name in (SESSION_COOKIE, "hydroagent_dev_session"):
+    for cookie_name in (SESSION_COOKIE, "hyperagent_dev_session"):
         token = request.cookies.get(cookie_name)
         if token:
             account = await asyncio.to_thread(WEB_IDENTITY_STORE.account_for_session, token)
@@ -1569,9 +1567,9 @@ async def require_runtime_write_token(request: Request, call_next):
     if request.url.path.startswith("/agent/v1/"):
         if not WEB_MODE:
             return JSONResponse(status_code=404, content={"detail": "Agent Service is only available in Web mode"})
-        if request.headers.get("authorization") is not None or request.cookies.get(SESSION_COOKIE) or request.cookies.get("hydroagent_dev_session"):
+        if request.headers.get("authorization") is not None or request.cookies.get(SESSION_COOKIE) or request.cookies.get("hyperagent_dev_session"):
             return JSONResponse(status_code=400, content={"detail": "Use only one authentication method per request"})
-        app_id = _authenticate_agent_service_key(request.headers.get("X-HydroAgent-App-Key", ""))
+        app_id = _authenticate_agent_service_key(request.headers.get("X-HyperAgent-App-Key", ""))
         if not app_id:
             return JSONResponse(status_code=401, content={"detail": "A valid Agent Service app key is required"})
         request.state.agent_service_app_id = app_id
@@ -1649,8 +1647,8 @@ async def gate_web_profile_until_authorized(request: Request, call_next):
             return JSONResponse(status_code=404, content={"detail": "Not found"})
         request.state.web_admin_account = account
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
-            csrf_cookie = request.cookies.get(CSRF_COOKIE) or request.cookies.get("hydroagent_dev_csrf")
-            csrf_header = request.headers.get("x-hydroagent-csrf", "")
+            csrf_cookie = request.cookies.get(CSRF_COOKIE) or request.cookies.get("hyperagent_dev_csrf")
+            csrf_header = request.headers.get("x-hyperagent-csrf", "")
             if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
                 return JSONResponse(status_code=403, content={"detail": "CSRF validation failed"})
 
@@ -2577,7 +2575,7 @@ def _dedicated_environment_names() -> set[str]:
     # removal; never expose it through the generic Environment settings page.
     im_secret_names.update(
         name for name in local_env.managed_names()
-        if name.startswith("HYDROAGENT_IM_FEISHU_") and name.endswith("_APP_SECRET")
+        if name.startswith("HYPERAGENT_IM_FEISHU_") and name.endswith("_APP_SECRET")
     )
     return {
         TAVILY_API_KEY_ENV,
@@ -5025,6 +5023,36 @@ async def create_realtime_speech_session(conversation_id: str, request: Request,
         raise HTTPException(502, f"Unable to create a real-time speech session ({exc})") from exc
 
 
+@app.post("/projects/{project_id}/realtime-speech-draft-sessions/{draft_id}")
+async def create_project_draft_realtime_speech_session(project_id: str, draft_id: str, request: Request, response: Response):
+    provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+    if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+        raise HTTPException(403, "Runtime request token is required")
+    try:
+        await asyncio.to_thread(store.project, project_id)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("project_not_found", str(exc))) from exc
+    profile = store.realtime_speech_profile()
+    if profile is None or not profile["is_active"]:
+        raise HTTPException(400, "请先在设置中配置并启用千问云实时语音识别")
+    try:
+        from .speech_providers import QWEN_REALTIME_API_KEY_ENV
+        api_key = local_env.value(QWEN_REALTIME_API_KEY_ENV) or os.environ.get(QWEN_REALTIME_API_KEY_ENV, "")
+        if not api_key:
+            raise RuntimeError("qwencloud_profile_missing_or_invalid")
+        websocket_path = f"/projects/{project_id}/realtime-speech-drafts/{draft_id}/realtime-speech"
+        websocket_url = str(request.base_url.replace(scheme="wss" if request.url.scheme == "https" else "ws")).rstrip("/") + websocket_path
+        websocket_url += "?token=" + request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+        response.headers["Cache-Control"] = "no-store"
+        return {
+            "provider": "qianwen_cloud",
+            "websocket_url": websocket_url,
+            "vad_silence_duration_ms": int(profile.get("vad_silence_duration_ms", 800)),
+        }
+    except RuntimeError as exc:
+        raise HTTPException(502, f"Unable to create a real-time speech session ({exc})") from exc
+
+
 @app.get("/conversations/{conversation_id}/realtime-speech-status")
 async def realtime_speech_status(conversation_id: str):
     try:
@@ -5059,6 +5087,28 @@ async def proxy_realtime_speech(conversation_id: str, websocket: WebSocket, toke
         if not api_key:
             await websocket.close(code=4404)
             return
+        await proxy_qwencloud_realtime(websocket, upstream_url=upstream_url, api_key=api_key)
+    except KeyError:
+        await websocket.close(code=4404)
+
+
+@app.websocket("/projects/{project_id}/realtime-speech-drafts/{draft_id}/realtime-speech")
+async def proxy_project_draft_realtime_speech(project_id: str, draft_id: str, websocket: WebSocket, token: str = ""):
+    if not secrets.compare_digest(token, RUNTIME_WRITE_TOKEN):
+        await websocket.close(code=4403)
+        return
+    try:
+        await asyncio.to_thread(store.project, project_id)
+        profile = store.realtime_speech_profile()
+        if profile is None or not profile["is_active"]:
+            await websocket.close(code=4404)
+            return
+        from .speech_providers import QWEN_REALTIME_API_KEY_ENV, proxy_qwencloud_realtime, qwencloud_realtime_websocket_url
+        api_key = local_env.value(QWEN_REALTIME_API_KEY_ENV) or os.environ.get(QWEN_REALTIME_API_KEY_ENV, "")
+        if not api_key:
+            await websocket.close(code=4404)
+            return
+        upstream_url = qwencloud_realtime_websocket_url(base_url="https://maas.qianwenaiapi.com", region=str(profile["region"]), model=str(profile["model"]))
         await proxy_qwencloud_realtime(websocket, upstream_url=upstream_url, api_key=api_key)
     except KeyError:
         await websocket.close(code=4404)

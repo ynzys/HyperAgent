@@ -90,11 +90,11 @@ describe("ImBindingsPanel", () => {
 
   it("uses enriched discovered metadata when the binding snapshot is stale", async () => {
     const stale = endpoint("room-2", "飞书群聊 05879f521e12", { channel_name: null });
-    const enriched = endpoint("room-2", "飞书群 · 公司服务器_群", { channel_name: "feishu-HydroAgent" });
+    const enriched = endpoint("room-2", "飞书群 · 公司服务器_群", { channel_name: "feishu-HyperAgent" });
     vi.spyOn(api, "imEndpoints").mockResolvedValue({ endpoints: [discovered(enriched, binding(stale))] });
     renderPanel([binding(stale)]);
 
-    expect(await screen.findByText("Feishu · 公司服务器_群 · Group · feishu-HydroAgent")).toBeInTheDocument();
+    expect(await screen.findByText("Feishu · 公司服务器_群 · Group · feishu-HyperAgent")).toBeInTheDocument();
     expect(screen.queryByText(/05879f521e12/)).not.toBeInTheDocument();
   });
 

@@ -55,7 +55,7 @@ def test_desktop_voice_input_is_authenticated_temporary_and_does_not_send(tmp_pa
 
 def test_desktop_realtime_speech_configuration_and_session_are_separate_from_batch_asr(tmp_path, monkeypatch):
     monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "realtime-data"))
-    monkeypatch.delenv("HYDROAGENT_REALTIME_ASR_API_KEY", raising=False)
+    monkeypatch.delenv("HYPERAGENT_REALTIME_ASR_API_KEY", raising=False)
     import app.main as main
 
     main = importlib.reload(main)
@@ -74,7 +74,7 @@ def test_desktop_realtime_speech_configuration_and_session_are_separate_from_bat
         assert saved.json()["api_key_configured"] is True
         assert saved.json()["vad_silence_duration_ms"] == 800
         assert saved.json()["endpoint"] == "wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime"
-        assert main.local_env.value("HYDROAGENT_REALTIME_ASR_API_KEY") == "test-qwen-api-key"
+        assert main.local_env.value("HYPERAGENT_REALTIME_ASR_API_KEY") == "test-qwen-api-key"
         key_route = "/realtime-speech-profile/api-key"
         assert client.get(key_route, headers={main.RUNTIME_WRITE_TOKEN_HEADER: "wrong"}).status_code == 403
         assert client.get(key_route, headers={main.RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}).json() == {
@@ -95,6 +95,28 @@ def test_desktop_realtime_speech_configuration_and_session_are_separate_from_bat
         assert session.json()["vad_silence_duration_ms"] == 800
         assert "token=" in session.json()["websocket_url"]
         assert "test-qwen-api-key" not in session.text
+
+        draft_route = f"/projects/{project.id}/realtime-speech-draft-sessions/draft-1"
+        assert client.post(draft_route, headers={main.RUNTIME_WRITE_TOKEN_HEADER: "invalid"}).status_code == 403
+        draft_session = client.post(draft_route, headers={main.RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN})
+        assert draft_session.status_code == 200, draft_session.text
+        assert draft_session.json()["websocket_url"].startswith(
+            f"ws://testserver/projects/{project.id}/realtime-speech-drafts/draft-1/realtime-speech?token="
+        )
+        assert len(main.store.conversations(project.id)) == 1
+
+        from app import speech_providers
+
+        async def proxy_draft_websocket(websocket, **_kwargs):
+            await websocket.accept()
+            await websocket.send_text("draft voice connected")
+
+        monkeypatch.setattr(speech_providers, "proxy_qwencloud_realtime", proxy_draft_websocket)
+        draft_ws_path = f"/projects/{project.id}/realtime-speech-drafts/draft-1/realtime-speech"
+        draft_ws_token = draft_session.json()["websocket_url"].split("?token=", 1)[1]
+        with client.websocket_connect(f"{draft_ws_path}?token={draft_ws_token}") as websocket:
+            assert websocket.receive_text() == "draft voice connected"
+        assert len(main.store.conversations(project.id)) == 1
 
         updated = client.put("/realtime-speech-profile", json={
             "provider": "qianwen_cloud", "model": "qwen3-asr-flash-realtime",

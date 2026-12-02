@@ -117,7 +117,7 @@ def test_web_chat_run_receives_builtin_publishing_tools(website, tmp_path, monke
     from app.store import Store
 
     async def scenario():
-        monkeypatch.setenv("HYDROAGENT_MODE", mode)
+        monkeypatch.setenv("HYPERAGENT_MODE", mode)
         project_path, _ = website
         store = Store(tmp_path / "data" / "foundation.sqlite3")
         project = store.open_project(str(project_path))

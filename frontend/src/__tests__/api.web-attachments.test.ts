@@ -20,7 +20,7 @@ afterEach(() => {
 
 describe("Web attachment API", () => {
   it("routes iOS binary uploads and exports through the Capacitor bridge with auth headers", async () => {
-    vi.stubEnv("VITE_HYDROAGENT_IOS_APP", "true");
+    vi.stubEnv("VITE_HYPERAGENT_IOS_APP", "true");
     vi.resetModules();
     const iosHttp = await import("../ios-http");
     const freshApi = await import("../api");
@@ -37,21 +37,21 @@ describe("Web attachment API", () => {
     expect(nativeRequest).toHaveBeenCalledTimes(1);
     expect(nativeRequest.mock.calls[0][0]).toBe(`${window.location.origin}/api/web/v1/conversations/chat-1/attachments/files`);
     expect(nativeRequest.mock.calls[0][1]).toMatchObject({ method: "POST", body: expect.any(FormData) });
-    expect(nativeRequest.mock.calls[0][2].get("X-HydroAgent-CSRF")).toBe("ios-csrf");
-    expect(nativeRequest.mock.calls[0][2].get("X-HydroAgent-Native-Origin")).toBe("capacitor://localhost");
+    expect(nativeRequest.mock.calls[0][2].get("X-HyperAgent-CSRF")).toBe("ios-csrf");
+    expect(nativeRequest.mock.calls[0][2].get("X-HyperAgent-Native-Origin")).toBe("capacitor://localhost");
 
     nativeRequest.mockResolvedValueOnce(new Response(JSON.stringify({ path: "exports/result.md", name: "result.md" }), { status: 200 }));
     await expect(freshApi.api.saveMessageExport("project-1", "message-1", "md", new Blob(["hello"])))
       .resolves.toEqual({ path: "exports/result.md", name: "result.md" });
     expect(nativeRequest.mock.calls[1][0]).toBe(`${window.location.origin}/api/web/v1/projects/project-1/message-exports?message_id=message-1&file_kind=md`);
     expect(nativeRequest.mock.calls[1][1]).toMatchObject({ method: "PUT", body: expect.any(Blob) });
-    expect(nativeRequest.mock.calls[1][2].get("X-HydroAgent-CSRF")).toBe("ios-csrf");
-    expect(nativeRequest.mock.calls[1][2].get("X-HydroAgent-Native-Origin")).toBe("capacitor://localhost");
+    expect(nativeRequest.mock.calls[1][2].get("X-HyperAgent-CSRF")).toBe("ios-csrf");
+    expect(nativeRequest.mock.calls[1][2].get("X-HyperAgent-Native-Origin")).toBe("capacitor://localhost");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("marks iOS native session requests for the backend when Origin is unavailable", async () => {
-    vi.stubEnv("VITE_HYDROAGENT_IOS_APP", "true");
+    vi.stubEnv("VITE_HYPERAGENT_IOS_APP", "true");
     vi.resetModules();
     ({ api } = await import("../api"));
 
@@ -62,8 +62,8 @@ describe("Web attachment API", () => {
 
     await expect(api.webAuth.login("ios-user", "password")).resolves.toMatchObject({ account: { id: "ios-account" } });
 
-    expect(new Headers(fetchMock.mock.calls[0][1].headers).get("X-HydroAgent-Native-Origin")).toBe("capacitor://localhost");
-    expect(new Headers(fetchMock.mock.calls[1][1].headers).get("X-HydroAgent-Native-Origin")).toBe("capacitor://localhost");
+    expect(new Headers(fetchMock.mock.calls[0][1].headers).get("X-HyperAgent-Native-Origin")).toBe("capacitor://localhost");
+    expect(new Headers(fetchMock.mock.calls[1][1].headers).get("X-HyperAgent-Native-Origin")).toBe("capacitor://localhost");
   });
 
   it("routes administrator context settings through the Web catalog", async () => {
@@ -78,7 +78,7 @@ describe("Web attachment API", () => {
 
     expect(fetchMock).toHaveBeenNthCalledWith(1, `${window.location.origin}/api/web/v1/context-settings`, expect.objectContaining({ credentials: "include" }));
     expect(fetchMock).toHaveBeenNthCalledWith(3, `${window.location.origin}/api/web/v1/context-settings`, expect.objectContaining({ method: "PUT", credentials: "include", body: JSON.stringify({ auto_compact_threshold: 0.8 }) }));
-    expect(new Headers(fetchMock.mock.calls[2][1].headers).get("X-HydroAgent-CSRF")).toBe("csrf-context");
+    expect(new Headers(fetchMock.mock.calls[2][1].headers).get("X-HyperAgent-CSRF")).toBe("csrf-context");
   });
 
   it("lists, creates, and revokes account access Keys through the CSRF protected Web catalog", async () => {
@@ -98,9 +98,9 @@ describe("Web attachment API", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(1, `${window.location.origin}/api/web/v1/me/access-keys`, expect.objectContaining({ credentials: "include" }));
     expect(fetchMock).toHaveBeenNthCalledWith(3, `${window.location.origin}/api/web/v1/me/access-keys`, expect.objectContaining({ method: "POST", credentials: "include" }));
     expect(fetchMock.mock.calls[2][1]?.headers).toBeInstanceOf(Headers);
-    expect((fetchMock.mock.calls[2][1]?.headers as Headers).get("X-HydroAgent-CSRF")).toBe("csrf-create-key");
+    expect((fetchMock.mock.calls[2][1]?.headers as Headers).get("X-HyperAgent-CSRF")).toBe("csrf-create-key");
     expect(fetchMock).toHaveBeenNthCalledWith(4, `${window.location.origin}/api/web/v1/me/access-keys/key%2F1`, expect.objectContaining({ method: "PUT", credentials: "include", body: JSON.stringify({ password: "password", scopes: ["runs:read"] }) }));
-    expect((fetchMock.mock.calls[3][1]?.headers as Headers).get("X-HydroAgent-CSRF")).toBe("csrf-create-key");
+    expect((fetchMock.mock.calls[3][1]?.headers as Headers).get("X-HyperAgent-CSRF")).toBe("csrf-create-key");
     expect(fetchMock).toHaveBeenNthCalledWith(5, `${window.location.origin}/api/web/v1/me/access-keys/key%2F1/revoke`, expect.objectContaining({ method: "POST", credentials: "include" }));
   });
 
@@ -128,7 +128,7 @@ describe("Web attachment API", () => {
       `${window.location.origin}/api/web/v1/approvals/approval%2F2/decision`,
       expect.objectContaining({ credentials: "include", method: "POST", body: JSON.stringify({ decision: "approve", full_access_for_run: true }) }),
     );
-    expect(new Headers((fetchMock.mock.calls[2][1] as RequestInit).headers).get("X-HydroAgent-CSRF")).toBe("csrf-compact");
+    expect(new Headers((fetchMock.mock.calls[2][1] as RequestInit).headers).get("X-HyperAgent-CSRF")).toBe("csrf-compact");
   });
 
   it("uploads multipart content through the session API with CSRF and cookies", async () => {
@@ -155,7 +155,7 @@ describe("Web attachment API", () => {
       expect.objectContaining({ credentials: "include", method: "POST", body: expect.any(FormData) }),
     );
     const init = fetchMock.mock.calls[1][1] as RequestInit;
-    expect(new Headers(init.headers).get("X-HydroAgent-CSRF")).toBe("csrf-token");
+    expect(new Headers(init.headers).get("X-HyperAgent-CSRF")).toBe("csrf-token");
     expect(new Headers(init.headers).has("Content-Type")).toBe(false);
   });
 
@@ -181,7 +181,7 @@ describe("Web attachment API", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(3, `${window.location.origin}/api/web/v1/admin/catalog/agents/install-upload`, expect.objectContaining({ method: "POST", body: expect.any(FormData), credentials: "include" }));
     for (const [, init] of fetchMock.mock.calls.filter((_, index) => index === 1 || index === 2)) {
       expect(new Headers(init.headers).has("Content-Type")).toBe(false);
-      expect(new Headers(init.headers).has("X-HydroAgent-CSRF")).toBe(true);
+      expect(new Headers(init.headers).has("X-HyperAgent-CSRF")).toBe(true);
     }
   });
 
@@ -237,7 +237,7 @@ describe("Web attachment API", () => {
       expect.objectContaining({ credentials: "include", method: "DELETE" }),
     );
     const init = fetchMock.mock.calls[1][1] as RequestInit;
-    expect(new Headers(init.headers).get("X-HydroAgent-CSRF")).toBe("csrf-token");
+    expect(new Headers(init.headers).get("X-HyperAgent-CSRF")).toBe("csrf-token");
   });
 
   it("routes project and conversation lifecycle actions through owner-scoped Web APIs", async () => {
@@ -284,7 +284,7 @@ describe("Web attachment API", () => {
       expect.objectContaining({ credentials: "include", method: "PUT" }),
     );
     const init = fetchMock.mock.calls[1][1] as RequestInit;
-    expect(new Headers(init.headers).get("X-HydroAgent-CSRF")).toBe("csrf-order");
+    expect(new Headers(init.headers).get("X-HyperAgent-CSRF")).toBe("csrf-order");
     expect(JSON.parse(String(init.body))).toEqual({ state: "active", project_ids: ["project-b", "project-a"] });
   });
 

@@ -1,4 +1,4 @@
-name: HydroAgent Android app release
+name: HyperAgent Android app release
 
 on:
   push:
@@ -11,6 +11,8 @@ permissions:
 jobs:
   build:
     runs-on: windows-2022
+    env:
+      HYPERAGENT_API_URL: ${{ vars.HYPERAGENT_API_URL }}
     steps:
       - uses: actions/checkout@v5
 
@@ -58,20 +60,23 @@ jobs:
           "ANDROID_KEYSTORE_PASSWORD=$env:ANDROID_KEYSTORE_PASSWORD" >> $env:GITHUB_ENV
           "ANDROID_KEY_ALIAS=$env:ANDROID_KEY_ALIAS" >> $env:GITHUB_ENV
           "ANDROID_KEY_PASSWORD=$env:ANDROID_KEY_PASSWORD" >> $env:GITHUB_ENV
-          $keystorePath = Join-Path $env:RUNNER_TEMP "hydroagent-android-release.jks"
+          $keystorePath = Join-Path $env:RUNNER_TEMP "hyperagent-android-release.jks"
           [IO.File]::WriteAllBytes($keystorePath, [Convert]::FromBase64String($env:ANDROID_RELEASE_KEYSTORE_BASE64))
           "ANDROID_KEYSTORE_PATH=$keystorePath" >> $env:GITHUB_ENV
 
       - name: Build signed Android APK
         shell: pwsh
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/mobile-poc/build-android.ps1 -Clean -Release -Version "$env:ANDROID_VERSION" -ApiUrl "https://ha.myseek.fun"
+          if (-not $env:HYPERAGENT_API_URL -or $env:HYPERAGENT_API_URL -notmatch '^https://') {
+            throw "Set the HYPERAGENT_API_URL repository variable to the HyperAgent HTTPS service URL."
+          }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/mobile-poc/build-android.ps1 -Clean -Release -Version "$env:ANDROID_VERSION" -ApiUrl "$env:HYPERAGENT_API_URL"
           if ($LASTEXITCODE -ne 0) { throw "Android release build failed with exit code $LASTEXITCODE" }
 
       - name: Verify APK signature and prepare release assets
         shell: pwsh
         run: |
-          $apk = ".build/android-release/HydroAgent-Android-$env:ANDROID_VERSION.apk"
+          $apk = ".build/android-release/HyperAgent-Android-$env:ANDROID_VERSION.apk"
           $apksigner = Get-ChildItem "$env:ANDROID_HOME/build-tools/*/apksigner.bat" | Sort-Object FullName | Select-Object -Last 1
           if (-not $apksigner) { throw "Android apksigner was not found in the SDK." }
           & $apksigner.FullName verify --verbose --print-certs $apk
@@ -89,7 +94,7 @@ jobs:
 
       - uses: actions/upload-artifact@v5
         with:
-          name: hydroagent-android-release
+          name: hyperagent-android-release
           path: release-artifacts/*
           if-no-files-found: error
           retention-days: 7
@@ -111,7 +116,7 @@ jobs:
 
       - uses: actions/download-artifact@v5
         with:
-          name: hydroagent-android-release
+          name: hyperagent-android-release
           path: release-artifacts
 
       - name: Validate OSS configuration
@@ -139,9 +144,9 @@ jobs:
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
-          base="oss://${OSS_BUCKET}/hydroagent/app/android"
+          base="oss://${OSS_BUCKET}/hyperagent/app/android"
           release="$base/releases/$tag"
-          apk="$(find release-artifacts -maxdepth 1 -type f -name 'HydroAgent-Android-*.apk' -print -quit)"
+          apk="$(find release-artifacts -maxdepth 1 -type f -name 'HyperAgent-Android-*.apk' -print -quit)"
           test -n "$apk"
           oss() {
             /tmp/ossutil "$@" -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
@@ -175,7 +180,7 @@ jobs:
               exit 0
             fi
           fi
-          for name in HydroAgentApp.apk latest.apk download.html latest.json; do
+          for name in HyperAgentApp.apk latest.apk download.html latest.json; do
             oss cp -f "release-artifacts/$name" "$base/$name" --cache-control no-cache
           done
 

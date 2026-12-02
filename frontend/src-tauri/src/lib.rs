@@ -1084,7 +1084,7 @@ mod tests {
         assert!(is_allowed_preview_url(&parsed("https://example.com/path")));
         assert!(is_allowed_preview_url(&parsed("http://example.com/path")));
         assert!(is_allowed_preview_url(&parsed(
-            "http://localhost:8765/preview"
+            "http://localhost:8865/preview"
         )));
     }
 
@@ -1099,19 +1099,19 @@ mod tests {
     #[test]
     fn hashes_pending_update_bytes() {
         assert_eq!(
-            sha256_hex(b"hydroagent"),
-            "acd2676af4ea815782cc53cbca7ea4323a3cafeba29ba7f40bf0aa65eeadc575"
+            sha256_hex(b"hyperagent"),
+            "53026c4a7f19632060f32db4af7c8d8e4fe21287315ef26dc5164b8750c3142c"
         );
     }
 
     #[test]
     fn packaged_runtime_uses_release_port() {
-        assert_eq!(product().ports.installed_runtime, 8767);
+        assert_eq!(product().ports.installed_runtime, 8867);
     }
 
     #[test]
     fn rejects_tampered_pending_update_bytes() {
-        let bytes = b"hydroagent";
+        let bytes = b"hyperagent";
         let metadata = PendingUpdateMetadata {
             version: "0.2.20".to_string(),
             url: "https://updates.example.test/latest.json".to_string(),

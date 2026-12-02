@@ -2,14 +2,13 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import { LOCALE_STORAGE_KEY } from "../i18n/locale-resolver";
-import { PRODUCT_DISPLAY_NAME } from "../product";
 import { WorkspaceSidebar } from "../WorkspaceSidebar";
 
 describe("WorkspaceSidebar", () => {
   it("keeps the sidebar title text-only without an H mark", () => {
     render(<I18nProvider><WorkspaceSidebar projectListState="active" isChoosingFolder={false} isLoadingConversations={false} conversationListState="active" theme="dark" resolvedTheme="dark" onOpenProject={vi.fn()} onProjectListStateChange={vi.fn()} onConversationListStateChange={vi.fn()} onOpenSettings={vi.fn()} onReload={vi.fn()} onToggleTheme={vi.fn()} onCollapse={vi.fn()}><div /></WorkspaceSidebar></I18nProvider>);
 
-    expect(screen.getByText(PRODUCT_DISPLAY_NAME)).toBeInTheDocument();
+    expect(screen.getByText("HyperDesktop")).toBeInTheDocument();
     expect(document.querySelector(".brand-mark")).toBeNull();
   });
 

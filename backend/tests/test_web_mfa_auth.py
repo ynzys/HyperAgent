@@ -14,7 +14,7 @@ ORIGIN = "http://testserver"
 def _csrf(client: TestClient) -> dict[str, str]:
     response = client.get("/api/web/v1/auth/csrf")
     assert response.status_code == 200
-    return {"origin": ORIGIN, "x-hydroagent-csrf": response.json()["csrf_token"]}
+    return {"origin": ORIGIN, "x-hyperagent-csrf": response.json()["csrf_token"]}
 
 
 def test_admin_mfa_api_requires_password_and_supports_challenge_login(tmp_path):

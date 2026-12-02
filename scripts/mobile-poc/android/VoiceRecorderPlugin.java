@@ -1,4 +1,4 @@
-package com.hydroagent.mobile;
+package com.hyperagent.mobile;
 
 import android.Manifest;
 import android.media.MediaRecorder;

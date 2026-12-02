@@ -25,7 +25,8 @@ $javaHome = if ($env:JAVA_HOME) { $env:JAVA_HOME } else { "C:\Program Files\Andr
 if ($UsbReverse -and ($LanApiUrl -or $ApiUrl)) { throw "Choose one API URL mode." }
 if ($Release -and $Version -notmatch '^\d+\.\d+\.\d+$') { throw "Release builds require a numeric MAJOR.MINOR.PATCH version." }
 if (-not $Release -and $Version) { throw "-Version is only valid with -Release." }
-$apiUrl = if ($ApiUrl) { $ApiUrl } elseif ($LanApiUrl) { $LanApiUrl } elseif ($env:HYDROAGENT_POC_API_URL) { $env:HYDROAGENT_POC_API_URL } elseif ($UsbReverse) { "http://127.0.0.1:$apiPort" } else { "http://10.0.2.2:$apiPort" }
+$apiUrl = if ($ApiUrl) { $ApiUrl } elseif ($LanApiUrl) { $LanApiUrl } elseif ($env:HYPERAGENT_POC_API_URL) { $env:HYPERAGENT_POC_API_URL } elseif ($UsbReverse) { "http://127.0.0.1:$apiPort" } else { "http://10.0.2.2:$apiPort" }
+if ($Release -and (-not $ApiUrl -or $ApiUrl -notmatch '^https://')) { throw "Release builds require an explicit HyperAgent HTTPS API URL." }
 $apiUri = $null
 
 if (-not [Uri]::TryCreate($apiUrl, [UriKind]::Absolute, [ref]$apiUri)) {
@@ -159,7 +160,7 @@ if ($Release) {
   $releaseOutput = if ($ReleaseOutputDir) { $ReleaseOutputDir } else { Join-Path $repoRoot ".build\android-release" }
   if (-not [System.IO.Path]::IsPathRooted($releaseOutput)) { $releaseOutput = Join-Path $repoRoot $releaseOutput }
   New-Item -ItemType Directory -Force -Path $releaseOutput | Out-Null
-  $apkPath = Join-Path $releaseOutput "HydroAgent-Android-$Version.apk"
+  $apkPath = Join-Path $releaseOutput "HyperAgent-Android-$Version.apk"
   Copy-Item (Join-Path $PocRoot "android\app\build\outputs\apk\release\app-release.apk") $apkPath -Force
 }
 Get-FileHash $apkPath -Algorithm SHA256

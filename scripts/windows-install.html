@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HydroAgent - Windows 安装帮助</title>
+  <title>HyperAgent - Windows 安装帮助</title>
   <style>
     :root { --bg:#f6f8f5; --surface:#fff; --border:#dbe3d8; --text:#1f2320; --muted:#667066; --accent:#466f25; --warn:#8a5a00; --warn-bg:#fff7e6; }
     * { box-sizing:border-box; }
@@ -27,19 +27,19 @@
 <body>
   <main>
     <a class="back" href="download.html">← 返回下载页</a>
-    <h1>HydroAgent Windows 安装帮助</h1>
+    <h1>HyperAgent Windows 安装帮助</h1>
     <p class="sub">适用于 Windows x64。</p>
 
     <div class="notice">
-      Windows Defender SmartScreen 可能对新发布、下载量较少或签名信誉尚未建立的安装包显示警告。请先确认文件来自 HydroAgent 官方下载页，并核对文件名和发布版本；不要对来源不明的文件强行运行。
+      Windows Defender SmartScreen 可能对新发布、下载量较少或签名信誉尚未建立的安装包显示警告。请先确认文件来自 HyperAgent 官方下载页，并核对文件名和发布版本；不要对来源不明的文件强行运行。
     </div>
 
     <h2>正常安装</h2>
     <ol>
       <li>下载 Windows 安装包（通常为 <code>.exe</code> 或 <code>.msi</code>）。</li>
-      <li>如果浏览器询问是否保留文件，请先确认下载地址是 HydroAgent 官方下载页，再选择保留。</li>
+      <li>如果浏览器询问是否保留文件，请先确认下载地址是 HyperAgent 官方下载页，再选择保留。</li>
       <li>双击安装包，按安装向导完成安装。</li>
-      <li>安装完成后，从开始菜单或桌面快捷方式启动 HydroAgent。</li>
+      <li>安装完成后，从开始菜单或桌面快捷方式启动 HyperAgent。</li>
     </ol>
 
     <h2>浏览器提示“保留”或“删除”</h2>
@@ -47,7 +47,7 @@
       <h3>Chrome / Edge</h3>
       <ol>
         <li>打开浏览器下载列表。</li>
-        <li>在 HydroAgent 下载项旁点击更多操作按钮。</li>
+        <li>在 HyperAgent 下载项旁点击更多操作按钮。</li>
         <li>确认下载地址、文件名和版本正确后，选择“保留”或“保留危险文件”。</li>
       </ol>
       <p>如果不确定来源，请选择删除，不要绕过提示。</p>
@@ -64,8 +64,8 @@
     </div>
 
     <h2>安全检查</h2>
-    <p>不要为了安装 HydroAgent 而关闭 Windows Defender、SmartScreen 或系统防护。需要向我们反馈问题时，可以提供安装包文件名和 SHA-256：</p>
-    <pre>Get-FileHash .\HydroAgent-setup.exe -Algorithm SHA256</pre>
+    <p>不要为了安装 HyperAgent 而关闭 Windows Defender、SmartScreen 或系统防护。需要向我们反馈问题时，可以提供安装包文件名和 SHA-256：</p>
+    <pre>Get-FileHash .\HyperAgent-setup.exe -Algorithm SHA256</pre>
     <p>将输出的哈希值与官方发布页提供的值进行比较。不要发送 API Key、证书私钥或其他敏感信息。</p>
 
     <h2>常见问题</h2>
@@ -74,13 +74,13 @@
       <p>先从官方页面重新下载，确认浏览器地址正确，并检查 Windows 安全中心的“保护历史记录”。如果仍被隔离，请记录检测名称、文件名和版本后联系维护者，不要自行关闭防护。</p>
 
       <h3>如何卸载？</h3>
-      <p>打开“设置 → 应用 → 已安装的应用”，找到 HydroAgent 并选择卸载。应用数据可能不会自动删除；如需清理数据，请先备份，再删除用户目录中的 HydroAgent 数据目录。</p>
+      <p>打开“设置 → 应用 → 已安装的应用”，找到 HyperAgent 并选择卸载。应用数据可能不会自动删除；如需清理数据，请先备份，再删除用户目录中的 HyperAgent 数据目录。</p>
 
       <h3>安装后启动失败怎么办？</h3>
-      <p>先重启应用，确认没有旧版本进程仍在运行，并检查 Windows 安全中心是否隔离了 Runtime 文件。请同时提供 Windows 版本、HydroAgent 版本和完整错误提示。</p>
+      <p>先重启应用，确认没有旧版本进程仍在运行，并检查 Windows 安全中心是否隔离了 Runtime 文件。请同时提供 Windows 版本、HyperAgent 版本和完整错误提示。</p>
     </div>
 
-    <footer>HydroAgent Windows 安装帮助 · 请始终从官方渠道下载发行包</footer>
+    <footer>HyperAgent Windows 安装帮助 · 请始终从官方渠道下载发行包</footer>
   </main>
 </body>
 </html>

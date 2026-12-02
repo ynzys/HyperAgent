@@ -1,4 +1,4 @@
-"""Packaged entry point for the HydroAgent Runtime sidecar."""
+"""Packaged entry point for the HyperAgent Runtime sidecar."""
 
 from __future__ import annotations
 

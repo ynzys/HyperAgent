@@ -45,7 +45,7 @@ def test_desktop_zip_upload_installs_skill_and_agent_resources(main_app, tmp_pat
     )
     assert skill_response.status_code == 200, skill_response.text
     assert skill_response.json()["name"] == "field-notes"
-    skill_dir = Path(project.canonical_path) / ".hydroagent" / "skills" / "field-notes"
+    skill_dir = Path(project.canonical_path) / ".hyperagent" / "skills" / "field-notes"
     assert (skill_dir / "references" / "checklist.md").read_text(encoding="utf-8") == "Field checklist\n"
 
     agent_archive = make_archive({
@@ -82,7 +82,7 @@ def test_desktop_zip_upload_installs_skill_and_agent_resources(main_app, tmp_pat
     )
     assert agent_response.status_code == 200, agent_response.text
     assert agent_response.json()["name"] == "field-reviewer"
-    agent_dir = Path(project.canonical_path) / ".hydroagent" / "agents" / "field-reviewer"
+    agent_dir = Path(project.canonical_path) / ".hyperagent" / "agents" / "field-reviewer"
     assert (agent_dir / "references" / "review.md").read_text(encoding="utf-8") == "Review checklist\n"
 
 

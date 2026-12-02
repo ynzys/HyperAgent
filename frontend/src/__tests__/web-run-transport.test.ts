@@ -118,6 +118,6 @@ describe("web run transport", () => {
 
     expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/api/web/v1/auth/csrf"))).toHaveLength(1);
     expect(writeHeaders).toHaveLength(2);
-    expect(writeHeaders.map((headers) => headers.get("X-HydroAgent-CSRF"))).toEqual([csrfToken, csrfToken]);
+    expect(writeHeaders.map((headers) => headers.get("X-HyperAgent-CSRF"))).toEqual([csrfToken, csrfToken]);
   });
 });

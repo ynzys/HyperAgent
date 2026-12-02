@@ -24,7 +24,7 @@ async def transcribe_voice_upload(store, file: UploadFile, *, billing_meter=None
         filename = Path((file.filename or "voice").replace("\\", "/")).name
         if media_kind_for_name(filename) != "audio":
             raise HTTPException(400, "语音输入仅支持音频文件")
-        with tempfile.TemporaryDirectory(prefix="hydroagent-voice-") as directory:
+        with tempfile.TemporaryDirectory(prefix="hyperagent-voice-") as directory:
             path = Path(directory) / filename
             size = 0
             with path.open("wb") as output:

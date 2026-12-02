@@ -1,4 +1,4 @@
-"""Feishu text adapter over the platform-neutral HydroAgent IM contract.
+"""Feishu text adapter over the platform-neutral HyperAgent IM contract.
 
 The third-party gateway and Feishu SDK stay behind this App-layer boundary.
 Importing this module does not import either package; the SDK is loaded only
@@ -142,7 +142,7 @@ class FeishuGatewayTransport:
         self._store = store
 
     def set_media_root(self, root: Path) -> None:
-        """Keep harness-gateway's raw media cache inside HydroAgent state."""
+        """Keep harness-gateway's raw media cache inside HyperAgent state."""
 
         self._media_root = root
 
@@ -176,7 +176,7 @@ class FeishuGatewayTransport:
     def _discard_gateway_media(self, message: Any) -> None:
         """Delete raw media files once an inbound message has been handled."""
 
-        root = (self._media_root or (Path.home() / ".hydroagent" / "runtime" / "gateway-media")).resolve()
+        root = (self._media_root or (Path.home() / ".hyperagent" / "runtime" / "gateway-media")).resolve()
         groups = [getattr(message, "content", ())]
         group_context = getattr(message, "group_context", None)
         if group_context is not None:
@@ -208,7 +208,7 @@ class FeishuGatewayTransport:
 
         async with self._lifecycle_lock:
             await self._stop_locked()
-            media_root = self._media_root or (Path.home() / ".hydroagent" / "runtime" / "gateway-media")
+            media_root = self._media_root or (Path.home() / ".hyperagent" / "runtime" / "gateway-media")
             self._cleanup_stale_gateway_media(media_root)
             self._approval_messages.clear()
             self._main_loop = asyncio.get_running_loop()
@@ -556,7 +556,7 @@ class FeishuGatewayTransport:
                             try:
                                 await owner.send(endpoint, {
                                     "kind": "message.rejected",
-                                    "payload": {"text": "消息暂时无法处理，请检查 HydroAgent 桌面端状态后重试。"},
+                                    "payload": {"text": "消息暂时无法处理，请检查 HyperAgent 桌面端状态后重试。"},
                                 })
                             except Exception:
                                 logger.debug("Unable to send Feishu inbound failure notice", exc_info=True)
@@ -577,13 +577,13 @@ class FeishuGatewayTransport:
                         try:
                             await owner.send(endpoint, {
                                 "kind": "message.rejected",
-                                "payload": {"text": "消息暂时无法处理，请检查 HydroAgent 桌面端状态后重试。"},
+                                "payload": {"text": "消息暂时无法处理，请检查 HyperAgent 桌面端状态后重试。"},
                             })
                         except Exception:
                             logger.debug("Unable to send Feishu inbound failure notice", exc_info=True)
                 finally:
                     owner._discard_gateway_media(message)
-                # The HydroAgent Gateway owns the Run and its fan-out. Returning a
+                # The HyperAgent Gateway owns the Run and its fan-out. Returning a
                 # content-free completion prevents harness-gateway from replying
                 # a second time to the inbound chat.
                 yield MessageEvent.completed()
@@ -653,7 +653,7 @@ class FeishuGatewayTransport:
                             if owner._store is not None else 0
                         )
                         if cached_bytes + stored_bytes + len(data) > MAX_GLOBAL_ATTACHMENT_BYTES:
-                            raise ValueError("HydroAgent attachment storage has reached its 10 GiB limit")
+                            raise ValueError("HyperAgent attachment storage has reached its 10 GiB limit")
                         await super().save(data, key)
 
             self._manager = ChannelManager(
@@ -1427,10 +1427,10 @@ class FeishuGatewayTransport:
             return f"【{name}】\n{text}" if text else f"【{name}】"
         if kind in {"assistant.message", "assistant_delta"}:
             text = payload.get("text", payload.get("delta", ""))
-            return f"【HydroAgent】\n{text}" if isinstance(text, str) and text else None
+            return f"【HyperAgent】\n{text}" if isinstance(text, str) and text else None
         if kind == "proactive.message":
             text = payload.get("text", "")
-            return f"【HydroAgent】\n{text}" if isinstance(text, str) and text else None
+            return f"【HyperAgent】\n{text}" if isinstance(text, str) and text else None
         if kind == "binding.joined":
             return str(payload.get("text") or "已加入共享会话。")
         if kind == "binding.context_snapshot":
@@ -1441,7 +1441,7 @@ class FeishuGatewayTransport:
             for message in payload.get("recent_messages", []):
                 if not isinstance(message, dict):
                     continue
-                role = "用户" if message.get("role") == "user" else "HydroAgent"
+                role = "用户" if message.get("role") == "user" else "HyperAgent"
                 content = str(message.get("content") or "").strip()
                 if content:
                     lines.append(f"{role}：{content}")
@@ -1458,13 +1458,13 @@ class FeishuGatewayTransport:
             interaction = payload.get("interaction")
             if isinstance(interaction, dict):
                 return str(interaction.get("fallback_text") or "此 Run 需要人工审批，请点击审批卡片。")
-            return "此 Run 需要人工审批，请在 HydroAgent 桌面端处理。"
+            return "此 Run 需要人工审批，请在 HyperAgent 桌面端处理。"
         if kind == "approval_resolved":
-            return "审批已在 HydroAgent 桌面端处理。"
+            return "审批已在 HyperAgent 桌面端处理。"
         if kind == "error":
-            return "HydroAgent 运行遇到错误，请查看桌面端运行详情。"
+            return "HyperAgent 运行遇到错误，请查看桌面端运行详情。"
         if kind == "cancelled":
-            return "HydroAgent 运行已取消。"
+            return "HyperAgent 运行已取消。"
         # Completion is represented by the final aggregated assistant text.
         if kind == "completed":
             return None

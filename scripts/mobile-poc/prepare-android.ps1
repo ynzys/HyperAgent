@@ -44,10 +44,10 @@ if (-not (Test-Path (Join-Path $PocRoot "android\app"))) {
   }
 }
 
-$javaRoot = Join-Path $PocRoot "android\app\src\main\java\com\hydroagent\mobile"
+$javaRoot = Join-Path $PocRoot "android\app\src\main\java\com\hyperagent\mobile"
 $nativeBuildFile = Join-Path $PocRoot "android\app\build.gradle"
-if ((Get-Content -LiteralPath $nativeBuildFile -Raw) -notmatch 'applicationId\s+"com\.hydroagent\.mobile"') {
-  throw "Android applicationId does not match com.hydroagent.mobile. Use .build/mobile-master."
+if ((Get-Content -LiteralPath $nativeBuildFile -Raw) -notmatch 'applicationId\s+"com\.hyperagent\.mobile"') {
+  throw "Android applicationId does not match com.hyperagent.mobile. Use .build/mobile-master."
 }
 New-Item -ItemType Directory -Force -Path $javaRoot | Out-Null
 Copy-Item (Join-Path $PSScriptRoot "android\MainActivity.java") (Join-Path $javaRoot "MainActivity.java") -Force

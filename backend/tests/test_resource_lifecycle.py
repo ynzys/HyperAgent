@@ -39,11 +39,11 @@ def test_cancelled_background_database_call_joins_native_thread():
 
 
 def test_partial_lifespan_startup_cleans_already_started_resources(tmp_path):
-    environment = dict(os.environ, HYDROAGENT_MODE="web", HYDROAGENT_ENVIRONMENT="web-development",
-        HYDROAGENT_DATA_DIR=str(tmp_path / "data"), HYDROAGENT_WEB_DATA_DIR=str(tmp_path / "data"),
-        HYDROAGENT_WEB_PROJECT_ROOT=str(tmp_path / "projects"), HYDROAGENT_WEB_ORIGIN="http://127.0.0.1:7174")
+    environment = dict(os.environ, HYPERAGENT_MODE="web", HYPERAGENT_ENVIRONMENT="web-development",
+        HYPERAGENT_DATA_DIR=str(tmp_path / "data"), HYPERAGENT_WEB_DATA_DIR=str(tmp_path / "data"),
+        HYPERAGENT_WEB_PROJECT_ROOT=str(tmp_path / "projects"), HYPERAGENT_WEB_ORIGIN="http://127.0.0.1:7274")
     for key in tuple(environment):
-        if key.startswith("HYDROAGENT_WEB_BOOTSTRAP_ADMIN_"):
+        if key.startswith("HYPERAGENT_WEB_BOOTSTRAP_ADMIN_"):
             environment.pop(key)
     source = '''
 import asyncio
@@ -223,7 +223,7 @@ def test_shell_cancellation_terminates_process_tree(tmp_path, monkeypatch):
 
 def test_supervised_publisher_never_spawns_detached_child(tmp_path, monkeypatch):
     from app.publishing import PublisherClient
-    monkeypatch.setenv("HYDROAGENT_PUBLISH_SUPERVISED", "1")
+    monkeypatch.setenv("HYPERAGENT_PUBLISH_SUPERVISED", "1")
     client = PublisherClient(tmp_path, 19761, tmp_path, "web-installed")
     monkeypatch.setattr(client, "status", lambda: (_ for _ in ()).throw(OSError("offline")))
     with pytest.raises(RuntimeError, match="supervised by systemd"):

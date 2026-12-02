@@ -1,4 +1,4 @@
-name: HydroAgent Web functional tests
+name: HyperAgent Web functional tests
 
 on:
   workflow_call:
@@ -40,7 +40,7 @@ jobs:
         run: python -m venv backend/.venv
 
       - name: Install Runtime SDK package
-        run: backend/.venv/bin/python -m pip install -e ./packages/hydroagent-runtime
+        run: backend/.venv/bin/python -m pip install -e ./packages/hyperagent-runtime
 
       - name: Install backend test dependencies
         run: backend/.venv/bin/python -m pip install -e "./backend[deepagents,dev]"

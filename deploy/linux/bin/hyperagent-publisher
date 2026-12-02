@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export HYPERAGENT_MODE=web
+export HYPERAGENT_ENVIRONMENT=web-installed
+export HYPERAGENT_DATA_DIR="${HYPERAGENT_WEB_DATA_DIR:-/var/lib/hyperagent-web/data}"
+export HYPERAGENT_WEB_DATA_DIR="${HYPERAGENT_DATA_DIR}"
+export HYPERAGENT_WEB_STATIC_DIR="${ROOT}/frontend/dist"
+cd "${ROOT}/backend"
+exec "${ROOT}/venv/bin/python" -m app.publisher_supervised

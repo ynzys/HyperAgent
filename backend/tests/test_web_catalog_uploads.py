@@ -17,7 +17,7 @@ from app.store import Store
 from app.web_auth import _extract_catalog_archive, create_web_auth_router
 from app.web_identity import WebIdentityStore
 
-ORIGIN = "https://hydroagent.example.test"
+ORIGIN = "https://hyperagent.example.test"
 
 
 def _zip_file(entries: dict[str, bytes]) -> bytes:
@@ -66,7 +66,7 @@ def test_web_permission_preset_is_filesystem_only_and_desktop_policy_is_unchange
         assert desktop_policy.execution_backend == ExecutionBackend.LOCAL_SHELL
         assert desktop_policy.execute == PermissionDecision.ALLOW
 
-        monkeypatch.setenv("HYDROAGENT_MODE", "web")
+        monkeypatch.setenv("HYPERAGENT_MODE", "web")
         web_policy = store.save_project_permission_preset(project.id, ProjectPermissionPreset.FULL_ACCESS)
         assert web_policy.execution_backend == ExecutionBackend.FILESYSTEM
         assert web_policy.execute == PermissionDecision.DENY
@@ -98,7 +98,7 @@ def _login(client, identity, login: str, role: str):
     csrf = client.get("/api/web/v1/auth/csrf").json()["csrf_token"]
     response = client.post(
         "/api/web/v1/auth/login",
-        headers={"origin": ORIGIN, "x-hydroagent-csrf": csrf},
+        headers={"origin": ORIGIN, "x-hyperagent-csrf": csrf},
         json={"login": login, "password": "a-long-test-password"},
     )
     assert response.status_code == 200
@@ -120,7 +120,7 @@ def test_admin_can_install_uploaded_skill_and_agent_archives(tmp_path):
     client = TestClient(app)
     try:
         _login(client, identity, "admin", "admin")
-        headers = {"origin": ORIGIN, "x-hydroagent-csrf": client.cookies.get("hydroagent_dev_csrf")}
+        headers = {"origin": ORIGIN, "x-hyperagent-csrf": client.cookies.get("hyperagent_dev_csrf")}
         skill_archive = _zip_file({
             "bundle/SKILL.md": b"---\nname: archive-skill\ndescription: Installed from upload\n---\n\nDo the work.\n",
             "bundle/references/example.txt": b"bounded resource",
@@ -170,7 +170,7 @@ def test_ordinary_user_cannot_install_uploaded_catalog_archives(tmp_path):
         _login(client, identity, "ordinary", "user")
         response = client.post(
             "/api/web/v1/admin/catalog/skills/install-upload",
-            headers={"origin": ORIGIN, "x-hydroagent-csrf": client.cookies.get("hydroagent_dev_csrf")},
+            headers={"origin": ORIGIN, "x-hyperagent-csrf": client.cookies.get("hyperagent_dev_csrf")},
             data={"scope": "global"},
             files={"file": ("invalid.zip", b"not a ZIP", "application/zip")},
         )

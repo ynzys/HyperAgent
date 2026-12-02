@@ -14,7 +14,7 @@ describe("shared Web and App CSRF recovery", () => {
     const writes: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith("/auth/csrf")) return json({ csrf_token: ++seeds === 1 ? "old" : "new" });
-      const token = new Headers(init?.headers).get("X-HydroAgent-CSRF")!;
+      const token = new Headers(init?.headers).get("X-HyperAgent-CSRF")!;
       writes.push(token);
       return token === "old" ? json({ detail: "CSRF validation failed" }, 403) : json({ ok: true });
     }));
@@ -32,7 +32,7 @@ describe("shared Web and App CSRF recovery", () => {
     const writes: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith("/auth/csrf")) return json({ csrf_token: ++seeds === 1 ? "old" : "new" });
-      const token = new Headers(init?.headers).get("X-HydroAgent-CSRF")!;
+      const token = new Headers(init?.headers).get("X-HyperAgent-CSRF")!;
       writes.push(token);
       return token === "old" ? json({ detail: "CSRF validation failed" }, 403) : json({ ok: true });
     }));

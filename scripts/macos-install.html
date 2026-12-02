@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HydroAgent - macOS 安装帮助</title>
+  <title>HyperAgent - macOS 安装帮助</title>
   <style>
     :root { --bg:#f6f8f5; --surface:#fff; --border:#dbe3d8; --text:#1f2320; --muted:#667066; --accent:#466f25; --warn:#8a5a00; --warn-bg:#fff7e6; }
     * { box-sizing:border-box; }
@@ -27,26 +27,26 @@
 <body>
   <main>
     <a class="back" href="download.html">← 返回下载页</a>
-    <h1>HydroAgent macOS 安装帮助</h1>
+    <h1>HyperAgent macOS 安装帮助</h1>
     <p class="sub">适用于 Apple Silicon（M 系列）和 Intel Mac。</p>
 
     <div class="notice">
-      当前 macOS 发行包已完成 Apple Developer ID 签名与 notarization，从官方下载页正常安装后可直接打开。若你使用的是较早的内测包，或系统仍提示“无法验证开发者”“已损坏，无法打开”，请先确认应用来自 HydroAgent 官方下载页，再按下面的步骤处理。这不等同于应用文件一定损坏。
+      当前 macOS 发行包已完成 Apple Developer ID 签名与 notarization，从官方下载页正常安装后可直接打开。若你使用的是较早的内测包，或系统仍提示“无法验证开发者”“已损坏，无法打开”，请先确认应用来自 HyperAgent 官方下载页，再按下面的步骤处理。这不等同于应用文件一定损坏。
     </div>
 
     <h2>正常安装</h2>
     <ol>
       <li>根据 Mac 芯片选择下载包：Apple Silicon 选择“macOS (Apple Silicon)”，Intel 选择“macOS (Intel)”。</li>
       <li>打开下载的 <code>.dmg</code> 文件。</li>
-      <li>将 HydroAgent 拖入 <code>Applications</code> 文件夹。</li>
-      <li>关闭磁盘映像，然后从“应用程序”文件夹启动 HydroAgent。</li>
+      <li>将 HyperAgent 拖入 <code>Applications</code> 文件夹。</li>
+      <li>关闭磁盘映像，然后从“应用程序”文件夹启动 HyperAgent。</li>
     </ol>
 
     <h2>首次启动被拦截</h2>
     <div class="panel">
       <h3>方法一：右键打开</h3>
       <ol>
-        <li>在“应用程序”文件夹中找到 HydroAgent。</li>
+        <li>在“应用程序”文件夹中找到 HyperAgent。</li>
         <li>按住 Control 键点击，或右键点击应用，选择“打开”。</li>
         <li>在确认对话框中再次选择“打开”。</li>
       </ol>
@@ -54,14 +54,14 @@
       <h3>方法二：隐私与安全性</h3>
       <ol>
         <li>打开“系统设置 → 隐私与安全性”。</li>
-        <li>向下滚动到安全性区域，找到关于 HydroAgent 被阻止的提示。</li>
+        <li>向下滚动到安全性区域，找到关于 HyperAgent 被阻止的提示。</li>
         <li>点击“仍要打开”，然后按系统提示确认。</li>
       </ol>
     </div>
 
     <h2>显示“已损坏，无法打开”</h2>
     <p>已签名并公证的发行包不应出现该提示。若出现，请先重新下载并确认应用已完整复制到“应用程序”文件夹。只有在确认来源可信、且上述方法仍无法启动时，才使用下面的高级处理方式：</p>
-    <pre>xattr -dr com.apple.quarantine /Applications/HydroAgent.app</pre>
+    <pre>xattr -dr com.apple.quarantine /Applications/HyperAgent.app</pre>
     <p>该命令只移除这个应用包的下载隔离标记，不会修复文件，也不会关闭整个 macOS 安全机制。不要对来源不明的应用执行此命令，也不要随意使用 <code>sudo</code>。</p>
 
     <h2>常见问题</h2>
@@ -73,12 +73,12 @@
       <p>请先退出并重新打开 Finder，确认启动的是“应用程序”中的副本，而不是 DMG 内的副本。仍失败时，重新下载对应架构的安装包，并检查磁盘剩余空间。</p>
 
       <h3>如何卸载？</h3>
-      <p>退出 HydroAgent，将“应用程序”中的 HydroAgent 拖到废纸篓即可。应用数据不会自动删除；如需清理数据，请先备份，再删除用户目录中的 HydroAgent 数据目录。</p>
+      <p>退出 HyperAgent，将“应用程序”中的 HyperAgent 拖到废纸篓即可。应用数据不会自动删除；如需清理数据，请先备份，再删除用户目录中的 HyperAgent 数据目录。</p>
     </div>
 
     <h2>需要反馈问题时</h2>
     <p>请提供 Mac 芯片类型、macOS 版本、下载的文件名，以及系统提示的完整文字。请不要发送 API Key、证书私钥或其他敏感信息。</p>
-    <footer>HydroAgent macOS 安装帮助 · 请始终从官方渠道下载发行包</footer>
+    <footer>HyperAgent macOS 安装帮助 · 请始终从官方渠道下载发行包</footer>
   </main>
 </body>
 </html>

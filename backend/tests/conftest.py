@@ -12,9 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.product import RUNTIME_WRITE_TOKEN_HEADER, env_name
 
 # Isolate pytest from the developer profile, including leftover .hyperagent data.
-os.environ[env_name("DATA_DIR")] = tempfile.mkdtemp(prefix="hydroagent-pytest-")
+os.environ[env_name("DATA_DIR")] = tempfile.mkdtemp(prefix="hyperagent-pytest-")
 # Independent publisher tests must never touch the developer's published sites.
-os.environ[env_name("PUBLISH_DIR")] = tempfile.mkdtemp(prefix="hydroagent-publisher-pytest-")
+os.environ[env_name("PUBLISH_DIR")] = tempfile.mkdtemp(prefix="hyperagent-publisher-pytest-")
 with socket.socket() as _publisher_probe:
     _publisher_probe.bind(("127.0.0.1", 0))
     os.environ[env_name("PUBLISH_PORT")] = str(_publisher_probe.getsockname()[1])

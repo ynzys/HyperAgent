@@ -49,8 +49,8 @@ def test_legacy_manifest_urls_seed_each_platform_version_independently(tmp_path:
         "version": "0.2.97",
         "platforms": {
             "windows-x86_64": {"url": "https://example.test/releases/v0.2.97/Windows.exe"},
-            "darwin-aarch64": {"url": "https://example.test/releases/v0.2.96/HydroAgent_aarch64.app.tar.gz"},
-            "darwin-x86_64": {"url": "https://example.test/releases/v0.2.95/HydroAgent_x86_64.app.tar.gz"},
+            "darwin-aarch64": {"url": "https://example.test/releases/v0.2.96/HyperAgent_aarch64.app.tar.gz"},
+            "darwin-x86_64": {"url": "https://example.test/releases/v0.2.95/HyperAgent_x86_64.app.tar.gz"},
         },
     }
     response = tmp_path / "legacy.json"
@@ -90,23 +90,23 @@ def test_manifest_without_a_target_platform_does_not_use_global_version(monkeypa
 
 
 def test_release_validation_uses_target_artifact_version_from_channel_manifests(monkeypatch, capsys) -> None:
-    endpoint = "https://example.test/hydroagent/latest.json"
+    endpoint = "https://example.test/hyperagent/latest.json"
     documents = {
         endpoint: {
             "version": "0.2.98",
             "platforms": {"windows-x86_64": {"url": "https://example.test/releases/v0.2.98/Windows.exe"}},
         },
-        "https://example.test/hydroagent/latest-windows-x86_64.json": {
+        "https://example.test/hyperagent/latest-windows-x86_64.json": {
             "version": "0.2.98",
             "platforms": {"windows-x86_64": {"url": "https://example.test/releases/v0.2.98/Windows.exe"}},
         },
-        "https://example.test/hydroagent/latest-darwin-aarch64.json": {
+        "https://example.test/hyperagent/latest-darwin-aarch64.json": {
             "version": "0.2.98",
-            "platforms": {"darwin-aarch64": {"url": "https://example.test/releases/v0.2.84/HydroAgent_aarch64.app.tar.gz"}},
+            "platforms": {"darwin-aarch64": {"url": "https://example.test/releases/v0.2.84/HyperAgent_aarch64.app.tar.gz"}},
         },
-        "https://example.test/hydroagent/latest-darwin-x86_64.json": {
+        "https://example.test/hyperagent/latest-darwin-x86_64.json": {
             "version": "0.2.98",
-            "platforms": {"darwin-x86_64": {"url": "https://example.test/releases/v0.2.84/HydroAgent_x86_64.app.tar.gz"}},
+            "platforms": {"darwin-x86_64": {"url": "https://example.test/releases/v0.2.84/HyperAgent_x86_64.app.tar.gz"}},
         },
     }
 
@@ -139,7 +139,7 @@ def test_release_validation_uses_target_artifact_version_from_channel_manifests(
 
 
 def test_release_validation_falls_back_to_legacy_version_when_channel_manifest_is_missing(monkeypatch, capsys) -> None:
-    endpoint = "https://example.test/hydroagent/latest.json"
+    endpoint = "https://example.test/hyperagent/latest.json"
     legacy = {
         "version": "0.2.98",
         "platforms": {"windows-x86_64": {"url": "https://example.test/releases/v0.2.98/Windows.exe"}},
@@ -169,6 +169,33 @@ def test_release_validation_falls_back_to_legacy_version_when_channel_manifest_i
 
     assert version_policy.main() == 0
     assert "darwin-x86_64': '0.2.98'" in capsys.readouterr().out
+
+
+def test_first_hyperagent_release_uses_source_version_when_channel_is_empty(monkeypatch, capsys) -> None:
+    endpoint = "https://example.test/hyperagent/latest.json"
+
+    def missing_manifest(url: str, **_kwargs):
+        raise version_policy.urllib.error.HTTPError(url, 404, "missing", {}, None)
+
+    monkeypatch.setattr(version_policy.urllib.request, "urlopen", missing_manifest)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "validate-desktop-release-version.py",
+            "--channel",
+            "darwin-x86_64",
+            "--tag",
+            "macos-x86_64-v0.2.104",
+            "--endpoint",
+            endpoint,
+            "--initial-version",
+            "0.2.103",
+        ],
+    )
+
+    assert version_policy.main() == 0
+    assert "latest channel versions" in capsys.readouterr().out
 
 
 def test_oss_pruning_preserves_each_platforms_current_artifact_directory() -> None:
@@ -264,7 +291,7 @@ def test_legacy_manifest_only_includes_platforms_at_the_highest_version(tmp_path
 def test_updater_manifest_can_be_limited_to_one_target(tmp_path: Path) -> None:
     dist = tmp_path / "dist"
     dist.mkdir()
-    artifact = dist / "HydroAgent_0.2.99_x64-setup.exe"
+    artifact = dist / "HyperAgent_0.2.99_x64-setup.exe"
     artifact.write_bytes(b"windows installer")
     artifact.with_name(f"{artifact.name}.sig").write_text("signature", encoding="utf-8")
     output = tmp_path / "latest-windows.json"
@@ -281,7 +308,7 @@ def test_updater_manifest_can_be_limited_to_one_target(tmp_path: Path) -> None:
             "--channel",
             "windows-x86_64",
             "--base-url",
-            "https://example.test/hydroagent/releases",
+            "https://example.test/hyperagent/releases",
             "--dist",
             str(dist),
             "--out",
@@ -319,8 +346,8 @@ def test_download_page_combines_platform_manifests_at_the_same_version(tmp_path:
             encoding="utf-8",
         )
         manifests.extend(("--manifest", str(path)))
-    (dist / "HydroAgent_0.2.99_aarch64.dmg").write_bytes(b"arm installer")
-    (dist / "HydroAgent_0.2.99_x86_64.dmg").write_bytes(b"intel installer")
+    (dist / "HyperAgent_0.2.99_aarch64.dmg").write_bytes(b"arm installer")
+    (dist / "HyperAgent_0.2.99_x86_64.dmg").write_bytes(b"intel installer")
     output = tmp_path / "download.html"
 
     completed = subprocess.run(
@@ -331,7 +358,7 @@ def test_download_page_combines_platform_manifests_at_the_same_version(tmp_path:
             "--dist",
             str(dist),
             "--base-url",
-            "https://example.test/hydroagent/releases",
+            "https://example.test/hyperagent/releases",
             "--out",
             str(output),
         ],

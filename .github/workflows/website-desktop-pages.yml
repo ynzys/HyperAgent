@@ -36,16 +36,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in OSS_ENDPOINT OSS_REGION OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET OSS_BUCKET UPDATE_BASE_URL; do
+          for name in OSS_ENDPOINT OSS_REGION OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET OSS_BUCKET; do
             if [[ -z "${!name:-}" ]]; then
               echo "Missing GitHub repository variable/secret: $name" >&2
               exit 1
             fi
           done
-          if [[ "$UPDATE_BASE_URL" != */releases ]]; then
-            echo "UPDATE_BASE_URL must end with /releases" >&2
+          oss_prefix="$(python scripts/product-config.py update.ossPrefix)"
+          endpoint="$(python scripts/product-config.py update.defaultUrl)"
+          default_base="${endpoint%/latest.json}/releases"
+          update_base="${UPDATE_BASE_URL:-$default_base}"
+          if [[ "$update_base" != *"/$oss_prefix/releases" ]]; then
+            echo "UPDATE_BASE_URL must end with /$oss_prefix/releases for this product." >&2
             exit 1
           fi
+          echo "UPDATE_BASE_URL=$update_base" >> "$GITHUB_ENV"
 
       - name: Install ossutil
         shell: bash

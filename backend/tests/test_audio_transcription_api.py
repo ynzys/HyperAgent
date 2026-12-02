@@ -17,7 +17,7 @@ def test_audio_profile_requires_key_to_activate_and_cleans_renamed_key(tmp_path,
             "name": "Test ASR",
             "base_url": "https://asr.example/v1",
             "model": "whisper-1",
-            "api_key_env": "HYDROAGENT_AUDIO_OLD_KEY",
+            "api_key_env": "HYPERAGENT_AUDIO_OLD_KEY",
             "protocol": "openai_compatible",
         })
         assert saved.status_code == 200
@@ -31,7 +31,7 @@ def test_audio_profile_requires_key_to_activate_and_cleans_renamed_key(tmp_path,
             "name": "Test ASR",
             "base_url": "https://asr.example/v1",
             "model": "whisper-1",
-            "api_key_env": "HYDROAGENT_AUDIO_OLD_KEY",
+            "api_key_env": "HYPERAGENT_AUDIO_OLD_KEY",
             "api_key": "old-secret",
             "protocol": "openai_compatible",
         })
@@ -43,17 +43,17 @@ def test_audio_profile_requires_key_to_activate_and_cleans_renamed_key(tmp_path,
             "name": "Test ASR",
             "base_url": "https://asr.example/v1",
             "model": "whisper-1",
-            "api_key_env": "HYDROAGENT_AUDIO_NEW_KEY",
+            "api_key_env": "HYPERAGENT_AUDIO_NEW_KEY",
             "protocol": "openai_compatible",
         })
         assert renamed.status_code == 200
-        assert main.local_env.value("HYDROAGENT_AUDIO_OLD_KEY") == ""
-        assert main.local_env.value("HYDROAGENT_AUDIO_NEW_KEY") == ""
+        assert main.local_env.value("HYPERAGENT_AUDIO_OLD_KEY") == ""
+        assert main.local_env.value("HYPERAGENT_AUDIO_NEW_KEY") == ""
 
 
 def test_audio_profile_rename_does_not_remove_external_environment_key(tmp_path, monkeypatch):
     monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
-    monkeypatch.setenv("HYDROAGENT_EXTERNAL_AUDIO_KEY", "external-secret")
+    monkeypatch.setenv("HYPERAGENT_EXTERNAL_AUDIO_KEY", "external-secret")
     import app.main as main
 
     main = importlib.reload(main)
@@ -62,7 +62,7 @@ def test_audio_profile_rename_does_not_remove_external_environment_key(tmp_path,
             "name": "Test ASR",
             "base_url": "https://asr.example/v1",
             "model": "whisper-1",
-            "api_key_env": "HYDROAGENT_EXTERNAL_AUDIO_KEY",
+            "api_key_env": "HYPERAGENT_EXTERNAL_AUDIO_KEY",
             "protocol": "openai_compatible",
         })
         assert saved.status_code == 200
@@ -72,9 +72,9 @@ def test_audio_profile_rename_does_not_remove_external_environment_key(tmp_path,
             "name": "Test ASR",
             "base_url": "https://asr.example/v1",
             "model": "whisper-1",
-            "api_key_env": "HYDROAGENT_OTHER_AUDIO_KEY",
+            "api_key_env": "HYPERAGENT_OTHER_AUDIO_KEY",
             "protocol": "openai_compatible",
         })
         assert renamed.status_code == 200
-        assert main.local_env.value("HYDROAGENT_EXTERNAL_AUDIO_KEY") == ""
-        assert main.os.environ["HYDROAGENT_EXTERNAL_AUDIO_KEY"] == "external-secret"
+        assert main.local_env.value("HYPERAGENT_EXTERNAL_AUDIO_KEY") == ""
+        assert main.os.environ["HYPERAGENT_EXTERNAL_AUDIO_KEY"] == "external-secret"

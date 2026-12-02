@@ -80,7 +80,7 @@ describe("Settings model capabilities", () => {
   afterEach(() => vi.restoreAllMocks());
 
   function renderSettings(activeProject?: Project, onModelCapabilitySaved?: (profileId: string, nextCapability: ModelCapability) => void, initialTab: "basic" | "provider" | "models" = "basic", profiles: Profile[] = [profile], onSaved = vi.fn().mockResolvedValue(undefined)) {
-    vi.spyOn(api, "publisherServiceStatus").mockResolvedValue({ state: "stopped", port: 8770 });
+    vi.spyOn(api, "publisherServiceStatus").mockResolvedValue({ state: "stopped", port: 8870 });
     vi.spyOn(api, "reasoningTemplates").mockResolvedValue({ templates: builtInTemplates });
     const view = render(<Settings profiles={profiles} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onModelCapabilitySaved={onModelCapabilitySaved} onPermissionSaved={vi.fn()} />);
     if (initialTab !== "basic") fireEvent.click(screen.getByRole("tab", { name: initialTab === "models" ? "Model capabilities" : "Provider parameters" }));
@@ -1364,7 +1364,7 @@ describe("Settings model capabilities", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Cannot reach the local HydroAgent Runtime");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Cannot reach the local HyperAgent Runtime");
   });
 
   it("does not overwrite edited connection fields when the selected profile refreshes", async () => {
@@ -1875,7 +1875,7 @@ describe("Settings model capabilities", () => {
     expect(key).toHaveAttribute("type", "password");
     expect(key).not.toHaveValue("saved-tavily-key");
     expect(key).toHaveValue("*".repeat("saved-tavily-key".length));
-    expect(screen.queryByText("DuckDuckGo works without an account. Tavily uses the key stored in HydroAgent's local Runtime `.env`.")).not.toBeInTheDocument();
+    expect(screen.queryByText("DuckDuckGo works without an account. Tavily uses the key stored in HyperAgent's local Runtime `.env`.")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Clear Tavily key" })).toHaveClass("api-key-clear");
 
     fireEvent.click(screen.getByRole("button", { name: "Copy Tavily API key" }));

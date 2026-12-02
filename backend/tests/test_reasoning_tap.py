@@ -248,7 +248,7 @@ def test_response_hook_logs_metadata_only_and_handles_response_without_request(c
         "delta": secret_text,
     }))
 
-    with caplog.at_level("WARNING", logger="hydroagent.reasoning_tap"):
+    with caplog.at_level("WARNING", logger="hyperagent.reasoning_tap"):
         tap.response_hook(response)
         received = b"".join(response.iter_bytes())
         response.close()

@@ -1,7 +1,7 @@
-# Isolated fault injection: never starts HydroAgent or binds its service ports.
+# Isolated fault injection: never starts HyperAgent or binds its service ports.
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$testRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('hydroagent-launch-test-' + [Guid]::NewGuid().ToString('N'))
+$testRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('hyperagent-launch-test-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $testRoot | Out-Null
 $original = Get-Content -LiteralPath (Join-Path $repository 'scripts/start-web.ps1') -Raw
 $launchedIds = [System.Collections.Generic.List[int]]::new()

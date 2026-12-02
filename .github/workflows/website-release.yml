@@ -34,6 +34,20 @@ jobs:
           mv /tmp/ossutil2/ossutil-2.2.1-linux-amd64/ossutil /tmp/ossutil
           chmod +x /tmp/ossutil
 
+      - name: Resolve HyperAgent update base URL
+        shell: bash
+        run: |
+          set -euo pipefail
+          oss_prefix="$(python scripts/product-config.py update.ossPrefix)"
+          endpoint="$(python scripts/product-config.py update.defaultUrl)"
+          default_base="${endpoint%/latest.json}/releases"
+          update_base="${UPDATE_BASE_URL:-$default_base}"
+          if [[ "$update_base" != *"/$oss_prefix/releases" ]]; then
+            echo "UPDATE_BASE_URL must end with /$oss_prefix/releases for this product." >&2
+            exit 1
+          fi
+          echo "UPDATE_BASE_URL=$update_base" >> "$GITHUB_ENV"
+
       - name: Generate desktop pages for the website package
         shell: bash
         env:
@@ -95,7 +109,7 @@ jobs:
             exit 1
           fi
           version="${tag#website-v}"
-          package="HydroAgent-website-${version}.zip"
+          package="HyperAgent-website-${version}.zip"
           mkdir -p release-artifacts
           zip -qr "release-artifacts/${package}" website
           printf 'WEBSITE_TAG=%s\nWEBSITE_VERSION=%s\nWEBSITE_PACKAGE=%s\n' \
@@ -106,9 +120,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          image="hydroagent-site:${WEBSITE_TAG}"
+          image="hyperagent-site:${WEBSITE_TAG}"
           docker build --pull --tag "$image" website
-          container="hydroagent-site-smoke-${GITHUB_RUN_ID}"
+          container="hyperagent-site-smoke-${GITHUB_RUN_ID}"
           cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
           trap cleanup EXIT
           docker run --detach --name "$container" --publish 127.0.0.1:18080:8080 "$image"
@@ -126,14 +140,14 @@ jobs:
           curl --fail --silent http://127.0.0.1:18080/desktop/macos-install.html >/dev/null
           curl --fail --silent http://127.0.0.1:18080/desktop/windows-install.html >/dev/null
           curl --fail --silent http://127.0.0.1:18080/site.css >/dev/null
-          curl --fail --silent http://127.0.0.1:18080/assets/hydroagent-app-icon.svg >/dev/null
+          curl --fail --silent http://127.0.0.1:18080/assets/hyperagent-app-icon.svg >/dev/null
 
       - name: Prepare OSS release manifest
         id: release
         shell: bash
         run: |
           set -euo pipefail
-          for name in OSS_ENDPOINT OSS_REGION OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET OSS_BUCKET UPDATE_BASE_URL; do
+          for name in OSS_ENDPOINT OSS_REGION OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET OSS_BUCKET; do
             if [[ -z "${!name:-}" ]]; then
               echo "Missing GitHub repository variable/secret: $name" >&2
               exit 1
@@ -205,7 +219,7 @@ jobs:
           tag_name: ${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
           files: |
-            release-artifacts/HydroAgent-website-*.zip
+            release-artifacts/HyperAgent-website-*.zip
             release-artifacts/latest.json
           generate_release_notes: true
           draft: false

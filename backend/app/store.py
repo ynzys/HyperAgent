@@ -1477,7 +1477,7 @@ class Store:
             missing.append("model_catalog.profile_id REFERENCES model_profiles(id) ON DELETE CASCADE")
         if missing:
             raise RuntimeError(
-                "Foundation database predates the v1 baseline; rebuild the HydroAgent data root. "
+                "Foundation database predates the v1 baseline; rebuild the HyperAgent data root. "
                 f"Missing schema entries: {'; '.join(missing)}"
             )
 
@@ -1543,7 +1543,7 @@ class Store:
         if not row:
             raise KeyError("Project not found")
         raw = row["permission_policy_json"]
-        if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
+        if os.environ.get("HYPERAGENT_MODE", "desktop").strip().lower() == "web":
             policy = PermissionPolicy.model_validate_json(raw) if raw else permission_policy_for_preset(DEFAULT_PROJECT_PERMISSION_PRESET)
             preset = ProjectPermissionPreset.FULL_ACCESS if policy.filesystem_read.value == "allow" and policy.filesystem_write.value == "allow" else ProjectPermissionPreset.CONTROLLED
             return web_permission_policy_for_preset(preset)
@@ -1553,7 +1553,7 @@ class Store:
         return policy
 
     def save_project_permission_policy(self, project_id: str, policy: PermissionPolicy) -> PermissionPolicy:
-        if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
+        if os.environ.get("HYPERAGENT_MODE", "desktop").strip().lower() == "web":
             preset = ProjectPermissionPreset.FULL_ACCESS if policy.filesystem_read.value == "allow" and policy.filesystem_write.value == "allow" else ProjectPermissionPreset.CONTROLLED
             normalized = web_permission_policy_for_preset(preset)
         else:
@@ -1568,7 +1568,7 @@ class Store:
         return normalized
 
     def save_project_permission_preset(self, project_id: str, preset: ProjectPermissionPreset | str) -> PermissionPolicy:
-        if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
+        if os.environ.get("HYPERAGENT_MODE", "desktop").strip().lower() == "web":
             return self.save_project_permission_policy(project_id, web_permission_policy_for_preset(preset))
         return self.save_project_permission_policy(project_id, permission_policy_for_preset(preset))
 
@@ -1581,13 +1581,13 @@ class Store:
             project_id = self.conversation_summary(conversation_id).project_id
             return self.project_permission_policy(project_id)
         policy = PermissionPolicy.model_validate_json(raw)
-        if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
+        if os.environ.get("HYPERAGENT_MODE", "desktop").strip().lower() == "web":
             preset = ProjectPermissionPreset.FULL_ACCESS if policy.filesystem_read.value == "allow" and policy.filesystem_write.value == "allow" else ProjectPermissionPreset.CONTROLLED
             return web_permission_policy_for_preset(preset)
         return normalize_permission_policy(policy)
 
     def save_conversation_permission_preset(self, conversation_id: str, preset: ProjectPermissionPreset | str) -> PermissionPolicy:
-        if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
+        if os.environ.get("HYPERAGENT_MODE", "desktop").strip().lower() == "web":
             policy = web_permission_policy_for_preset(preset)
         else:
             policy = permission_policy_for_preset(preset)
@@ -1601,7 +1601,7 @@ class Store:
         return policy
 
     def full_access_permission_policy(self) -> PermissionPolicy:
-        if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
+        if os.environ.get("HYPERAGENT_MODE", "desktop").strip().lower() == "web":
             return web_permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
         return permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
 
@@ -2204,7 +2204,7 @@ class Store:
                 raise ValueError("This conversation has reached its 2 GiB attachment limit")
             global_total = conn.execute("SELECT COALESCE(SUM(byte_size), 0) FROM message_attachments").fetchone()[0]
             if int(global_total) + byte_size > MAX_GLOBAL_ATTACHMENT_BYTES:
-                raise ValueError("HydroAgent storage has reached its 10 GiB attachment limit")
+                raise ValueError("HyperAgent storage has reached its 10 GiB attachment limit")
             conn.execute(
                 """INSERT INTO message_attachments
                    (id, conversation_id, message_id, original_name, media_type, byte_size,
@@ -2353,7 +2353,7 @@ class Store:
                 "name": "SiliconFlow",
                 "base_url": "https://api.siliconflow.cn/v1",
                 "model": "FunAudioLLM/SenseVoiceSmall",
-                "api_key_env": "HYDROAGENT_SILICONFLOW_ASR_API_KEY",
+                "api_key_env": "HYPERAGENT_SILICONFLOW_ASR_API_KEY",
                 "language": "zh",
                 "protocol": "openai_compatible",
                 "is_active": False,
@@ -2363,7 +2363,7 @@ class Store:
                 "name": "千问云",
                 "base_url": "https://maas.qianwenaiapi.com",
                 "model": "qwen-audio-3.1-asr-flash-filetrans",
-                "api_key_env": "HYDROAGENT_QIANWEN_ASR_API_KEY",
+                "api_key_env": "HYPERAGENT_QIANWEN_ASR_API_KEY",
                 "language": "zh",
                 "protocol": "qianwen_filetrans",
                 "is_active": False,
@@ -2426,7 +2426,7 @@ class Store:
     def save_realtime_speech_profile(self, data: dict[str, Any]) -> dict[str, Any]:
         profile_id = "realtime-speech"
         provider = str(data.get("provider", "qianwen_cloud")).strip()
-        secret_env = str(data.get("secret_env", "HYDROAGENT_REALTIME_ASR_API_KEY")).strip()
+        secret_env = str(data.get("secret_env", "HYPERAGENT_REALTIME_ASR_API_KEY")).strip()
         model = str(data.get("model", "qwen3-asr-flash-realtime")).strip()
         region = str(data.get("region", "cn-beijing")).strip()
         if provider != "qianwen_cloud":
@@ -2530,7 +2530,7 @@ class Store:
         self.save_video_understanding_profile({
             "id": "video-qianwen-omni", "name": "千问云视频理解",
             "base_url": "https://maas.qianwenaiapi.com/compatible-mode/v1",
-            "model": "qwen3.8-omni-flash", "api_key_env": "HYDROAGENT_QIANWEN_VIDEO_API_KEY", "is_active": False,
+            "model": "qwen3.8-omni-flash", "api_key_env": "HYPERAGENT_QIANWEN_VIDEO_API_KEY", "is_active": False,
         })
 
     def video_understanding_profile(self, profile_id: str) -> dict[str, Any]:
@@ -2605,7 +2605,7 @@ class Store:
         if existing["model"] == "qwen-long":
             changes["model"] = preset["model"]
             changes["name"] = preset["name"]
-        if existing["api_key_env"] == "HYDROAGENT_QWEN_OCR_API_KEY":
+        if existing["api_key_env"] == "HYPERAGENT_QWEN_OCR_API_KEY":
             env_in_use = self.conn.execute(
                 "SELECT 1 FROM ocr_profiles WHERE api_key_env = ? AND id != ? LIMIT 1",
                 (preset["api_key_env"], preset["id"]),

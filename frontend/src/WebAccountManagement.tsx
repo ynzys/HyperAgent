@@ -1,6 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
 import { api, type WebAccount, type WebManagedProject } from "./api";
-import { WebInvitationManagement } from "./WebInvitationManagement";
 import "./WebAuthGate.css";
 
 const statusLabel = (account: WebAccount) => account.status === "pending_email" ? "待邮箱验证" : account.status === "active" ? "正常" : account.status === "disabled" ? "已停用" : "删除处理中";
@@ -81,7 +80,7 @@ export function WebAccountManagement({ actorId, selectedAccountId, onSelectedAcc
     setBusy(true); setError(""); setMessage("");
     try {
       await api.webAuth.transferProjectOwner(project.id, target.id);
-      window.dispatchEvent(new CustomEvent("hydroagent:external-project-visibility-change", { detail: { visible: false } }));
+      window.dispatchEvent(new CustomEvent("hyperagent:external-project-visibility-change", { detail: { visible: false } }));
       setTransferConfirm(false); setRevision((value) => value + 1);
       setMessage(`项目“${project.display_name}”已转移给 ${accountLabel(target)}。`);
       try { await onChanged(); } catch { setError("归属已转移，请刷新工作区以更新项目列表。"); }
@@ -120,7 +119,6 @@ export function WebAccountManagement({ actorId, selectedAccountId, onSelectedAcc
         {transferConfirm && project && target && <form className="web-account-confirm" onSubmit={(event) => void transfer(event)}><p>确认将“{project.display_name}”从 {selected ? accountLabel(selected) : ""} 转移给 {accountLabel(target)}？</p><div className="web-account-actions"><button type="submit" className="web-auth-submit" disabled={busy}>{busy ? "转移中…" : "确认转移"}</button><button type="button" className="web-auth-secondary" disabled={busy} onClick={() => setTransferConfirm(false)}>取消</button></div></form>}
       </>}
     </section>
-    <WebInvitationManagement />
     {message && <p role="status" className="web-auth-message">{message}</p>}
     {error && <p role="alert" className="web-auth-error">{error}</p>}
   </section>;

@@ -56,3 +56,45 @@ it("starts and stops live speech from the composer microphone button", async () 
   fireEvent.click(await screen.findByRole("button", { name: "Stop live voice input" }));
   await waitFor(() => expect(stop).toHaveBeenCalledWith(false));
 });
+
+it("uses a temporary project-scoped speech session for a conversation draft", async () => {
+  vi.spyOn(api, "contextUsage").mockResolvedValue({});
+  const createDraftSpeechSession = vi.spyOn(api, "realtimeSpeechDraftSession").mockResolvedValue({
+    provider: "qianwen_cloud",
+    websocket_url: "ws://localhost/draft-speech",
+  });
+  const stop = vi.fn().mockResolvedValue(undefined);
+  vi.mocked(startRealtimeSpeech).mockImplementation(async (_conversationId, _callbacks, _signal, createSession) => {
+    await createSession?.();
+    return { stop };
+  });
+
+  render(<Composer
+    conversationId=""
+    project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+    queueCount={0}
+    archived={false}
+    runActive={false}
+    compacting={false}
+    cancelling={false}
+    canStop={false}
+    profiles={[]}
+    modelIdsByProfile={{}}
+    selectedProfileId=""
+    selectedModelId=""
+    contextCapabilityKey=""
+    modelSelectionDisabled={false}
+    conversationRevision="0"
+    projectPolicyVersion={0}
+    onSend={vi.fn()}
+    onCompact={vi.fn()}
+    onCancel={vi.fn()}
+    onModelSelect={vi.fn()}
+  />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Start live voice input" }));
+
+  await waitFor(() => expect(createDraftSpeechSession).toHaveBeenCalledWith("project-1", expect.stringMatching(/^(?:draft-.*|[0-9a-f-]{36})$/)));
+  expect(screen.getByRole("button", { name: "Stop live voice input" })).toBeInTheDocument();
+  expect(stop).not.toHaveBeenCalled();
+});

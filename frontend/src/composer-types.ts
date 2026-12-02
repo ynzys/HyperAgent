@@ -1,8 +1,9 @@
-import type { AgentMode, MessageAttachment } from "./api";
+import type { AgentMode, MessageAttachment, ProjectPermissionPreset } from "./api";
 
 export type ComposerSessionState = {
   draft: string;
   selectedMcpRefs: string[];
+  pendingDraftFiles?: File[];
   selectedAgent?: string | null;
   selectedAgents?: string[];
   agentMode?: AgentMode;
@@ -10,6 +11,7 @@ export type ComposerSessionState = {
   webResearchEnabled?: boolean;
   pendingImageAttachments?: MessageAttachment[];
   reasoningLevelOverride?: string;
+  permissionPreset?: ProjectPermissionPreset;
 };
 
 export type ComposerSessionUpdater = (updater: (current: ComposerSessionState) => ComposerSessionState) => void;

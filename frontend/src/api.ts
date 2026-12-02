@@ -4,7 +4,7 @@ import { iosBinaryFetch, iosBinaryGet, iosDownloadFile } from "./ios-http";
 
 const API = (import.meta.env[viteEnvName("API_URL")] as string | undefined) || (IS_WEB_MODE ? window.location.origin : `http://127.0.0.1:${import.meta.env.DEV ? PRODUCT.ports.developmentRuntime : PRODUCT.ports.installedRuntime}`);
 const IOS_CAPACITOR_ORIGIN = "capacitor://localhost";
-const IOS_CAPACITOR_ORIGIN_HEADER = "X-HydroAgent-Native-Origin";
+const IOS_CAPACITOR_ORIGIN_HEADER = "X-HyperAgent-Native-Origin";
 const IS_IOS_CAPACITOR_APP = import.meta.env[viteEnvName("IOS_APP")] === "true";
 let webCsrfToken: string | null = null;
 let webCsrfRequest: Promise<string> | null = null;
@@ -1119,7 +1119,7 @@ async function getRuntimeWriteToken() {
   return runtimeWriteTokenRequest;
 }
 
-export const ADMIN_ACTION_FEEDBACK_EVENT = "hydroagent:admin-action-feedback";
+export const ADMIN_ACTION_FEEDBACK_EVENT = "hyperagent:admin-action-feedback";
 export type AdminActionFeedbackKind = "saved" | "deleted" | "completed";
 
 function adminActionFeedbackKind(path: string, method: string, surface: "desktop" | "web-catalog" | "web-auth"): AdminActionFeedbackKind | null {
@@ -1197,7 +1197,7 @@ export type WebConversationSummary = {
 
 type WebAuthResponse = { account: WebAccount; csrf_token?: string } | { mfa_required: true; challenge_token: string };
 export type WebMfaEnrollment = { secret: string; recovery_codes: string[]; otpauth_uri: string };
-export type WebSmtpSettings = { host: string; port: number; tls: "implicit" | "starttls" | "none"; from_address: string; username: string; password_configured: boolean };
+export type WebSmtpSettings = { host: string; port: number; tls: "implicit" | "starttls" | "none"; from_address: string; username: string; password: string; password_configured: boolean };
 export type WebInvitation = {
   id: string;
   code_hint: string;
@@ -1250,7 +1250,7 @@ async function webSessionFetch(url: string, init?: RequestInit): Promise<Respons
   let csrf: string | null = null;
   if (method !== "GET") {
     csrf = await webAuth.csrf();
-    headers.set("X-HydroAgent-CSRF", csrf);
+    headers.set("X-HyperAgent-CSRF", csrf);
     if (!(init?.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   }
   const send = () => IS_IOS_CAPACITOR_APP && (init?.body instanceof Blob || init?.body instanceof FormData)
@@ -1263,7 +1263,7 @@ async function webSessionFetch(url: string, init?: RequestInit): Promise<Respons
       // The server rejected this request before mutation. Recover once from a rotated cookie.
       // A concurrent request may already have refreshed the cached token.
       if (webCsrfToken === csrf) webCsrfToken = null;
-      headers.set("X-HydroAgent-CSRF", await webAuth.csrf());
+      headers.set("X-HyperAgent-CSRF", await webAuth.csrf());
       return send();
     }
   }
@@ -1637,6 +1637,9 @@ export const api = {
   realtimeSpeechSession: (conversationId: string) => IS_WEB_MODE
     ? webCatalogRequest<RealtimeSpeechSession>(`/conversations/${encodeURIComponent(conversationId)}/realtime-speech-session`, { method: "POST" })
     : request<RealtimeSpeechSession>(`/conversations/${encodeURIComponent(conversationId)}/realtime-speech-session`, { method: "POST" }),
+  realtimeSpeechDraftSession: (projectId: string, draftId: string) => IS_WEB_MODE
+    ? webCatalogRequest<RealtimeSpeechSession>(`/projects/${encodeURIComponent(projectId)}/realtime-speech-draft-sessions/${encodeURIComponent(draftId)}`, { method: "POST" })
+    : request<RealtimeSpeechSession>(`/projects/${encodeURIComponent(projectId)}/realtime-speech-draft-sessions/${encodeURIComponent(draftId)}`, { method: "POST" }),
   realtimeSpeechStatus: (conversationId: string) => IS_WEB_MODE
     ? webCatalogRequest<RealtimeSpeechStatus>(`/conversations/${encodeURIComponent(conversationId)}/realtime-speech-status`)
     : request<RealtimeSpeechStatus>(`/conversations/${encodeURIComponent(conversationId)}/realtime-speech-status`),
@@ -1827,12 +1830,12 @@ export const api = {
     stream.onopen = () => {
       syncRequestedForDisconnect = false;
       onStatus?.("connected");
-      console.info("[HydroAgent] Billing/runtime event stream connected");
+      console.info("[HyperAgent] Billing/runtime event stream connected");
       handler({ kind: "workspace.sync" });
     };
     stream.onerror = () => {
       onStatus?.(stream.readyState === EventSource.CLOSED ? "disconnected" : "reconnecting");
-      console.warn("[HydroAgent] Billing/runtime event stream interrupted", { readyState: stream.readyState });
+      console.warn("[HyperAgent] Billing/runtime event stream interrupted", { readyState: stream.readyState });
       if (syncRequestedForDisconnect) return;
       syncRequestedForDisconnect = true;
       handler({ kind: "workspace.sync" });
@@ -1845,7 +1848,7 @@ export const api = {
           || (typeof parsed.project_id === "string" && parsed.kind.startsWith("workspace."))
           || parsed.kind === "billing.updated"
         )) {
-          if (parsed.kind === "billing.updated") console.info("[HydroAgent] Billing update event received by browser");
+          if (parsed.kind === "billing.updated") console.info("[HyperAgent] Billing update event received by browser");
           handler(parsed);
         }
       } catch {

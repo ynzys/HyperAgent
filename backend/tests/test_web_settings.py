@@ -51,7 +51,7 @@ def settings_client(tmp_path):
 
 
 def csrf(client):
-    return {"origin": ORIGIN, "x-hydroagent-csrf": client.get(f"{PREFIX}/auth/csrf").json()["csrf_token"]}
+    return {"origin": ORIGIN, "x-hyperagent-csrf": client.get(f"{PREFIX}/auth/csrf").json()["csrf_token"]}
 
 
 def login(client, identity, role="admin"):
@@ -188,7 +188,7 @@ def test_project_catalog_management_is_owner_scoped_for_ordinary_users(settings_
         projects[name] = project
 
     project_id = projects["alice"].id
-    state_root = Path(projects["alice"].canonical_path) / ".hydroagent"
+    state_root = Path(projects["alice"].canonical_path) / ".hyperagent"
     skill_root = state_root / "skills" / "team-skill"
     skill_root.mkdir(parents=True)
     (skill_root / "SKILL.md").write_text(
@@ -446,7 +446,7 @@ def test_web_schedule_outcomes_match_the_existing_task_ui(settings_client, tmp_p
 
 
 def test_all_legacy_inventory_routes_are_closed_in_web_mode(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYDROAGENT_DATA_DIR", str(tmp_path / "runtime"))
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "runtime"))
     import app.main as main
 
     monkeypatch.setattr(main, "WEB_MODE", True)
@@ -465,12 +465,12 @@ def test_web_startup_shares_credentials_between_im_and_settings_without_touching
     desktop.mkdir()
     desktop_env = desktop / ".env"
     desktop_env.write_text('DESKTOP_TEST="untouched"\n', encoding="utf-8")
-    child_env = {k: v for k, v in os.environ.items() if not k.startswith(("HYDROAGENT_", "HYPERAGENT_"))}
+    child_env = {k: v for k, v in os.environ.items() if not k.startswith(("HYPERAGENT_", "HYPERAGENT_"))}
     child_env.update({
-        "HYDROAGENT_MODE": "web", "HYDROAGENT_DATA_DIR": str(desktop),
-        "HYDROAGENT_WEB_DATA_DIR": str(tmp_path / "web"),
-        "HYDROAGENT_WEB_PROJECT_ROOT": str(tmp_path / "projects"),
-        "HYDROAGENT_WEB_PUBLIC_ORIGIN": ORIGIN, "HYDROAGENT_ENVIRONMENT": "development",
+        "HYPERAGENT_MODE": "web", "HYPERAGENT_DATA_DIR": str(desktop),
+        "HYPERAGENT_WEB_DATA_DIR": str(tmp_path / "web"),
+        "HYPERAGENT_WEB_PROJECT_ROOT": str(tmp_path / "projects"),
+        "HYPERAGENT_WEB_PUBLIC_ORIGIN": ORIGIN, "HYPERAGENT_ENVIRONMENT": "development",
     })
     code = """
 import asyncio
@@ -479,14 +479,14 @@ from app.env_store import LocalEnvStore
 assert main.local_env is main.WEB_ENV_STORE
 asyncio.run(main._save_im_feishu_channel('test', main.ImFeishuChannelRequest(
     name='Test', app_id='test-app', app_secret='im-test-secret', enabled=False)))
-main.WEB_ENV_STORE.set('HYDROAGENT_TEST_MODEL_KEY', 'model-test-secret')
-main.WEB_ENV_STORE.set('HYDROAGENT_WEB_SMTP_PASSWORD', 'smtp-test-secret')
-main.local_env.set('HYDROAGENT_TEST_IM_TOKEN', 'im-test-token')
+main.WEB_ENV_STORE.set('HYPERAGENT_TEST_MODEL_KEY', 'model-test-secret')
+main.WEB_ENV_STORE.set('HYPERAGENT_WEB_SMTP_PASSWORD', 'smtp-test-secret')
+main.local_env.set('HYPERAGENT_TEST_IM_TOKEN', 'im-test-token')
 reloaded = LocalEnvStore(main.local_env.path)
 assert reloaded.value(main._feishu_secret_env_name('test')) == 'im-test-secret'
-assert reloaded.value('HYDROAGENT_TEST_MODEL_KEY') == 'model-test-secret'
-assert reloaded.value('HYDROAGENT_WEB_SMTP_PASSWORD') == 'smtp-test-secret'
-assert reloaded.value('HYDROAGENT_TEST_IM_TOKEN') == 'im-test-token'
+assert reloaded.value('HYPERAGENT_TEST_MODEL_KEY') == 'model-test-secret'
+assert reloaded.value('HYPERAGENT_WEB_SMTP_PASSWORD') == 'smtp-test-secret'
+assert reloaded.value('HYPERAGENT_TEST_IM_TOKEN') == 'im-test-token'
 """
     result = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1],
                             env=child_env, capture_output=True, text=True, encoding="utf-8", timeout=60)

@@ -43,12 +43,16 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    public_key = os.environ.get("TAURI_UPDATER_PUBLIC_KEY", "").strip()
-    endpoint = os.environ.get("TAURI_UPDATER_ENDPOINT", "").strip()
-    if not public_key or not endpoint:
-        raise SystemExit("TAURI_UPDATER_PUBLIC_KEY and TAURI_UPDATER_ENDPOINT are required")
-
     document = json.loads(CONFIG.read_text(encoding="utf-8"))
+    configured_updater = document.get("plugins", {}).get("updater", {})
+    configured_endpoints = configured_updater.get("endpoints", [])
+    public_key = os.environ.get("TAURI_UPDATER_PUBLIC_KEY", "").strip() or str(configured_updater.get("pubkey", "")).strip()
+    endpoint = os.environ.get("TAURI_UPDATER_ENDPOINT", "").strip()
+    if not endpoint and configured_endpoints:
+        endpoint = str(configured_endpoints[0]).strip()
+    if not public_key or not endpoint:
+        raise SystemExit("The updater public key and endpoint must be configured in tauri.conf.json or the release environment")
+
     apply_product_identity(document, clamav_dir=args.clamav_dir)
     document["version"] = args.version
     plugins = document.setdefault("plugins", {})

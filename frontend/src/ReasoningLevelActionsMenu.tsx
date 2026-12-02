@@ -18,7 +18,7 @@ type ReasoningLevelActionsMenuProps = {
   onSaveAsTemplate: () => void;
 };
 
-const LEVELS_FILE_FORMAT = "hydroagent.reasoning-levels";
+const LEVELS_FILE_FORMAT = "hyperagent.reasoning-levels";
 const IS_MOBILE_APP = import.meta.env[viteEnvName("MOBILE_APP")] === "true";
 export function ReasoningLevelActionsMenu({ levels, provider, requestProtocol, templates, canManageTemplates, onImportTemplate, onImportLevels, onManageTemplates, onSaveAsTemplate }: ReasoningLevelActionsMenuProps) {
   const { t } = useI18n();

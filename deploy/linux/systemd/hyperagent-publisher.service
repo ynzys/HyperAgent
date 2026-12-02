@@ -1,0 +1,22 @@
+[Unit]
+Description=HyperAgent independent website publisher
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hyperagent-web
+Group=hyperagent-web
+EnvironmentFile=-/etc/hyperagent-web/web.env
+ExecStart=/opt/hyperagent-web/bin/hyperagent-publisher
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/hyperagent-web /var/log/hyperagent-web
+
+[Install]
+WantedBy=multi-user.target

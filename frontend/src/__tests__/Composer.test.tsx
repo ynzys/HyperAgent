@@ -27,6 +27,63 @@ const installedSkills: SkillCatalog = {
 describe("Composer conversation tool permissions", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it("uses the project default permission in a draft without offering a choice", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({
+      execution_backend: "local_shell",
+      filesystem_read: "interrupt",
+      filesystem_write: "interrupt",
+      execute: "interrupt",
+    });
+    const savePermission = vi.spyOn(api, "saveConversationPermissionPreset");
+    const onSend = vi.fn().mockResolvedValue(undefined);
+
+    function DraftComposer() {
+      const [sessionState, setSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [] });
+      return <Composer
+        conversationId=""
+        project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+        queueCount={0}
+        archived={false}
+        runActive={false}
+        compacting={false}
+        cancelling={false}
+        canStop={false}
+        profiles={[]}
+        modelIdsByProfile={{}}
+        selectedProfileId=""
+        selectedModelId=""
+        contextCapabilityKey=""
+        modelSelectionDisabled={false}
+        conversationRevision="0"
+        projectPolicyVersion={0}
+        sessionState={sessionState}
+        onSessionStateChange={(update) => setSessionState(update)}
+        onSend={onSend}
+        onCompact={vi.fn().mockResolvedValue(undefined)}
+        onCancel={vi.fn()}
+        onModelSelect={vi.fn().mockResolvedValue(undefined)}
+      />;
+    }
+
+    render(<DraftComposer />);
+
+    expect(screen.getByRole("button", { name: "Start live voice input" })).toBeEnabled();
+    const permissionButton = await screen.findByRole("button", { name: "This chat's tool permission: Project default: Controlled access" });
+    expect(permissionButton).toBeEnabled();
+    fireEvent.click(permissionButton);
+    expect(screen.getByText("This draft and the conversation created from it use the project’s current default permission.")).toBeInTheDocument();
+    expect(screen.queryByRole("menuitemradio")).not.toBeInTheDocument();
+    expect(savePermission).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use the draft settings" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith(
+      "Use the draft settings", undefined, undefined, undefined, undefined, undefined, undefined, [], "controlled",
+    ));
+  });
+
   it("persists complete conversation permission presets from the composer menu", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
 
@@ -550,6 +607,46 @@ describe("Composer image attachments", () => {
     expect(upload).toHaveBeenCalledWith("conversation-1", file);
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("", [], [attachment]));
+  });
+
+  it("keeps files local in a project draft until the first message is sent", async () => {
+    const upload = vi.spyOn(api, "uploadFileAttachment");
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    const file = new File(["notes"], "notes.txt", { type: "text/plain" });
+
+    render(<Composer
+      conversationId=""
+      project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+      queueCount={0}
+      archived={false}
+      runActive={false}
+      compacting={false}
+      cancelling={false}
+      canStop={false}
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId=""
+      selectedModelId=""
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      onSend={onSend}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    fireEvent.change(document.querySelector(".composer-image-input") as HTMLInputElement, { target: { files: [file] } });
+
+    expect(await screen.findByText("notes.txt")).toBeInTheDocument();
+    expect(upload).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Summarize this file" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+    expect(onSend.mock.calls[0]?.[0]).toBe("Summarize this file");
+    expect(onSend.mock.calls[0]?.[7]).toEqual([file]);
   });
 
   it("accepts iPhone HEIC images even when iOS reports a generic file MIME type", async () => {

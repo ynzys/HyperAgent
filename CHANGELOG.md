@@ -1,10 +1,13 @@
 # Changelog
 
-All notable changes to HydroAgent are tracked here.
+This changelog retains HydroAgent release history and records HyperAgent changes separately.
 
 This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
+
+- Establish HyperAgent as an independently installed product with its own bundle IDs, user data paths, runtime ports, Linux service names, download prefix, and updater signing key.
+- Separate desktop, Web, Android, iOS, and website release assets under the HyperAgent OSS prefix.
 
 ## [0.2.103] - 2026-12-01（macOS Intel、Apple Silicon）
 

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { startRealtimeSpeech, type RealtimeSpeechConnection } from "./realtime-speech";
+import { startRealtimeSpeech, type RealtimeSpeechCallbacks, type RealtimeSpeechConnection } from "./realtime-speech";
 
 type VoicePhase = "idle" | "requesting-microphone" | "starting" | "recording" | "stopping";
 type VoiceSession = {
-  conversationId: string;
+  resourceKey: string;
   cancelled: boolean;
   released: boolean;
   abortController: AbortController;
@@ -16,6 +16,8 @@ export function useRealtimeVoiceInput(
   onText: (text: string) => void,
   onError: (message: string) => void,
   checkAvailability = false,
+  projectId?: string | null,
+  draftId = "",
 ) {
   const [phase, setPhase] = useState<VoicePhase>("idle");
   const [interim, setInterim] = useState("");
@@ -23,15 +25,16 @@ export function useRealtimeVoiceInput(
   const sessionRef = useRef<VoiceSession | null>(null);
   const callbacks = useRef({ onText, onError });
   callbacks.current = { onText, onError };
+  const resourceKey = conversationId || (projectId ? `draft:${projectId}:${draftId}` : null);
 
   const start = useCallback(async () => {
-    if (!conversationId || sessionRef.current) return;
-    const session: VoiceSession = { conversationId, cancelled: false, released: false, abortController: new AbortController(), connection: null };
+    if (!resourceKey || sessionRef.current) return;
+    const session: VoiceSession = { resourceKey, cancelled: false, released: false, abortController: new AbortController(), connection: null };
     sessionRef.current = session;
     setPhase("requesting-microphone");
     setInterim("");
     try {
-      const connection = await startRealtimeSpeech(conversationId, {
+      const speechCallbacks: RealtimeSpeechCallbacks = {
         onInterim: (text) => { if (sessionRef.current === session && !session.cancelled) setInterim(text); },
         onConnecting: () => { if (sessionRef.current === session && !session.cancelled) setPhase("starting"); },
         onFinal: (text) => {
@@ -40,7 +43,10 @@ export function useRealtimeVoiceInput(
         onError: (message) => {
           if (sessionRef.current === session && !session.cancelled) callbacks.current.onError(message);
         },
-      }, session.abortController.signal);
+      };
+      const connection = conversationId
+        ? await startRealtimeSpeech(conversationId, speechCallbacks, session.abortController.signal)
+        : await startRealtimeSpeech("", speechCallbacks, session.abortController.signal, () => api.realtimeSpeechDraftSession(projectId!, draftId));
       session.connection = connection;
       if (sessionRef.current !== session || session.cancelled) {
         await connection.stop(true);
@@ -64,7 +70,7 @@ export function useRealtimeVoiceInput(
         setInterim("");
       }
     }
-  }, [conversationId]);
+  }, [conversationId, projectId, draftId, resourceKey]);
 
   const stop = useCallback(async (cancel = false) => {
     const session = sessionRef.current;
@@ -107,7 +113,7 @@ export function useRealtimeVoiceInput(
       if (session.connection) void session.connection.stop(true);
       sessionRef.current = null;
     };
-  }, [conversationId]);
+  }, [resourceKey]);
 
   return { available, phase, interim, start, stop };
 }

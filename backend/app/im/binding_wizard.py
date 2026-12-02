@@ -149,7 +149,7 @@ class ImBindingWizard:
             for project in projects
         }
         self._states[endpoint.key] = state
-        lines = ["此飞书聊天尚未绑定 HydroAgent 会话。请选择一个活动项目："]
+        lines = ["此飞书聊天尚未绑定 HyperAgent 会话。请选择一个活动项目："]
         lines.append("")
         lines.extend(
             self._choice_line(index, item.display_name)
@@ -167,7 +167,7 @@ class ImBindingWizard:
             state.step = "project_name"
             await self._reply(
                 state.endpoint,
-                "请输入新项目的目录名称（最多 80 个字符）。目录会创建在本机 HydroAgent 数据目录的 "
+                "请输入新项目的目录名称（最多 80 个字符）。目录会创建在本机 HyperAgent 数据目录的 "
                 "im-projects 下；不能输入路径。名称不能包含 \\/:*?\"<>| 等特殊字符，输入取消、cancel 或 c 可退出。",
             )
             return {"wizard": "project_name"}
@@ -212,7 +212,7 @@ class ImBindingWizard:
             if resolved_project_root.parent != state_root or resolved_project_root.name != "im-projects":
                 await self._reply(
                     state.endpoint,
-                    "IM 项目目录指向了数据目录之外的位置，出于安全原因无法创建。请检查本机 HydroAgent 数据目录。",
+                    "IM 项目目录指向了数据目录之外的位置，出于安全原因无法创建。请检查本机 HyperAgent 数据目录。",
                 )
                 return {"wizard": "project_name", "invalid_choice": True}
             project_path = resolved_project_root / name
@@ -318,9 +318,9 @@ class ImBindingWizard:
             return {"wizard": "failed"}
         self._states.pop(state.endpoint.key, None)
         if result.get("join_status") == "failed":
-            text = "绑定已完成，但加入时上下文摘要未能投递。请在 HydroAgent 桌面端查看并重试。"
+            text = "绑定已完成，但加入时上下文摘要未能投递。请在 HyperAgent 桌面端查看并重试。"
         else:
-            text = "绑定已完成。此 IM 聊天与所选 HydroAgent 会话现在共享消息和 Agent 回复。"
+            text = "绑定已完成。此 IM 聊天与所选 HyperAgent 会话现在共享消息和 Agent 回复。"
         await self._reply(state.endpoint, text)
         return {"wizard": "bound", "conversation_id": state.conversation_id}
 

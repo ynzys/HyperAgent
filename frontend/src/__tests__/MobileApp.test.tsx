@@ -169,7 +169,7 @@ describe("MobileApp", () => {
     mobileUpdaterMocks.getInstalledAndroidAppInfo.mockResolvedValue({ version: "0.2.75", versionCode: 20075, updatesEnabled: true });
     mobileUpdaterMocks.checkForAndroidUpdate.mockResolvedValue({
       version: "0.2.75", versionCode: 20075, updatesEnabled: true, available: true,
-      latestVersion: "0.2.76", latestVersionCode: 20076, downloadUrl: "HydroAgentApp.apk", sha256: "a".repeat(64), size: 1024,
+      latestVersion: "0.2.76", latestVersionCode: 20076, downloadUrl: "HyperAgentApp.apk", sha256: "a".repeat(64), size: 1024,
     });
     mobileUpdaterMocks.downloadAndInstallAndroidUpdate.mockResolvedValue(undefined);
     render(<I18nProvider><MobileApp /></I18nProvider>);
@@ -179,7 +179,7 @@ describe("MobileApp", () => {
     fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
     expect(await screen.findByText("发现新版本 0.2.76。", { selector: "p" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "下载并升级" }));
-    await waitFor(() => expect(mobileUpdaterMocks.downloadAndInstallAndroidUpdate).toHaveBeenCalledWith(expect.objectContaining({ downloadUrl: "HydroAgentApp.apk" })));
+    await waitFor(() => expect(mobileUpdaterMocks.downloadAndInstallAndroidUpdate).toHaveBeenCalledWith(expect.objectContaining({ downloadUrl: "HyperAgentApp.apk" })));
     expect(await screen.findByText("安装程序已打开，请确认安装。", { selector: "p" })).toBeInTheDocument();
   });
 
@@ -253,7 +253,7 @@ describe("MobileApp", () => {
     const transcribe = vi.spyOn(api, "transcribeVoiceInput");
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    const input = await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    const input = await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
     fireEvent.change(input, { target: { value: "已有文字" } });
     const button = await screen.findByRole("button", { name: "按住开始实时语音" });
     await waitFor(() => expect(api.realtimeSpeechStatus).toHaveBeenCalledWith(secondConversation.id));
@@ -275,7 +275,7 @@ describe("MobileApp", () => {
     prepareApi();
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
 
     await waitFor(() => expect(screen.getByRole("button", { name: "请先在设置中启用千问云实时语音" })).toBeDisabled());
   });
@@ -285,7 +285,7 @@ describe("MobileApp", () => {
     vi.mocked(startRealtimeSpeech).mockClear();
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    const input = await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    const input = await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
     fireEvent.pointerDown(input, { pointerId: 1, button: 0, isPrimary: true, clientX: 30, clientY: 30 });
     if (gesture === "tap") fireEvent.pointerUp(input, { pointerId: 1 });
     if (gesture === "move") fireEvent.pointerMove(input, { pointerId: 1, clientX: 60, clientY: 30 });
@@ -311,7 +311,7 @@ describe("MobileApp", () => {
     mobileUpdaterMocks.getInstalledAndroidAppInfo.mockResolvedValue({ version: "0.2.75", versionCode: 20075, updatesEnabled: true });
     mobileUpdaterMocks.checkForAndroidUpdate.mockResolvedValue({
       version: "0.2.75", versionCode: 20075, updatesEnabled: true, available: true,
-      latestVersion: "0.2.76", latestVersionCode: 20076, downloadUrl: "HydroAgentApp.apk", sha256: "a".repeat(64), size: 1024,
+      latestVersion: "0.2.76", latestVersionCode: 20076, downloadUrl: "HyperAgentApp.apk", sha256: "a".repeat(64), size: 1024,
     });
     mobileUpdaterMocks.downloadAndInstallAndroidUpdate.mockResolvedValue(undefined);
     render(<I18nProvider><MobileApp /></I18nProvider>);
@@ -320,7 +320,7 @@ describe("MobileApp", () => {
     fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
     expect(await screen.findByText("发现新版本 0.2.76。", { selector: "p" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "下载并升级" }));
-    await waitFor(() => expect(mobileUpdaterMocks.downloadAndInstallAndroidUpdate).toHaveBeenCalledWith(expect.objectContaining({ downloadUrl: "HydroAgentApp.apk" })));
+    await waitFor(() => expect(mobileUpdaterMocks.downloadAndInstallAndroidUpdate).toHaveBeenCalledWith(expect.objectContaining({ downloadUrl: "HyperAgentApp.apk" })));
     expect(await screen.findByText("安装程序已打开，请确认安装。", { selector: "p" })).toBeInTheDocument();
   });
 
@@ -424,7 +424,7 @@ describe("MobileApp", () => {
     const send = vi.spyOn(api, "send").mockImplementation(() => new Promise(() => {}));
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    const input = await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    const input = await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
     fireEvent.change(input, { target: { value: "zhongwen" } });
     fireEvent.compositionStart(input);
     fireEvent.keyDown(input, { key: "Enter", isComposing: true });
@@ -487,7 +487,7 @@ describe("MobileApp", () => {
     const reasoningPicker = await screen.findByRole("combobox", { name: "推理强度" });
     expect(reasoningPicker).toHaveDisplayValue("Low");
     fireEvent.change(reasoningPicker, { target: { value: "high" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "发送消息给HydroAgent" }), { target: { value: "Think carefully" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "发送消息给HyperAgent" }), { target: { value: "Think carefully" } });
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
 
     expect(send).toHaveBeenCalledWith(conversation.id, "Think carefully", [], [], undefined, undefined, "high", false);
@@ -551,7 +551,7 @@ describe("MobileApp", () => {
     const currentReasoningPicker = screen.getByRole("combobox", { name: "推理强度" });
     fireEvent.change(currentReasoningPicker, { target: { value: "" } });
     expect(currentReasoningPicker).toHaveDisplayValue("默认思考");
-    fireEvent.change(screen.getByRole("textbox", { name: "发送消息给HydroAgent" }), { target: { value: "Use API default" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "发送消息给HyperAgent" }), { target: { value: "Use API default" } });
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
     expect(send).toHaveBeenCalledWith(readyConversation.id, "Use API default", [], [], undefined, undefined, undefined, true);
   });
@@ -636,7 +636,7 @@ describe("MobileApp", () => {
     vi.spyOn(api, "send").mockImplementation(() => new Promise(() => {}));
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
     fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(["ok"], "good.txt", { type: "text/plain" }), new File(["bad"], "bad.txt", { type: "text/plain" })] } });
     await act(async () => {});
     expect(screen.getByRole("button", { name: "发送消息" })).toBeDisabled();
@@ -682,11 +682,11 @@ describe("MobileApp", () => {
     const attachment = { id: "upload-a", original_name: "a.txt", media_type: "text/plain", byte_size: 1, kind: "file", width: null, height: null, created_at: "now" } as const;
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
     fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(["a"], "a.txt", { type: "text/plain" })] } });
     fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
     fireEvent.click(await screen.findByRole("button", { name: /Other ready/ }));
-    await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
     fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(["b"], "b.txt", { type: "text/plain" })] } });
     await act(async () => { resolveFirst(attachment); });
     expect(screen.getByText("正在上传...")).toBeInTheDocument();
@@ -702,7 +702,7 @@ describe("MobileApp", () => {
     vi.spyOn(api, "runtimeEvents").mockImplementation((handler) => { push = handler; return { close: vi.fn() }; });
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    const input = await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    const input = await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
     fireEvent.change(input, { target: { value: "Unsent draft" } });
     const renamed = { ...secondConversation, title: "Renamed on Web" };
     vi.mocked(api.projects).mockResolvedValue([{ ...project, display_name: "Renamed project" }]);
@@ -723,12 +723,12 @@ describe("MobileApp", () => {
     vi.spyOn(api, "runtimeEvents").mockImplementation((handler) => { push = handler; return { close: vi.fn() }; });
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
     vi.mocked(api.conversations).mockResolvedValue([firstConversation]);
     vi.mocked(api.conversation).mockRejectedValue(new ApiError("Gone", null, 404));
     act(() => push({ kind: "workspace.catalog.changed", project_id: project.id, conversation_id: secondConversation.id }));
     await screen.findByText("当前会话已被归档或删除，会话列表已同步。");
-    expect(screen.queryByRole("textbox", { name: "发送消息给HydroAgent" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "发送消息给HyperAgent" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Ready chat/ })).not.toBeInTheDocument();
     vi.mocked(api.projects).mockResolvedValue([]);
     vi.spyOn(api, "project").mockRejectedValue(new ApiError("Gone", null, 404));
@@ -819,11 +819,11 @@ describe("MobileApp", () => {
 
   it("refreshes the current folder and goes back through preview, parent folder and chat list", async () => {
     prepareApi();
-    vi.spyOn(api, "tree").mockImplementation(async (_id, path) => ({ items: path ? [{ name: "photo.png", path: "folder/photo.png", kind: "file" }] : [{ name: "folder", path: "folder", kind: "directory" }, { name: ".hydroagent", path: ".hydroagent", kind: "directory" }] }) as never);
+    vi.spyOn(api, "tree").mockImplementation(async (_id, path) => ({ items: path ? [{ name: "photo.png", path: "folder/photo.png", kind: "file" }] : [{ name: "folder", path: "folder", kind: "directory" }, { name: ".hyperagent", path: ".hyperagent", kind: "directory" }] }) as never);
     render(<I18nProvider><MobileApp /></I18nProvider>);
     await screen.findByRole("button", { name: /Ready chat/ });
     fireEvent.click(screen.getByRole("button", { name: /^文件$/ }));
-    expect(screen.queryByRole("button", { name: ".hydroagent" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: ".hyperagent" })).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "folder" }));
     await screen.findByRole("button", { name: "photo.png" });
     const list = document.querySelector(".mobile-file-list")!;
@@ -833,12 +833,12 @@ describe("MobileApp", () => {
     await waitFor(() => expect(list).toHaveAttribute("aria-busy", "false"));
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
     fireEvent.click(screen.getByRole("button", { name: "photo.png" }));
-    fireEvent(window, new Event("hydroagent:back", { cancelable: true }));
+    fireEvent(window, new Event("hyperagent:back", { cancelable: true }));
     expect(screen.getByRole("button", { name: "photo.png" })).toBeInTheDocument();
-    fireEvent(window, new Event("hydroagent:back", { cancelable: true }));
+    fireEvent(window, new Event("hyperagent:back", { cancelable: true }));
     await waitFor(() => expect(api.tree).toHaveBeenLastCalledWith(project.id, ""));
     await screen.findByRole("button", { name: "folder" });
-    fireEvent(window, new Event("hydroagent:back", { cancelable: true }));
+    fireEvent(window, new Event("hyperagent:back", { cancelable: true }));
     expect(screen.getByRole("button", { name: /Ready chat/ })).toBeInTheDocument();
   });
 
@@ -952,7 +952,7 @@ describe("MobileApp", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
     fireEvent.click(await screen.findByRole("button", { name: "会话操作" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "修改会话名称" }));
-    const modalBack = new Event("hydroagent:back", { cancelable: true });
+    const modalBack = new Event("hyperagent:back", { cancelable: true });
     fireEvent(window, modalBack);
     expect(modalBack.defaultPrevented).toBe(true);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -965,15 +965,15 @@ describe("MobileApp", () => {
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
     fireEvent.click(screen.getByRole("button", { name: /^文件$/ }));
     fireEvent.click(await screen.findByRole("button", { name: "photo.png" }));
-    fireEvent(window, new Event("hydroagent:back", { cancelable: true }));
+    fireEvent(window, new Event("hyperagent:back", { cancelable: true }));
     expect(screen.getByRole("button", { name: "photo.png" })).toBeInTheDocument();
     vi.mocked(api.tree).mockClear();
     const files = document.querySelector(".mobile-file-list")!;
     touch(files, "touchstart", 150, 100); touch(files, "touchmove", 150, 260); touch(files, "touchend", 150, 260);
     await waitFor(() => expect(api.tree).toHaveBeenCalledWith(project.id, ""));
-    fireEvent(window, new Event("hydroagent:back", { cancelable: true }));
+    fireEvent(window, new Event("hyperagent:back", { cancelable: true }));
     expect(await screen.findByRole("button", { name: /Ready chat/ })).toBeInTheDocument();
-    const rootBack = new Event("hydroagent:back", { cancelable: true });
+    const rootBack = new Event("hyperagent:back", { cancelable: true });
     fireEvent(window, rootBack);
     expect(rootBack.defaultPrevented).toBe(false);
   });
@@ -1075,12 +1075,12 @@ describe("MobileApp", () => {
     vi.mocked(api.conversation).mockImplementation(async (id) => baseDetail(id === created.id ? created : secondConversation));
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
     fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
     fireEvent.click(await screen.findByRole("button", { name: "新建会话" }));
     await waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(project.id, { title: "新对话" }));
     await waitFor(() => expect(api.conversation).toHaveBeenCalledWith(created.id));
-    expect(await screen.findByRole("textbox", { name: "发送消息给HydroAgent" })).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "发送消息给HyperAgent" })).toBeInTheDocument();
     expect(screen.queryByText("请先选择模型")).not.toBeInTheDocument();
   });
 
@@ -1095,7 +1095,7 @@ describe("MobileApp", () => {
       .mockResolvedValueOnce({ default_model: { model_profile_id: gemini.id, model_id: gemini.model } });
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
     fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
     fireEvent.click(screen.getByRole("button", { name: "设置" }));
     fireEvent.click(screen.getByRole("button", { name: "模型" }));
@@ -1130,7 +1130,7 @@ describe("MobileApp", () => {
     const saveDefault = vi.spyOn(api.webAuth, "saveDefaultModel");
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
     fireEvent.click(screen.getByRole("button", { name: "当前模型：gemini-model" }));
     fireEvent.click(await screen.findByRole("button", { name: /deepseek-flash DeepSeek/ }));
     await waitFor(() => expect(update).toHaveBeenCalledWith(secondConversation.id, { model_profile_id: deepseek.id, model_id: deepseek.model }));
@@ -1139,12 +1139,12 @@ describe("MobileApp", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
     fireEvent.click(await screen.findByRole("button", { name: /Running chat/ }));
-    await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
     expect(screen.getByRole("button", { name: "当前模型：deepseek-flash" })).toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
     expect(screen.getByRole("button", { name: "当前模型：deepseek-flash" })).toBeInTheDocument();
   });
 
@@ -1164,7 +1164,7 @@ describe("MobileApp", () => {
     vi.spyOn(api, "send").mockReturnValue(new Promise((resolve) => { resolveSend = resolve; }));
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    const input = await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    const input = await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
     fireEvent.change(input, { target: { value: "Only for ready chat" } });
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
     fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
@@ -1172,7 +1172,7 @@ describe("MobileApp", () => {
     await screen.findByText("Running chat", { selector: ".mobile-topbar-title strong" });
     await act(async () => resolveSend({ message: { ...message, id: "sent", role: "user", content: "Only for ready chat" }, run: { id: "new-run", status: "running", trigger_message_id: "sent", sequence: 1 } as Run, queued: false }));
     expect(document.querySelector(".mobile-transcript")).not.toHaveTextContent("Only for ready chat");
-    expect(screen.getByRole("textbox", { name: "发送消息给HydroAgent" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "发送消息给HyperAgent" })).toBeDisabled();
   });
 
   it("shows connection feedback above the composer without hiding the reply", async () => {
@@ -1200,7 +1200,7 @@ describe("MobileApp", () => {
     await screen.findByRole("button", { name: "停止回复" });
     vi.spyOn(api, "conversation").mockResolvedValue({ ...baseDetail(firstConversation), conversation: { ...firstConversation, active_run_status: null }, runs: [] });
     act(() => [...listeners].forEach((listener) => listener({ kind: "error", sequence: 1, payload: { message: "Model failed" } })));
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "发送消息给HydroAgent" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "发送消息给HyperAgent" })).toBeEnabled());
     expect(screen.getByRole("alert")).toHaveTextContent("Model failed");
   });
 
@@ -1209,12 +1209,12 @@ describe("MobileApp", () => {
     vi.spyOn(api, "send").mockRejectedValue(new ApiError("Authentication required", null, 401));
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
-    const input = await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    const input = await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
     fireEvent.change(input, { target: { value: "Keep my draft" } });
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("登录状态已失效");
     expect(await screen.findByLabelText("账号")).toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: "发送消息给HydroAgent" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "发送消息给HyperAgent" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Ready chat/ })).not.toBeInTheDocument();
   });
 
@@ -1242,7 +1242,7 @@ describe("MobileApp", () => {
     expect(document.querySelector(".mobile-transcript")).not.toHaveTextContent("Unique replyUnique reply");
     vi.spyOn(api, "conversation").mockRejectedValue(new Error("Offline"));
     act(() => [...listeners].forEach((listener) => listener({ kind: "completed", sequence: 2, payload: {} })));
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "发送消息给HydroAgent" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "发送消息给HyperAgent" })).toBeEnabled());
     expect(screen.getByText("Unique reply")).toBeInTheDocument();
   });
 
@@ -1253,11 +1253,11 @@ describe("MobileApp", () => {
     expect(await screen.findByRole("button", { name: /Running chat/ })).toBeInTheDocument();
     expect(screen.getAllByText("会话").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: /Running chat/ }));
-    expect(await screen.findByRole("textbox", { name: "发送消息给HydroAgent" })).toBeDisabled();
+    expect(await screen.findByRole("textbox", { name: "发送消息给HyperAgent" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
 
-    expect(await screen.findByRole("textbox", { name: "发送消息给HydroAgent" })).toBeEnabled();
+    expect(await screen.findByRole("textbox", { name: "发送消息给HyperAgent" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
     fireEvent.click(screen.getAllByRole("button", { name: "设置" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "English" }));

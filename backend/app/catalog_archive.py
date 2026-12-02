@@ -113,7 +113,7 @@ def install_catalog_archive(
     *,
     require_existing: bool = False,
 ):
-    with tempfile.TemporaryDirectory(prefix="hydroagent-catalog-upload-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="hyperagent-catalog-upload-") as temporary:
         staging = Path(temporary)
         source = extract_catalog_archive(data, staging / "extracted", manifest_name)
         descriptor = manager._parse_directory(source, scope, require_directory_name_match=False)

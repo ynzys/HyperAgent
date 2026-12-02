@@ -71,7 +71,7 @@ def validate_audio_video(path: Path, original_name: str) -> tuple[str, int]:
 
 
 def _resolve_ffmpeg() -> str | None:
-    configured = os.environ.get("HYDROAGENT_FFMPEG_PATH")
+    configured = os.environ.get("HYPERAGENT_FFMPEG_PATH")
     if configured:
         return configured
     discovered = shutil.which("ffmpeg")

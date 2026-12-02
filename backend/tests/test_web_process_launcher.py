@@ -45,7 +45,7 @@ def test_web_process_has_no_console_and_survives_launcher_exit(tmp_path, shell):
         "    pathlib.Path('probe.tmp').write_text(json.dumps({\n"
         "        'console': ctypes.windll.kernel32.GetConsoleWindow(),\n"
         "        'pid': os.getpid(), 'args': sys.argv[1:], 'cwd': os.getcwd(),\n"
-        "        'environment': os.environ['HYDROAGENT_LAUNCH_PROBE'],\n"
+        "        'environment': os.environ['HYPERAGENT_LAUNCH_PROBE'],\n"
         "    }), encoding='utf-8')\n"
         "    pathlib.Path('probe.tmp').replace('probe.json')\n"
         "    time.sleep(60)\n",
@@ -64,7 +64,7 @@ def test_web_process_has_no_console_and_survives_launcher_exit(tmp_path, shell):
         "$ast = [System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$null)\n"
         "$function = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Start-WebProcess' }, $true)\n"
         ". ([scriptblock]::Create($function.Extent.Text))\n"
-        "$env:HYDROAGENT_LAUNCH_PROBE = 'inherited'\n"
+        "$env:HYPERAGENT_LAUNCH_PROBE = 'inherited'\n"
         f"Start-WebProcess -FilePath $python -ArgumentList @({quote(child)}, 'two words', '中文', 'literal&value') "
         f"-WorkingDirectory {quote(work)} -RedirectStandardOutput {quote(stdout)} "
         f"-RedirectStandardError {quote(stderr)} | ConvertTo-Json -Compress\n",

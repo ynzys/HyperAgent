@@ -106,7 +106,7 @@ class AttachmentService:
         if self.store.attachment_bytes_for_conversation(conversation_id) + byte_size > MAX_CONVERSATION_ATTACHMENT_BYTES:
             raise InvalidFile("This conversation has reached its 2 GiB attachment limit")
         if self.store.total_attachment_bytes() + byte_size > MAX_GLOBAL_ATTACHMENT_BYTES:
-            raise InvalidFile("HydroAgent storage has reached its 10 GiB attachment limit")
+            raise InvalidFile("HyperAgent storage has reached its 10 GiB attachment limit")
         attachment_id = str(uuid4())
         extension = Path(safe_name).suffix.lower()
         storage_key = self.storage.write_file(attachment_id, extension, source)
@@ -143,7 +143,7 @@ class AttachmentService:
         if self.store.attachment_bytes_for_conversation(conversation_id) + byte_size > MAX_CONVERSATION_ATTACHMENT_BYTES:
             raise InvalidFile("This conversation has reached its 2 GiB attachment limit")
         if self.store.total_attachment_bytes() + byte_size > MAX_GLOBAL_ATTACHMENT_BYTES:
-            raise InvalidFile("HydroAgent storage has reached its 10 GiB attachment limit")
+            raise InvalidFile("HyperAgent storage has reached its 10 GiB attachment limit")
         attachment_id = str(uuid4())
         extension = Path(safe_name).suffix.lower()
         storage_key = self.storage.write_file(attachment_id, extension, source)

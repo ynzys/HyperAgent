@@ -14,10 +14,10 @@ def verify(ipa: str, version: str, api_origin: str) -> None:
         executable = archive.read(app + info["CFBundleExecutable"])
 
     expected = {
-        "CFBundleIdentifier": "com.hydroagent.mobile",
+        "CFBundleIdentifier": "com.hyperagent.mobile",
         "CFBundleShortVersionString": version,
         "MinimumOSVersion": "16.4",
-        "HydroAgentAPIOrigin": api_origin,
+        "HyperAgentAPIOrigin": api_origin,
         "WKAppBoundDomains": ["localhost", urlsplit(api_origin).hostname],
     }
     for key, value in expected.items():
@@ -25,9 +25,9 @@ def verify(ipa: str, version: str, api_origin: str) -> None:
             raise SystemExit(f"Invalid {key} in IPA: expected {value!r}, got {info.get(key)!r}")
     if config.get("plugins", {}).get("CapacitorHttp", {}).get("enabled") is not True:
         raise SystemExit("Capacitor HTTP is required by the iOS app.")
-    if "HydroAgentTransfers" not in config.get("packageClassList", []):
-        raise SystemExit("HydroAgentTransfers is missing from the native plugin registration list.")
-    if b"HydroAgentTransfers" not in executable:
+    if "HyperAgentTransfers" not in config.get("packageClassList", []):
+        raise SystemExit("HyperAgentTransfers is missing from the native plugin registration list.")
+    if b"HyperAgentTransfers" not in executable:
         raise SystemExit("Native file transfers are missing from the IPA.")
     if not any(
         entry.get("NSPrivacyAccessedAPIType") == "NSPrivacyAccessedAPICategoryFileTimestamp"
@@ -35,7 +35,7 @@ def verify(ipa: str, version: str, api_origin: str) -> None:
         for entry in privacy.get("NSPrivacyAccessedAPITypes", [])
     ):
         raise SystemExit("The IPA is missing the Filesystem privacy declaration.")
-    print(f"Verified HydroAgent iOS {version} IPA configuration and privacy manifest.")
+    print(f"Verified HyperAgent iOS {version} IPA configuration and privacy manifest.")
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .product import DATA_DIR_NAME, PORTS, env
 from .tooling import ToolBinding, ToolBundle
 
-logger = logging.getLogger("hydroagent.publishing")
+logger = logging.getLogger("hyperagent.publishing")
 PROTOCOL = 1
 
 
@@ -45,7 +45,7 @@ def source_environment() -> str:
     if explicit in valid:
         return explicit
     if explicit and explicit not in {"development", "installed", "test"}:
-        raise ValueError("HYDROAGENT_ENVIRONMENT must identify a supported development or installed environment")
+        raise ValueError("HYPERAGENT_ENVIRONMENT must identify a supported development or installed environment")
     if explicit == "test":
         explicit = "development"
     if env("MODE", "desktop") == "web":
@@ -126,7 +126,7 @@ class PublisherClient:
     def status(self) -> dict[str, Any]:
         result = self._request("/_publisher/status", timeout=1)
         expected_root = hashlib.sha256(str(self.root).encode()).hexdigest()
-        if result.get("service") != "hydroagent-publisher" or result.get("protocol") != PROTOCOL or result.get("root") != expected_root:
+        if result.get("service") != "hyperagent-publisher" or result.get("protocol") != PROTOCOL or result.get("root") != expected_root:
             raise RuntimeError(f"Port {self.port} belongs to a different or incompatible service")
         return result
 
@@ -151,7 +151,7 @@ class PublisherClient:
         except (OSError, ValueError, RuntimeError):
             pass
         if env("PUBLISH_SUPERVISED", "0") == "1":
-            raise RuntimeError("Publisher is supervised by systemd; inspect hydroagent-publisher.service")
+            raise RuntimeError("Publisher is supervised by systemd; inspect hyperagent-publisher.service")
         with startup_lock(self.root):
             try:
                 return self.status()
@@ -364,7 +364,7 @@ def create_publishing_bundle(publisher: PublisherClient, project_root: Path, pro
 def admin_main() -> None:
     import argparse
     from .product import resolve_state_root
-    parser = argparse.ArgumentParser(description="Manage the shared HydroAgent publisher (independent of host lifecycle)")
+    parser = argparse.ArgumentParser(description="Manage the shared HyperAgent publisher (independent of host lifecycle)")
     parser.add_argument("action", choices=("start", "status", "stop"))
     args = parser.parse_args()
     client = get_local_publisher(resolve_state_root())

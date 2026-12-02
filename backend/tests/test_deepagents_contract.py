@@ -1,6 +1,6 @@
 """Version-sentinel tests for the Deep Agents private API surface.
 
-HydroAgent's runtime imports several Deep Agents internals that are not part of
+HyperAgent's runtime imports several Deep Agents internals that are not part of
 its public contract (``compute_summarization_defaults``, ``GENERAL_PURPOSE_SUBAGENT``,
 ``_messages_delta_reducer``, the sandbox protocol result types, and the
 ``create_deep_agent`` keyword surface). These tests pin the shapes the runtime

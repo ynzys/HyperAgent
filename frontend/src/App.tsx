@@ -1,7 +1,7 @@
 import { WebPasswordRecovery } from "./WebPasswordRecovery";
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { api, type ApprovalDecision, type Conversation, type Detail, type ImBinding, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type ReasoningLevelOption, type ReasoningProtocol, type Schedule, type VisionInputState, type WebAccount } from "./api";
+import { api, type AgentMode, type ApprovalDecision, type Conversation, type Detail, type ImBinding, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type ProjectPermissionPreset, type ReasoningLevelOption, type ReasoningProtocol, type Schedule, type VisionInputState, type WebAccount } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import { CreateProjectDialog } from "./CreateProjectDialog";
 import type { PendingDeletion } from "./DeleteDialog";
@@ -13,6 +13,7 @@ import { useScheduleIndex } from "./useScheduleIndex";
 import { useStartupUpdateCheck } from "./useStartupUpdateCheck";
 import { type ComposerSessionState } from "./Composer";
 import { ConversationWorkbench } from "./ConversationWorkbench";
+import hyperagentAppIcon from "./assets/hyperagent-app-icon.svg";
 import type { ModelDirectorySnapshot } from "./ModelPicker";
 import { modelCapabilityVersionKey } from "./model-capability-key";
 import { canRecognizeImages } from "./vision-state";
@@ -42,8 +43,20 @@ const DEFAULT_PREVIEW_WIDTH = 420;
 const PANE_RESIZER_WIDTH = 8;
 const DESKTOP_LAYOUT_FALLBACK_WIDTH = 1440;
 const EMPTY_COMPOSER_SESSION_STATE: ComposerSessionState = { draft: "", selectedMcpRefs: [] };
-const LAST_CONVERSATION_STORAGE_KEY = "hydroagent.lastConversation.v1";
+const LAST_CONVERSATION_STORAGE_KEY = "hyperagent.lastConversation.v1";
 const INLINE_ATTACHMENT_TYPES = new Set(["application/pdf", "text/plain", "text/markdown", "text/csv", "application/json"]);
+
+function conversationTitleFromFirstMessage(firstMessage: string, fallback: string) {
+  const normalizedMessage = firstMessage.trim().replace(/\s+/g, " ");
+  if (!normalizedMessage) return fallback;
+  const sentenceEnd = normalizedMessage.search(/[。！？!?]|[.](?=\s|$)/u);
+  const firstSentence = (sentenceEnd < 0 ? normalizedMessage : normalizedMessage.slice(0, sentenceEnd)).trim() || normalizedMessage;
+  const titleCharacters = Array.from(firstSentence);
+  const maxTitleLength = 30;
+  return titleCharacters.length > maxTitleLength
+    ? `${titleCharacters.slice(0, maxTitleLength - 1).join("")}…`
+    : firstSentence;
+}
 
 function lastConversationStorageKey(accountId?: string) {
   return `${LAST_CONVERSATION_STORAGE_KEY}:${IS_WEB_MODE ? `web:${accountId || "anonymous"}` : "desktop"}`;
@@ -165,6 +178,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const [createProjectDialogOpen, setCreateProjectDialogOpen] = useState(false);
   const [creatingProject, setCreatingProject] = useState(false);
   const [composerSessionStates, setComposerSessionStates] = useState<Record<string, ComposerSessionState>>({});
+  const [draftConversationProjectId, setDraftConversationProjectId] = useState<string | null>(null);
+  const [draftModelSelections, setDraftModelSelections] = useState<Record<string, { profileId: string; modelId: string | null }>>({});
   // Which MCP servers the user declared as image-capable, so the composer and the
   // preview rail agree on whether an image could reach one at all.
   const [mcpServers, setMcpServers] = useState<McpServerDescriptor[]>([]);
@@ -172,6 +187,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const [messageImagePreview, setMessageImagePreview] = useState<(MessageImagePreview & { conversationId: string }) | null>(null);
   const [previewOpenRequest, setPreviewOpenRequest] = useState<(PreviewOpenRequest & { conversationId: string }) | null>(null);
   const [runtimeReady, setRuntimeReady] = useState(false);
+  const [modelSetupPromptOpen, setModelSetupPromptOpen] = useState(false);
   const [imBindingsByConversation, setImBindingsByConversation] = useState<Record<string, ImBinding[]>>({});
   const imBindingRevisionsRef = useRef<Record<string, number>>({});
   // A scheduled task opened from a project's menu (create), a chat's menu (create in that
@@ -247,10 +263,21 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       }
     });
 
+  async function openLocalProject() {
+    const openedProject = await workspace.openProject();
+    if (openedProject) setDraftConversationProjectId(openedProject.id);
+  }
+
+  function requestOpenProject() {
+    if (IS_WEB_MODE) setCreateProjectDialogOpen(true);
+    else void openLocalProject();
+  }
+
   async function createWebProject(name: string) {
     setCreatingProject(true);
     try {
-      await workspace.openProject(name);
+      const openedProject = await workspace.openProject(name);
+      if (openedProject) setDraftConversationProjectId(openedProject.id);
       setCreateProjectDialogOpen(false);
     } finally {
       setCreatingProject(false);
@@ -281,8 +308,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         }
       })();
     };
-    window.addEventListener("hydroagent:external-project-visibility-change", onExternalProjectVisibilityChange);
-    return () => window.removeEventListener("hydroagent:external-project-visibility-change", onExternalProjectVisibilityChange);
+    window.addEventListener("hyperagent:external-project-visibility-change", onExternalProjectVisibilityChange);
+    return () => window.removeEventListener("hyperagent:external-project-visibility-change", onExternalProjectVisibilityChange);
   }, [state.project?.id]);
 
   const imBindingConversationIds = useMemo(
@@ -360,9 +387,13 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     () => ({ ...EMPTY_COMPOSER_SESSION_STATE, ...state.webCapabilityDefaults }),
     [state.webCapabilityDefaults],
   );
+  const isProjectDraft = Boolean(state.project && draftConversationProjectId === state.project.id);
+  const draftComposerSessionKey = isProjectDraft && state.project ? `draft:${state.project.id}` : null;
   const composerSessionState = state.conversation
     ? composerSessionStates[state.conversation.conversation.id] || defaultComposerSessionState
-    : defaultComposerSessionState;
+    : draftComposerSessionKey
+      ? composerSessionStates[draftComposerSessionKey] || defaultComposerSessionState
+      : defaultComposerSessionState;
 
   // Settings may change MCP eligibility through forms, JSON, or deletion.
   // Drop the old gate while settings is open and reload before trusting it again.
@@ -378,15 +409,24 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   }, [state.project?.id, state.showSettings, mcpCatalogRevision]);
 
   function updateComposerSessionState(updater: (current: ComposerSessionState) => ComposerSessionState) {
-    const conversationId = state.conversation?.conversation.id;
-    if (!conversationId) return;
+    const sessionKey = state.conversation?.conversation.id || draftComposerSessionKey;
+    if (!sessionKey) return;
     setComposerSessionStates((current) => ({
       ...current,
       // Seed from the same defaults the reader is looking at. An empty seed would
       // drop the configured web capabilities the moment the first keystroke
       // materialized the session state.
-      [conversationId]: updater(current[conversationId] || defaultComposerSessionState),
+      [sessionKey]: updater(current[sessionKey] || defaultComposerSessionState),
     }));
+  }
+
+  function transferDraftComposerState(projectId: string, conversationId: string) {
+    setComposerSessionStates((current) => {
+      const draftKey = `draft:${projectId}`;
+      const next = { ...current, [conversationId]: current[draftKey] || defaultComposerSessionState };
+      delete next[draftKey];
+      return next;
+    });
   }
 
   const shellLayout = useMemo(() => {
@@ -735,6 +775,9 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       const [savedProjects, savedProfiles] = await Promise.all([api.projects(), api.profiles()]);
       dispatch({ type: "SET", key: "projects", value: savedProjects });
       dispatch({ type: "SET", key: "profiles", value: savedProfiles });
+      if (savedProfiles.length === 0 && (!IS_WEB_MODE || webAccount?.role === "admin")) {
+        setModelSetupPromptOpen(true);
+      }
       void loadCatalogs(savedProfiles);
       const lastConversation = readLastConversation(webAccount?.id);
       const owner = lastConversation && savedProjects.find((project) => project.id === lastConversation.projectId && !project.archived && !project.removed);
@@ -751,7 +794,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
           // An unavailable remembered conversation should not block workspace startup.
         }
       }
-      if (savedProjects[0]) await workspace.expandProject(savedProjects[0], true);
+      if (savedProjects[0]) await activateProjectDraft(savedProjects[0]);
     } catch (error) {
       setRuntimeReady(true);
       dispatch({ type: "SET", key: "notice", value: t("chat.localRuntimeUnavailable", { message: (error as Error).message }) });
@@ -800,29 +843,73 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     await loadCatalogs(nextProfiles);
   }
 
-  async function createConversation(projectId = state.project?.id) {
-    if (!projectId) return;
+  async function activateProjectDraft(project: Project) {
+    const expandedProjectIds = new Set(state.expandedProjectIds);
+    expandedProjectIds.add(project.id);
+    dispatch({ type: "SET_EXPANDED_PROJECTS", value: expandedProjectIds });
+    setDraftConversationProjectId(project.id);
+    await workspace.activateProject(project);
+    if (viewportWidth <= 570) setLayoutPrefs((current) => current.sidebarCollapsed ? current : { ...current, sidebarCollapsed: true });
+  }
+
+  async function activateProjectFromName(project: Project) {
+    if (state.project?.id === project.id && state.conversation?.conversation.project_id === project.id && state.conversation.conversation.lifecycle_state === "active") return;
+    const expandedProjectIds = new Set(state.expandedProjectIds);
+    expandedProjectIds.add(project.id);
+    dispatch({ type: "SET_EXPANDED_PROJECTS", value: expandedProjectIds });
+    if (state.project?.id !== project.id || state.conversation) await workspace.activateProject(project, undefined, false);
+
     try {
-      // The Web endpoint resolves the model against the current account grant.
-      // Do not submit a cached profile/model pair here: an administrator may
-      // have changed the grant since the workspace loaded, leaving that pair
-      // outside the authorized scope even though the profile is still visible
-      // in the local state. Desktop keeps its existing explicit selection.
-      const defaultProfile = state.profiles.find((profile) => profile.is_default) || state.profiles[0];
-      const model = defaultProfile?.model || state.catalogs[defaultProfile?.id || ""]?.models[0] || null;
-      const title = t("workspace.defaultChatTitle");
-      const next = IS_WEB_MODE
-        ? await api.createConversation(projectId, { title })
-        : await api.createConversation(projectId, { title, ...(defaultProfile ? { model_profile_id: defaultProfile.id, model_id: model } : {}) });
-      workspace.updateConversationListState("active");
-      const project = state.projects.find((item) => item.id === projectId) || state.project;
-      if (project) await workspace.expandProject(project, true);
-      const conversations = await workspace.refreshConversationList(projectId, "active");
-      workspace.pinConversationToTop(next, conversations);
-      await selectConversation(next.id, project || undefined);
+      const activeConversations = await workspace.refreshConversationList(project.id, "active");
+      const latestConversation = activeConversations
+        .filter((conversation) => conversation.lifecycle_state === "active")
+        .sort((left, right) => right.updated_at.localeCompare(left.updated_at))[0];
+      const selectConversation = selectConversationRef.current;
+      if (latestConversation && selectConversation) {
+        setDraftConversationProjectId(null);
+        await selectConversation(latestConversation.id, project);
+      } else {
+        setDraftConversationProjectId(project.id);
+      }
     } catch (error) {
+      setDraftConversationProjectId(project.id);
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     }
+
+    if (viewportWidth <= 570) setLayoutPrefs((current) => current.sidebarCollapsed ? current : { ...current, sidebarCollapsed: true });
+  }
+
+  function conversationModelSelection(projectId: string) {
+    const draftSelection = draftConversationProjectId === projectId ? draftModelSelections[projectId] : undefined;
+    const profile = draftSelection
+      ? state.profiles.find((item) => item.id === draftSelection.profileId)
+      : undefined;
+    const defaultProfile = profile || state.profiles.find((item) => item.is_default) || state.profiles[0];
+    const model = draftSelection?.modelId
+      || defaultProfile?.model
+      || state.catalogs[defaultProfile?.id || ""]?.models[0]
+      || null;
+    return { profile: defaultProfile, model, hasDraftSelection: Boolean(draftSelection) };
+  }
+
+  async function createConversationRecord(projectId: string, firstMessage: string, permissionPreset?: ProjectPermissionPreset) {
+    const { profile, model, hasDraftSelection } = conversationModelSelection(projectId);
+    const title = conversationTitleFromFirstMessage(firstMessage, t("workspace.defaultChatTitle"));
+    const created = IS_WEB_MODE && !hasDraftSelection
+      ? await api.createConversation(projectId, { title })
+      : await api.createConversation(projectId, {
+        title,
+        ...(profile ? { model_profile_id: profile.id, model_id: model } : {}),
+      });
+    if (permissionPreset) {
+      try {
+        await api.saveConversationPermissionPreset(created.id, permissionPreset);
+      } catch (error) {
+        await api.deleteConversation(created.id).catch(() => undefined);
+        throw error;
+      }
+    }
+    return created;
   }
 
   async function refreshSelectedConversation(conversationId: string) {
@@ -850,7 +937,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     }
   }
 
-  async function selectConversation(id: string, owner?: Project) {
+  async function selectConversation(id: string, owner?: Project, keepDraftUntilLoaded = false) {
+    if (!keepDraftUntilLoaded) setDraftConversationProjectId(null);
     if (owner && state.project?.id !== owner.id) await workspace.activateProject(owner);
     const selectionRequestId = ++selectionRequestIdRef.current;
     const previousConversation = state.conversation;
@@ -869,6 +957,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       pendingConversationResultsRef.current.delete(id);
       const detail = mergePendingConversationResults(loadedDetail, pendingResults);
       dispatch({ type: "SET_CONVERSATION", value: detail });
+      if (keepDraftUntilLoaded) setDraftConversationProjectId(null);
       if (viewportWidth <= 570) setLayoutPrefs((current) => current.sidebarCollapsed ? current : { ...current, sidebarCollapsed: true });
       const detailActiveRunId = activeRunId(detail.runs);
       if (detailActiveRunId) {
@@ -884,6 +973,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         dispatch({ type: "SET", key: "selectedConversationId", value: previousConversationId });
         dispatch({ type: "SET_CONVERSATION", value: previousConversation });
         dispatch({ type: "SET", key: "isLoadingConversation", value: false });
+        if (keepDraftUntilLoaded && owner) setDraftConversationProjectId(owner.id);
       }
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     }
@@ -989,6 +1079,11 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     dispatch({ type: "SET", key: "conversationActionId", value: target.id });
     try {
       await api.deleteConversation(target.id);
+      if (selectedConversationIdRef.current === target.id) {
+        selectedConversationIdRef.current = null;
+        selectionRequestIdRef.current++;
+        setDraftConversationProjectId(target.project_id);
+      }
       dispatch({ type: "CLEAR_SELECTED_CONVERSATION", conversationId: target.id });
       dispatch({ type: "SET", key: "pendingDeletion", value: null });
       await workspace.refreshConversationList(target.project_id, target.lifecycle_state);
@@ -1029,6 +1124,62 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     selectedConversationActiveRunId,
     isCancellingSelectedRun,
   });
+
+  async function sendComposerMessage(
+    content: string,
+    capabilityRefs: string[] = [],
+    attachments: MessageAttachment[] = [],
+    agentMode?: AgentMode,
+    explicitAgent?: string,
+    reasoningLevel?: string,
+    useModelDefault = false,
+    draftFiles: File[] = [],
+    permissionPreset?: ProjectPermissionPreset,
+  ) {
+    if (state.conversation) {
+      await send(content, capabilityRefs, attachments, agentMode, explicitAgent, reasoningLevel, useModelDefault);
+      return;
+    }
+
+    const project = state.project;
+    if (!project || !isProjectDraft) throw new Error(t("chat.welcome"));
+
+    let created: Conversation | null = null;
+    try {
+      created = await createConversationRecord(project.id, content, permissionPreset);
+      const uploadedFiles = await Promise.all(draftFiles.map((file) => (
+        file.type.startsWith("image/") || /\.(?:png|jpe?g|webp|heic|heif)$/i.test(file.name)
+          ? api.uploadImageAttachment(created!.id, file)
+          : api.uploadFileAttachment(created!.id, file)
+      )));
+      shouldFollowTranscriptRef.current = true;
+      await api.send(
+        created.id,
+        content.trim(),
+        capabilityRefs,
+        [...attachments, ...uploadedFiles].map((attachment) => attachment.id),
+        agentMode,
+        explicitAgent,
+        reasoningLevel,
+        useModelDefault,
+      );
+    } catch (error) {
+      if (created) await api.deleteConversation(created.id).catch(() => undefined);
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+      throw error;
+    }
+
+    transferDraftComposerState(project.id, created.id);
+    workspace.updateConversationListState("active");
+    try {
+      const conversations = await workspace.refreshConversationList(project.id, "active");
+      workspace.pinConversationToTop(created, conversations);
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    }
+    await selectConversation(created.id, project, true);
+  }
+
   const { compactConversation, isCompacting } = useManualCompaction({
     state,
     dispatch,
@@ -1106,10 +1257,13 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   }
 
   const activeModel = useMemo(() => state.profiles.find((profile) => profile.is_default) || state.profiles[0], [state.profiles]);
+  const draftModelSelection = isProjectDraft && state.project ? draftModelSelections[state.project.id] : undefined;
   const selectedProfile = useMemo(() => {
     const boundProfileId = state.conversation?.conversation.model_profile_id;
-    return state.profiles.find((profile) => profile.id === boundProfileId) || activeModel;
-  }, [state.profiles, activeModel, state.conversation?.conversation.model_profile_id]);
+    return state.profiles.find((profile) => profile.id === boundProfileId)
+      || state.profiles.find((profile) => profile.id === draftModelSelection?.profileId)
+      || activeModel;
+  }, [state.profiles, activeModel, state.conversation?.conversation.model_profile_id, draftModelSelection?.profileId]);
   const selectedProfileId = selectedProfile?.id || "";
   const modelIdsByProfile = useMemo(() => {
     const bound = state.conversation?.conversation;
@@ -1124,7 +1278,9 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const isBoundToSelectedProfile = Boolean(state.conversation?.conversation.model_profile_id && state.conversation.conversation.model_profile_id === selectedProfile?.id);
   const selectedModelId = isBoundToSelectedProfile
     ? state.conversation?.conversation.model_id || selectedProfile?.model || availableModelIds[0] || ""
-    : selectedProfile?.model || availableModelIds[0] || "";
+    : draftModelSelection && draftModelSelection.profileId === selectedProfile?.id
+      ? draftModelSelection.modelId || selectedProfile?.model || availableModelIds[0] || ""
+      : selectedProfile?.model || availableModelIds[0] || "";
   const selectedModelCapability = state.catalogs[selectedProfileId]?.capabilities?.find((capability) => capability.model_id === selectedModelId);
   const reasoningProtocol = selectedProfile?.request_protocol === "responses" || selectedProfile?.request_protocol === "chat_completions"
     ? selectedProfile.request_protocol
@@ -1152,6 +1308,11 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   } as CSSProperties;
 
   async function updateConversationModel(profileId: string, modelId: string | null) {
+    if (!state.conversation && isProjectDraft && state.project) {
+      const projectId = state.project.id;
+      setDraftModelSelections((current) => ({ ...current, [projectId]: { profileId, modelId } }));
+      return;
+    }
     if (!state.conversation || state.isLoadingConversation || isSelectedConversationRunning) return;
     dispatch({ type: "SET", key: "isChangingModel", value: true });
     dispatch({ type: "SET", key: "notice", value: null });
@@ -1221,7 +1382,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} data-accent={state.accent} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
     {isTauri() && !runtimeReady && <div className="runtime-startup" role="status" aria-live="polite" aria-busy="true"><div className="runtime-startup-card"><span className="runtime-startup-spinner" aria-hidden="true" /><strong>{t("chat.startingRuntime")}</strong><div className="runtime-startup-progress" aria-hidden="true"><span /></div></div></div>}
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
-    {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} showProjectTree={state.projects.length > 0} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => IS_WEB_MODE ? setCreateProjectDialogOpen(true) : void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onLogout={IS_WEB_MODE && webAccount ? () => void logoutWebAccount() : undefined} onReload={() => window.location.reload()} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
+    {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} showProjectTree={state.projects.length > 0} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={requestOpenProject} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onLogout={IS_WEB_MODE && webAccount ? () => void logoutWebAccount() : undefined} onReload={() => window.location.reload()} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
       <WorkspaceProjectList
         projects={state.projects}
         project={state.project}
@@ -1254,9 +1415,9 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         onNewProjectSchedule={requestProjectSchedule}
         onCancelProjectRename={workspace.cancelProjectRename}
         onRenameProject={workspace.renameProject}
-        onActivateProject={workspace.activateProject}
+        onActivateProject={activateProjectFromName}
+        onStartConversationDraft={activateProjectDraft}
         onExpandProject={workspace.expandProject}
-        onCreateConversation={createConversation}
         onRestoreProject={workspace.restoreProject}
         onRestoreProjectToList={workspace.restoreProjectToList}
         onDeleteProject={requestProjectDeletion}
@@ -1294,6 +1455,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       onDismissAttachmentChoices={() => setAttachmentChoices(null)}
       project={state.project}
       detail={state.conversation}
+      draftMode={isProjectDraft}
       imBindings={state.conversation ? imBindingsByConversation[state.conversation.conversation.id] || [] : []}
       loading={state.isLoadingConversation}
       hidden={state.showSettings}
@@ -1328,7 +1490,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         onRefreshModelDirectory: IS_WEB_MODE ? refreshPickerModelDirectory : undefined,
         conversationRevision: contextRevision,
         projectPolicyVersion: state.projectPolicyVersion,
-        onSend: send,
+        onSend: sendComposerMessage,
         onCompact: compactConversation,
         onCancel: () => void cancel(),
         onModelSelect: updateConversationModel,
@@ -1336,8 +1498,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         sessionState: composerSessionState,
         onSessionStateChange: updateComposerSessionState,
       }}
-      onCreateConversation={() => void createConversation()}
-      onOpenProject={() => IS_WEB_MODE ? setCreateProjectDialogOpen(true) : void workspace.openProject()}
+      onStartConversationDraft={() => state.project ? void activateProjectDraft(state.project) : undefined}
+      onOpenProject={requestOpenProject}
       onPreviewImage={previewMessageImageStable}
       onOpenReference={openMessageReferenceStable}
       onDecideApproval={(approvalId, decision, fullAccessForRun) => void decideApproval(approvalId, decision, fullAccessForRun)}
@@ -1367,7 +1529,16 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       workspaceRevision={state.workspaceRevision}
     />
     {previewOpen && !previewMaximized && <div className="pane-resizer preview-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizePreview")} tabIndex={0} onPointerDown={beginPaneResize("preview")} onKeyDown={handlePaneResizeKey("preview")} />}
-    {state.notice && <div className="notice" role="alert"><span>{localizeNetworkError(state.notice, () => t("common.networkRequestFailed"))}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>{t("chat.dismiss")}</button></div>}
+    {state.notice && <div className="notice" role="alert"><span>{localizeNetworkError(state.notice, () => t("common.networkRequestFailed"), () => t("chat.noAuthorizedModelAvailable"))}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>{t("chat.dismiss")}</button></div>}
+    {modelSetupPromptOpen && <div className="model-setup-prompt" role="status">
+      <span>{t("settings.modelSetupRequired")}</span>
+      <button type="button" className="model-setup-action" onClick={() => {
+        setSettingsSection("models");
+        dispatch({ type: "SET", key: "showSettings", value: true });
+        setModelSetupPromptOpen(false);
+      }}>{t("settings.configureModel")}</button>
+      <button type="button" className="model-setup-dismiss" onClick={() => setModelSetupPromptOpen(false)}>{t("chat.dismiss")}</button>
+    </div>}
     {state.pendingDeletion && <DeleteConversationDialog conversation={state.pendingDeletion} deleting={state.conversationActionId === state.pendingDeletion.id} onCancel={() => dispatch({ type: "SET", key: "pendingDeletion", value: null })} onConfirm={deleteConversation} />}
     {IS_WEB_MODE && createProjectDialogOpen && <CreateProjectDialog creating={creatingProject} onCancel={() => { if (!creatingProject) setCreateProjectDialogOpen(false); }} onCreate={(name) => void createWebProject(name)} />}
     {pendingProjectArchive && <ArchiveProjectDialog project={pendingProjectArchive} archiving={state.projectActionId === pendingProjectArchive.id} onCancel={() => setPendingProjectArchive(null)} onConfirm={archiveProject} />}
@@ -1427,7 +1598,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       onAccentChange={(accent) => dispatch({ type: "SET_ACCENT", value: accent })}
       onChatDensityChange={(density) => dispatch({ type: "SET_CHAT_DENSITY", value: density })}
       onWebCapabilityDefaultsChange={(value) => dispatch({ type: "SET_WEB_CAPABILITY_DEFAULTS", value })}
-      onSaved={async () => { await refreshProfiles(); setMcpCatalogRevision((current) => current + 1); }}
+      onSaved={async () => { await refreshProfiles(); setModelSetupPromptOpen(false); setMcpCatalogRevision((current) => current + 1); }}
       onModelCapabilitySaved={applyModelCapability}
       onPermissionSaved={() => dispatch({ type: "INCREMENT_PROJECT_POLICY_VERSION" })}
       onOpenConversation={async (projectId, conversationId) => {

@@ -168,7 +168,7 @@ def test_web_audit_logs_do_not_include_search_text_or_url_query(monkeypatch, cap
     response = _response("https://93.184.216.34/article?token=secret", html)
     monkeypatch.setattr(provider, "_fetch", lambda _url: (response, html, False))
     monkeypatch.setattr(web_access, "_validated_url", lambda value: value)
-    caplog.set_level("INFO", logger="hydroagent.web_access")
+    caplog.set_level("INFO", logger="hyperagent.web_access")
     try:
         provider.search("do not retain this search phrase")
         provider.open("https://93.184.216.34/article?token=secret")

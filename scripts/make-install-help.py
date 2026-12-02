@@ -69,7 +69,7 @@ def main() -> int:
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--platform", required=True, choices=("macos", "windows"))
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--brand-href", help="Optional destination for the HydroAgent header link")
+    parser.add_argument("--brand-href", help="Optional destination for the HyperAgent header link")
     args = parser.parse_args()
 
     source = args.source.read_text(encoding="utf-8")
@@ -86,12 +86,12 @@ def main() -> int:
 {"".join(content_parser.content)}
     </section>'''
     page = render_release_page(
-        title=f"HydroAgent {platform_name} 安装帮助",
+        title=f"HyperAgent {platform_name} 安装帮助",
         eyebrow=f"{platform_name.upper()} INSTALL GUIDE",
         heading=f"{platform_name} 安装帮助",
         description=f"适用于 {supported_systems}。",
         content=content,
-        footer="HydroAgent · 官方发行渠道",
+        footer="HyperAgent · 官方发行渠道",
         brand_href=args.brand_href,
     )
     args.out.write_text(page, encoding="utf-8")

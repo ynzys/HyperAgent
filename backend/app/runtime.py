@@ -92,7 +92,7 @@ _FILE_LINK_PATH_INSTRUCTION = (
     "the same name. For files you create, use the exact path from the successful file operation."
 )
 _PRODUCT_AGENT_BASE_PROMPT = (
-    "You are HydroAgent, an AI assistant that helps users accomplish tasks using tools. "
+    "You are HyperAgent, an AI assistant that helps users accomplish tasks using tools. "
     "Be concise and direct; avoid unnecessary preambles. Prioritize accuracy and disagree respectfully when needed. "
     "For complex tasks, inspect relevant context, act on the request, and verify the result. "
     "Use reasonable defaults when intent is clear, and ask only for information needed to take the next useful step. "
@@ -151,7 +151,7 @@ def _install_summarization_override() -> None:
     _summ_mod.compute_summarization_defaults = _wrapped
 
     # Deep Agents includes the physical archive path in every summary message.
-    # The archive remains available to HydroAgent's recovery code, but exposing
+    # The archive remains available to HyperAgent's recovery code, but exposing
     # the path to the model makes it repeatedly spend tool calls listing and
     # rereading internal conversation history on later turns.
     original_build_summary = _summ_mod.SummarizationMiddleware._build_new_messages_with_path
@@ -439,7 +439,7 @@ def _tool_input_summary(tool_name: str, inputs: dict[str, Any] | None, input_str
 
 
 class ToolRunEventCallback(BaseCallbackHandler):
-    """Convert LangChain tool callbacks into HydroAgent public Run events."""
+    """Convert LangChain tool callbacks into HyperAgent public Run events."""
 
     def __init__(
         self,
@@ -1948,7 +1948,7 @@ def _refreshing_skills_middleware(SkillsMiddleware: Any, *, backend: Any, source
     """Reuse Deep Agents parsing while reloading metadata for every new Run.
 
     Skill metadata lives in a LangGraph checkpoint.  The native middleware
-    intentionally keeps that value for a session, but HydroAgent must notice
+    intentionally keeps that value for a session, but HyperAgent must notice
     users copying or changing a Skill before the next Run.
     """
 
@@ -2084,7 +2084,7 @@ def _mcp_tool_interrupts(policy: PermissionPolicy, tools: list[Any]) -> dict[str
 def _strip_google_genai_api_version(base_url: str) -> str:
     """Adapt stored Gemini REST base URLs to the endpoint shape google-genai expects.
 
-    Older HydroAgent profiles, or user-entered Gemini REST URLs, may include an
+    Older HyperAgent profiles, or user-entered Gemini REST URLs, may include an
     API version such as ``/v1beta``. LangChain's Google GenAI adapter forwards
     ``base_url`` to google-genai as an API endpoint, and that client appends its
     own API version. Passing the versioned URL verbatim therefore produces
@@ -2799,7 +2799,7 @@ def _agent_turn_limit_middleware(AgentMiddleware: Any, max_turns: int | None) ->
 
 
 def _bound_conversation_history(content: str) -> str:
-    """Keep the SDK's append-only archive within HydroAgent's retention bound."""
+    """Keep the SDK's append-only archive within HyperAgent's retention bound."""
 
     encoded = content.encode("utf-8")
     if len(encoded) <= _CONVERSATION_HISTORY_MAX_BYTES:
@@ -2818,7 +2818,7 @@ def _bound_conversation_history(content: str) -> str:
 
 
 def _conversation_history_backend(FilesystemBackend: Any, default: Any, *, runtime_dir: Path) -> Any:
-    """Route Deep Agents' conversation archives into HydroAgent-owned state.
+    """Route Deep Agents' conversation archives into HyperAgent-owned state.
 
     Deep Agents always addresses these files as ``/conversation_history/...``.
     Keeping that virtual path means the summary can still tell the model how to
@@ -4046,7 +4046,7 @@ def _restore_checkpoint_thread(
 
 
 class DeepAgentsAdapter:
-    """Maps a HydroAgent Run to Deep Agents while retaining SDK-owned state."""
+    """Maps a HyperAgent Run to Deep Agents while retaining SDK-owned state."""
 
     def __init__(self, runtime_dir: Path) -> None:
         self.runtime_dir = runtime_dir
@@ -4832,7 +4832,7 @@ class DeepAgentsAdapter:
                         return
                     log_timing("dependencies_loaded")
 
-                    preserve_filesystem = os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web"
+                    preserve_filesystem = os.environ.get("HYPERAGENT_MODE", "desktop").strip().lower() == "web"
                     policy = (
                         normalize_permission_policy(request.permission_policy, preserve_filesystem=preserve_filesystem)
                         if request.permission_policy is not None

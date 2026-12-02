@@ -88,7 +88,7 @@ def test_management_capability_kinds_are_separate(resource_bundle):
 
 def test_skill_can_be_created_queried_updated_and_deleted(resource_bundle, monkeypatch):
     project, _bundle, tools = resource_bundle
-    monkeypatch.setenv("HYDROAGENT_MODE", "desktop")
+    monkeypatch.setenv("HYPERAGENT_MODE", "desktop")
     skill_content = "---\nname: meeting-notes\ndescription: Format meeting notes\n---\n\nList decisions.\n"
     updated_skill = "---\nname: meeting-notes\ndescription: Improved meeting notes\n---\n\nList decisions and owners.\n"
 
@@ -96,7 +96,7 @@ def test_skill_can_be_created_queried_updated_and_deleted(resource_bundle, monke
     assert created_skill["skill"]["scope"] == "project"
     assert json.loads(tools["list_skills"].invoke({}))[0]["name"] == "meeting-notes"
     assert tools["read_skill"].invoke({"name": "meeting-notes"}) == skill_content
-    package = Path(project.canonical_path) / ".hydroagent" / "authoring" / "capability-builder" / "meeting-notes"
+    package = Path(project.canonical_path) / ".hyperagent" / "authoring" / "capability-builder" / "meeting-notes"
     package.mkdir(parents=True)
     (package / "SKILL.md").write_text(updated_skill, encoding="utf-8")
     (package / "references").mkdir()
@@ -105,14 +105,14 @@ def test_skill_can_be_created_queried_updated_and_deleted(resource_bundle, monke
     (installed / "obsolete.md").write_text("Remove with package replacement.", encoding="utf-8")
     updated = json.loads(tools["update_skill"].invoke({
         "source_type": "directory",
-        "source": ".hydroagent/authoring/capability-builder/meeting-notes",
+        "source": ".hyperagent/authoring/capability-builder/meeting-notes",
     }))
     assert updated["skill"]["description"] == "Improved meeting notes"
     assert (installed / "references" / "owners.md").read_text(encoding="utf-8") == "Record one owner per action."
     assert not (installed / "obsolete.md").exists()
     assert tools["read_skill"].invoke({"name": "meeting-notes"}) == updated_skill
 
-    missing_package = Path(project.canonical_path) / ".hydroagent" / "authoring" / "capability-builder" / "missing-skill"
+    missing_package = Path(project.canonical_path) / ".hyperagent" / "authoring" / "capability-builder" / "missing-skill"
     missing_package.mkdir()
     (missing_package / "SKILL.md").write_text(
         "---\nname: missing-skill\ndescription: Not installed yet\n---\n\nInstructions.\n",
@@ -121,7 +121,7 @@ def test_skill_can_be_created_queried_updated_and_deleted(resource_bundle, monke
     with pytest.raises(ValueError, match="was not found.*install it first"):
         tools["update_skill"].invoke({
             "source_type": "directory",
-            "source": ".hydroagent/authoring/capability-builder/missing-skill",
+            "source": ".hyperagent/authoring/capability-builder/missing-skill",
         })
 
     assert json.loads(tools["delete_skill"].invoke({"name": "meeting-notes"}))["action"] == "deleted"
@@ -241,7 +241,7 @@ def test_missing_global_mcp_lookup_allows_registration_to_continue(tmp_path: Pat
     from langgraph.graph import END, START, MessagesState, StateGraph
     from langgraph.prebuilt import ToolNode
 
-    monkeypatch.setenv("HYDROAGENT_MODE", "desktop")
+    monkeypatch.setenv("HYPERAGENT_MODE", "desktop")
     bundle = _resource_bundle(None, tmp_path / "state")
     tools = {tool.name: tool for tool in bundle.tools}
     graph = StateGraph(MessagesState)
@@ -283,7 +283,7 @@ def test_resource_tools_require_an_active_project(tmp_path: Path):
     [("desktop", False, True), ("web", True, True), ("web", False, False)],
 )
 def test_builtin_agent_catalog_is_read_only(tmp_path: Path, monkeypatch, mode, web_admin, can_read):
-    monkeypatch.setenv("HYDROAGENT_MODE", mode)
+    monkeypatch.setenv("HYPERAGENT_MODE", mode)
     state_dir = tmp_path / "state"
     distribution_root = tmp_path / "distribution"
     manifest = distribution_root / "meeting-helper" / "AGENT.md"
@@ -356,7 +356,7 @@ AGENT_PACKAGE = {
     ],
 )
 def test_install_agent_copies_complete_package(tmp_path: Path, monkeypatch, mode, source_type, scope):
-    monkeypatch.setenv("HYDROAGENT_MODE", mode)
+    monkeypatch.setenv("HYPERAGENT_MODE", mode)
     state = tmp_path / "state"
     project_dir = tmp_path / "project"
     project_dir.mkdir()
@@ -425,7 +425,7 @@ def test_install_agent_copies_complete_package(tmp_path: Path, monkeypatch, mode
         assert (descriptor["source"], descriptor["git_ref"], descriptor["git_subdirectory"]) == (
             "git", "main", "agents/meeting-helper",
         )
-    root = state / "agents" if scope == "global" else project_dir / ".hydroagent" / "agents"
+    root = state / "agents" if scope == "global" else project_dir / ".hyperagent" / "agents"
     installed = root / "meeting-helper"
     for name, content in AGENT_PACKAGE.items():
         assert (installed / name).read_text(encoding="utf-8") == content
@@ -510,7 +510,7 @@ def test_web_install_agent_rejects_local_package_sources(tmp_path: Path):
 
 @pytest.mark.parametrize("web_runtime", [False, True], ids=["desktop", "web-admin"])
 def test_authorized_resource_tools_use_the_global_catalog(tmp_path: Path, monkeypatch, web_runtime):
-    monkeypatch.setenv("HYDROAGENT_MODE", "web" if web_runtime else "desktop")
+    monkeypatch.setenv("HYPERAGENT_MODE", "web" if web_runtime else "desktop")
     archive = _skill_archive()
     attachment = StoredAttachment(
         id="attachment-zip", conversation_id="conversation", message_id="message",
@@ -621,7 +621,7 @@ def test_web_non_admin_list_tools_ignore_global_scope(tmp_path: Path, has_author
 
 
 def test_install_skill_extracts_complete_zip_attachment_into_active_project(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYDROAGENT_MODE", "web")
+    monkeypatch.setenv("HYPERAGENT_MODE", "web")
     project_dir = tmp_path / "project"
     project_dir.mkdir()
     project = SimpleNamespace(canonical_path=str(project_dir))
@@ -643,7 +643,7 @@ def test_install_skill_extracts_complete_zip_attachment_into_active_project(tmp_
 
     assert result["action"] == "installed"
     assert result["skill"]["name"] == "zip-skill"
-    installed = project_dir / ".hydroagent" / "skills" / "zip-skill"
+    installed = project_dir / ".hyperagent" / "skills" / "zip-skill"
     assert (installed / "references" / "guide.md").read_text(encoding="utf-8") == "Bundled guidance\n"
     assert result["skill"]["resource_count"] == 1
 
@@ -732,7 +732,7 @@ def test_install_skill_directory_is_desktop_only_and_requires_absolute_path(tmp_
     (outside_source / "SKILL.md").write_text(
         "---\nname: desktop-skill\ndescription: Local Skill\n---\n\nUse it.\n", encoding="utf-8",
     )
-    monkeypatch.setenv("HYDROAGENT_MODE", "web")
+    monkeypatch.setenv("HYPERAGENT_MODE", "web")
     web_tools = {tool.name: tool for tool in _resource_bundle(project, tmp_path / "state").tools}
     web_result = json.loads(web_tools["install_skill"].invoke({
         "source_type": "directory", "source": "desktop-skill",
@@ -743,7 +743,7 @@ def test_install_skill_directory_is_desktop_only_and_requires_absolute_path(tmp_
     with pytest.raises(ValueError, match="relative to the active project"):
         web_tools["install_skill"].invoke({"source_type": "directory", "source": str(source)})
 
-    monkeypatch.setenv("HYDROAGENT_MODE", "desktop")
+    monkeypatch.setenv("HYPERAGENT_MODE", "desktop")
     tools = {tool.name: tool for tool in _resource_bundle(project, tmp_path / "state").tools}
     project_result = json.loads(tools["install_skill"].invoke({
         "source_type": "directory", "source": "desktop-skill",
@@ -774,15 +774,15 @@ def test_desktop_agent_install_accepts_project_relative_package_directory(tmp_pa
     project_dir = tmp_path / "project"
     project_dir.mkdir()
     project = SimpleNamespace(canonical_path=str(project_dir))
-    source = project_dir / ".hydroagent" / "authoring" / "capability-builder" / "meeting-helper"
+    source = project_dir / ".hyperagent" / "authoring" / "capability-builder" / "meeting-helper"
     source.mkdir(parents=True)
     (source / "AGENT.md").write_text(AGENT_CONTENT, encoding="utf-8")
-    monkeypatch.setenv("HYDROAGENT_MODE", "desktop")
+    monkeypatch.setenv("HYPERAGENT_MODE", "desktop")
     tools = {tool.name: tool for tool in _resource_bundle(project, tmp_path / "state").tools}
 
     installed = json.loads(tools["install_agent"].invoke({
         "source_type": "directory",
-        "source": ".hydroagent/authoring/capability-builder/meeting-helper",
+        "source": ".hyperagent/authoring/capability-builder/meeting-helper",
     }))
 
     assert installed["agent"]["name"] == "meeting-helper"
@@ -791,7 +791,7 @@ def test_desktop_agent_install_accepts_project_relative_package_directory(tmp_pa
 
 @pytest.mark.parametrize("mode", ["desktop", "web"])
 def test_install_skill_git_requires_explicit_same_name_replacement(tmp_path: Path, monkeypatch, mode):
-    monkeypatch.setenv("HYDROAGENT_MODE", mode)
+    monkeypatch.setenv("HYPERAGENT_MODE", mode)
     repository = tmp_path / "repository"
     repository.mkdir()
     content = "---\nname: git-skill\ndescription: Imported Skill\n---\n\nNew instructions.\n"
@@ -812,7 +812,7 @@ def test_install_skill_git_requires_explicit_same_name_replacement(tmp_path: Pat
     tools = {tool.name: tool for tool in _resource_bundle(project, tmp_path / "state").tools}
     params = {"source_type": "github", "source": remote, "ref": "main"}
     tools["install_skill"].invoke(params)
-    installed = project_path / ".hydroagent" / "skills" / "git-skill"
+    installed = project_path / ".hyperagent" / "skills" / "git-skill"
     with pytest.raises(ValueError, match="already exists"):
         tools["install_skill"].invoke(params)
     (installed / "obsolete.txt").write_text("old resource", encoding="utf-8")

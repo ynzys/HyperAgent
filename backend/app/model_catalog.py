@@ -89,7 +89,7 @@ _PROTOCOL_PROBE_PATHS: tuple[tuple[RequestProtocol, str], ...] = (
 # match a route, so they reject an empty body on this path exactly as they do on
 # a real one; that control is what separates "the route rejected the body" from
 # "the gateway rejects every body".
-_ROUTE_PROBE_CONTROL_PATH = "hydroagent-route-probe-not-a-route"
+_ROUTE_PROBE_CONTROL_PATH = "hyperagent-route-probe-not-a-route"
 
 # A gateway that authenticates before routing answers every path with the same
 # rejection, so these say nothing about whether the route itself exists.

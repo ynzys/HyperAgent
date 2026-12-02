@@ -79,13 +79,13 @@ from .attachments.audio_video_validation import media_kind_for_name
 from .attachments.file_validation import InvalidFile, max_file_bytes_for_name
 from .attachments.image_validation import InvalidImage, MAX_IMAGE_BYTES
 
-logger = logging.getLogger("hydroagent.web_auth")
-SESSION_COOKIE = "__Host-hydroagent_session"
-CSRF_COOKIE = "__Host-hydroagent_csrf"
+logger = logging.getLogger("hyperagent.web_auth")
+SESSION_COOKIE = "__Host-hyperagent_session"
+CSRF_COOKIE = "__Host-hyperagent_csrf"
 SESSION_COOKIE_MAX_AGE_SECONDS = 8 * 60 * 60
-_CSRF_HEADER = "x-hydroagent-csrf"
+_CSRF_HEADER = "x-hyperagent-csrf"
 _IOS_CAPACITOR_ORIGIN = "capacitor://localhost"
-_IOS_CAPACITOR_ORIGIN_HEADER = "x-hydroagent-native-origin"
+_IOS_CAPACITOR_ORIGIN_HEADER = "x-hyperagent-native-origin"
 _GENERIC_REGISTER_MESSAGE = "If registration can proceed, check the supplied address for next steps."
 _BUSINESS_CONTEXT_MARKER = "<business-context>\n"
 _BUSINESS_CONTEXT_SUFFIX = "\n</business-context>\n\n"
@@ -780,14 +780,14 @@ class RegistrationEmailSender:
         self._env = os.environ if environ is None else environ
 
     def configured(self) -> bool:
-        return all(self._env.get(key, "").strip() for key in ("HYDROAGENT_WEB_SMTP_HOST", "HYDROAGENT_WEB_SMTP_FROM"))
+        return all(self._env.get(key, "").strip() for key in ("HYPERAGENT_WEB_SMTP_HOST", "HYPERAGENT_WEB_SMTP_FROM"))
 
     def send_verification(self, email: str, token: str, public_origin: str) -> None:
         self._send_action_email(
             email=email,
             token=token,
             public_origin=public_origin,
-            subject="Verify your HydroAgent account",
+            subject="Verify your HyperAgent account",
             action="verify-email",
             instruction="Complete registration by opening this link within 24 hours:",
         )
@@ -797,7 +797,7 @@ class RegistrationEmailSender:
             email=email,
             token=token,
             public_origin=public_origin,
-            subject="Reset your HydroAgent password",
+            subject="Reset your HyperAgent password",
             action="reset-password",
             instruction="Reset your password by opening this link within 24 hours:",
         )
@@ -807,11 +807,11 @@ class RegistrationEmailSender:
     ) -> None:
         if not self.configured():
             raise RuntimeError("Web registration email transport is not configured")
-        host = self._env["HYDROAGENT_WEB_SMTP_HOST"].strip()
-        sender = self._env["HYDROAGENT_WEB_SMTP_FROM"].strip()
+        host = self._env["HYPERAGENT_WEB_SMTP_HOST"].strip()
+        sender = self._env["HYPERAGENT_WEB_SMTP_FROM"].strip()
         origin = public_origin.rstrip("/")
         parsed = urlsplit(origin)
-        if parsed.scheme != "https" and self._env.get("HYDROAGENT_ENVIRONMENT", "").lower() not in {"development", "web-development", "test"}:
+        if parsed.scheme != "https" and self._env.get("HYPERAGENT_ENVIRONMENT", "").lower() not in {"development", "web-development", "test"}:
             raise RuntimeError("Public Web origin must use HTTPS")
         message = EmailMessage()
         message["Subject"] = subject
@@ -828,20 +828,20 @@ class RegistrationEmailSender:
         message.add_alternative(
             "<!doctype html><html><body>"
             f"<p>{html_instruction}</p>"
-            f'<p><a href="{html_link}">Open HydroAgent</a></p>'
+            f'<p><a href="{html_link}">Open HyperAgent</a></p>'
             "<p>If you did not request this, you can ignore this message.</p>"
             "</body></html>",
             subtype="html",
         )
-        port = int(self._env.get("HYDROAGENT_WEB_SMTP_PORT", "465"))
-        username = self._env.get("HYDROAGENT_WEB_SMTP_USERNAME", "").strip()
-        password = self._env.get("HYDROAGENT_WEB_SMTP_PASSWORD", "")
-        timeout = float(self._env.get("HYDROAGENT_WEB_SMTP_TIMEOUT", "10"))
-        use_ssl = self._env.get("HYDROAGENT_WEB_SMTP_TLS", "implicit").lower() == "implicit"
+        port = int(self._env.get("HYPERAGENT_WEB_SMTP_PORT", "465"))
+        username = self._env.get("HYPERAGENT_WEB_SMTP_USERNAME", "").strip()
+        password = self._env.get("HYPERAGENT_WEB_SMTP_PASSWORD", "")
+        timeout = float(self._env.get("HYPERAGENT_WEB_SMTP_TIMEOUT", "10"))
+        use_ssl = self._env.get("HYPERAGENT_WEB_SMTP_TLS", "implicit").lower() == "implicit"
         client_type = SMTP_SSL if use_ssl else SMTP
         try:
             with client_type(host, port, timeout=timeout) as client:
-                if not use_ssl and self._env.get("HYDROAGENT_WEB_SMTP_TLS", "starttls").lower() == "starttls":
+                if not use_ssl and self._env.get("HYPERAGENT_WEB_SMTP_TLS", "starttls").lower() == "starttls":
                     client.starttls()
                 if username:
                     client.login(username, password)
@@ -947,8 +947,8 @@ def create_web_auth_router(
 ) -> APIRouter:
     router = APIRouter(prefix="/api/web/v1/auth", tags=["web-auth"])
     catalog_router = APIRouter(prefix="/api/web/v1", tags=["web-catalog"])
-    session_cookie = SESSION_COOKIE if secure_cookies else "hydroagent_dev_session"
-    csrf_cookie = CSRF_COOKIE if secure_cookies else "hydroagent_dev_csrf"
+    session_cookie = SESSION_COOKIE if secure_cookies else "hyperagent_dev_session"
+    csrf_cookie = CSRF_COOKIE if secure_cookies else "hyperagent_dev_csrf"
     parsed_public_origin = urlsplit(public_origin)
     preview_frame_origin = f"{parsed_public_origin.scheme}://{parsed_public_origin.netloc}"
     mailer = sender or RegistrationEmailSender()
@@ -970,7 +970,7 @@ def create_web_auth_router(
         return os.environ.get(name, default).strip()
 
     def payment_amount_options() -> list[int]:
-        raw = payment_setting("HYDROAGENT_PAYHYDRO_TOPUP_AMOUNTS_FEN", "100,500,1000,2000,5000,10000")
+        raw = payment_setting("HYPERAGENT_PAYHYDRO_TOPUP_AMOUNTS_FEN", "100,500,1000,2000,5000,10000")
         try:
             values = sorted({int(item.strip()) for item in raw.split(",") if item.strip()})
         except ValueError:
@@ -978,10 +978,10 @@ def create_web_auth_router(
         return [value for value in values if 1 <= value <= MAX_ACCOUNT_CREDIT_FEN] or [100, 500, 1000, 2000, 5000, 10000]
 
     def payhydro_api_key() -> str:
-        return payment_setting("HYDROAGENT_PAYHYDRO_API_KEY")
+        return payment_setting("HYPERAGENT_PAYHYDRO_API_KEY")
 
     def payhydro_base_url() -> str:
-        return payment_setting("HYDROAGENT_PAYHYDRO_BASE_URL", "https://pay.hydrocoder.com/api/v1").rstrip("/")
+        return payment_setting("HYPERAGENT_PAYHYDRO_BASE_URL", "https://pay.hydrocoder.com/api/v1").rstrip("/")
 
     def payment_order_payload(order: dict[str, object]) -> dict[str, object]:
         return {key: order.get(key) for key in ("id", "amount_fen", "status", "qr_data", "created_at", "paid_at", "product_kind", "plan_name")}
@@ -1895,6 +1895,46 @@ def create_web_auth_router(
         except (KeyError, RuntimeError) as exc:
             raise HTTPException(502, f"Unable to prepare a QwenCloud real-time speech session ({exc})") from exc
 
+    @catalog_router.post("/projects/{project_id}/realtime-speech-draft-sessions/{draft_id}")
+    async def create_owned_project_draft_realtime_speech_session(project_id: str, draft_id: str, request: Request, response: Response):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_project(account, project_id, request)
+        if runtime_store is None or env_store is None:
+            raise HTTPException(503, "Real-time speech settings are unavailable")
+        profile = await asyncio.to_thread(runtime_store.realtime_speech_profile)
+        if profile is None or not profile["is_active"]:
+            raise HTTPException(400, "请先在设置中配置并启用千问云实时语音识别")
+        try:
+            from .speech_providers import QWEN_REALTIME_API_KEY_ENV
+            api_key = env_store.value(QWEN_REALTIME_API_KEY_ENV) or os.environ.get(QWEN_REALTIME_API_KEY_ENV, "")
+            if not api_key:
+                raise RuntimeError("qwencloud_profile_missing_or_invalid")
+            origin = _request_origin(request) or public_origin
+            allowed_origins = getattr(request.app.state, "web_csrf_origins", {public_origin})
+            if origin not in allowed_origins:
+                raise HTTPException(403, "Origin is not allowed")
+            resource_key = f"draft:{project_id}:{draft_id}"
+            parsed_origin = urlsplit(origin)
+            parsed_api_origin = urlsplit(str(request.base_url))
+            websocket_path = f"/api/web/v1/projects/{project_id}/realtime-speech-drafts/{draft_id}/realtime-speech"
+            websocket_scheme = "wss" if parsed_origin.scheme == "https" or origin == _IOS_CAPACITOR_ORIGIN else "ws"
+            websocket_url = f"{websocket_scheme}://{parsed_api_origin.netloc}{websocket_path}"
+            if origin == _IOS_CAPACITOR_ORIGIN:
+                ticket = await asyncio.to_thread(
+                    store.create_realtime_speech_ticket, request.cookies.get(session_cookie, ""), resource_key, origin,
+                )
+                websocket_url += f"?ticket={ticket}"
+            response.headers["Cache-Control"] = "no-store"
+            return {
+                "provider": "qianwen_cloud",
+                "websocket_url": websocket_url,
+                "vad_silence_duration_ms": int(profile.get("vad_silence_duration_ms", 800)),
+            }
+        except (KeyError, RuntimeError) as exc:
+            raise HTTPException(502, f"Unable to prepare a QwenCloud real-time speech session ({exc})") from exc
+
     @catalog_router.websocket("/conversations/{conversation_id}/realtime-speech")
     async def proxy_owned_realtime_speech(conversation_id: str, websocket: WebSocket):
         origin = websocket.headers.get("origin", "")
@@ -1936,6 +1976,66 @@ def create_web_auth_router(
             billing = RealtimeAudioBillingSession(
                 WebBillingMeter(store, account.id, conversation_id=conversation_id),
                 provider="qianwen_cloud", model=str(profile["model"]),
+            )
+
+            async def reserve_realtime_audio(byte_count: int) -> None:
+                try:
+                    await asyncio.to_thread(billing.reserve_audio_bytes, byte_count)
+                except IdentityError as exc:
+                    await websocket.send_json({"type": "error", "error": {"message": str(exc)}})
+                    await websocket.close(code=4429, reason="audio quota unavailable")
+                    raise WebSocketDisconnect(code=4429) from exc
+
+            try:
+                await proxy_qwencloud_realtime(
+                    websocket, upstream_url=upstream_url, api_key=api_key,
+                    on_audio_bytes=reserve_realtime_audio,
+                )
+            finally:
+                await asyncio.to_thread(billing.settle)
+        except KeyError:
+            await websocket.close(code=4404)
+
+    @catalog_router.websocket("/projects/{project_id}/realtime-speech-drafts/{draft_id}/realtime-speech")
+    async def proxy_owned_project_draft_realtime_speech(project_id: str, draft_id: str, websocket: WebSocket):
+        origin = websocket.headers.get("origin", "")
+        allowed_origins = getattr(websocket.app.state, "web_csrf_origins", {public_origin})
+        if origin not in allowed_origins:
+            await websocket.close(code=4403)
+            return
+        resource_key = f"draft:{project_id}:{draft_id}"
+        ticket = websocket.query_params.get("ticket", "")
+        if ticket:
+            account = await asyncio.to_thread(store.consume_realtime_speech_ticket, ticket, resource_key, origin)
+        else:
+            session_token = websocket.cookies.get(session_cookie, "")
+            account = await asyncio.to_thread(store.account_for_session, session_token) if session_token else None
+        if account is None:
+            await websocket.close(code=4401)
+            return
+        project = await asyncio.to_thread(authorization.project, account.id, project_id)
+        if project is None or runtime_store is None or env_store is None:
+            await websocket.close(code=4404)
+            return
+        profile = await asyncio.to_thread(runtime_store.realtime_speech_profile)
+        if profile is None or not profile["is_active"]:
+            await websocket.close(code=4404)
+            return
+        try:
+            from starlette.websockets import WebSocketDisconnect
+
+            from .speech_providers import QWEN_REALTIME_API_KEY_ENV, proxy_qwencloud_realtime, qwencloud_realtime_websocket_url
+            from .web_billing_meter import RealtimeAudioBillingSession, WebBillingMeter
+
+            api_key = env_store.value(QWEN_REALTIME_API_KEY_ENV) or os.environ.get(QWEN_REALTIME_API_KEY_ENV, "")
+            if not api_key:
+                await websocket.close(code=4404)
+                return
+            upstream_url = qwencloud_realtime_websocket_url(
+                base_url="https://maas.qianwenaiapi.com", region=str(profile["region"]), model=str(profile["model"]),
+            )
+            billing = RealtimeAudioBillingSession(
+                WebBillingMeter(store, account.id), provider="qianwen_cloud", model=str(profile["model"]),
             )
 
             async def reserve_realtime_audio(byte_count: int) -> None:
@@ -2267,7 +2367,7 @@ def create_web_auth_router(
         known_models = {model_id for model_ids in models_by_profile.values() for model_id in model_ids}
         requested_models = set(body.model_ids)
         if not requested_models or not requested_models.issubset(known_models):
-            raise HTTPException(422, "The integration must name models available in this HydroAgent instance")
+            raise HTTPException(422, "The integration must name models available in this HyperAgent instance")
         _key_account, _key_grant, key_allowed_models = await model_access(request)
         key_model_ids = None if key_allowed_models is None else {
             model_id for profile_id, model_ids in models_by_profile.items() for model_id in model_ids
@@ -4471,7 +4571,7 @@ def create_web_auth_router(
                     and account.role == "admin"
                     and account.status == "active"
                     and (admin_token is None or hmac.compare_digest(
-                        request.headers.get("x-hydroagent-runtime-token", ""), admin_token,
+                        request.headers.get("x-hyperagent-runtime-token", ""), admin_token,
                     ))
                 ):
                     web_catalog_admin_id = account.id
@@ -4746,7 +4846,7 @@ def create_web_auth_router(
         try:
             gateway_request = {
                 "amount": body.amount_fen,
-                "description": "HydroAgent 账户充值",
+                "description": "HyperAgent 账户充值",
                 "pay_type": "native",
                 "attach": local_order["id"],
             }
@@ -4801,7 +4901,7 @@ def create_web_auth_router(
         try:
             gateway_request = {
                 "amount": int(plan["price_fen"]),
-                "description": f"HydroAgent {plan['name']}月度订阅",
+                "description": f"HyperAgent {plan['name']}月度订阅",
                 "pay_type": "native",
                 "attach": local_order["id"],
             }
@@ -5095,12 +5195,12 @@ def create_web_auth_router(
             raise HTTPException(422, "支付服务地址必须是有效的 HTTPS 地址，且不能包含账号、查询参数或片段")
         api_key = submitted_key.strip()
         try:
-            env_store.set("HYDROAGENT_PAYHYDRO_BASE_URL", base_url)
+            env_store.set("HYPERAGENT_PAYHYDRO_BASE_URL", base_url)
             if body.clear_api_key:
                 # An empty managed value intentionally overrides a process-level key.
-                env_store.set("HYDROAGENT_PAYHYDRO_API_KEY", "")
+                env_store.set("HYPERAGENT_PAYHYDRO_API_KEY", "")
             elif api_key:
-                env_store.set("HYDROAGENT_PAYHYDRO_API_KEY", api_key)
+                env_store.set("HYPERAGENT_PAYHYDRO_API_KEY", api_key)
         except (OSError, ValueError) as exc:
             logger.exception("Could not persist PayHydro settings")
             raise HTTPException(500, "PayHydro 设置保存失败") from exc
@@ -5231,8 +5331,8 @@ def create_web_auth_router(
             result = await asyncio.to_thread(store.begin_mfa_enrollment, account.id, actor_account_id=account.id)
         except IdentityError as exc:
             raise HTTPException(409, str(exc)) from exc
-        label = quote(f"HydroAgent:{account.email}", safe="")
-        issuer = quote("HydroAgent", safe="")
+        label = quote(f"HyperAgent:{account.email}", safe="")
+        issuer = quote("HyperAgent", safe="")
         result["otpauth_uri"] = (
             f"otpauth://totp/{label}?secret={result['secret']}&issuer={issuer}&digits=6&period=30"
         )
@@ -5327,16 +5427,16 @@ def create_web_auth_router(
         if not _valid_email(body.from_address):
             raise HTTPException(422, "A valid sender address is required")
         values = {
-            "HYDROAGENT_WEB_SMTP_HOST": body.host.strip(),
-            "HYDROAGENT_WEB_SMTP_PORT": str(body.port),
-            "HYDROAGENT_WEB_SMTP_TLS": body.tls,
-            "HYDROAGENT_WEB_SMTP_FROM": body.from_address.strip(),
-            "HYDROAGENT_WEB_SMTP_USERNAME": body.username.strip(),
+            "HYPERAGENT_WEB_SMTP_HOST": body.host.strip(),
+            "HYPERAGENT_WEB_SMTP_PORT": str(body.port),
+            "HYPERAGENT_WEB_SMTP_TLS": body.tls,
+            "HYPERAGENT_WEB_SMTP_FROM": body.from_address.strip(),
+            "HYPERAGENT_WEB_SMTP_USERNAME": body.username.strip(),
         }
         for name, value in values.items():
             env_store.set(name, value)
         if body.password:
-            env_store.set("HYDROAGENT_WEB_SMTP_PASSWORD", body.password)
+            env_store.set("HYPERAGENT_WEB_SMTP_PASSWORD", body.password)
         return _smtp_payload(env_store)
 
     @router.post("/admin/smtp/test")
@@ -5344,6 +5444,8 @@ def create_web_auth_router(
         actor = await _require_admin(request, store, session_cookie, admin_token)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
+        if env_store is None or not env_store.value("HYPERAGENT_WEB_SMTP_PASSWORD"):
+            raise HTTPException(409, "SMTP authorization code is required")
         try:
             await asyncio.to_thread(_check_smtp_connection)
         except SmtpDeliveryError as exc:
@@ -5433,7 +5535,7 @@ async def _require_admin(
     request: Request, store: WebIdentityStore, session_cookie: str, admin_token: str | None,
 ) -> WebAccount:
     account = await _authenticated_account(request, store, session_cookie)
-    provided = request.headers.get("x-hydroagent-runtime-token", "")
+    provided = request.headers.get("x-hyperagent-runtime-token", "")
     if account.role != "admin":
         raise HTTPException(403, "Administrator authentication required")
     if admin_token is not None and not hmac.compare_digest(provided, admin_token):
@@ -5442,20 +5544,20 @@ async def _require_admin(
 
 
 def _check_smtp_connection() -> None:
-    host = os.environ.get("HYDROAGENT_WEB_SMTP_HOST", "").strip()
+    host = os.environ.get("HYPERAGENT_WEB_SMTP_HOST", "").strip()
     if not host:
         raise SmtpDeliveryError("connection")
-    port = int(os.environ.get("HYDROAGENT_WEB_SMTP_PORT", "465"))
-    timeout = float(os.environ.get("HYDROAGENT_WEB_SMTP_TIMEOUT", "10"))
-    use_ssl = os.environ.get("HYDROAGENT_WEB_SMTP_TLS", "implicit").lower() == "implicit"
+    port = int(os.environ.get("HYPERAGENT_WEB_SMTP_PORT", "465"))
+    timeout = float(os.environ.get("HYPERAGENT_WEB_SMTP_TIMEOUT", "10"))
+    use_ssl = os.environ.get("HYPERAGENT_WEB_SMTP_TLS", "implicit").lower() == "implicit"
     client_type = SMTP_SSL if use_ssl else SMTP
     try:
         with client_type(host, port, timeout=timeout) as client:
-            if not use_ssl and os.environ.get("HYDROAGENT_WEB_SMTP_TLS", "").lower() == "starttls":
+            if not use_ssl and os.environ.get("HYPERAGENT_WEB_SMTP_TLS", "").lower() == "starttls":
                 client.starttls()
-            username = os.environ.get("HYDROAGENT_WEB_SMTP_USERNAME", "").strip()
+            username = os.environ.get("HYPERAGENT_WEB_SMTP_USERNAME", "").strip()
             if username:
-                client.login(username, os.environ.get("HYDROAGENT_WEB_SMTP_PASSWORD", ""))
+                client.login(username, os.environ.get("HYPERAGENT_WEB_SMTP_PASSWORD", ""))
     except smtplib.SMTPAuthenticationError as exc:
         raise SmtpDeliveryError("authentication") from exc
     except smtplib.SMTPServerDisconnected as exc:
@@ -5471,13 +5573,15 @@ def _valid_email(value: str) -> bool:
 
 
 def _smtp_payload(env_store: LocalEnvStore) -> dict[str, object]:
+    password = env_store.value("HYPERAGENT_WEB_SMTP_PASSWORD")
     return {
-        "host": env_store.value("HYDROAGENT_WEB_SMTP_HOST"),
-        "port": int(env_store.value("HYDROAGENT_WEB_SMTP_PORT") or "465"),
-        "tls": env_store.value("HYDROAGENT_WEB_SMTP_TLS") or "implicit",
-        "from_address": env_store.value("HYDROAGENT_WEB_SMTP_FROM"),
-        "username": env_store.value("HYDROAGENT_WEB_SMTP_USERNAME"),
-        "password_configured": bool(env_store.value("HYDROAGENT_WEB_SMTP_PASSWORD")),
+        "host": env_store.value("HYPERAGENT_WEB_SMTP_HOST"),
+        "port": int(env_store.value("HYPERAGENT_WEB_SMTP_PORT") or "465"),
+        "tls": env_store.value("HYPERAGENT_WEB_SMTP_TLS") or "implicit",
+        "from_address": env_store.value("HYPERAGENT_WEB_SMTP_FROM"),
+        "username": env_store.value("HYPERAGENT_WEB_SMTP_USERNAME"),
+        "password": password,
+        "password_configured": bool(password),
     }
 
 

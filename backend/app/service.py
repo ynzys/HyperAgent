@@ -68,7 +68,7 @@ from .web_research import (
 from .web_identity import WebIdentityStore
 from .web_billing_meter import WebBillingMeter
 
-logger = logging.getLogger("hydroagent.service")
+logger = logging.getLogger("hyperagent.service")
 
 
 def _run_input_prompt(message) -> str:

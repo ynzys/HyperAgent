@@ -125,7 +125,7 @@ async function stop(child) {
   await new Promise((resolve) => killer.once("exit", resolve));
 }
 
-const dataRoot = await mkdtemp(path.join(os.tmpdir(), "hydroagent-tauri-smoke-"));
+const dataRoot = await mkdtemp(path.join(os.tmpdir(), "hyperagent-tauri-smoke-"));
 const workspace = path.join(dataRoot, "workspace");
 const logRoot = path.join(dataRoot, "logs");
 await mkdir(logRoot);

@@ -1,6 +1,6 @@
 # Agent Manifest Contract
 
-HydroAgent Agent packages use a directory containing `AGENT.md`. The manifest must use `schema_version: 2`, and the directory name must match the lowercase kebab-case `name`. `version` must follow SemVer 2.0.0. `description` tells the parent Agent when this specialist should be selected. The Markdown body contains the specialist's own execution instructions and must be non-empty.
+HyperAgent Agent packages use a directory containing `AGENT.md`. The manifest must use `schema_version: 2`, and the directory name must match the lowercase kebab-case `name`. `version` must follow SemVer 2.0.0. `description` tells the parent Agent when this specialist should be selected. The Markdown body contains the specialist's own execution instructions and must be non-empty.
 
 Allowed frontmatter fields are `schema_version`, `name`, `version`, `description`, `model`, `capabilities`, `skills`, `scripts`, and `max_turns`. Unknown fields are rejected. Do not add `tools`, `source`, `permissions`, `cli`, or `scripts.external`.
 

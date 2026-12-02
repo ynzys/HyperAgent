@@ -125,7 +125,7 @@ def test_text_adapter_formats_shared_events_and_join_snapshot() -> None:
     })
 
     assert accepted == "【Alice】\nhello"
-    assert reply == "【HydroAgent】\nwelcome"
+    assert reply == "【HyperAgent】\nwelcome"
     assert "【加入时上下文摘要】" in snapshot
     assert "用户：previous" in snapshot
 
@@ -1018,7 +1018,7 @@ def test_feishu_endpoint_enrichment_refreshes_binding_after_discovery_is_already
             metadata={"chat_type": "group", "chat_id": "oc_group", "sender_id": "ou_user"},
         ))
         already_enriched = endpoint.model_copy(update={"display_name": "飞书群 · 公司服务器_群"})
-        enriched = already_enriched.model_copy(update={"channel_name": "feishu-HydroAgent"})
+        enriched = already_enriched.model_copy(update={"channel_name": "feishu-HyperAgent"})
         transport._discovered[endpoint.key] = already_enriched
         refreshed: list[ImEndpoint] = []
 
@@ -1194,4 +1194,4 @@ def test_lark_websocket_loop_proxy_routes_each_thread_loop() -> None:
 def test_feishu_transport_renders_proactive_text() -> None:
     assert FeishuGatewayTransport._render_text({
         "kind": "proactive.message", "payload": {"text": "scheduled report"},
-    }) == "【HydroAgent】\nscheduled report"
+    }) == "【HyperAgent】\nscheduled report"

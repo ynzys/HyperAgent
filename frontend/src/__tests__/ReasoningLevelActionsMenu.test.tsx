@@ -127,7 +127,7 @@ describe("ReasoningLevelActionsMenu", () => {
     expect(click).toHaveBeenCalledOnce();
     expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe("reasoning-levels.json");
     expect(JSON.parse(await (createObjectURL.mock.calls[0][0] as Blob).text())).toEqual({
-      format: "hydroagent.reasoning-levels",
+      format: "hyperagent.reasoning-levels",
       version: 1,
       provider: "openai_compatible",
       request_protocol: "chat_completions",
@@ -172,7 +172,7 @@ describe("ReasoningLevelActionsMenu", () => {
     const file = new File([""], "reasoning-levels.json", { type: "application/json" });
     Object.defineProperty(file, "text", {
       value: async () => JSON.stringify({
-        format: "hydroagent.reasoning-levels",
+        format: "hyperagent.reasoning-levels",
         version: 1,
         provider: "openai_compatible",
         request_protocol: "responses",
@@ -206,7 +206,7 @@ describe("ReasoningLevelActionsMenu", () => {
     const file = new File([""], "reasoning-levels.json", { type: "application/json" });
     Object.defineProperty(file, "text", {
       value: async () => JSON.stringify({
-        format: "hydroagent.reasoning-levels",
+        format: "hyperagent.reasoning-levels",
         version: 1,
         provider: "openai_compatible",
         request_protocol: "chat_completions",
@@ -238,7 +238,7 @@ describe("ReasoningLevelActionsMenu", () => {
     const file = new File([""], "reasoning-levels.json", { type: "application/json" });
     Object.defineProperty(file, "text", {
       value: async () => JSON.stringify({
-        format: "hydroagent.reasoning-levels",
+        format: "hyperagent.reasoning-levels",
         version: 1,
         provider: "openai_compatible",
         request_protocol: "chat_completions",
@@ -275,7 +275,7 @@ describe("ReasoningLevelActionsMenu", () => {
     }));
     Object.defineProperty(file, "text", {
       value: async () => JSON.stringify({
-        format: "hydroagent.reasoning-levels",
+        format: "hyperagent.reasoning-levels",
         version: 1,
         provider: "openai_compatible",
         request_protocol: "chat_completions",
@@ -335,7 +335,7 @@ describe("ReasoningLevelActionsMenu", () => {
       fileName: "reasoning-levels.json",
       title: "Export levels file",
       content: JSON.stringify({
-        format: "hydroagent.reasoning-levels",
+        format: "hyperagent.reasoning-levels",
         version: 1,
         provider: "openai_compatible",
         request_protocol: "chat_completions",

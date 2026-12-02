@@ -1,6 +1,6 @@
 {
-  "appId": "com.hydroagent.mobile",
-  "appName": "HydroAgent",
+  "appId": "com.hyperagent.mobile",
+  "appName": "HyperAgent",
   "webDir": "www",
   "server": {
     "cleartext": false,

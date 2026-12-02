@@ -4,7 +4,7 @@ import { api, AudioTranscriptionProfile, AudioTranscriptionProfileInput, Realtim
 import { useI18n } from "./i18n";
 import { IS_WEB_MODE } from "./product";
 
-const EMPTY_PROFILE: AudioTranscriptionProfileInput = { name: "", base_url: "", model: "", api_key_env: "HYDROAGENT_ASR_API_KEY", language: "", protocol: "auto", is_active: false };
+const EMPTY_PROFILE: AudioTranscriptionProfileInput = { name: "", base_url: "", model: "", api_key_env: "HYPERAGENT_ASR_API_KEY", language: "", protocol: "auto", is_active: false };
 const PROVIDED_PROFILE_IDS = new Set(["audio-siliconflow", "audio-qianwen"]);
 const PROVIDED_PROFILE_IDENTITIES = [
   { base_url: "https://api.siliconflow.cn/v1", model: "FunAudioLLM/SenseVoiceSmall", protocol: "openai_compatible" },
@@ -14,7 +14,7 @@ const AUDIO_PROFILE_APPLY_URLS = {
   openai_compatible: "https://cloud.siliconflow.cn/account/ak",
   qianwen_filetrans: "https://platform.qianwenai.com/home/api-keys",
 } as const;
-const REALTIME_SPEECH_API_KEY_ENV = "HYDROAGENT_REALTIME_ASR_API_KEY";
+const REALTIME_SPEECH_API_KEY_ENV = "HYPERAGENT_REALTIME_ASR_API_KEY";
 function apiKeyMask(length?: number) { return "*".repeat(Math.max(length || 8, 1)); }
 function isProvidedAudioProfile(profile: Pick<AudioTranscriptionProfile, "id" | "base_url" | "model" | "protocol"> | AudioTranscriptionProfileInput) {
   if (profile.id && PROVIDED_PROFILE_IDS.has(profile.id)) return true;

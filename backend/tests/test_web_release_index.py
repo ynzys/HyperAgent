@@ -12,8 +12,8 @@ SCRIPT = ROOT / "scripts" / "make-web-release-index.py"
 
 
 def test_web_release_index_generates_styled_download_and_install_page(tmp_path: Path) -> None:
-    x64 = tmp_path / "hydroagent-web-0.4.2-linux-x86_64.tar.gz"
-    arm = tmp_path / "hydroagent-web-0.4.2-linux-aarch64.tar.gz"
+    x64 = tmp_path / "hyperagent-web-0.4.2-linux-x86_64.tar.gz"
+    arm = tmp_path / "hyperagent-web-0.4.2-linux-aarch64.tar.gz"
     x64.write_bytes(b"x64-package")
     arm.write_bytes(b"arm-package")
     output = tmp_path / "release"
@@ -41,8 +41,8 @@ def test_web_release_index_generates_styled_download_and_install_page(tmp_path: 
     assert [item["platform"] for item in manifest["artifacts"]] == ["linux-x86_64", "linux-aarch64"]
     assert manifest["artifacts"][0]["sha256"] == hashlib.sha256(x64.read_bytes()).hexdigest()
     assert "Linux Web 发行包" in page
-    assert "hydroagent-web-0.4.2-linux-x86_64.tar.gz" in page
-    assert "hydroagent-web-0.4.2-linux-aarch64.tar.gz" in page
+    assert "hyperagent-web-0.4.2-linux-x86_64.tar.gz" in page
+    assert "hyperagent-web-0.4.2-linux-aarch64.tar.gz" in page
     assert "./check-server.sh" in page
     assert "./install.sh" in page
     assert "latest.json" in page

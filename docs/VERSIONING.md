@@ -1,8 +1,10 @@
-# HydroAgent 版本号规则
+# HyperAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。桌面三个发布目标按各自最新成功发布版本推进；Android App、iOS App 与官网使用独立版本通道。
+HyperAgent 以 `0.2.103` 作为从 HydroAgent 派生后的首个产品基线。桌面三个发布目标按目标仓库内各自最新成功发布版本推进；Android App、iOS App、Web 与官网使用独立版本通道。历史发布记录保留其原仓库和产品身份。
 
 ## 当前基线
+
+The release entries below record the source HydroAgent history. They are not HyperAgent releases. The new HyperAgent repository starts from source version `0.2.103` and validates its own per-target version sequence. If its updater channel is empty, the first desktop release starts at `0.2.104` or later, based on that source version.
 
 - 当前桌面发布版本：Windows `0.2.98`；Apple Silicon `0.2.103`；Intel `0.2.103`
 - macOS Intel `macos-x86_64-v0.2.100` 指向 `d157e64ddae7311f4a4c30d5ef73036a01e90a4d`。构建、签名、公证、OSS 更新清单与 Release 资产均成功。[Intel CI](https://github.com/ynzys/HydroAgent/actions/runs/46396956177) · [GitHub Release](https://github.com/ynzys/HydroAgent/releases/tag/macos-x86_64-v0.2.100)
@@ -221,13 +223,13 @@ MAJOR.MINOR.PATCH
 
 ```powershell
 # Windows 桌面版
-git tag -a vX.Y.Z RELEASE_COMMIT -m "HydroAgent X.Y.Z"
+git tag -a vX.Y.Z RELEASE_COMMIT -m "HyperAgent X.Y.Z"
 # macOS Apple Silicon 独立发布
-git tag -a macos-aarch64-vX.Y.Z RELEASE_COMMIT -m "HydroAgent macOS Apple Silicon X.Y.Z"
+git tag -a macos-aarch64-vX.Y.Z RELEASE_COMMIT -m "HyperAgent macOS Apple Silicon X.Y.Z"
 # macOS Intel 独立发布
-git tag -a macos-x86_64-vX.Y.Z RELEASE_COMMIT -m "HydroAgent macOS Intel X.Y.Z"
+git tag -a macos-x86_64-vX.Y.Z RELEASE_COMMIT -m "HyperAgent macOS Intel X.Y.Z"
 # Web 版
-git tag -a web-vX.Y.Z RELEASE_COMMIT -m "HydroAgent Web X.Y.Z"
+git tag -a web-vX.Y.Z RELEASE_COMMIT -m "HyperAgent Web X.Y.Z"
 ```
 
 7. 核对标签指向，然后显式推送所选标签，避免 `git push --tags` 带出无关标签。每个标签必须单独运行一次 `git push origin TAG`。GitHub 在一次 push 创建超过 3 个标签时不会创建 tag push 事件。Windows 推送 `vX.Y.Z`，Apple Silicon 推送 `macos-aarch64-vX.Y.Z`，Intel 推送 `macos-x86_64-vX.Y.Z`。
@@ -237,7 +239,7 @@ git tag -a web-vX.Y.Z RELEASE_COMMIT -m "HydroAgent Web X.Y.Z"
 
 Android App 使用独立版本标签 `android-vX.Y.Z`，iOS App 使用独立版本标签 `ios-vX.Y.Z`，均不修改桌面/Web manifest 版本字段。Android release 必须由固定的 Actions signing secrets 签名；正式 keystore 丢失后无法原地升级已分发 App。iOS release 上传签名 IPA 到 GitHub Release 和 TestFlight，不上传 OSS。两端版本、签名配置和分发说明见 [`docs/ANDROID-DISTRIBUTION.md`](ANDROID-DISTRIBUTION.md)。
 
-官网使用独立版本标签 `website-vX.Y.Z`，不修改桌面/Web/Android 的应用版本字段。tag push 会构建并冒烟测试官网 Docker 镜像，将包含页面、Nginx 配置和 Compose 文件的 `HydroAgent-website-X.Y.Z.zip` 上传到 GitHub Release 与 `oss://<bucket>/hydroagent/website/releases/website-vX.Y.Z/`；OSS 同时维护 `website/latest.json` 版本索引，并仅保留最新 3 个官网版本。OSS 官网包的公开前缀为 `https://hdupdate.myseek.fun/hydroagent/website/`。服务器下载解压后运行 `docker compose up -d --build` 完成安装或升级。具体流程见 [`docs/WEBSITE-RELEASE.md`](WEBSITE-RELEASE.md)。
+官网使用独立版本标签 `website-vX.Y.Z`，不修改桌面/Web/Android 的应用版本字段。tag push 会构建并冒烟测试官网 Docker 镜像，将包含页面、Nginx 配置和 Compose 文件的 `HyperAgent-website-X.Y.Z.zip` 上传到 GitHub Release 与 `oss://<bucket>/hyperagent/website/releases/website-vX.Y.Z/`；OSS 同时维护 `website/latest.json` 版本索引，并仅保留最新 3 个官网版本。OSS 官网包的公开前缀为 `https://hdupdate.myseek.fun/hyperagent/website/`。服务器下载解压后运行 `docker compose up -d --build` 完成安装或升级。具体流程见 [`docs/WEBSITE-RELEASE.md`](WEBSITE-RELEASE.md)。
 
 ## 验证构建
 

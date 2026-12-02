@@ -59,14 +59,14 @@ def stage(version: str, *, architecture: str, skip_frontend_build: bool) -> Path
     if not (dist / "index.html").is_file():
         raise SystemExit("frontend/dist/index.html is missing; run npm run build:web first")
 
-    package_name = f"hydroagent-web-{version}-linux-{architecture}"
+    package_name = f"hyperagent-web-{version}-linux-{architecture}"
     package_root = STAGING_ROOT / package_name
     if package_root.exists():
         shutil.rmtree(package_root)
     package_root.mkdir(parents=True)
     copy_tree(BACKEND, package_root / "backend")
     copy_tree(dist, package_root / "frontend" / "dist")
-    copy_tree(ROOT / "packages" / "hydroagent-runtime", package_root / "packages" / "hydroagent-runtime")
+    copy_tree(ROOT / "packages" / "hyperagent-runtime", package_root / "packages" / "hyperagent-runtime")
     shutil.copy2(ROOT / "product.config.json", package_root / "product.config.json")
     copy_tree(ROOT / "deploy" / "linux" / "bin", package_root / "bin")
     copy_tree(ROOT / "deploy" / "linux" / "systemd", package_root / "systemd")
@@ -77,14 +77,14 @@ def stage(version: str, *, architecture: str, skip_frontend_build: bool) -> Path
     (package_root / "VERSION").write_text(version + "\n", encoding="utf-8")
     readme = package_root / "README.txt"
     readme.write_text(
-        "HydroAgent Web\n\n"
+        "HyperAgent Web\n\n"
         "Run ./check-server.sh before installation, then sudo ./install.sh.\n"
-        "The service is managed by systemd as hydroagent-web.service.\n"
-        "Configuration: /etc/hydroagent-web/web.env\n"
-        "Persistent data: /var/lib/hydroagent-web\n",
+        "The service is managed by systemd as hyperagent-web.service.\n"
+        "Configuration: /etc/hyperagent-web/web.env\n"
+        "Persistent data: /var/lib/hyperagent-web\n",
         encoding="utf-8",
     )
-    for path in (package_root / "bin" / "hydroagent-web", package_root / "bin" / "hydroagent-publisher", package_root / "install.sh",
+    for path in (package_root / "bin" / "hyperagent-web", package_root / "bin" / "hyperagent-publisher", package_root / "install.sh",
                  package_root / "uninstall.sh", package_root / "check-server.sh"):
         path.chmod(0o755)
     return package_root

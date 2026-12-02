@@ -588,7 +588,7 @@ class RunCapabilitySummary(BaseModel):
         # The runtime normalizes historical policies before selecting the
         # backend. Mirror that decision in the public Run projection so old
         # snapshots never describe permissions that will not be applied.
-        preserve_filesystem = os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web"
+        preserve_filesystem = os.environ.get("HYPERAGENT_MODE", "desktop").strip().lower() == "web"
         policy = normalize_permission_policy(run.permission_policy, preserve_filesystem=preserve_filesystem) if run.permission_policy else None
         permission_preset = preset_for_permission_policy(policy) if policy else None
         approval_required = False

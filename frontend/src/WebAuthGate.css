@@ -26,6 +26,10 @@
 .web-auth-secondary { min-height: 40px; padding: 0 16px; border: 1px solid var(--border-color, #c6d0d4); border-radius: 6px; background: var(--input-background, #fff); color: inherit; font-size: 14px; cursor: pointer; }
 .web-auth-secondary:disabled { cursor: not-allowed; opacity: .55; background: var(--input-background, #f1f4f5); }
 .web-auth-submit:focus-visible, .web-auth-secondary:focus-visible { outline: 2px solid var(--accent-color, #1d6f8a); outline-offset: 2px; }
+.web-auth-smtp-secret { display: grid; grid-template-columns: minmax(0, 1fr) var(--control-height, 40px) var(--control-height, 40px); align-items: center; gap: 6px; }
+.web-auth-smtp-secret input { min-width: 0; }
+.web-auth-smtp-secret-action { width: var(--control-height, 40px); min-height: var(--control-height, 40px); display: inline-grid; place-items: center; padding: 0; }
+.web-auth-smtp-secret-action:hover:not(:disabled) { border-color: var(--accent-color, #1d6f8a); background: var(--control-hover-background, rgba(29, 111, 138, .09)); }
 
 .web-auth-password-field { position: relative; display: flex; align-items: center; }
 .web-auth-recovery-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 16px; }
@@ -41,7 +45,11 @@
 .web-account-confirm { display: grid; gap: 16px; padding: 16px 0; border-block: 1px solid var(--border-subtle); }
 .web-account-confirm p { margin: 0; font-size: var(--font-size-body); }
 .web-invitation-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
-.web-invitation-toolbar label { flex: 0 1 180px; }
+.web-invitation-toolbar label { flex: 0 1 180px; display: grid; gap: 6px; }
+.web-invitation-toolbar select { box-sizing: border-box; width: 100%; min-height: var(--control-height); padding: 0 10px; border: 1px solid var(--border-input); border-radius: var(--radius-md); background: var(--surface-control); color: var(--text-control); font: inherit; font-size: var(--font-size-control); line-height: 1.4; }
+.web-invitation-toolbar select:hover:not(:disabled) { border-color: var(--border-hover); }
+.web-invitation-toolbar select:focus-visible { border-color: var(--accent-muted); outline: 2px solid var(--accent-muted); outline-offset: 2px; }
+.web-invitation-toolbar select:disabled { cursor: not-allowed; opacity: .55; }
 .web-invitation-toolbar .web-auth-submit, .web-invitation-issued button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 0 12px; }
 .web-invitation-issued { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; padding: 12px 0; border-block: 1px solid var(--border-subtle); }
 .web-invitation-issued > div:first-child { display: grid; gap: 5px; min-width: 0; }

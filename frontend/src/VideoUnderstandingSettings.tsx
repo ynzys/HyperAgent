@@ -6,7 +6,7 @@ import { IS_WEB_MODE } from "./product";
 
 const EMPTY_PROFILE: VideoUnderstandingProfileInput = {
   name: "", base_url: "https://maas.qianwenaiapi.com/compatible-mode/v1", model: "qwen3.8-omni-flash",
-  api_key_env: "HYDROAGENT_QIANWEN_VIDEO_API_KEY", is_active: false,
+  api_key_env: "HYPERAGENT_QIANWEN_VIDEO_API_KEY", is_active: false,
 };
 const PROVIDED_PROFILE_IDS = new Set(["video-qianwen-omni"]);
 function apiKeyMask(length?: number) { return "*".repeat(Math.max(length || 8, 1)); }

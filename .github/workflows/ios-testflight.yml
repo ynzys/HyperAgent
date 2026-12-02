@@ -1,4 +1,4 @@
-name: HydroAgent iOS release
+name: HyperAgent iOS release
 
 on:
   push:
@@ -26,7 +26,7 @@ jobs:
       APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
       APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
       APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-      IOS_API_URL: https://ha.myseek.fun
+      IOS_API_URL: ${{ vars.HYPERAGENT_API_URL }}
     steps:
       - uses: actions/checkout@v5
 
@@ -88,12 +88,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          profile_path="$RUNNER_TEMP/hydroagent.mobileprovision"
+          profile_path="$RUNNER_TEMP/hyperagent.mobileprovision"
           printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | tr -d ' \t\r\n' | openssl base64 -d -A -out "$profile_path"
-          profile_plist="$RUNNER_TEMP/hydroagent-profile.plist"
+          profile_plist="$RUNNER_TEMP/hyperagent-profile.plist"
           security cms -D -i "$profile_path" > "$profile_plist"
           bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$profile_plist" | sed "s/^[^.]*\.//")
-          if [[ "$bundle_id" != "com.hydroagent.mobile" ]]; then
+          if [[ "$bundle_id" != "com.hyperagent.mobile" ]]; then
             echo "Provisioning profile bundle ID mismatch: $bundle_id" >&2
             exit 1
           fi
@@ -109,7 +109,13 @@ jobs:
 
       - name: Build signed iOS archive and IPA
         shell: bash
-        run: bash scripts/mobile-poc/build-ios.sh
+        run: |
+          set -euo pipefail
+          if [[ "$IOS_API_URL" != https://* ]]; then
+            echo "Set the HYPERAGENT_API_URL repository variable to the HyperAgent HTTPS service URL." >&2
+            exit 1
+          fi
+          bash scripts/mobile-poc/build-ios.sh
 
       - name: Upload IPA to TestFlight
         shell: bash
@@ -121,14 +127,14 @@ jobs:
           chmod 600 "$key_dir/AuthKey_${APPLE_API_KEY_ID}.p8"
           xcrun altool --upload-app \
             --type ios \
-            --file ".build/ios-release/HydroAgent-iOS-$IOS_APP_VERSION.ipa" \
+            --file ".build/ios-release/HyperAgent-iOS-$IOS_APP_VERSION.ipa" \
             --apiKey "$APPLE_API_KEY_ID" \
             --apiIssuer "$APPLE_API_ISSUER"
 
       - uses: actions/upload-artifact@v5
         with:
-          name: hydroagent-ios-${{ steps.resolve-version.outputs.version }}
-          path: .build/ios-release/HydroAgent-iOS-${{ steps.resolve-version.outputs.version }}.ipa
+          name: hyperagent-ios-${{ steps.resolve-version.outputs.version }}
+          path: .build/ios-release/HyperAgent-iOS-${{ steps.resolve-version.outputs.version }}.ipa
           if-no-files-found: error
           retention-days: 7
 
@@ -136,5 +142,5 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/ios-v')
         uses: softprops/action-gh-release@v2
         with:
-          files: .build/ios-release/HydroAgent-iOS-${{ steps.resolve-version.outputs.version }}.ipa
+          files: .build/ios-release/HyperAgent-iOS-${{ steps.resolve-version.outputs.version }}.ipa
           generate_release_notes: true

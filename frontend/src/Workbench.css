@@ -9,6 +9,53 @@
   grid-column: 2;
 }
 
+.project-draft-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 40px 24px 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  overflow-y: auto;
+  text-align: center;
+}
+
+.project-draft-stage img {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 auto;
+}
+
+.project-draft-stage h2 {
+  max-width: 900px;
+  margin: 0;
+  color: var(--text-strong);
+  font-size: var(--font-size-page-title);
+  font-weight: 550;
+  line-height: 1.4;
+}
+
+.project-draft-copy {
+  font-family: var(--font-sans);
+  font-size: var(--font-size-body);
+  font-weight: 400;
+}
+
+.project-draft-name {
+  font-family: var(--font-sans);
+  font-weight: 550;
+}
+
+.project-draft-stage p {
+  max-width: 640px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-body);
+  line-height: 1.6;
+}
+
 .conversation-header {
   flex: 0 0 auto;
   position: relative;

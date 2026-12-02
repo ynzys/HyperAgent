@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>HydroAgent uses the microphone to transcribe speech into your message.</string>
+	<string>HyperAgent uses the microphone to transcribe speech into your message.</string>
 </dict>
 </plist>

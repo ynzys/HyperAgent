@@ -162,7 +162,7 @@ describe("Web configuration transport boundary", () => {
   it("saves message exports with their binary media type instead of JSON", async () => {
     const image = new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
     const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => new Response(JSON.stringify(
-      url.endsWith("/auth/csrf") ? { csrf_token: "csrf-settings" } : { path: "hydrogen-expert/hydroagent-message-a1.png", name: "hydroagent-message-a1.png" },
+      url.endsWith("/auth/csrf") ? { csrf_token: "csrf-settings" } : { path: "hydrogen-expert/hyperagent-message-a1.png", name: "hyperagent-message-a1.png" },
     ), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -186,13 +186,13 @@ describe("Web configuration transport boundary", () => {
     expect(url).toBe(`${window.location.origin}/api/web/v1${path}`);
     expect(init?.method || "GET").toBe(method);
     expect(init?.credentials).toBe("include");
-    expect(new Headers(init?.headers).has("X-HydroAgent-Runtime-Token")).toBe(false);
+    expect(new Headers(init?.headers).has("X-HyperAgent-Runtime-Token")).toBe(false);
     if (path.endsWith("api-key")) expect(init?.cache).toBe("no-store");
     if (path.includes("/mcp/servers/") && /\/(settings|config)(\?|$)/.test(path) && method === "GET") {
       expect(init?.cache).toBe("no-store");
     }
     if (method !== "GET") {
-      expect(new Headers(init?.headers).get("X-HydroAgent-CSRF")).toBe("csrf-settings");
+      expect(new Headers(init?.headers).get("X-HyperAgent-CSRF")).toBe("csrf-settings");
       expect(calls).toHaveLength(2);
     } else expect(calls).toHaveLength(1);
     expect(calls.every(([target]) => target.startsWith(`${window.location.origin}/api/web/v1/`))).toBe(true);

@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Bot, Check, ChevronDown, ChevronRight, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, Info, KeyRound, ListCollapse, LockKeyhole, LogOut, MessageSquare, Mic, Monitor, Moon, Palette, Rows3, ScanText, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download, Video, UserRound, WalletCards } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronRight, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, Info, KeyRound, ListCollapse, LockKeyhole, LogOut, MessageSquare, Mic, Monitor, Moon, Palette, Rows3, ScanText, Settings2, ShieldCheck, Sun, TicketCheck, Trash2, Undo2, Zap, Download, Video, UserRound, WalletCards } from "lucide-react";
 import { ADMIN_ACTION_FEEDBACK_EVENT, api, DEFAULT_MODEL_PARAMETER_CONFIG, type AdminActionFeedbackKind, type ModelConfigurationTemplateRecord, ModelCatalog, ModelParameterConfig, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider, WebAccount, WebPublicationSettings, PublisherServiceStatus } from "./api";
 import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
 import type { WebCapabilityDefaults } from "./web-defaults";
@@ -17,6 +17,7 @@ import { VideoUnderstandingSettings } from "./VideoUnderstandingSettings";
 import { OcrSettings } from "./OcrSettings";
 import { WebAuthGate } from "./WebAuthGate";
 import { WebAccountManagement } from "./WebAccountManagement";
+import { WebInvitationManagement } from "./WebInvitationManagement";
 import { WebBillingSettings } from "./WebBillingSettings";
 import { ReasoningLevelEditor } from "./ReasoningLevelEditor";
 import { ModelConfigurationTemplateManager } from "./ModelConfigurationTemplateManager";
@@ -124,7 +125,7 @@ function catalogWithProfileDefault(profile: Profile | undefined, catalog: ModelC
   };
 }
 
-export type SettingsSection = "models" | "context" | "web" | "im" | "audio" | "video" | "ocr" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "account" | "accessKeys" | "password" | "users" | "configManagement" | "billing" | "myBilling";
+export type SettingsSection = "models" | "context" | "web" | "im" | "audio" | "video" | "ocr" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "account" | "accessKeys" | "password" | "users" | "invitations" | "configManagement" | "billing" | "myBilling";
 
 type SettingsProps = {
   profiles: Profile[];
@@ -162,7 +163,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [section, setSectionState] = useState<SettingsSection>(initialSettingsSection);
   const [expandedAdminNavGroups, setExpandedAdminNavGroups] = useState(() => ({
     account: ["account", "myBilling", "accessKeys"].includes(initialSettingsSection),
-    administration: ["users", "billing", "configManagement"].includes(initialSettingsSection),
+    administration: ["users", "invitations", "billing", "configManagement"].includes(initialSettingsSection),
     service: ["models", "context", "permissions", "web", "im", "audio", "video", "ocr", "environment"].includes(initialSettingsSection),
     extensions: ["skills", "agents", "mcp", "schedules", "appearance", "updates"].includes(initialSettingsSection),
   }));
@@ -1403,6 +1404,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
               <div hidden={!expandedAdminNavGroups.administration} className="settings-navigation-group-items" id="settings-nav-administration">
                 <button type="button" className={section === "users" ? "selected" : ""} onClick={() => setSection("users")} aria-current={section === "users" ? "page" : undefined}><UserRound size={16} /><span>用户管理</span></button>
                 <button type="button" className={section === "billing" ? "selected" : ""} onClick={() => setSection("billing")} aria-current={section === "billing" ? "page" : undefined}><WalletCards size={16} /><span>订阅管理</span></button>
+                <button type="button" className={section === "invitations" ? "selected" : ""} onClick={() => setSection("invitations")} aria-current={section === "invitations" ? "page" : undefined}><TicketCheck size={16} /><span>邀请码管理</span></button>
                 <button type="button" className={section === "configManagement" ? "selected" : ""} onClick={() => setSection("configManagement")} aria-current={section === "configManagement" ? "page" : undefined}><Settings2 size={16} /><span>SMTP服务管理</span></button>
               </div>
             </div>
@@ -1462,6 +1464,9 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       {section === "users" && isWebAdmin ? <section className="settings-page account-admin-page">
         <WebAccountManagement embeddedInSettingsPage actorId={webAccount.id} selectedAccountId={managedAccountId} onSelectedAccountChange={setManagedAccountId} onChanged={onSaved} />
         <WebAuthGate embedded authorizationOnly hideEmbeddedHeader selectedManagedAccountId={managedAccountId} embeddedAccount={webAccount} onAuthenticated={(account) => { onWebAccountChange?.(account); if (!account) onClose(); }} />
+      </section> : section === "invitations" && isWebAdmin ? <section className="settings-page">
+        <header className="settings-page-header"><div><span className="eyebrow">管理员</span><h1>邀请码管理</h1><p>生成并管理用于注册的单次邀请码。</p></div></header>
+        <WebInvitationManagement />
       </section> : section === "configManagement" && isWebAdmin ? <section className="settings-page">
         <WebAuthGate embedded configManagementOnly embeddedAccount={webAccount} onAuthenticated={(account) => { onWebAccountChange?.(account); if (!account) onClose(); }} />
       </section> : section === "billing" && isWebAdmin ? <WebBillingSettings admin /> : section === "myBilling" && canViewAccountSettings ? <WebBillingSettings /> : section === "account" ? <section className="settings-page">

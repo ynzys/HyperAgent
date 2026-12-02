@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+: "${HYPERAGENT_WEB_DATA_DIR:=/var/lib/hyperagent-web/data}"
+: "${HYPERAGENT_WEB_PROJECT_ROOT:=/var/lib/hyperagent-web/projects}"
+: "${HYPERAGENT_WEB_HOST:=127.0.0.1}"
+: "${HYPERAGENT_WEB_PORT:=8866}"
+: "${HYPERAGENT_LOG_DIR:=/var/log/hyperagent-web}"
+
+export HYPERAGENT_MODE=web
+export HYPERAGENT_ENVIRONMENT=web-installed
+export HYPERAGENT_DATA_DIR="${HYPERAGENT_WEB_DATA_DIR}"
+export HYPERAGENT_WEB_DATA_DIR
+export HYPERAGENT_WEB_PROJECT_ROOT
+export HYPERAGENT_WEB_HOST
+export HYPERAGENT_WEB_PORT
+export HYPERAGENT_RUNTIME_PORT="${HYPERAGENT_WEB_PORT}"
+export HYPERAGENT_WEB_STATIC_DIR="${ROOT}/frontend/dist"
+export HYPERAGENT_LOG_DIR
+
+mkdir -p "${HYPERAGENT_WEB_DATA_DIR}" "${HYPERAGENT_WEB_PROJECT_ROOT}" "${HYPERAGENT_LOG_DIR}"
+exec "${ROOT}/venv/bin/python" -m uvicorn app.main:app --app-dir "${ROOT}/backend" \
+  --host "${HYPERAGENT_WEB_HOST}" --port "${HYPERAGENT_WEB_PORT}" \
+  --timeout-graceful-shutdown 10 --log-level "${HYPERAGENT_WEB_LOG_LEVEL:-info}"

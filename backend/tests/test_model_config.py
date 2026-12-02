@@ -691,7 +691,7 @@ def test_schema_backfills_manual_vision_source(tmp_path: Path, monkeypatch):
 
 
 def test_local_env_store_persists_key_without_exposing_it(tmp_path: Path, monkeypatch):
-    key_name = "HYDROAGENT_TEST_MODEL_KEY"
+    key_name = "HYPERAGENT_TEST_MODEL_KEY"
     monkeypatch.delenv(key_name, raising=False)
     path = tmp_path / ".env"
     secrets = LocalEnvStore(path)
@@ -1724,7 +1724,7 @@ def test_shared_api_key_environment_remains_referenced_after_one_profile_deletes
 
 def test_desktop_reasoning_templates_api_persists_to_runtime_database(tmp_path: Path, monkeypatch):
     monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
-    monkeypatch.setenv("HYDROAGENT_MODE", "desktop")
+    monkeypatch.setenv("HYPERAGENT_MODE", "desktop")
     import app.main as main
 
     main = importlib.reload(main)
@@ -1753,7 +1753,7 @@ def test_desktop_reasoning_templates_api_persists_to_runtime_database(tmp_path: 
 
 def test_desktop_model_configuration_templates_api_persists_edits(tmp_path: Path, monkeypatch):
     monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
-    monkeypatch.setenv("HYDROAGENT_MODE", "desktop")
+    monkeypatch.setenv("HYPERAGENT_MODE", "desktop")
     import app.main as main
 
     main = importlib.reload(main)

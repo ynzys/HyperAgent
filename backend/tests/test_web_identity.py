@@ -261,7 +261,7 @@ def test_web_startup_bootstraps_random_admin_once_and_persists_credentials(tmp_p
     monkeypatch.setattr(main, "WEB_CONFIG", SimpleNamespace(data_dir=data_dir))
     monkeypatch.setattr(main, "WEB_IDENTITY_STORE", store)
     for key in tuple(os.environ):
-        if key.startswith("HYDROAGENT_WEB_BOOTSTRAP_ADMIN_"):
+        if key.startswith("HYPERAGENT_WEB_BOOTSTRAP_ADMIN_"):
             monkeypatch.delenv(key, raising=False)
     try:
         main._bootstrap_web_admin()

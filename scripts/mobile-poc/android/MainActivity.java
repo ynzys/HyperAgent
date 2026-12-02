@@ -1,4 +1,4 @@
-package com.hydroagent.mobile;
+package com.hyperagent.mobile;
 
 import android.os.Bundle;
 import androidx.activity.OnBackPressedCallback;
@@ -19,7 +19,7 @@ public class MainActivity extends BridgeActivity {
                     return;
                 }
                 getBridge().getWebView().evaluateJavascript(
-                    "window.dispatchEvent(new Event('hydroagent:back', {cancelable:true}))",
+                    "window.dispatchEvent(new Event('hyperagent:back', {cancelable:true}))",
                     unhandled -> { if ("true".equals(unhandled)) moveTaskToBack(true); }
                 );
             }

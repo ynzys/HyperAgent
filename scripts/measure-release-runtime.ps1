@@ -2,7 +2,7 @@ param(
     [string]$Executable = "frontend\src-tauri\target\x86_64-pc-windows-msvc\release\app.exe",
     [string]$RuntimeExecutable = "",
     [string]$DataRoot = "",
-    [int]$Port = 8767,
+    [int]$Port = 8867,
     [string]$HealthUrl = "",
     [string]$Output = "docs\s6-3-runtime-observation.json",
     [int]$TimeoutSeconds = 60
@@ -15,14 +15,14 @@ $executablePath = (Resolve-Path (Join-Path $root $launchRelative)).Path
 $directRuntime = [bool]$RuntimeExecutable
 $healthEndpoint = if ($HealthUrl) { $HealthUrl } else { "http://127.0.0.1:$Port/health" }
 $runtimeName = [IO.Path]::GetFileNameWithoutExtension($executablePath)
-$runtimeProcessName = if ($directRuntime) { $runtimeName } else { "hydroagent-runtime" }
+$runtimeProcessName = if ($directRuntime) { $runtimeName } else { "hyperagent-runtime" }
 $existing = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
     ($directRuntime -and $_.ProcessName -eq $runtimeName) -or (-not $directRuntime -and $_.ProcessName -eq "app" -and $_.Path -eq $executablePath)
 })
 if ($existing.Count -gt 0) {
-    throw "HydroAgent release processes are already running; stop them before measuring."
+    throw "HyperAgent release processes are already running; stop them before measuring."
 }
-$dataRoot = if ($DataRoot) { (Resolve-Path $DataRoot -ErrorAction SilentlyContinue).Path } else { Join-Path $env:USERPROFILE ".hydroagent" }
+$dataRoot = if ($DataRoot) { (Resolve-Path $DataRoot -ErrorAction SilentlyContinue).Path } else { Join-Path $env:USERPROFILE ".hyperagent" }
 if (-not $dataRoot) { throw "DataRoot does not exist: $DataRoot" }
 $logRoot = Join-Path $dataRoot "logs"
 function Measure-DirectoryBytes([string]$Path) {
@@ -41,9 +41,9 @@ $startParams = @{
 }
 if ($directRuntime) {
     $startParams.Environment = @{
-        HYDROAGENT_DATA_DIR = $dataRoot
-        HYDROAGENT_LOG_DIR = $logRoot
-        HYDROAGENT_RUNTIME_PORT = "$Port"
+        HYPERAGENT_DATA_DIR = $dataRoot
+        HYPERAGENT_LOG_DIR = $logRoot
+        HYPERAGENT_RUNTIME_PORT = "$Port"
     }
 }
 $process = Start-Process @startParams
@@ -91,7 +91,7 @@ if ($health) {
 $dataBytesAfter = Measure-DirectoryBytes $dataRoot
 $logBytesAfter = Measure-DirectoryBytes $logRoot
 $observation = [ordered]@{
-    schema = "hydroagent.release_runtime_observation.v1"
+    schema = "hyperagent.release_runtime_observation.v1"
     measured_at = (Get-Date).ToUniversalTime().ToString("o")
     executable = $executablePath
     health_url = $healthEndpoint

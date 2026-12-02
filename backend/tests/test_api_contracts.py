@@ -140,7 +140,7 @@ def test_web_mode_does_not_expose_legacy_mcp_runtime_paths(main_app, monkeypatch
     ), None)
 
     client = TestClient(main_app.app)
-    client.cookies.set("hydroagent_dev_session", "admin-session")
+    client.cookies.set("hyperagent_dev_session", "admin-session")
     settings_path = "/mcp/servers/global/web-secret-test/settings"
     config_path = "/mcp/servers/global/web-secret-test/config"
     settings = client.get(settings_path)
@@ -185,9 +185,9 @@ def test_web_mode_does_not_expose_legacy_runtime_configuration_paths(main_app, t
     )
 
     client = TestClient(main_app.app)
-    client.cookies.set("hydroagent_dev_session", "test-session")
-    client.cookies.set("hydroagent_dev_csrf", "csrf-token")
-    csrf_headers = {"x-hydroagent-csrf": "csrf-token"}
+    client.cookies.set("hyperagent_dev_session", "test-session")
+    client.cookies.set("hyperagent_dev_csrf", "csrf-token")
+    csrf_headers = {"x-hyperagent-csrf": "csrf-token"}
 
     for method, path in (
         ("GET", f"/skills?project_id={owned_project.id}"),
@@ -327,9 +327,9 @@ def test_agent_installation_io_errors_are_readable_by_browser(main_app, monkeypa
 
     monkeypatch.setattr(main_app.agent_manager, method, fail)
     client = TestClient(main_app.app)
-    response = client.post(route, json=payload, headers={"Origin": "http://localhost:7173"})
+    response = client.post(route, json=payload, headers={"Origin": "http://localhost:7273"})
     assert response.status_code == status
-    assert response.headers["access-control-allow-origin"] == "http://localhost:7173"
+    assert response.headers["access-control-allow-origin"] == "http://localhost:7273"
     assert response.json()["detail"]["code"] == code
     if status == 409:
         assert "File Explorer" in response.json()["detail"]["detail"]

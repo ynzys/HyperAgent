@@ -16,11 +16,11 @@ def configure(app_root: Path, source: Path, version: str, local_hostname: str, a
     if not api_host:
         raise SystemExit("IOS_API_URL must include a valid hostname.")
     info.update(
-        NSMicrophoneUsageDescription="HydroAgent uses the microphone when you record a voice message.",
+        NSMicrophoneUsageDescription="HyperAgent uses the microphone when you record a voice message.",
         CFBundleShortVersionString=version,
         ITSAppUsesNonExemptEncryption=False,
         WKAppBoundDomains=list(dict.fromkeys([local_hostname, api_host])),
-        HydroAgentAPIOrigin=api_origin,
+        HyperAgentAPIOrigin=api_origin,
     )
     with info_path.open("wb") as handle:
         plistlib.dump(info, handle)
@@ -29,8 +29,8 @@ def configure(app_root: Path, source: Path, version: str, local_hostname: str, a
     with capacitor_config.open("r", encoding="utf-8") as handle:
         config = json.load(handle)
     package_classes = config.setdefault("packageClassList", [])
-    if "HydroAgentTransfers" not in package_classes:
-        package_classes.append("HydroAgentTransfers")
+    if "HyperAgentTransfers" not in package_classes:
+        package_classes.append("HyperAgentTransfers")
     with capacitor_config.open("w", encoding="utf-8") as handle:
         json.dump(config, handle, indent="\t")
         handle.write("\n")
@@ -42,7 +42,7 @@ def configure(app_root: Path, source: Path, version: str, local_hostname: str, a
         raise SystemExit("Could not find the generated iOS deployment targets.")
 
     for name, kind, phase, reference, build_file, anchor in (
-        ("HydroAgentTransfers.swift", "sourcecode.swift", "Sources", "F13500010000000000000001", "F13500010000000000000002", "AppDelegate.swift"),
+        ("HyperAgentTransfers.swift", "sourcecode.swift", "Sources", "F13500010000000000000001", "F13500010000000000000002", "AppDelegate.swift"),
         ("PrivacyInfo.xcprivacy", "text.xml", "Resources", "F13500010000000000000003", "F13500010000000000000004", "capacitor.config.json"),
     ):
         shutil.copyfile(source / name, app / name)

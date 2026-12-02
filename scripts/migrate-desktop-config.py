@@ -18,13 +18,13 @@ def main() -> int:
     parser.add_argument(
         "--source",
         type=Path,
-        default=Path.home() / ".hydroagent",
+        default=Path.home() / ".hyperagent",
         help="Desktop state root",
     )
     parser.add_argument(
         "--destination",
         type=Path,
-        default=Path.home() / ".hydroagent-web-dev" / "data",
+        default=Path.home() / ".hyperagent-web-dev" / "data",
         help="Web state root",
     )
     parser.add_argument("--dry-run", action="store_true", help="Inspect without changing Web state")

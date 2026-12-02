@@ -69,7 +69,7 @@ def write_message_export(project_root: Path, message_id: str, file_kind: str, co
         if export_dir.parent != root or not export_dir.is_dir():
             raise HTTPException(404, "Project export directory is outside the project")
 
-        file_name = f"hydroagent-message-{safe_message_id}{extension}"
+        file_name = f"hyperagent-message-{safe_message_id}{extension}"
         destination = export_dir / file_name
         if destination.is_symlink():
             raise HTTPException(404, "Message export destination is not a regular file")

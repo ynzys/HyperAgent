@@ -8,7 +8,7 @@ type NativeTransfers = {
   cancel(options: { id: string }): Promise<void>;
 };
 
-const transfers = registerPlugin<NativeTransfers>("HydroAgentTransfers");
+const transfers = registerPlugin<NativeTransfers>("HyperAgentTransfers");
 const TRANSFER_DIRECTORY = "mobile-transfers";
 const CHUNK_SIZE = 512 * 1024;
 const abortError = () => new DOMException("Request aborted", "AbortError");
@@ -23,7 +23,7 @@ function blobBase64(blob: Blob): Promise<string> {
 }
 
 function multipartBody(form: FormData): Blob {
-  const boundary = "hydroagent-" + crypto.randomUUID();
+  const boundary = "hyperagent-" + crypto.randomUUID();
   const parts: BlobPart[] = [];
   const quote = (value: string) => value.replace(/\r\n|\r|\n/g, "%0D%0A").replace(/"/g, "%22");
   for (const [name, value] of form.entries()) {

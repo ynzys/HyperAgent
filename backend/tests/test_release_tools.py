@@ -20,7 +20,7 @@ def load_script(name: str):
 
 def test_macos_installer_must_match_its_release_version(tmp_path: Path) -> None:
     download_page = load_script("make-download-page.py")
-    current = tmp_path / "HydroAgent_0.2.31_aarch64.dmg"
+    current = tmp_path / "HyperAgent_0.2.31_aarch64.dmg"
     current.touch()
 
     assert download_page.find_macos_installer(tmp_path, "darwin-aarch64", "0.2.30") is None
@@ -29,14 +29,14 @@ def test_macos_installer_must_match_its_release_version(tmp_path: Path) -> None:
 
 def test_retained_release_omits_unavailable_macos_installer(tmp_path: Path) -> None:
     download_page = load_script("make-download-page.py")
-    (tmp_path / "HydroAgent_0.2.31_aarch64.dmg").touch()
-    updater_url = "https://updates.example.test/hydroagent/releases/v0.2.30/HydroAgent_aarch64.app.tar.gz"
+    (tmp_path / "HyperAgent_0.2.31_aarch64.dmg").touch()
+    updater_url = "https://updates.example.test/hyperagent/releases/v0.2.30/HyperAgent_aarch64.app.tar.gz"
 
     cards = download_page.platform_cards(
         {"darwin-aarch64": {"url": updater_url, "signature": "signature"}},
         "0.2.30",
         tmp_path,
-        "https://updates.example.test/hydroagent/releases",
+        "https://updates.example.test/hyperagent/releases",
         "Updater package",
     )
 
@@ -47,9 +47,9 @@ def test_retained_release_omits_unavailable_macos_installer(tmp_path: Path) -> N
 def test_download_pages_filter_installers_by_platform(tmp_path: Path) -> None:
     download_page = load_script("make-download-page.py")
     platforms = {
-        "darwin-aarch64": {"url": "https://updates.example.test/HydroAgent_aarch64.app.tar.gz"},
-        "darwin-x86_64": {"url": "https://updates.example.test/HydroAgent_x64.app.tar.gz"},
-        "windows-x86_64": {"url": "https://updates.example.test/HydroAgent_x64-setup.exe"},
+        "darwin-aarch64": {"url": "https://updates.example.test/HyperAgent_aarch64.app.tar.gz"},
+        "darwin-x86_64": {"url": "https://updates.example.test/HyperAgent_x64.app.tar.gz"},
+        "windows-x86_64": {"url": "https://updates.example.test/HyperAgent_x64-setup.exe"},
     }
 
     macos = download_page.platform_cards(platforms, "0.2.80", tmp_path, "https://updates.example.test/releases", "Updater", "macos")
@@ -81,8 +81,8 @@ def test_macos_download_page_keeps_latest_links_for_both_architectures(tmp_path:
     download_page = load_script("make-download-page.py")
     manifests = []
     for filename, version, platform, artifact in (
-        ("apple-silicon.json", "0.2.84", "darwin-aarch64", "HydroAgent_aarch64.app.tar.gz"),
-        ("intel.json", "0.2.100", "darwin-x86_64", "HydroAgent_x86_64-apple-darwin.app.tar.gz"),
+        ("apple-silicon.json", "0.2.84", "darwin-aarch64", "HyperAgent_aarch64.app.tar.gz"),
+        ("intel.json", "0.2.100", "darwin-x86_64", "HyperAgent_x86_64-apple-darwin.app.tar.gz"),
     ):
         manifest = tmp_path / filename
         manifest.write_text(
@@ -92,8 +92,8 @@ def test_macos_download_page_keeps_latest_links_for_both_architectures(tmp_path:
         manifests.append(manifest)
     dist = tmp_path / "dist"
     dist.mkdir()
-    (dist / "HydroAgent_0.2.84_aarch64.dmg").touch()
-    (dist / "HydroAgent_0.2.100_x64.dmg").touch()
+    (dist / "HyperAgent_0.2.84_aarch64.dmg").touch()
+    (dist / "HyperAgent_0.2.100_x64.dmg").touch()
     output = tmp_path / "macos-download.html"
     monkeypatch.setattr(
         sys,
@@ -113,8 +113,8 @@ def test_macos_download_page_keeps_latest_links_for_both_architectures(tmp_path:
     page = output.read_text(encoding="utf-8")
     assert "macOS (Apple Silicon)" in page
     assert "macOS (Intel)" in page
-    assert "HydroAgent_0.2.84_aarch64.dmg" in page
-    assert "HydroAgent_0.2.100_x64.dmg" in page
+    assert "HyperAgent_0.2.84_aarch64.dmg" in page
+    assert "HyperAgent_0.2.100_x64.dmg" in page
 
 
 def test_install_help_uses_shared_release_page_design(tmp_path: Path) -> None:
@@ -146,7 +146,7 @@ def test_install_help_uses_shared_release_page_design(tmp_path: Path) -> None:
     assert ":root { color-scheme: light; --ink:#17242c" in page
     assert 'type="image/svg+xml"' in page
     assert "data:image/svg+xml;base64," in page
-    assert '<a class="brand" href="../index.html" aria-label="HydroAgent 首页">' in page
+    assert '<a class="brand" href="../index.html" aria-label="HyperAgent 首页">' in page
 
 
 def test_website_release_generates_and_packages_desktop_pages() -> None:
@@ -167,8 +167,8 @@ def test_website_release_generates_and_packages_desktop_pages() -> None:
     assert "desktop/ /usr/share/nginx/html/desktop/" in dockerfile
     assert "back-to-top.js /usr/share/nginx/html/back-to-top.js" in dockerfile
     assert "Publish stable website files to Aliyun OSS" in workflow
-    assert 'href="https://hdupdate.myseek.fun/hydroagent/website/desktop/windows-download.html"' in download_page
-    assert 'href="https://hdupdate.myseek.fun/hydroagent/website/desktop/macos-download.html"' in download_page
+    assert 'href="https://hdupdate.myseek.fun/hyperagent/website/desktop/windows-download.html"' in download_page
+    assert 'href="https://hdupdate.myseek.fun/hyperagent/website/desktop/macos-download.html"' in download_page
     assert "Windows desktop release" in refresh_workflow
     assert "macOS Apple Silicon release" in refresh_workflow
     assert "macOS Intel release" in refresh_workflow
@@ -192,14 +192,14 @@ def test_macos_updater_artifact_is_normalized_for_its_target(tmp_path: Path, mon
     target = "aarch64-apple-darwin"
     bundle_dir = build_release.release_bundle_dir(target) / "macos"
     bundle_dir.mkdir(parents=True)
-    updater = bundle_dir / "HydroAgent.app.tar.gz"
-    signature = bundle_dir / "HydroAgent.app.tar.gz.sig"
+    updater = bundle_dir / "HyperAgent.app.tar.gz"
+    signature = bundle_dir / "HyperAgent.app.tar.gz.sig"
     updater.write_bytes(b"updater")
     signature.write_text("signature", encoding="utf-8")
 
     build_release.normalize_macos_updater_artifact(target)
 
-    normalized = bundle_dir / f"HydroAgent_{target}.app.tar.gz"
+    normalized = bundle_dir / f"HyperAgent_{target}.app.tar.gz"
     assert normalized.read_bytes() == b"updater"
     assert normalized.with_name(f"{normalized.name}.sig").read_text(encoding="utf-8") == "signature"
     assert not updater.exists()
@@ -256,8 +256,8 @@ def test_update_manifest_prefers_the_requested_version(tmp_path: Path) -> None:
     the Windows updater at the previous release.
     """
     manifest_tool = load_script("make-update-manifest.py")
-    stale = tmp_path / "HydroAgent_0.2.43_x64-setup.exe"
-    current = tmp_path / "HydroAgent_0.2.44_x64-setup.exe"
+    stale = tmp_path / "HyperAgent_0.2.43_x64-setup.exe"
+    current = tmp_path / "HyperAgent_0.2.44_x64-setup.exe"
     stale.touch()
     current.touch()
 
@@ -270,7 +270,7 @@ def test_update_manifest_resolves_artifacts_without_a_version_in_the_name(
 ) -> None:
     """macOS updater archives embed no version, so they must still resolve."""
     manifest_tool = load_script("make-update-manifest.py")
-    archive = tmp_path / "HydroAgent_aarch64.app.tar.gz"
+    archive = tmp_path / "HyperAgent_aarch64.app.tar.gz"
     archive.touch()
 
     assert manifest_tool.find_artifact(tmp_path, ".app.tar.gz", "aarch64", "0.2.44") == archive
@@ -285,11 +285,11 @@ def test_download_page_offers_install_help_above_the_installers(tmp_path: Path) 
         "version": "0.2.43",
         "platforms": {
             "darwin-aarch64": {
-                "url": "https://updates.example.test/hydroagent/releases/v0.2.43/HydroAgent_aarch64.app.tar.gz",
+                "url": "https://updates.example.test/hyperagent/releases/v0.2.43/HyperAgent_aarch64.app.tar.gz",
                 "signature": "signature",
             },
             "windows-x86_64": {
-                "url": "https://updates.example.test/hydroagent/releases/v0.2.43/HydroAgent_x64-setup.exe",
+                "url": "https://updates.example.test/hyperagent/releases/v0.2.43/HyperAgent_x64-setup.exe",
                 "signature": "signature",
             },
         },
@@ -304,7 +304,7 @@ def test_download_page_offers_install_help_above_the_installers(tmp_path: Path) 
         "--dist",
         str(tmp_path),
         "--base-url",
-        "https://updates.example.test/hydroagent/releases",
+        "https://updates.example.test/hyperagent/releases",
         "--brand-href",
         "../index.html",
         "--out",
@@ -320,7 +320,7 @@ def test_download_page_offers_install_help_above_the_installers(tmp_path: Path) 
     assert page.index('href="macos-install.html"') < releases
     assert page.index('href="windows-install.html"') < releases
     assert page.index("桌面版下载") < page.index('href="macos-install.html"')
-    assert '<a class="brand" href="../index.html" aria-label="HydroAgent 首页">' in page
+    assert '<a class="brand" href="../index.html" aria-label="HyperAgent 首页">' in page
 
 
 def test_download_page_keeps_long_badge_labels_on_one_line(tmp_path: Path) -> None:
@@ -330,7 +330,7 @@ def test_download_page_keeps_long_badge_labels_on_one_line(tmp_path: Path) -> No
         "version": "0.2.37",
         "platforms": {
             "darwin-aarch64": {
-                "url": "https://updates.example.test/hydroagent/releases/v0.2.37/HydroAgent_aarch64-apple-darwin.app.tar.gz",
+                "url": "https://updates.example.test/hyperagent/releases/v0.2.37/HyperAgent_aarch64-apple-darwin.app.tar.gz",
                 "signature": "signature",
             }
         },
@@ -345,7 +345,7 @@ def test_download_page_keeps_long_badge_labels_on_one_line(tmp_path: Path) -> No
         "--dist",
         str(tmp_path),
         "--base-url",
-        "https://updates.example.test/hydroagent/releases",
+        "https://updates.example.test/hyperagent/releases",
         "--out",
         str(out),
     ]

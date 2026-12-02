@@ -111,6 +111,7 @@ export async function startRealtimeSpeech(
   conversationId: string,
   callbacks: RealtimeSpeechCallbacks,
   signal: AbortSignal,
+  createSession?: () => ReturnType<typeof api.realtimeSpeechSession>,
 ): Promise<RealtimeSpeechConnection> {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error("当前环境未提供麦克风采集接口，无法录音");
@@ -139,7 +140,7 @@ export async function startRealtimeSpeech(
     if (signal.aborted) throw new DOMException("Voice start cancelled", "AbortError");
     callbacks.onConnecting?.();
     const session = await withStartupTimeout(
-      api.realtimeSpeechSession(conversationId),
+      createSession ? createSession() : api.realtimeSpeechSession(conversationId),
       "获取实时语音会话超时，请检查 Web 服务连接后重试",
     );
     const vadSilenceDurationMs = session.vad_silence_duration_ms ?? VAD_SILENCE_DURATION_MS;

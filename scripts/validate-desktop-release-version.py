@@ -77,6 +77,10 @@ def main() -> int:
     parser.add_argument("--channel", choices=CHANNELS, required=True)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--endpoint", required=True, help="Public URL ending in latest.json")
+    parser.add_argument(
+        "--initial-version",
+        help="Version already present in the source when this product's updater channel has not been published",
+    )
     args = parser.parse_args()
 
     tag_match = TAG_PATTERNS[args.channel].fullmatch(args.tag)
@@ -90,7 +94,10 @@ def main() -> int:
 
     legacy_version = load_version(args.endpoint)
     if legacy_version is None:
-        raise SystemExit(f"Could not read the existing updater manifest at {args.endpoint}")
+        if not args.initial_version:
+            raise SystemExit(f"Could not read the existing updater manifest at {args.endpoint}")
+        version_key(args.initial_version)
+        legacy_version = args.initial_version
 
     published = {}
     for channel in CHANNELS:

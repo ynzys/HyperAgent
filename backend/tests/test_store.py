@@ -1273,7 +1273,7 @@ def test_im_persisted_bindings_replace_and_follow_conversation_lifecycle(tmp_pat
 def test_im_channel_configuration_persists_secret_reference_but_not_secret(tmp_path: Path):
     database = tmp_path / "foundation.sqlite3"
     store = Store(database)
-    secret_reference = "HYDROAGENT_IM_FEISHU_CHANNEL1_APP_SECRET"
+    secret_reference = "HYPERAGENT_IM_FEISHU_CHANNEL1_APP_SECRET"
     initial = store.save_im_channel_configuration(
         configuration_id="channel-1",
         provider="feishu",
@@ -1312,7 +1312,7 @@ def test_im_channel_configuration_rejects_duplicate_app_id_per_provider(tmp_path
     base = {
         "name": "Product bot",
         "app_id": "cli_product",
-        "app_secret_env": "HYDROAGENT_IM_FEISHU_CHANNEL1_APP_SECRET",
+        "app_secret_env": "HYPERAGENT_IM_FEISHU_CHANNEL1_APP_SECRET",
     }
     store.save_im_channel_configuration(
         configuration_id="channel-1",

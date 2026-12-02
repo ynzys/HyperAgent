@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from hydroagent_runtime.contracts import (
+from hyperagent_runtime.contracts import (
     ApprovalDecisionRequest,
     CreateSessionRequest,
     RunEvent,
@@ -24,7 +24,7 @@ from hydroagent_runtime.contracts import (
     SessionRef,
     StartRunRequest,
 )
-from hydroagent_runtime.errors import (
+from hyperagent_runtime.errors import (
     ApprovalNotFound,
     ConflictError,
     RunNotFound,

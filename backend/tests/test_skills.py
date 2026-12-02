@@ -123,7 +123,7 @@ def test_install_accepts_standard_optional_skill_metadata(tmp_path: Path):
     source.mkdir(parents=True)
     (source / "SKILL.md").write_text(
         "---\nname: valid-skill\ndescription: Valid description\nlicense: MIT\n"
-        "compatibility: HydroAgent\nmetadata:\n  author: HydroAgent\n"
+        "compatibility: HyperAgent\nmetadata:\n  author: HyperAgent\n"
         "allowed-tools: read_file glob\n---\n\nInstructions.\n",
         encoding="utf-8",
     )
@@ -186,7 +186,7 @@ def test_git_install_and_refresh_retain_subdirectory_provenance(tmp_path: Path):
     repository = tmp_path / "skill-repository"
     repository.mkdir()
     git(repository, "init")
-    git(repository, "config", "user.name", "HydroAgent Test")
+    git(repository, "config", "user.name", "HyperAgent Test")
     git(repository, "config", "user.email", "test@example.invalid")
     write_skill(repository / "nested", "release-notes", body="First revision.")
     git(repository, "add", ".")
@@ -198,7 +198,7 @@ def test_git_install_and_refresh_retain_subdirectory_provenance(tmp_path: Path):
     assert installed.source == "git"
     assert installed.git_ref == branch
     assert installed.git_subdirectory == "nested/release-notes"
-    provenance = json.loads((manager.global_root / ".hydroagent-installations.json").read_text(encoding="utf-8"))
+    provenance = json.loads((manager.global_root / ".hyperagent-installations.json").read_text(encoding="utf-8"))
     assert provenance["skills"]["release-notes"]["subdirectory"] == "nested/release-notes"
     cataloged = manager.catalog().global_skills[0]
     assert cataloged.git_subdirectory == "nested/release-notes"
@@ -217,7 +217,7 @@ def test_git_install_from_repository_root_excludes_git_metadata(tmp_path: Path):
     repository = tmp_path / "release-notes"
     repository.mkdir()
     git(repository, "init")
-    git(repository, "config", "user.name", "HydroAgent Test")
+    git(repository, "config", "user.name", "HyperAgent Test")
     git(repository, "config", "user.email", "test@example.invalid")
     (repository / "SKILL.md").write_text(
         "---\nname: release-notes\ndescription: Useful test Skill\n---\n\nRead scripts/render.py.\n",
@@ -372,7 +372,7 @@ def test_git_install_rejects_http_credentials_and_redacts_legacy_provenance(tmp_
         manager.install_git("global", "https://user:secret@example.test/skills.git")
 
     legacy = write_skill(manager.global_root, "release-notes")
-    provenance_path = manager.global_root / ".hydroagent-installations.json"
+    provenance_path = manager.global_root / ".hyperagent-installations.json"
     provenance_path.write_text(
         json.dumps(
             {
@@ -427,7 +427,7 @@ def test_project_skill_root_junction_is_not_discovered_or_mounted(tmp_path: Path
     project = SimpleNamespace(canonical_path=str(project_directory))
     external_root = tmp_path / "outside-project-skills"
     write_skill(external_root, "outside-skill")
-    make_junction(project_directory / ".hydroagent" / "skills", external_root)
+    make_junction(project_directory / ".hyperagent" / "skills", external_root)
 
     catalog = manager.catalog(project)
     assert catalog.project_skills == []
@@ -484,7 +484,7 @@ def test_native_deep_agents_skills_middleware_discovers_live_skill_roots(tmp_pat
     middleware = runtime._refreshing_skills_middleware(
         SkillsMiddleware,
         backend=backend,
-        sources=[("/skills/global/", "HydroAgent Global"), ("/skills/project/", "HydroAgent Project")],
+        sources=[("/skills/global/", "HyperAgent Global"), ("/skills/project/", "HyperAgent Project")],
     )
     update = middleware.before_agent({}, runtime=None, config={})
 

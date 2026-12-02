@@ -17,7 +17,7 @@ def client(tmp_path, monkeypatch):
 
 def test_unknown_host_write_is_rejected(client):
     c, _ = client
-    response = c.post("/projects/open", json={"path": "C:/tmp/x"}, headers={"host": "evil.example:8765"})
+    response = c.post("/projects/open", json={"path": "C:/tmp/x"}, headers={"host": "evil.example:8865"})
     assert response.status_code == 404
 
 
@@ -122,13 +122,13 @@ def test_web_catalog_mutations_use_session_csrf_instead_of_desktop_token(client,
 
 def test_request_token_rejects_foreign_origin(client):
     c, _ = client
-    response = c.get("/runtime/request-token", headers={"origin": "http://evil.example:7173"})
+    response = c.get("/runtime/request-token", headers={"origin": "http://evil.example:7273"})
     assert response.status_code == 403
 
 
 def test_request_token_allows_known_origin_and_absent_origin(client):
     c, _ = client
-    assert c.get("/runtime/request-token", headers={"origin": "http://127.0.0.1:7173"}).status_code == 200
+    assert c.get("/runtime/request-token", headers={"origin": "http://127.0.0.1:7273"}).status_code == 200
     assert c.get("/runtime/request-token").status_code == 200
 
 
@@ -251,11 +251,11 @@ def test_web_environment_and_secret_reveal_routes_are_disabled(client, tmp_path,
         csrf = auth.get("/api/web/v1/auth/csrf").json()["csrf_token"]
         response = auth.post(
             "/api/web/v1/auth/login",
-            headers={"origin": "http://testserver", "x-hydroagent-csrf": csrf},
+            headers={"origin": "http://testserver", "x-hyperagent-csrf": csrf},
             json={"login": login, "password": "a-long-test-password"},
         )
         assert response.status_code == 200
-        return auth.cookies.get("hydroagent_dev_session"), auth.cookies.get("hydroagent_dev_csrf")
+        return auth.cookies.get("hyperagent_dev_session"), auth.cookies.get("hyperagent_dev_csrf")
 
     admin_session, admin_csrf = credentials("admin")
     user_session, user_csrf = credentials("user")
@@ -265,12 +265,12 @@ def test_web_environment_and_secret_reveal_routes_are_disabled(client, tmp_path,
     main.local_env.set(main.TAVILY_API_KEY_ENV, "web-tavily-secret")
     assert c.get("/environment-settings/MCP_TOKEN/value").status_code == 404
 
-    c.cookies.set("hydroagent_dev_session", user_session)
-    c.cookies.set("hydroagent_dev_csrf", user_csrf)
+    c.cookies.set("hyperagent_dev_session", user_session)
+    c.cookies.set("hyperagent_dev_csrf", user_csrf)
     assert c.get("/environment-settings/MCP_TOKEN/value").status_code == 404
 
-    c.cookies.set("hydroagent_dev_session", admin_session)
-    c.cookies.set("hydroagent_dev_csrf", admin_csrf)
+    c.cookies.set("hyperagent_dev_session", admin_session)
+    c.cookies.set("hyperagent_dev_csrf", admin_csrf)
     for path in (
         "/environment-settings",
         "/environment-settings/MCP_TOKEN/value",
@@ -279,13 +279,13 @@ def test_web_environment_and_secret_reveal_routes_are_disabled(client, tmp_path,
         assert c.get(path).status_code == 404
     assert c.put(
         "/environment-settings",
-        headers={"x-hydroagent-csrf": admin_csrf},
+        headers={"x-hyperagent-csrf": admin_csrf},
         json={"name": "MCP_TOKEN", "value": "changed"},
     ).status_code == 404
 
     settings = c.put(
         "/web-settings",
-        headers={"x-hydroagent-csrf": admin_csrf},
+        headers={"x-hyperagent-csrf": admin_csrf},
         json={"provider": "tavily", "max_search_calls_per_run": 5, "tavily_api_key": "replacement"},
     )
     assert settings.status_code == 404

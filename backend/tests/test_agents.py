@@ -82,7 +82,7 @@ def test_replacement_denied_preserves_old_agent_and_can_be_retried(tmp_path: Pat
             manager.install_local("global", str(source), replace=True)
     assert (destination / "AGENT.md").read_bytes() == before
     assert not (manager.global_root / ".example.backup").exists()
-    assert not list(manager.global_root.parent.glob("hydroagent-agent-install-*"))
+    assert not list(manager.global_root.parent.glob("hyperagent-agent-install-*"))
     manager.install_local("global", str(source), replace=True)
     assert manager.resolve("example").instructions == "Updated instructions."
 
@@ -341,7 +341,7 @@ def test_builtin_capability_builder_declares_resource_tools_and_authoring_skill(
     assert profile.builtin_capability_refs == (
         "builtin:skill-management", "builtin:agent-management", "builtin:mcp-management",
     )
-    assert profile.bundled_skill_paths == ("skills/hydroagent-resource-authoring",)
+    assert profile.bundled_skill_paths == ("skills/hyperagent-resource-authoring",)
     assert profile.max_turns == 60
     assert "MCP Settings" in profile.instructions
     assert "do not list or read distribution Agents" in profile.instructions

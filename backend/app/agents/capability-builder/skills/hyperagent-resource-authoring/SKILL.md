@@ -1,9 +1,9 @@
 ---
-name: hydroagent-resource-authoring
-description: Creates complete, valid HydroAgent Skill and Agent packages or registers an existing MCP server configuration. Use when the user asks to build, modify, validate, or install one of these resources.
+name: hyperagent-resource-authoring
+description: Creates complete, valid HyperAgent Skill and Agent packages or registers an existing MCP server configuration. Use when the user asks to build, modify, validate, or install one of these resources.
 ---
 
-# HydroAgent Resource Authoring
+# HyperAgent Resource Authoring
 
 Use this Skill for resource creation and updates. It defines the repository-specific contracts. The user controls package depth, so include only files that support the requested outcome.
 
@@ -22,10 +22,10 @@ Use this Skill for resource creation and updates. It defines the repository-spec
 - A Skill is a directory with `SKILL.md` as its entry point. Add `references/`, `scripts/`, `assets/`, or templates only when needed.
 - An Agent is a directory with a schema version 2 `AGENT.md`. It may bundle Skills and scripts using manifest-relative paths.
 - A full package must be installed from its directory or ZIP. `create_skill` only saves `SKILL.md` and does not carry package resources.
-- For a new full Skill package, use `install_skill` once after all package files are ready. To update an existing Skill, use `update_skill` once with the complete replacement package. Never use `execute`, `write_file`, or `edit_file` to copy files into `.hydroagent/skills`.
+- For a new full Skill package, use `install_skill` once after all package files are ready. To update an existing Skill, use `update_skill` once with the complete replacement package. Never use `execute`, `write_file`, or `edit_file` to copy files into `.hyperagent/skills`.
 - Both `update_skill` and `update_agent` replace the entire installed package and remove files omitted from the replacement. Do not call another resource mutation after a successful package install or update.
 - New packages use `replace_existing=false`. Before replacing an existing Skill or Agent, explain that files omitted from the replacement are removed and proceed only with explicit user authorization. MCP registration also rejects an existing ID by default. Set its `replace_existing=true` only when the user explicitly authorizes replacing that configuration.
-- Package directory sources may be relative to the active project on Web and Desktop. For install/update tools, pass `.hydroagent/...` without a leading slash. File tools use `/.hydroagent/...` to address the same project path. Web paths must resolve inside that project. Desktop also accepts absolute local paths. Web global scope is available only to an authorized administrator.
+- Package directory sources may be relative to the active project on Web and Desktop. For install/update tools, pass `.hyperagent/...` without a leading slash. File tools use `/.hyperagent/...` to address the same project path. Web paths must resolve inside that project. Desktop also accepts absolute local paths. Web global scope is available only to an authorized administrator.
 - Never put API keys, passwords, tokens, or other secrets in package files.
 
 ## Validation

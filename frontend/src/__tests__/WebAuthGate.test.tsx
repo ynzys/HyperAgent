@@ -5,7 +5,7 @@ import { api, type WebAccessKey, type WebAccount, type WebPermissionRequest } fr
 import { WebAuthGate } from "../WebAuthGate";
 
 vi.mock("../api", () => ({ api: { availableAgents: vi.fn(), profiles: vi.fn(), profileModels: vi.fn(), projects: vi.fn(), webAuth: {
-  me: vi.fn(), register: vi.fn(), login: vi.fn(), loginMfa: vi.fn(), permissions: vi.fn(), billing: vi.fn(), adminBillingPrice: vi.fn(), saveAdminBillingPrice: vi.fn(), adminAccountBilling: vi.fn(), adjustAdminAccountBalance: vi.fn(), defaultModel: vi.fn(), saveDefaultModel: vi.fn(), changePassword: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), updateAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), saveAuthorization: vi.fn(), reviewPermission: vi.fn(), adminMfaStatus: vi.fn(), beginAdminMfaEnrollment: vi.fn(), confirmAdminMfaEnrollment: vi.fn(), disableAdminMfa: vi.fn(),
+  me: vi.fn(), register: vi.fn(), login: vi.fn(), loginMfa: vi.fn(), permissions: vi.fn(), billing: vi.fn(), adminBillingPrice: vi.fn(), saveAdminBillingPrice: vi.fn(), adminAccountBilling: vi.fn(), adjustAdminAccountBalance: vi.fn(), defaultModel: vi.fn(), saveDefaultModel: vi.fn(), changePassword: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), updateAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), testSmtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), saveAuthorization: vi.fn(), reviewPermission: vi.fn(), adminMfaStatus: vi.fn(), beginAdminMfaEnrollment: vi.fn(), confirmAdminMfaEnrollment: vi.fn(), disableAdminMfa: vi.fn(),
   logout: vi.fn(), verifyEmail: vi.fn(),
 } } }));
 
@@ -33,7 +33,7 @@ describe("embedded Web account settings", () => {
     vi.mocked(api.webAuth.createAccessKey).mockResolvedValue({ access_key: "ha.key_123.secret-once", item: accessKey });
     vi.mocked(api.webAuth.revokeAccessKey).mockResolvedValue({ item: { ...accessKey, status: "revoked", revoked_at: "2026-10-29T01:00:00Z" } });
     vi.mocked(api.webAuth.updateAccessKey).mockResolvedValue({ item: { ...accessKey, scopes: ["runs:create", "sessions:read"] } });
-    vi.mocked(api.webAuth.smtpSettings).mockResolvedValue({ host: "", port: 465, tls: "implicit", from_address: "", username: "", password_configured: false });
+    vi.mocked(api.webAuth.smtpSettings).mockResolvedValue({ host: "", port: 465, tls: "implicit", from_address: "", username: "", password: "", password_configured: false });
     vi.mocked(api.webAuth.adminMfaStatus).mockResolvedValue({ enabled: false });
     vi.mocked(api.webAuth.adminPermissionRequests).mockResolvedValue({ items: [] });
     vi.mocked(api.webAuth.adminAccounts).mockResolvedValue({ items: [] });
@@ -149,7 +149,7 @@ describe("embedded Web account settings", () => {
   });
 
   it("enrolls administrator MFA from the shared account settings page", async () => {
-    vi.mocked(api.webAuth.beginAdminMfaEnrollment).mockResolvedValue({ secret: "JBSWY3DPEHPK3PXP", recovery_codes: ["ABC123"], otpauth_uri: "otpauth://totp/HydroAgent" });
+    vi.mocked(api.webAuth.beginAdminMfaEnrollment).mockResolvedValue({ secret: "JBSWY3DPEHPK3PXP", recovery_codes: ["ABC123"], otpauth_uri: "otpauth://totp/HyperAgent" });
     vi.mocked(api.webAuth.confirmAdminMfaEnrollment).mockResolvedValue({ enabled: true, message: "MFA enabled" });
     render(<WebAuthGate embedded embeddedAccount={account("admin")} />);
 
@@ -331,6 +331,33 @@ describe("embedded Web account settings", () => {
     expect(screen.queryByRole("heading", { name: "管理员 MFA" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "我的权限与资源" })).not.toBeInTheDocument();
     expect(api.webAuth.smtpSettings).toHaveBeenCalledOnce();
+  });
+
+  it("lets administrators reveal and copy the saved SMTP authorization code and requires it before testing", async () => {
+    vi.mocked(api.webAuth.smtpSettings).mockResolvedValue({
+      host: "smtp.example.com", port: 465, tls: "implicit", from_address: "admin@example.com",
+      username: "admin@example.com", password: "saved-secret", password_configured: true,
+    });
+    render(<WebAuthGate embedded configManagementOnly embeddedAccount={account("admin")} />);
+
+    const password = await screen.findByLabelText("SMTP 授权码", { selector: "input" }) as HTMLInputElement;
+    const testButton = screen.getByRole("button", { name: "测试连接" });
+    expect(password).toHaveAttribute("type", "password");
+    expect(password).toHaveValue("saved-secret");
+    expect(testButton).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "显示 SMTP 授权码" }));
+    expect(password).toHaveAttribute("type", "text");
+    fireEvent.click(screen.getByRole("button", { name: "隐藏 SMTP 授权码" }));
+    expect(password).toHaveAttribute("type", "password");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    fireEvent.click(screen.getByRole("button", { name: "复制 SMTP 授权码" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("saved-secret"));
+
+    fireEvent.change(password, { target: { value: "" } });
+    expect(testButton).toBeDisabled();
+    expect(api.webAuth.testSmtpSettings).not.toHaveBeenCalled();
   });
 
   it("uses the selected account and makes model scopes collapsible", async () => {

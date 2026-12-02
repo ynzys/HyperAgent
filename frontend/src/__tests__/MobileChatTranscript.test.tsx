@@ -20,7 +20,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(
 
 describe("mobile execution feedback", () => {
   it("saves assistant Markdown to the project export directory and opens it in the file preview", async () => {
-    const saveMessageExport = vi.spyOn(api, "saveMessageExport").mockResolvedValue({ path: "hydrogen-expert/hydroagent-message-a1.md", name: "hydroagent-message-a1.md" });
+    const saveMessageExport = vi.spyOn(api, "saveMessageExport").mockResolvedValue({ path: "hydrogen-expert/hyperagent-message-a1.md", name: "hyperagent-message-a1.md" });
     const onOpenExport = vi.fn();
     const answer = { ...detail, runs: [], messages: [{ ...detail.messages[1], content: "Mobile answer", state: "complete" }] };
     render(<I18nProvider><MobileChatTranscript {...props} onOpenExport={onOpenExport} detail={answer} /></I18nProvider>);
@@ -31,7 +31,7 @@ describe("mobile execution feedback", () => {
     fireEvent.click(screen.getByRole("button", { name: "另存为 Markdown" }));
 
     await waitFor(() => expect(saveMessageExport).toHaveBeenCalledWith("p1", "a1", "md", expect.any(Blob)));
-    expect(onOpenExport).toHaveBeenCalledWith("p1", "hydrogen-expert/hydroagent-message-a1.md", "hydroagent-message-a1.md");
+    expect(onOpenExport).toHaveBeenCalledWith("p1", "hydrogen-expert/hyperagent-message-a1.md", "hyperagent-message-a1.md");
     expect(screen.getByRole("status")).toHaveTextContent("已保存到 hydrogen-expert/ 并在预览区打开");
   });
 

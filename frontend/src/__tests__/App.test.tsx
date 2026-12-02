@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, mergePendingConversationResults } from "../App";
-import { ACCENT_STORAGE_KEY, LAYOUT_STORAGE_KEY, PRODUCT_DISPLAY_NAME, THEME_STORAGE_KEY } from "../product";
-import { api, ApiError, type Conversation, type Detail, type ImStatusEvent, type Project, type McpServerDescriptor, type RuntimeRunEvent, type Schedule } from "../api";
+import { ACCENT_STORAGE_KEY, LAYOUT_STORAGE_KEY, THEME_STORAGE_KEY } from "../product";
+import { api, ApiError, type Conversation, type Detail, type ImStatusEvent, type Project, type McpServerDescriptor, type RuntimeRunEvent, type Schedule, type SendResult } from "../api";
 import { createInitialState } from "../app-state";
 
 const project: Project = {
@@ -131,7 +131,7 @@ describe("App transcript scrolling", () => {
   });
 
   it("restores the last available conversation and its owning project on startup", async () => {
-    window.localStorage.setItem("hydroagent.lastConversation.v1:desktop", JSON.stringify({ projectId: secondProject.id, conversationId: secondConversation.id }));
+    window.localStorage.setItem("hyperagent.lastConversation.v1:desktop", JSON.stringify({ projectId: secondProject.id, conversationId: secondConversation.id }));
     vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);
     vi.spyOn(api, "conversations").mockImplementation(async (projectId) => projectId === secondProject.id ? [secondConversation] : [conversation]);
@@ -142,6 +142,144 @@ describe("App transcript scrolling", () => {
     expect(await screen.findByText("Restored response")).toBeInTheDocument();
     expect(screen.getByText("Second", { selector: ".conversation-title .eyebrow" })).toBeInTheDocument();
     expect(api.conversation).toHaveBeenCalledWith(secondConversation.id);
+  });
+
+  it("opens the first project draft when no previous conversation is available", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([]);
+    const createConversation = vi.spyOn(api, "createConversation");
+
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Let’s make something together in Demo." })).toBeInTheDocument();
+    expect(createConversation).not.toHaveBeenCalled();
+  });
+
+  it("opens a project draft from the project name when the project has no active chats", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockImplementation(async (projectId) => projectId === secondProject.id ? [] : [conversation]);
+    const createConversation = vi.spyOn(api, "createConversation");
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Second" }));
+
+    expect(await screen.findByRole("heading", { name: "Let’s make something together in Second." })).toBeInTheDocument();
+    expect(createConversation).not.toHaveBeenCalled();
+  });
+
+  it("does not request conversations for a previously expanded project hidden by the current project filter", async () => {
+    const archivedProject = { ...secondProject, archived: true };
+    let archivedProjectDeleted = false;
+    vi.spyOn(api, "projects").mockImplementation(async (state = "active") => state === "archived" ? [archivedProject] : [project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    const conversationRequests = vi.spyOn(api, "conversations").mockImplementation(async (projectId) => {
+      if (projectId === archivedProject.id && archivedProjectDeleted) throw new Error("Project not found");
+      return [];
+    });
+
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Let’s make something together in Demo." })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show archived projects" }));
+    fireEvent.click(await screen.findByLabelText("Expand chats for Second"));
+    await waitFor(() => expect(conversationRequests).toHaveBeenCalledWith(archivedProject.id, "active"));
+
+    archivedProjectDeleted = true;
+    fireEvent.click(screen.getByRole("button", { name: "Show active projects" }));
+    await screen.findByText("Demo", { selector: ".project-select span" });
+    const previousRequestCount = conversationRequests.mock.calls.length;
+    fireEvent.click(screen.getByRole("switch", { name: "Conversation state" }));
+
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Conversation state" })).toHaveAttribute("aria-checked", "false"));
+    expect(conversationRequests.mock.calls.slice(previousRequestCount)).toEqual([[project.id, "archived"]]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("prompts desktop users to configure a model when none exists", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+
+    render(<App />);
+
+    const prompt = await screen.findByRole("status");
+    expect(prompt).toHaveTextContent("No language model is configured yet.");
+    fireEvent.click(within(prompt).getByRole("button", { name: "Configure model" }));
+
+    expect(await screen.findByRole("heading", { name: "Model configurations" })).toBeInTheDocument();
+  });
+
+  it("opens a project draft without creating a conversation until its first send", async () => {
+    const createConversation = vi.spyOn(api, "createConversation").mockResolvedValue(conversation);
+    const controlledPolicy = {
+      execution_backend: "local_shell" as const,
+      filesystem_read: "interrupt" as const,
+      filesystem_write: "interrupt" as const,
+      execute: "interrupt" as const,
+    };
+    const savePermission = vi.spyOn(api, "saveConversationPermissionPreset").mockResolvedValue(controlledPolicy);
+    vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue(controlledPolicy);
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
+    const sendMessage = vi.spyOn(api, "send").mockResolvedValue({
+      message: { id: "first-message", run_id: "first-run", role: "user", content: "Build a demo. Add a status panel.", state: "complete", created_at: "2026-12-01T00:00:00Z" },
+      run: { id: "first-run", trigger_message_id: "first-message", status: "queued", sequence: 1, capability_summary: null, side_effect_event_count: 0 },
+      queued: false,
+    } satisfies SendResult);
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    let resolveConversation!: (value: Detail) => void;
+    const conversationLoad = new Promise<Detail>((resolve) => { resolveConversation = resolve; });
+    const loadConversation = vi.spyOn(api, "conversation").mockReturnValue(conversationLoad);
+
+    const view = render(<App />);
+    await screen.findByRole("button", { name: "New chat in Demo" });
+    fireEvent.click(screen.getByRole("button", { name: "New chat in Demo" }));
+
+    expect(await screen.findByRole("heading", { name: "Let’s make something together in Demo." })).toBeInTheDocument();
+    expect(view.container.querySelector(".project-draft-stage img")).toHaveAttribute("src", expect.stringContaining("data:image/svg+xml"));
+    expect(view.container.querySelector(".project-draft-name")).toHaveTextContent("Demo");
+    expect(view.container.querySelectorAll(".project-draft-copy").length).toBe(2);
+    expect(createConversation).not.toHaveBeenCalled();
+
+    const draftPermissionButton = await screen.findByRole("button", { name: "This chat's tool permission: Project default: Controlled access" });
+    expect(draftPermissionButton).toBeEnabled();
+    fireEvent.click(draftPermissionButton);
+    expect(screen.getByText("This draft and the conversation created from it use the project’s current default permission.")).toBeInTheDocument();
+    expect(screen.queryByRole("menuitemradio")).not.toBeInTheDocument();
+    fireEvent.click(draftPermissionButton);
+
+    const composer = view.container.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    fireEvent.change(composer, { target: { value: "Build a demo. Add a status panel." } });
+    fireEvent.keyDown(composer, { key: "Enter", code: "Enter", charCode: 13 });
+
+    await waitFor(() => expect(createConversation).toHaveBeenCalledOnce());
+    expect(createConversation).toHaveBeenCalledWith(project.id, { title: "Build a demo" });
+    await waitFor(() => expect(savePermission).toHaveBeenCalledWith(conversation.id, "controlled"));
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
+    expect(savePermission.mock.invocationCallOrder[0]).toBeLessThan(sendMessage.mock.invocationCallOrder[0]);
+    expect(api.send).toHaveBeenCalledWith(conversation.id, "Build a demo. Add a status panel.", expect.any(Array), [], undefined, undefined, undefined, false);
+    await waitFor(() => expect(loadConversation).toHaveBeenCalledWith(conversation.id));
+    expect(screen.getByRole("heading", { name: "Let’s make something together in Demo." })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Start in a project." })).not.toBeInTheDocument();
+    resolveConversation(detail);
+    expect(await screen.findByText("Existing response")).toBeInTheDocument();
+  });
+
+  it("opens the draft page after adding a local project", async () => {
+    const createConversation = vi.spyOn(api, "createConversation");
+    vi.spyOn(api, "chooseProjectFolder").mockResolvedValue({ cancelled: false, project, conversations: [] });
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([]);
+
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open local folder" }));
+
+    expect(await screen.findByRole("heading", { name: "Let’s make something together in Demo." })).toBeInTheDocument();
+    expect(createConversation).not.toHaveBeenCalled();
   });
 
   it("opens shared conversation attachments from the desktop header and locates their source", async () => {
@@ -310,7 +448,7 @@ describe("App transcript scrolling", () => {
   it("syncs remote catalog changes without navigating or replacing chat content", async () => {
     let push!: (event: RuntimeRunEvent) => void;
     vi.spyOn(api, "runtimeEvents").mockImplementation((handler) => { push = handler; return { close: vi.fn() }; });
-    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    const readProjects = vi.spyOn(api, "projects").mockResolvedValue([project]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
     const getDetail = vi.spyOn(api, "conversation").mockResolvedValue(detail);
@@ -322,7 +460,9 @@ describe("App transcript scrolling", () => {
     const reads = getDetail.mock.calls.length;
     vi.mocked(api.projects).mockResolvedValue([{ ...project, display_name: "Remote project" }]);
     vi.mocked(api.conversations).mockResolvedValue([{ ...conversation, title: "Remote name" }, { ...conversation, id: "remote-chat", title: "Remote new chat" }]);
+    const projectReadsBeforeSync = readProjects.mock.calls.length;
     act(() => push({ kind: "workspace.catalog.changed", project_id: project.id }));
+    await waitFor(() => expect(readProjects.mock.calls.length).toBeGreaterThan(projectReadsBeforeSync));
     await screen.findByText("Remote new chat");
     expect(screen.getAllByText("Remote name").length).toBeGreaterThan(0);
     expect(screen.getByText("Existing response")).toBeInTheDocument();
@@ -375,7 +515,7 @@ describe("App transcript scrolling", () => {
     await waitFor(() => expect(conversationSpy).toHaveBeenCalledWith(createdConversation.id));
   });
 
-  it("moves a newly created chat to the top of its project list", async () => {
+  it("creates a chat from a project draft and moves it to the top after sending", async () => {
     const createdConversation: Conversation = {
       ...conversation,
       id: "conversation-new",
@@ -383,12 +523,25 @@ describe("App transcript scrolling", () => {
       updated_at: "2026-07-30T00:00:00Z",
     };
     const createdDetail: Detail = { ...detail, conversation: createdConversation, messages: [] };
+    const defaultPermissionPolicy = {
+      execution_backend: "local_shell" as const,
+      filesystem_read: "interrupt" as const,
+      filesystem_write: "interrupt" as const,
+      execute: "interrupt" as const,
+    };
     vi.spyOn(api, "projects").mockResolvedValue([project]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(defaultPermissionPolicy);
+    vi.spyOn(api, "saveConversationPermissionPreset").mockResolvedValue(defaultPermissionPolicy);
     vi.spyOn(api, "conversations")
       .mockResolvedValueOnce([conversation])
       .mockResolvedValue([conversation, createdConversation]);
     vi.spyOn(api, "createConversation").mockResolvedValue(createdConversation);
+    vi.spyOn(api, "send").mockResolvedValue({
+      message: { id: "first-message", run_id: "first-run", role: "user", content: "Start work", state: "complete", created_at: "2026-12-01T00:00:00Z" },
+      run: { id: "first-run", trigger_message_id: "first-message", status: "queued", sequence: 1, capability_summary: null, side_effect_event_count: 0 },
+      queued: false,
+    } satisfies SendResult);
     vi.spyOn(api, "conversation").mockResolvedValue(createdDetail);
     const reorder = vi.spyOn(api, "reorderConversations").mockResolvedValue([createdConversation, conversation]);
 
@@ -397,7 +550,13 @@ describe("App transcript scrolling", () => {
     if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
     fireEvent.click(await screen.findByRole("button", { name: /New chat in Demo/ }));
 
-    expect(api.createConversation).toHaveBeenCalledWith(project.id, { title: "New Chat" });
+    expect(await screen.findByRole("heading", { name: "Let’s make something together in Demo." })).toBeInTheDocument();
+    expect(api.createConversation).not.toHaveBeenCalled();
+    fireEvent.change(document.querySelector<HTMLTextAreaElement>(".composer textarea")!, { target: { value: "Start work" } });
+    fireEvent.keyDown(document.querySelector<HTMLTextAreaElement>(".composer textarea")!, { key: "Enter", code: "Enter", charCode: 13 });
+
+    await waitFor(() => expect(api.createConversation).toHaveBeenCalledWith(project.id, { title: "Start work" }));
+    expect(api.createConversation).toHaveBeenCalledWith(project.id, { title: "Start work" });
     await waitFor(() => expect(reorder).toHaveBeenCalledWith(project.id, "active", [createdConversation.id, conversation.id]));
     expect(await screen.findAllByText("Newest chat")).toHaveLength(2);
   });
@@ -991,7 +1150,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
 
     render(<App />);
-    await screen.findByText(PRODUCT_DISPLAY_NAME);
+    await screen.findByText("HyperDesktop");
 
     fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
 
@@ -1004,7 +1163,7 @@ describe("App transcript scrolling", () => {
     expect(screen.queryByRole("button", { name: "Expand sidebar" })).not.toBeInTheDocument();
   });
 
-  it("opens a full-screen mobile workspace list and returns to chat after selection", async () => {
+  it("starts on the project draft in a full-screen mobile layout and returns to chat after selection", async () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
     vi.spyOn(api, "projects").mockResolvedValue([project]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);
@@ -1012,8 +1171,11 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "conversation").mockResolvedValue(detail);
 
     render(<App />);
-    await screen.findByText(PRODUCT_DISPLAY_NAME);
-    expect(document.querySelector(".shell")?.classList.contains("sidebar-collapsed")).toBe(false);
+    await screen.findByText("HyperDesktop");
+    expect(await screen.findByRole("heading", { name: "Let’s make something together in Demo." })).toBeInTheDocument();
+    expect(document.querySelector(".shell")?.classList.contains("sidebar-collapsed")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
+    expect(await screen.findByRole("button", { name: "Collapse sidebar" })).toBeVisible();
 
     const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
     if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) {
@@ -1037,7 +1199,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
 
     render(<App />);
-    await screen.findByText(PRODUCT_DISPLAY_NAME);
+    await screen.findByText("HyperDesktop");
     const shell = document.querySelector<HTMLElement>(".shell")!;
 
     fireEvent.pointerDown(screen.getByRole("separator", { name: "Resize sidebar" }), { button: 0, clientX: 300, pointerId: 1 });
@@ -1051,7 +1213,7 @@ describe("App transcript scrolling", () => {
     fireEvent.pointerUp(document, { pointerId: 2 });
 
     await waitFor(() => expect(shell.style.getPropertyValue("--preview-width")).toBe("500px"));
-    expect(JSON.parse(window.localStorage.getItem("hydroagent-shell-layout-v1") || "{}")).toMatchObject({ sidebarWidth: 400, previewWidth: 500 });
+    expect(JSON.parse(window.localStorage.getItem("hyperagent-shell-layout-v1") || "{}")).toMatchObject({ sidebarWidth: 400, previewWidth: 500 });
   });
 
   it("restores appearance from legacy HyperAgent storage keys", async () => {
@@ -1062,7 +1224,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
 
     render(<App />);
-    await screen.findByText(PRODUCT_DISPLAY_NAME);
+    await screen.findByText("HyperDesktop");
 
     const shell = document.querySelector<HTMLElement>(".shell")!;
     expect(shell).toHaveAttribute("data-theme", "light");
@@ -1070,14 +1232,14 @@ describe("App transcript scrolling", () => {
   });
 
   it("restores the selected theme and accent from local preferences", async () => {
-    window.localStorage.setItem("hydroagent-theme", "light");
-    window.localStorage.setItem("hydroagent-accent", "neutral");
+    window.localStorage.setItem("hyperagent-theme", "light");
+    window.localStorage.setItem("hyperagent-accent", "neutral");
     vi.spyOn(api, "projects").mockResolvedValue([project]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
 
     render(<App />);
-    await screen.findByText(PRODUCT_DISPLAY_NAME);
+    await screen.findByText("HyperDesktop");
 
     const shell = document.querySelector<HTMLElement>(".shell")!;
     expect(shell).toHaveAttribute("data-theme", "light");
@@ -1092,7 +1254,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
 
     const first = render(<App />);
-    await screen.findByText(PRODUCT_DISPLAY_NAME);
+    await screen.findByText("HyperDesktop");
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     await screen.findByRole("heading", { name: "Model configurations" });
     fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
@@ -1100,13 +1262,13 @@ describe("App transcript scrolling", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^Neutral/ }));
 
     await waitFor(() => {
-      expect(window.localStorage.getItem("hydroagent-theme")).toBe("light");
-      expect(window.localStorage.getItem("hydroagent-accent")).toBe("neutral");
+      expect(window.localStorage.getItem("hyperagent-theme")).toBe("light");
+      expect(window.localStorage.getItem("hyperagent-accent")).toBe("neutral");
     });
 
     first.unmount();
     render(<App />);
-    await screen.findByText(PRODUCT_DISPLAY_NAME);
+    await screen.findByText("HyperDesktop");
     const shell = document.querySelector<HTMLElement>(".shell")!;
     expect(shell).toHaveAttribute("data-theme", "light");
     expect(shell).toHaveAttribute("data-accent", "neutral");
@@ -1119,7 +1281,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
 
     render(<App />);
-    await screen.findByText(PRODUCT_DISPLAY_NAME);
+    await screen.findByText("HyperDesktop");
     fireEvent.click(screen.getByRole("button", { name: "Open preview" }));
     const shell = document.querySelector<HTMLElement>(".shell")!;
 
@@ -1178,23 +1340,35 @@ describe("App transcript scrolling", () => {
     await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(900));
   });
 
-  it("expands and collapses a project's chats when its name is clicked", async () => {
+  it("opens the latest chat from the project name while plus starts a draft", async () => {
+    const olderConversation: Conversation = { ...secondConversation, id: "conversation-older", title: "Older chat", updated_at: "2026-07-28T00:00:00Z" };
     vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);
     const conversations = vi.spyOn(api, "conversations").mockImplementation(async (projectId) => (
-      projectId === secondProject.id ? [secondConversation] : [conversation]
+      projectId === secondProject.id ? [olderConversation, secondConversation] : [conversation]
     ));
+    vi.spyOn(api, "conversation").mockImplementation(async (conversationId) => ({
+      ...detail,
+      conversation: conversationId === secondConversation.id ? secondConversation : conversationId === olderConversation.id ? olderConversation : conversation,
+      messages: [{ ...detail.messages[0], content: conversationId === secondConversation.id ? "Second response" : conversationId === olderConversation.id ? "Older response" : "Existing response" }],
+    }));
+    const createConversation = vi.spyOn(api, "createConversation");
 
     render(<App />);
     await screen.findByText("Existing chat");
 
     fireEvent.click(screen.getByRole("button", { name: "Second" }));
     await waitFor(() => expect(conversations).toHaveBeenCalledWith(secondProject.id, "active"));
+    expect(await screen.findByText("Second response")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Second chat" })).toBeInTheDocument();
+    expect(screen.queryByText("Older response")).not.toBeInTheDocument();
+    expect(createConversation).not.toHaveBeenCalled();
 
-    expect(await screen.findByText("Second chat")).toBeInTheDocument();
-    expect(screen.queryByText("No active chats.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "New chat in Second" }));
+    expect(await screen.findByRole("heading", { name: "Let’s make something together in Second." })).toBeInTheDocument();
+    expect(createConversation).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Second" }));
+    fireEvent.click(screen.getByLabelText("Collapse chats for Second"));
 
     expect(screen.getByLabelText("Expand chats for Second")).toBeInTheDocument();
     expect(screen.queryByText("Second chat")).not.toBeInTheDocument();
@@ -1291,12 +1465,17 @@ describe("App transcript scrolling", () => {
     const conversations = vi.spyOn(api, "conversations").mockImplementation(async (projectId) => (
       projectId === secondProject.id ? [secondConversation] : [conversation]
     ));
+    vi.spyOn(api, "conversation").mockImplementation(async (conversationId) => ({
+      ...detail,
+      conversation: conversationId === secondConversation.id ? secondConversation : conversation,
+    }));
     const deleteConversation = vi.spyOn(api, "deleteConversation").mockResolvedValue({ ok: true });
 
     render(<App />);
     await screen.findByText("Existing chat");
     fireEvent.click(screen.getByRole("button", { name: "Second" }));
-    await screen.findByText("Second chat");
+    await screen.findByRole("heading", { name: "Second chat" });
+    await screen.findByText("Existing response");
 
     fireEvent.click(screen.getByRole("button", { name: "Chat actions for Second chat" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
@@ -1306,6 +1485,7 @@ describe("App transcript scrolling", () => {
     await waitFor(() => expect(conversations.mock.calls.filter(([projectId, stateFilter]) => (
       projectId === secondProject.id && stateFilter === "active"
     )).length).toBeGreaterThanOrEqual(2));
+    expect(await screen.findByRole("heading", { name: "Let’s make something together in Second." })).toBeInTheDocument();
   });
 
   it("restores an archived chat and refreshes both archived and active lists", async () => {
@@ -1334,35 +1514,6 @@ describe("App transcript scrolling", () => {
     await screen.findByText("Archived chat");
     await waitFor(() => expect(conversations.mock.calls.some(([projectId, stateFilter]) => projectId === project.id && stateFilter === "archived")).toBe(true));
     await waitFor(() => expect(conversations.mock.calls.some(([projectId, stateFilter]) => projectId === project.id && stateFilter === "active")).toBe(true));
-  });
-
-  it("skips expanded projects hidden by the current project filter", async () => {
-    const archivedProject = { ...secondProject, archived: true };
-    let archivedProjectDeleted = false;
-    vi.spyOn(api, "projects").mockImplementation(async (state = "active") => state === "archived" ? [archivedProject] : [project]);
-    vi.spyOn(api, "profiles").mockResolvedValue([]);
-    const conversations = vi.spyOn(api, "conversations").mockImplementation(async (projectId) => {
-      if (projectId === archivedProject.id && archivedProjectDeleted) throw new Error("Project not found");
-      return [];
-    });
-
-    render(<App />);
-
-    await screen.findByText("Demo", { selector: ".project-select span" });
-    fireEvent.click(screen.getByRole("button", { name: "Show archived projects" }));
-    await screen.findByText("Second", { selector: ".project-select span" });
-    fireEvent.click(await screen.findByLabelText("Expand chats for Second"));
-    await waitFor(() => expect(conversations).toHaveBeenCalledWith(archivedProject.id, "active"));
-
-    archivedProjectDeleted = true;
-    fireEvent.click(screen.getByRole("button", { name: "Show active projects" }));
-    await screen.findByText("Demo", { selector: ".project-select span" });
-    const previousRequestCount = conversations.mock.calls.length;
-    fireEvent.click(screen.getByRole("switch", { name: "Conversation state" }));
-
-    await waitFor(() => expect(screen.getByRole("switch", { name: "Conversation state" })).toHaveAttribute("aria-checked", "false"));
-    expect(conversations.mock.calls.slice(previousRequestCount)).toEqual([[project.id, "archived"]]);
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 

@@ -41,8 +41,6 @@ jobs:
     env:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
-      TAURI_UPDATER_ENDPOINT: ${{ vars.TAURI_UPDATER_ENDPOINT }}
     steps:
       - uses: actions/checkout@v5
 
@@ -79,7 +77,17 @@ jobs:
         shell: bash
         run: |
           echo "name=$(python scripts/product-config.py productName)" >> "$GITHUB_OUTPUT"
-          echo "ossPrefix=$(python scripts/product-config.py update.ossPrefix)" >> "$GITHUB_OUTPUT"
+          oss_prefix="$(python scripts/product-config.py update.ossPrefix)"
+          echo "ossPrefix=$oss_prefix" >> "$GITHUB_OUTPUT"
+          default_endpoint="$(python scripts/product-config.py update.defaultUrl)"
+          default_base="${default_endpoint%/latest.json}/releases"
+          update_base="${{ vars.UPDATE_BASE_URL }}"
+          if [[ -z "$update_base" ]]; then update_base="$default_base"; fi
+          if [[ "$update_base" != *"/$oss_prefix/releases" ]]; then
+            echo "UPDATE_BASE_URL must end with /$oss_prefix/releases for this product." >&2
+            exit 1
+          fi
+          echo "updateBaseUrl=$update_base" >> "$GITHUB_OUTPUT"
       - name: Validate Tauri configuration
         run: python -c "import json; json.load(open('frontend/src-tauri/tauri.conf.json', encoding='utf-8'))"
 
@@ -109,7 +117,10 @@ jobs:
         shell: bash
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: python scripts/validate-desktop-release-version.py --channel "${{ inputs.channel }}" --tag "$RELEASE_TAG" --endpoint "${{ vars.TAURI_UPDATER_ENDPOINT }}"
+        run: |
+          UPDATE_ENDPOINT="$(python scripts/product-config.py update.defaultUrl)"
+          INITIAL_VERSION="$(python -c 'import json; print(json.load(open("frontend/package.json", encoding="utf-8"))["version"])')"
+          python scripts/validate-desktop-release-version.py --channel "${{ inputs.channel }}" --tag "$RELEASE_TAG" --endpoint "$UPDATE_ENDPOINT" --initial-version "$INITIAL_VERSION"
 
       - name: Prepare updater configuration
         if: inputs.platform == 'windows'
@@ -575,7 +586,7 @@ jobs:
             --version "${{ steps.resolve.outputs.version }}" \
             --tag "${{ steps.resolve.outputs.tag }}" \
             --channel "${{ inputs.channel }}" \
-            --base-url "${{ vars.UPDATE_BASE_URL }}" \
+            --base-url "${{ steps.product.outputs.updateBaseUrl }}" \
             --dist release-artifacts \
             --changelog CHANGELOG.md \
             --out "release-artifacts/latest-${{ inputs.channel }}.json"
@@ -644,7 +655,7 @@ jobs:
           for manifest in release-manifests/*.json; do manifests+=(--manifest "$manifest"); done
           python scripts/make-download-page.py "${manifests[@]}" \
             --dist release-artifacts \
-            --base-url "${{ vars.UPDATE_BASE_URL }}" \
+            --base-url "${{ steps.product.outputs.updateBaseUrl }}" \
             --out release-artifacts/download.html
           python scripts/make-install-help.py --source scripts/macos-install.html --platform macos --out release-artifacts/macos-install.html
           python scripts/make-install-help.py --source scripts/windows-install.html --platform windows --out release-artifacts/windows-install.html

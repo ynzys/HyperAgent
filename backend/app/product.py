@@ -1,4 +1,4 @@
-"""Canonical product identity shared by the HydroAgent Runtime."""
+"""Canonical product identity shared by the HyperAgent Runtime."""
 
 from __future__ import annotations
 
@@ -84,18 +84,6 @@ def lookup_env_value(name: str, context: Mapping[str, str] | None = None) -> str
         if value:
             return value
     return source.get(name)
-
-
-def adopt_legacy_process_env() -> None:
-    prefix = f"{LEGACY_TECHNICAL_PREFIX}_"
-    current_prefix = f"{TECHNICAL_PREFIX}_"
-    updates: dict[str, str] = {}
-    for name, value in os.environ.items():
-        if name.startswith(prefix) and not name.startswith(current_prefix):
-            renamed = TECHNICAL_PREFIX + name[len(LEGACY_TECHNICAL_PREFIX):]
-            if renamed not in os.environ:
-                updates[renamed] = value
-    os.environ.update(updates)
 
 
 def _same_path(left: Path, right: Path) -> bool:

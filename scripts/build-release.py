@@ -20,7 +20,6 @@ ENV_FILE = ROOT / ".env.release.local"
 TAURI_CONFIG = ROOT / "frontend" / "src-tauri" / "tauri.conf.json"
 REQUIRED_ENV_VARS = (
     "TAURI_SIGNING_PRIVATE_KEY",
-    "TAURI_SIGNING_PRIVATE_KEY_PASSWORD",
     "TAURI_UPDATER_PUBLIC_KEY",
     "TAURI_UPDATER_ENDPOINT",
 )
@@ -116,6 +115,7 @@ def build_release(target: str, skip_sidecar: bool, version: str) -> None:
     import_local_env(ENV_FILE)
     for name in REQUIRED_ENV_VARS:
         require_env(name)
+    os.environ.setdefault("TAURI_SIGNING_PRIVATE_KEY_PASSWORD", "")
     resolve_private_key(require_env("TAURI_SIGNING_PRIVATE_KEY"))
 
     backup_dir = Path(tempfile.gettempdir())

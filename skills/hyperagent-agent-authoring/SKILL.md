@@ -1,11 +1,11 @@
 ---
-name: hydroagent-agent-authoring
-description: 编写、校验并安装 HydroAgent Agent（AGENT.md）。用于创建自定义专家、把一项工作做成可选择的 Agent，或从本地目录/Git 安装 Agent。不要用于编写普通 Skill，也不要用于只配置 MCP。
+name: hyperagent-agent-authoring
+description: 编写、校验并安装 HyperAgent Agent（AGENT.md）。用于创建自定义专家、把一项工作做成可选择的 Agent，或从本地目录/Git 安装 Agent。不要用于编写普通 Skill，也不要用于只配置 MCP。
 ---
 
-# HydroAgent Agent 开发指南
+# HyperAgent Agent 开发指南
 
-用本 Skill 创建或安装一个可在 HydroAgent 中选择运行的 Agent。先判断是否真的需要 Agent；很多任务用 Skill 加 MCP 就够了。
+用本 Skill 创建或安装一个可在 HyperAgent 中选择运行的 Agent。先判断是否真的需要 Agent；很多任务用 Skill 加 MCP 就够了。
 
 ## 先选形态
 
@@ -95,7 +95,7 @@ native:
 
 ## 安装 Agent
 
-在 HydroAgent 中打开 **设置 → Agents**。
+在 HyperAgent 中打开 **设置 → Agents**。
 
 1. 选择安装范围：**全局** 或 **项目**。内置范围只读，不能往里面安装。
 2. 点添加，选择 **本地目录** 或 **Git 仓库**。
@@ -126,7 +126,7 @@ native:
 安装前先确认：
 
 - 目录名与 `name` 一致
-- `AGENT.md` 能被 HydroAgent 解析，而不是只有 Markdown 预览看起来正常
+- `AGENT.md` 能被 HyperAgent 解析，而不是只有 Markdown 预览看起来正常
 - YAML 无重复键，`capabilities`、`skills`、`scripts` 是完整映射，依赖 ID 与作用域有效
 - `scripts.bundled` 路径确实存在，所有 required 依赖可用；缺失依赖必须在报告中列明
 - 正文能单独看懂交付物，不依赖未声明的工具

@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom";
 
 // Fail any test that triggers an unmocked network request. Tests should spy
-// on api.* functions instead of letting fetch reach 127.0.0.1:8765.
+// on api.* functions instead of letting fetch reach 127.0.0.1:8865.
 globalThis.fetch = (() => {
   throw new Error("Unmocked fetch — spy on api.* instead");
 }) as typeof globalThis.fetch;

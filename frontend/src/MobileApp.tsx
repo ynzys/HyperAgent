@@ -34,8 +34,8 @@ type MobilePreferences = { agent: string; skill: string; mcpRefs: string[]; webS
 const MOBILE_THEME_KEY = `${THEME_STORAGE_KEY}:mobile-app`;
 type MobileTheme = "light" | "dark" | "system";
 const EMPTY_PREFERENCES: MobilePreferences = { agent: "", skill: "", mcpRefs: [], webSearch: false };
-const preferencesKey = (id: string) => `hydroagent.mobile.preferences.v1:${id}`;
-const visibleProjectTreeItems = (items: TreeItem[]) => items.filter((item) => item.name !== ".hydroagent");
+const preferencesKey = (id: string) => `hyperagent.mobile.preferences.v1:${id}`;
+const visibleProjectTreeItems = (items: TreeItem[]) => items.filter((item) => item.name !== ".hyperagent");
 
 function providerLabel(profile: Profile) {
   if (profile.provider === "anthropic") return "Anthropic";
@@ -1139,6 +1139,6 @@ export function MobileApp() {
       }}
     />}
     {notice && <div className="mobile-toast" role="status">{notice}<button type="button" aria-label={t("mobile.dismiss")} onClick={() => setNotice("")}><X size={15} /></button></div>}
-    {error && screen !== "chat" && <div className="mobile-toast is-error" role="alert">{localizeNetworkError(error, () => t("common.networkRequestFailed"))}<button type="button" aria-label={t("mobile.dismiss")} onClick={() => setError("")}><X size={15} /></button></div>}
+    {error && screen !== "chat" && <div className="mobile-toast is-error" role="alert">{localizeNetworkError(error, () => t("common.networkRequestFailed"), () => t("chat.noAuthorizedModelAvailable"))}<button type="button" aria-label={t("mobile.dismiss")} onClick={() => setError("")}><X size={15} /></button></div>}
   </main>;
 }

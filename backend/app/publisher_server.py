@@ -30,7 +30,7 @@ _ASSETS = frozenset({
 _EXCLUDED = frozenset({"node_modules", "__pycache__", "venv", "dist-cache"})
 MAX_PUBLISH_BYTES = 50 * 1024 * 1024
 MAX_PUBLISH_FILES = 2000
-logger = logging.getLogger("hydroagent.publisher")
+logger = logging.getLogger("hyperagent.publisher")
 
 
 def _preview_origin(value: str) -> str:
@@ -226,7 +226,7 @@ class LocalPublisher:
                     shutil.rmtree(temporary)
         return {"migrated": migrated, "warnings": warnings}
 
-    def __init__(self, root: Path, port: int = 8770):
+    def __init__(self, root: Path, port: int = 8870):
         self.root = root.resolve()
         self.port = port
         self._lock = threading.RLock()
@@ -358,7 +358,7 @@ class LocalPublisher:
                                 host = f"[{listener[0]}]" if ":" in listener[0] else listener[0]
                                 public_listener = f"{host}:{listener[1]}"
                             self.json_response(200, {
-                                "service": "hydroagent-publisher",
+                                "service": "hyperagent-publisher",
                                 "protocol": 1,
                                 "pid": os.getpid(),
                                 "root": hashlib.sha256(str(publisher.root).encode()).hexdigest(),
@@ -670,7 +670,7 @@ def run_server(root: Path, port: int) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="HydroAgent independent local website publisher")
+    parser = argparse.ArgumentParser(description="HyperAgent independent local website publisher")
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--port", type=int, required=True)
     args = parser.parse_args()

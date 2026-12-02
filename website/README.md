@@ -1,6 +1,6 @@
-# HydroAgent 官网 Docker 部署
+# HyperAgent 官网 Docker 部署
 
-这是独立的静态官网容器，只包含官网 HTML、CSS 和图标，不包含 HydroAgent 应用服务。
+这是独立的静态官网容器，只包含官网 HTML、CSS 和图标，不包含 HyperAgent 应用服务。
 
 ## 启动
 
@@ -13,14 +13,14 @@ docker compose up -d --build
 默认监听服务器的 `8080` 端口。可通过环境变量修改端口：
 
 ```sh
-HYDROAGENT_SITE_PORT=80 docker compose up -d --build
+HYPERAGENT_SITE_PORT=80 docker compose up -d --build
 ```
 
 然后访问 `http://服务器公网地址:端口/`。若使用域名，建议在主机防火墙开放对应端口，并在 Nginx、Caddy 或云负载均衡器上配置 HTTPS 反向代理。
 
 ## 管理
 
-官网桌面下载页的固定地址为 `https://hdupdate.myseek.fun/hydroagent/website/desktop/index.html`。macOS 与 Windows 页面分别位于 `macos-download.html` 和 `windows-download.html`。成功发布桌面版后，GitHub Actions 会自动更新最近三个桌面版本的页面，官网主下载页指向这些稳定地址。
+官网桌面下载页的固定地址为 `https://hdupdate.myseek.fun/hyperagent/website/desktop/index.html`。macOS 与 Windows 页面分别位于 `macos-download.html` 和 `windows-download.html`。成功发布桌面版后，GitHub Actions 会自动更新最近三个桌面版本的页面，官网主下载页指向这些稳定地址。
 
 ```sh
 docker compose logs -f

@@ -145,7 +145,7 @@ def _expanded_mapping(values: Mapping[str, Any], *, field: str, variables: Mappi
 
 
 def _environment_context(config: Mapping[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
-    """Resolve one MCP's local variables over HydroAgent/host environment."""
+    """Resolve one MCP's local variables over HyperAgent/host environment."""
 
     baseline = dict(os.environ)
     local_values = config.get("env", {})
@@ -367,7 +367,7 @@ class McpRunToolSet:
     def start(self) -> list[Any]:
         if not self.refs:
             return []
-        self._thread = threading.Thread(target=self._thread_main, name="hydroagent-mcp-run", daemon=True)
+        self._thread = threading.Thread(target=self._thread_main, name="hyperagent-mcp-run", daemon=True)
         self._thread.start()
         if not self._ready.wait(timeout=30):
             self.close()

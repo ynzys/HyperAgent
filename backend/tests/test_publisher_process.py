@@ -117,7 +117,7 @@ def test_control_requires_secret_and_rejects_browser_requests(shared_publisher):
         with pytest.raises(HTTPError) as error:
             urlopen(request)
         assert error.value.code == 403
-    assert client.status()["service"] == "hydroagent-publisher"
+    assert client.status()["service"] == "hyperagent-publisher"
 
 
 def test_shutdown_response_is_delivered_before_publisher_stops(shared_publisher):
@@ -169,7 +169,7 @@ def test_legacy_snapshots_are_copied_once_and_remain_manageable(shared_publisher
     client = shared_publisher
     project = tmp_path / "project"
     write_site(project)
-    old = LocalPublisher(client.data_root / "published", port=8767)
+    old = LocalPublisher(client.data_root / "published", port=8867)
     record = old.publish(project, "owner", "site", source_environment="web-development")
     client.start()
     migrated = client.list_sites("owner")["publications"]
@@ -187,7 +187,7 @@ def test_publisher_entry_dispatch_does_not_start_host(tmp_path):
     code = """
 import sys
 from unittest.mock import patch
-sys.argv = ['runtime_entry', '--publisher', '--root', 'unused', '--port', '8770']
+sys.argv = ['runtime_entry', '--publisher', '--root', 'unused', '--port', '8870']
 import runtime_entry
 with patch('app.publisher_server.main') as publisher, patch('uvicorn.run') as host:
     runtime_entry.main()

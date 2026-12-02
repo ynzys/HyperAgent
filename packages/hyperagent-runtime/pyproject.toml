@@ -3,9 +3,9 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "hydroagent-runtime-sdk"
+name = "hyperagent-runtime-sdk"
 version = "0.3.0a0"
-description = "Public, headless runtime contracts for HydroAgent consumers"
+description = "Public, headless runtime contracts for HyperAgent consumers"
 requires-python = ">=3.11"
 license = { text = "Proprietary" }
 dependencies = []

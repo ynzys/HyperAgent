@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from hydroagent_runtime import (
+from hyperagent_runtime import (
     ApprovalDecisionRequest,
     CreateSessionRequest,
     InProcessRuntime,

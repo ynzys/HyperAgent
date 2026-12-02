@@ -104,7 +104,7 @@ def approval_card_payload(
         "config": {"wide_screen_mode": True},
         "header": {
             "template": "orange",
-            "title": {"tag": "plain_text", "content": "HydroAgent 操作审批"},
+            "title": {"tag": "plain_text", "content": "HyperAgent 操作审批"},
         },
         "elements": elements,
         "metadata": {"card_id": card_correlation_id},
@@ -120,7 +120,7 @@ def approval_resolved_card_payload(decision: str) -> dict:
         "config": {"wide_screen_mode": True},
         "header": {
             "template": template,
-            "title": {"tag": "plain_text", "content": f"HydroAgent 操作审批 · {label}"},
+            "title": {"tag": "plain_text", "content": f"HyperAgent 操作审批 · {label}"},
         },
         "elements": [{
             "tag": "div",

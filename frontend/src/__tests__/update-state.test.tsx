@@ -56,7 +56,7 @@ describe("update ready state", () => {
   });
 
   it("uses the packaged architecture endpoint instead of the shared legacy manifest", async () => {
-    const endpoint = "https://hdupdate.myseek.fun/hydroagent/latest-darwin-aarch64.json";
+    const endpoint = "https://hdupdate.myseek.fun/hyperagent/latest-darwin-aarch64.json";
     nativeUpdate.invoke.mockImplementation((command: string) => command === "get_default_update_url"
       ? Promise.resolve(endpoint)
       : Promise.resolve(undefined));
@@ -75,7 +75,7 @@ describe("update ready state", () => {
   });
 
   it.each(["aarch64", "x86_64"])("opens the stable macOS download page for the %s update source", async (architecture) => {
-    const endpoint = `https://hdupdate.myseek.fun/hydroagent/latest-darwin-${architecture}.json`;
+    const endpoint = `https://hdupdate.myseek.fun/hyperagent/latest-darwin-${architecture}.json`;
     const openExternalUrl = vi.spyOn(api, "openExternalUrl").mockResolvedValue({ ok: true });
     nativeUpdate.invoke.mockImplementation((command: string) => {
       if (command === "get_default_update_url") return Promise.resolve(endpoint);
@@ -87,7 +87,7 @@ describe("update ready state", () => {
     const downloadPageButton = await screen.findByRole("button", { name: "View latest installer downloads" });
     fireEvent.click(downloadPageButton);
 
-    await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith("https://hdupdate.myseek.fun/hydroagent/website/desktop/macos-download.html"));
+    await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith("https://hdupdate.myseek.fun/hyperagent/website/desktop/macos-download.html"));
   });
 
   it("restores a staged update from the Rust-managed pending store", async () => {
@@ -141,7 +141,7 @@ describe("update ready state", () => {
       listener({ payload: { downloaded: 50, total: 100 } });
     }
 
-    expect(JSON.parse(window.localStorage.getItem("hydroagent.updateProgress") || "null")).toEqual({
+    expect(JSON.parse(window.localStorage.getItem("hyperagent.updateProgress") || "null")).toEqual({
       downloaded: 50,
       total: 100,
     });

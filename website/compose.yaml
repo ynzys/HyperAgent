@@ -1,9 +1,9 @@
 services:
-  hydroagent-site:
+  hyperagent-site:
     build: .
-    image: hydroagent-site:local
+    image: hyperagent-site:local
     ports:
-      - "${HYDROAGENT_SITE_PORT:-8080}:8080"
+      - "${HYPERAGENT_SITE_PORT:-8080}:8080"
     restart: unless-stopped
     read_only: true
     tmpfs:

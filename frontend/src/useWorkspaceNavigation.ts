@@ -69,19 +69,21 @@ export function useWorkspaceNavigation({
     }
   }
 
-  async function openProject(projectName?: string) {
+  async function openProject(projectName?: string): Promise<Project | null> {
     dispatch({ type: "SET", key: "isChoosingFolder", value: true });
     dispatch({ type: "SET", key: "notice", value: null });
     try {
       const data = IS_WEB_MODE
         ? await createWebProject(projectName)
         : await api.chooseProjectFolder();
-      if (data.cancelled || !data.project || !data.conversations) return;
+      if (data.cancelled || !data.project || !data.conversations) return null;
       updateProjectListState("active");
       dispatch({ type: "SET", key: "projects", value: await api.projects() });
       await expandProject(data.project, true, data.conversations);
+      return data.project;
     } catch (error) {
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+      return null;
     } finally {
       dispatch({ type: "SET", key: "isChoosingFolder", value: false });
     }

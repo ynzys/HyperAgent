@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { Copy, LogOut } from "lucide-react";
+import { Copy, Eye, EyeOff, LogOut } from "lucide-react";
 import { api, type Profile, type WebAccessKey, type WebAccount, type WebGrant, type WebPermissionRequest, type WebPermissions, type WebServiceGrantApproval, type WebSmtpSettings } from "./api";
 import { useI18n } from "./i18n";
 import "./WebAuthGate.css";
@@ -70,8 +70,9 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [account, setAccount] = useState<WebAccount | null>(embeddedAccount);
-  const [smtp, setSmtp] = useState<WebSmtpSettings>({ host: "", port: 465, tls: "implicit", from_address: "", username: "", password_configured: false });
+  const [smtp, setSmtp] = useState<WebSmtpSettings>({ host: "", port: 465, tls: "implicit", from_address: "", username: "", password: "", password_configured: false });
   const [smtpPassword, setSmtpPassword] = useState("");
+  const [smtpPasswordVisible, setSmtpPasswordVisible] = useState(false);
   const [smtpBusy, setSmtpBusy] = useState(false);
   const [smtpMessage, setSmtpMessage] = useState<string | null>(null);
   const [smtpMessageKind, setSmtpMessageKind] = useState<"success" | "error">("success");
@@ -224,7 +225,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
     const projectsRequest = typeof api.projects === "function" ? api.projects() : Promise.resolve([]);
     void projectsRequest.then((projects) => setProjectNames(Object.fromEntries(projects.map((project) => [project.id, project.display_name])))).catch(() => setProjectNames({}));
     if (account.role === "admin" && configManagementOnly) {
-      void api.webAuth.smtpSettings().then(setSmtp).catch((requestError) => { setSmtpMessageKind("error"); setSmtpMessage(requestError instanceof Error ? requestError.message : "邮件配置读取失败"); });
+      void api.webAuth.smtpSettings().then((settings) => { setSmtp(settings); setSmtpPassword(settings.password); }).catch((requestError) => { setSmtpMessageKind("error"); setSmtpMessage(requestError instanceof Error ? requestError.message : "邮件配置读取失败"); });
     }
     if (account.role === "admin" && !accessKeysOnly && !configManagementOnly) {
       void api.webAuth.adminMfaStatus().then(({ enabled }) => setMfaEnabled(enabled)).catch((requestError) => { setMfaError(requestError instanceof Error ? requestError.message : "MFA 状态读取失败"); });
@@ -404,7 +405,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
         password: smtpPassword,
       });
       setSmtp(saved);
-      setSmtpPassword("");
+      setSmtpPassword(saved.password);
       setSmtpMessageKind("success");
       setSmtpMessage("SMTP 配置已保存，下一次注册时会使用新配置。");
     } catch (requestError) {
@@ -427,6 +428,17 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       setSmtpMessage(requestError instanceof Error ? requestError.message : "SMTP 连接测试失败");
     } finally {
       setSmtpBusy(false);
+    }
+  }
+
+  async function copySmtpPassword() {
+    try {
+      await navigator.clipboard.writeText(smtpPassword);
+      setSmtpMessageKind("success");
+      setSmtpMessage("SMTP 授权码已复制。");
+    } catch {
+      setSmtpMessageKind("error");
+      setSmtpMessage("复制失败，请检查浏览器剪贴板权限。");
     }
   }
 
@@ -674,8 +686,8 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   if (busy && !error && !message) return <main className="web-auth-page"><div className="web-auth-panel"><p>{mode === "verify" ? "正在验证邮箱…" : mode === "mfa" ? "正在验证 MFA…" : "正在检查登录状态…"}</p></div></main>;
 
   if (account) return (
-    <main className={`${embedded ? "web-auth-embedded" : "web-auth-page web-auth-shell"}${accessKeysOnly ? " access-keys-only" : ""}${passwordOnly ? " password-only" : ""}`}>{!embedded && <aside className="web-auth-sidebar" aria-label="Web 后台导航"><div className="web-auth-brand">HydroAgent <span>Web</span></div><nav><a className="active" href="#permissions">权限与资源</a><a href="#keys">API Key</a><a href="#activity">运行与审计</a>{account.role === "admin" && <><a href="#authorization">账号授权</a><a href="#mfa">管理员 MFA</a><a href="#smtp">邮件服务</a></>}</nav><div className="web-auth-sidebar-account"><strong>{account.display_name}</strong><span>{account.role === "admin" ? "管理员" : "用户"}</span></div></aside>}<section className={`web-auth-panel web-auth-workspace${embedded ? " web-auth-embedded-content" : ""}`} aria-labelledby="web-auth-title">
-      {embedded ? hideEmbeddedHeader ? null : <header className="settings-page-header web-auth-account-page-header"><div><span className="eyebrow">{configManagementOnly ? "管理 / SMTP" : authorizationOnly ? "管理 / 授权" : passwordOnly ? "账号 / 安全" : accessKeysOnly ? "账号与权限 / API Key" : "账号信息"}</span><h1>{configManagementOnly ? "SMTP服务管理" : authorizationOnly ? "授权管理" : passwordOnly ? "密码管理" : accessKeysOnly ? "API Key" : "账号"}</h1><p>{configManagementOnly ? "管理邮件发送服务配置。" : authorizationOnly ? "管理账号的服务权限，并处理权限申请。" : passwordOnly ? "更新当前账号的登录密码。" : accessKeysOnly ? "管理用于客户端和程序调用的 API Key。" : "查看当前登录账号信息、有效权限与项目归属。"}</p>{!configManagementOnly && <p className="web-auth-account-identity">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p>}</div><button className="web-auth-secondary web-auth-logout-button" type="button" onClick={() => void logout()} disabled={busy} title="退出登录" aria-label="退出登录"><LogOut size={16} aria-hidden="true" /></button></header> : <div className="web-auth-header"><div><h1 id="web-auth-title">HydroAgent Web</h1><p className="web-auth-subtitle">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><div className="web-auth-header-actions"><button className="web-auth-submit" type="button" onClick={() => onEnterWorkspace?.()}>进入工作区</button><button className="web-auth-secondary" type="button" onClick={() => void logout()} disabled={busy}>退出登录</button></div></div>}
+    <main className={`${embedded ? "web-auth-embedded" : "web-auth-page web-auth-shell"}${accessKeysOnly ? " access-keys-only" : ""}${passwordOnly ? " password-only" : ""}`}>{!embedded && <aside className="web-auth-sidebar" aria-label="Web 后台导航"><div className="web-auth-brand">HyperAgent <span>Web</span></div><nav><a className="active" href="#permissions">权限与资源</a><a href="#keys">API Key</a><a href="#activity">运行与审计</a>{account.role === "admin" && <><a href="#authorization">账号授权</a><a href="#mfa">管理员 MFA</a><a href="#smtp">邮件服务</a></>}</nav><div className="web-auth-sidebar-account"><strong>{account.display_name}</strong><span>{account.role === "admin" ? "管理员" : "用户"}</span></div></aside>}<section className={`web-auth-panel web-auth-workspace${embedded ? " web-auth-embedded-content" : ""}`} aria-labelledby="web-auth-title">
+      {embedded ? hideEmbeddedHeader ? null : <header className="settings-page-header web-auth-account-page-header"><div><span className="eyebrow">{configManagementOnly ? "管理 / SMTP" : authorizationOnly ? "管理 / 授权" : passwordOnly ? "账号 / 安全" : accessKeysOnly ? "账号与权限 / API Key" : "账号信息"}</span><h1>{configManagementOnly ? "SMTP服务管理" : authorizationOnly ? "授权管理" : passwordOnly ? "密码管理" : accessKeysOnly ? "API Key" : "账号"}</h1><p>{configManagementOnly ? "管理邮件发送服务配置。" : authorizationOnly ? "管理账号的服务权限，并处理权限申请。" : passwordOnly ? "更新当前账号的登录密码。" : accessKeysOnly ? "管理用于客户端和程序调用的 API Key。" : "查看当前登录账号信息、有效权限与项目归属。"}</p>{!configManagementOnly && <p className="web-auth-account-identity">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p>}</div><button className="web-auth-secondary web-auth-logout-button" type="button" onClick={() => void logout()} disabled={busy} title="退出登录" aria-label="退出登录"><LogOut size={16} aria-hidden="true" /></button></header> : <div className="web-auth-header"><div><h1 id="web-auth-title">HyperAgent Web</h1><p className="web-auth-subtitle">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><div className="web-auth-header-actions"><button className="web-auth-submit" type="button" onClick={() => onEnterWorkspace?.()}>进入工作区</button><button className="web-auth-secondary" type="button" onClick={() => void logout()} disabled={busy}>退出登录</button></div></div>}
       {!accessKeysOnly && !passwordOnly && !authorizationOnly && !configManagementOnly && <section id="permissions" className="web-auth-section"><h2>我的权限与资源</h2><p className="web-auth-hint">这里只显示当前账号有效的服务授权和项目归属；申请批准前不会改变权限。</p>
         {permissions && <div className="web-auth-summary"><div><span>API 使用</span><strong>{permissions.grant.api_enabled ? "已启用" : "未启用"}</strong></div><div><span>并发上限</span><strong>{permissions.grant.concurrency_limit}</strong></div><div><span>项目数</span><strong>{permissions.projects.length}</strong></div></div>}
         {permissions && <div className="web-auth-columns"><div><h3>可用平台 Agent</h3><p>{permissions.grant.all_agents ? "全部内置与全局 Agent" : permissions.grant.allowed_agents.length ? permissions.grant.allowed_agents.join("、") : "暂无已授权平台 Agent"}</p></div><div><h3>项目</h3><p>{permissions.projects.length ? permissions.projects.map((id) => projectNames[id] || id).join("、") : "暂无归属项目"}</p></div></div>}
@@ -804,13 +816,13 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
         </div>}
       </section>}
       {embedded && !accessKeysOnly && !authorizationOnly && !configManagementOnly && account.role === "admin" && <section id="mfa" className="web-auth-section"><h2>管理员 MFA</h2><p className="web-auth-hint">为管理员登录增加验证器验证码。普通用户不受影响。</p><p className="web-auth-message" role="status">当前状态：{mfaEnabled ? "已启用" : "未启用"}</p>{mfaError && <p className="web-auth-error" role="alert">{mfaError}</p>}{mfaMessage && <p className="web-auth-message" role="status">{mfaMessage}</p>}{!mfaEnabled && !mfaEnrollment && <><label>当前密码<input type="password" value={mfaPassword} onChange={(event) => setMfaPassword(event.target.value)} autoComplete="current-password" /></label><div className="web-auth-actions"><button className="web-auth-submit" type="button" onClick={() => void beginMfaEnrollment()} disabled={mfaBusy || !mfaPassword}>启用 MFA</button></div></>}{mfaEnrollment && <div className="web-auth-mfa-enrollment"><p>验证器密钥</p><code>{mfaEnrollment.secret}</code><p>配置 URI（可复制到支持 URI 的验证器）：</p><code>{mfaEnrollment.otpauth_uri}</code><p>恢复码（仅此处显示一次）</p><div className="web-auth-mfa-recovery">{mfaEnrollment.recovery_codes.map((code) => <code key={code}>{code}</code>)}</div><label>输入验证器验证码<input value={mfaActionCode} onChange={(event) => setMfaActionCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" /></label><div className="web-auth-actions"><button className="web-auth-submit" type="button" onClick={() => void confirmMfaEnrollment()} disabled={mfaBusy || !mfaActionCode}>确认并启用</button></div></div>}{mfaEnabled && <div className="web-auth-mfa-disable"><label>当前密码<input type="password" value={mfaPassword} onChange={(event) => setMfaPassword(event.target.value)} autoComplete="current-password" /></label><label>验证器验证码<input value={mfaActionCode} onChange={(event) => setMfaActionCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" /></label><div className="web-auth-actions"><button className="web-auth-danger" type="button" onClick={() => void disableMfa()} disabled={mfaBusy || !mfaPassword || !mfaActionCode}>停用 MFA</button></div></div>}</section>}
-      {embedded && configManagementOnly && account.role === "admin" && <section id="smtp" className="web-auth-section"><h2>邮件服务（SMTP）</h2><p className="web-auth-hint">配置注册验证邮件。密码只写入服务端，不会回显。</p><label>SMTP 主机<input value={smtp.host} onChange={(event) => setSmtp({ ...smtp, host: event.target.value })} placeholder="smtp.163.com" /></label><label>端口<input type="number" min={1} max={65535} value={smtp.port} onChange={(event) => setSmtp({ ...smtp, port: Number(event.target.value) })} /></label><label>TLS 模式<select value={smtp.tls} onChange={(event) => setSmtp({ ...smtp, tls: event.target.value as WebSmtpSettings["tls"] })}><option value="implicit">Implicit TLS</option><option value="starttls">STARTTLS</option><option value="none">无</option></select></label><label>发件人邮箱<input type="email" value={smtp.from_address} onChange={(event) => setSmtp({ ...smtp, from_address: event.target.value })} /></label><label>SMTP 用户名<input value={smtp.username} onChange={(event) => setSmtp({ ...smtp, username: event.target.value })} /></label><label>SMTP 授权码<input type="password" value={smtpPassword} onChange={(event) => setSmtpPassword(event.target.value)} autoComplete="new-password" /></label>{smtpMessage && <p className={smtpMessageKind === "error" ? "web-auth-error" : "web-auth-message"}>{smtpMessage}</p>}<div className="web-auth-actions"><button className="web-auth-submit" type="button" onClick={() => void saveSmtp()} disabled={smtpBusy}>保存 SMTP 配置</button><button className="web-auth-secondary" type="button" onClick={() => void testSmtp()} disabled={smtpBusy}>测试连接</button></div></section>}
+      {embedded && configManagementOnly && account.role === "admin" && <section id="smtp" className="web-auth-section"><h2>邮件服务（SMTP）</h2><p className="web-auth-hint">管理员可查看并复制 SMTP 授权码。授权码仅对管理员设置页返回。</p><label>SMTP 主机<input value={smtp.host} onChange={(event) => setSmtp({ ...smtp, host: event.target.value })} placeholder="smtp.163.com" /></label><label>端口<input type="number" min={1} max={65535} value={smtp.port} onChange={(event) => setSmtp({ ...smtp, port: Number(event.target.value) })} /></label><label>TLS 模式<select value={smtp.tls} onChange={(event) => setSmtp({ ...smtp, tls: event.target.value as WebSmtpSettings["tls"] })}><option value="implicit">Implicit TLS</option><option value="starttls">STARTTLS</option><option value="none">无</option></select></label><label>发件人邮箱<input type="email" value={smtp.from_address} onChange={(event) => setSmtp({ ...smtp, from_address: event.target.value })} /></label><label>SMTP 用户名<input value={smtp.username} onChange={(event) => setSmtp({ ...smtp, username: event.target.value })} /></label><label>SMTP 授权码<div className="web-auth-smtp-secret"><input type={smtpPasswordVisible ? "text" : "password"} value={smtpPassword} onChange={(event) => setSmtpPassword(event.target.value)} autoComplete="new-password" /><button className="web-auth-secondary web-auth-smtp-secret-action" type="button" onClick={() => setSmtpPasswordVisible((visible) => !visible)} aria-label={smtpPasswordVisible ? "隐藏 SMTP 授权码" : "显示 SMTP 授权码"} title={smtpPasswordVisible ? "隐藏授权码" : "显示授权码"}>{smtpPasswordVisible ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}</button><button className="web-auth-secondary web-auth-smtp-secret-action" type="button" onClick={() => void copySmtpPassword()} disabled={!smtpPassword} aria-label="复制 SMTP 授权码" title="复制授权码"><Copy size={16} aria-hidden="true" /></button></div></label>{smtpMessage && <p className={smtpMessageKind === "error" ? "web-auth-error" : "web-auth-message"}>{smtpMessage}</p>}<div className="web-auth-actions"><button className="web-auth-submit" type="button" onClick={() => void saveSmtp()} disabled={smtpBusy}>保存 SMTP 配置</button><button className="web-auth-secondary" type="button" onClick={() => void testSmtp()} disabled={smtpBusy || !smtpPassword.trim()}>测试连接</button></div></section>}
     </section></main>
   );
   return (
     <main className="web-auth-page">
       <section className="web-auth-panel" aria-labelledby="web-auth-title">
-        <h1 id="web-auth-title">HydroAgent Web</h1>
+        <h1 id="web-auth-title">HyperAgent Web</h1>
         <p className="web-auth-subtitle">{mode === "login" ? "登录管理空间" : mode === "mfa" ? "完成管理员 MFA 验证" : "创建管理空间账号"}</p>
         {mode !== "mfa" && <div className="web-auth-tabs" role="tablist" aria-label="认证方式">
           <button type="button" className={mode === "login" ? "selected" : ""} onClick={() => { setMode("login"); setError(null); setMessage(null); setPasswordConfirm(""); }} aria-selected={mode === "login"}>登录</button>

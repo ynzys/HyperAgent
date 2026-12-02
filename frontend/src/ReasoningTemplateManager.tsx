@@ -40,7 +40,7 @@ type ReasoningTemplateManagerProps = {
 };
 
 const TEMPLATE_STORAGE_KEY = PRODUCT_SLUG + ".reasoning-templates.v1";
-const TEMPLATE_FILE_FORMAT = "hydroagent.reasoning-template";
+const TEMPLATE_FILE_FORMAT = "hyperagent.reasoning-template";
 const MAX_REASONING_LEVELS = 32;
 const PROTECTED_PARAMETERS = new Set([
   "model", "api_key", "base_url", "temperature", "http_client", "timeout",

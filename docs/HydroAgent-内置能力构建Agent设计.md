@@ -80,7 +80,7 @@ Agent 是独立执行主体，包内至少包含符合当前 schema 的 `AGENT.m
 └── assets/
 ```
 
-Agent 读取并遵循随包 `hydroagent-resource-authoring` Skill 与 `references/agent-manifest.md`，并与 `hydroagent-agent-authoring` 保持同一格式要求。创建时必须使用完整 schema v2 映射模板，校验唯一 YAML 键、SemVer、外部 Skill 作用域 ID、有效 builtin ID、MCP 状态、脚本目录和包内路径。工具白名单只声明允许使用的工具，不得扩大父 Run 已授予的权限。
+Agent 读取并遵循随包 `hyperagent-resource-authoring` Skill 与 `references/agent-manifest.md`，并与 `hyperagent-agent-authoring` 保持同一格式要求。创建时必须使用完整 schema v2 映射模板，校验唯一 YAML 键、SemVer、外部 Skill 作用域 ID、有效 builtin ID、MCP 状态、脚本目录和包内路径。工具白名单只声明允许使用的工具，不得扩大父 Run 已授予的权限。
 
 Agent 的委派说明面向主 Agent，正文面向执行中的 Agent。两者不可混写。用户要求 Agent 具备文件操作、命令执行或网络能力时，构建 Agent 应解释相应权限和运行前提，并按目标任务最小化白名单。
 

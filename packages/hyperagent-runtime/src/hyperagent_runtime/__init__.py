@@ -1,4 +1,4 @@
-"""Public HydroAgent Runtime package.
+"""Public HyperAgent Runtime package.
 
 The initial release exposes consumer-safe configuration, contracts, and a
 headless in-process lifecycle runtime with an injected Agent executor.

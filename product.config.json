@@ -1,43 +1,43 @@
 {
-  "productName": "HydroAgent",
-  "displayName": "Hydro Desktop",
-  "slug": "hydroagent",
-  "technicalPrefix": "HYDROAGENT",
-  "appIdentifier": "com.hydroagent.desktop",
-  "loggerName": "hydroagent",
+  "productName": "HyperAgent",
+  "displayName": "HyperAgent",
+  "slug": "hyperagent",
+  "technicalPrefix": "HYPERAGENT",
+  "appIdentifier": "com.hyperagent.desktop",
+  "loggerName": "hyperagent",
   "paths": {
-    "dataDirName": ".hydroagent",
-    "projectDirName": ".hydroagent",
-    "logFileName": "hydroagent-desktop.log",
-    "provenanceFile": ".hydroagent-installations.json"
+    "dataDirName": ".hyperagent",
+    "projectDirName": ".hyperagent",
+    "logFileName": "hyperagent-desktop.log",
+    "provenanceFile": ".hyperagent-installations.json"
   },
   "runtime": {
-    "sidecarName": "hydroagent-runtime",
-    "writeTokenHeader": "X-HydroAgent-Request-Token",
-    "attachmentMarkerPrefix": "hydroagent-image-attachment",
-    "tempAttachmentPrefix": ".hydroagent-vision-"
+    "sidecarName": "hyperagent-runtime",
+    "writeTokenHeader": "X-HyperAgent-Request-Token",
+    "attachmentMarkerPrefix": "hyperagent-image-attachment",
+    "tempAttachmentPrefix": ".hyperagent-vision-"
   },
   "packages": {
-    "frontend": "hydroagent-desktop",
-    "backend": "hydroagent-runtime"
+    "frontend": "hyperagent-desktop",
+    "backend": "hyperagent-runtime"
   },
   "storage": {
-    "theme": "hydroagent-theme",
-    "accent": "hydroagent-accent",
-    "chatDensity": "hydroagent-chat-density-v1",
-    "webCapabilityDefaults": "hydroagent-web-capability-defaults-v1",
-    "layout": "hydroagent-shell-layout-v1",
-    "locale": "hydroagent-locale-preference-v1",
-    "updateUrl": "hydroagent.updateUrl",
-    "updateInstalling": "hydroagent.updateInstalling",
-    "updateProgress": "hydroagent.updateProgress"
+    "theme": "hyperagent-theme",
+    "accent": "hyperagent-accent",
+    "chatDensity": "hyperagent-chat-density-v1",
+    "webCapabilityDefaults": "hyperagent-web-capability-defaults-v1",
+    "layout": "hyperagent-shell-layout-v1",
+    "locale": "hyperagent-locale-preference-v1",
+    "updateUrl": "hyperagent.updateUrl",
+    "updateInstalling": "hyperagent.updateInstalling",
+    "updateProgress": "hyperagent.updateProgress"
   },
   "update": {
-    "defaultUrl": "https://hdupdate.myseek.fun/hydroagent/latest.json",
-    "ossPrefix": "hydroagent"
+    "defaultUrl": "https://hdupdate.myseek.fun/hyperagent/latest.json",
+    "ossPrefix": "hyperagent"
   },
   "web": {
-    "userAgent": "HydroAgent-WebAccess/0.1 (+https://github.com/ynzys/HydroAgent)"
+    "userAgent": "HyperAgent-WebAccess/0.1 (+https://github.com/hydroCoderClaud/HyperAgent)"
   },
   "migration": {
     "legacyProductName": "HyperAgent",
@@ -59,12 +59,12 @@
     "legacyUpdateProgress": "hyperagent.updateProgress"
   },
   "ports": {
-    "developmentRuntime": 8765,
-    "installedRuntime": 8767,
-    "viteDevelopment": 7173,
-    "webInstalledRuntime": 8766,
-    "webDevelopmentRuntime": 8768,
-    "webViteDevelopment": 7174,
-    "publisher": 8770
+    "developmentRuntime": 8865,
+    "installedRuntime": 8867,
+    "viteDevelopment": 7273,
+    "webInstalledRuntime": 8866,
+    "webDevelopmentRuntime": 8868,
+    "webViteDevelopment": 7274,
+    "publisher": 8870
   }
 }

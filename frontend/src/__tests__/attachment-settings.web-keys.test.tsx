@@ -11,12 +11,12 @@ vi.mock("../product", async (importOriginal) => ({
 
 const audioProfile = {
   id: "audio-siliconflow", name: "SiliconFlow", base_url: "https://api.siliconflow.cn/v1", model: "FunAudioLLM/SenseVoiceSmall",
-  api_key_env: "HYDROAGENT_SILICONFLOW_ASR_API_KEY", language: "zh", protocol: "openai_compatible" as const, is_active: true,
+  api_key_env: "HYPERAGENT_SILICONFLOW_ASR_API_KEY", language: "zh", protocol: "openai_compatible" as const, is_active: true,
   api_key_configured: true, api_key_length: 12, created_at: "2026-01-01", updated_at: "2026-01-01",
 };
 const videoProfile = {
   id: "video-qianwen-omni", name: "千问云视频理解", base_url: "https://maas.qianwenaiapi.com/compatible-mode/v1", model: "qwen3.8-omni-flash",
-  api_key_env: "HYDROAGENT_QIANWEN_VIDEO_API_KEY", is_active: true, api_key_configured: true, api_key_length: 14,
+  api_key_env: "HYPERAGENT_QIANWEN_VIDEO_API_KEY", is_active: true, api_key_configured: true, api_key_length: 14,
   created_at: "2026-01-01", updated_at: "2026-01-01",
 };
 const ocrProfile = {
@@ -100,7 +100,7 @@ describe("Web attachment API key controls", () => {
       name: "qwen-audio",
       base_url: "https://maas.qianwenaiapi.com",
       model: "qwen-audio-3.1-asr-flash-filetrans",
-      api_key_env: "HYDROAGENT_QIANWEN_ASR_API_KEY",
+      api_key_env: "HYPERAGENT_QIANWEN_ASR_API_KEY",
       protocol: "qianwen_filetrans" as const,
     };
     vi.spyOn(api, "audioTranscriptionProfiles").mockResolvedValue([
@@ -150,7 +150,7 @@ describe("Web attachment API key controls", () => {
     expect(document.querySelector(".profile-list-divider")).toHaveAttribute("role", "separator");
     expect(screen.getByRole("textbox", { name: "Endpoint URL" })).toHaveAttribute("readonly");
     expect(screen.getByRole("textbox", { name: "Configuration name" })).toHaveAttribute("readonly");
-    expect(screen.getByRole("textbox", { name: "API key environment variable" })).toHaveValue("HYDROAGENT_REALTIME_ASR_API_KEY");
+    expect(screen.getByRole("textbox", { name: "API key environment variable" })).toHaveValue("HYPERAGENT_REALTIME_ASR_API_KEY");
     expect(screen.getByRole("combobox", { name: "Transcription protocol" })).toHaveValue("qianwen_realtime");
     expect(screen.getByRole("textbox", { name: "Language (optional)" })).toHaveValue("zh");
     const vadSilenceDuration = document.querySelector<HTMLInputElement>(".realtime-speech-form input[type=number]")!;

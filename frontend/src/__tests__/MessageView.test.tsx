@@ -29,7 +29,7 @@ describe("MessageView", () => {
         provider: "feishu",
         subject_type: "group",
         subject_id: "oc_group",
-        channel_name: "HydroAgent",
+        channel_name: "HyperAgent",
         subject_name: "Product group",
         display_name: "Feishu · Product group",
         sender_id: "ou_alice",
@@ -37,7 +37,7 @@ describe("MessageView", () => {
       },
     }} />);
 
-    expect(screen.getByText("Feishu · Product group · Group · HydroAgent")).toBeInTheDocument();
+    expect(screen.getByText("Feishu · Product group · Group · HyperAgent")).toBeInTheDocument();
   });
 
   it("renders an assistant message", () => {
@@ -51,7 +51,7 @@ describe("MessageView", () => {
     };
     render(<MessageView message={message} />);
     expect(screen.getByText("Hi there!")).toBeInTheDocument();
-    expect(screen.getByText("HYDROAGENT")).toBeInTheDocument();
+    expect(screen.getByText("HYPERAGENT")).toBeInTheDocument();
     expect(document.querySelector("time")?.dateTime).toBe("2026-08-12T01:02:05.000Z");
   });
 
@@ -72,7 +72,7 @@ describe("MessageView", () => {
   });
 
   it("saves Markdown to the project export directory and opens it in preview", async () => {
-    const saveMessageExport = vi.spyOn(api, "saveMessageExport").mockResolvedValue({ path: "hydrogen-expert/hydroagent-message-export-message.md", name: "hydroagent-message-export-message.md" });
+    const saveMessageExport = vi.spyOn(api, "saveMessageExport").mockResolvedValue({ path: "hydrogen-expert/hyperagent-message-export-message.md", name: "hyperagent-message-export-message.md" });
     const onOpenReference = vi.fn();
     render(<MessageView projectId="project-1" onOpenReference={onOpenReference} message={{
       id: "export-message",
@@ -88,13 +88,13 @@ describe("MessageView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save Markdown as" }));
 
     await waitFor(() => expect(saveMessageExport).toHaveBeenCalledWith("project-1", "export-message", "md", expect.any(Blob)));
-    expect(onOpenReference).toHaveBeenCalledWith({ kind: "path", value: "hydrogen-expert/hydroagent-message-export-message.md" });
+    expect(onOpenReference).toHaveBeenCalledWith({ kind: "path", value: "hydrogen-expert/hyperagent-message-export-message.md" });
     expect(screen.getByRole("status")).toHaveTextContent("Saved to hydrogen-expert/");
   });
 
   it("edits visible user text in place and submits the replacement", async () => {
     const onSubmitEdit = vi.fn().mockResolvedValue(undefined);
-    const message = { id: "edit-user", role: "user" as const, content: "Repeat this request [[hydroagent-image-attachment:6c08a0a0-68e0-4d1d-8e1a-9cece1c933ee]]", state: "complete", created_at: new Date().toISOString() };
+    const message = { id: "edit-user", role: "user" as const, content: "Repeat this request [[hyperagent-image-attachment:6c08a0a0-68e0-4d1d-8e1a-9cece1c933ee]]", state: "complete", created_at: new Date().toISOString() };
 
     const { rerender } = render(<MessageView message={message} editable onStartEdit={vi.fn()} onSubmitEdit={onSubmitEdit} />);
     fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
@@ -337,7 +337,7 @@ describe("MessageView", () => {
 
     expect(screen.queryByText(/report\.pdf/)).not.toBeInTheDocument();
     expect(container.querySelector(".message.assistant")).toBeNull();
-    expect(screen.queryByText("HYDROAGENT")).not.toBeInTheDocument();
+    expect(screen.queryByText("HYPERAGENT")).not.toBeInTheDocument();
     expect(document.querySelector("time")).toBeNull();
   });
 
@@ -359,7 +359,7 @@ describe("MessageView", () => {
 
     const { container: thinkingContainer } = render(<MessageView message={thinkingOnly} />);
     expect(thinkingContainer.querySelector(".message.assistant")).toBeNull();
-    expect(screen.queryByText("HYDROAGENT")).not.toBeInTheDocument();
+    expect(screen.queryByText("HYPERAGENT")).not.toBeInTheDocument();
 
     const { container: stepsContainer } = render(<MessageView message={stepsWithoutOutput} />);
     expect(stepsContainer.querySelector(".message.assistant")).toBeNull();
@@ -376,13 +376,13 @@ describe("MessageView", () => {
 
     render(<MessageView message={message} />);
 
-    expect(screen.getByText("HYDROAGENT")).toBeInTheDocument();
+    expect(screen.getByText("HYPERAGENT")).toBeInTheDocument();
     expect(screen.getByText("Thinking")).toBeInTheDocument();
   });
 
   it("keeps a user turn that has an attachment but no visible text", () => {
     const attachment = { id: "image-only", original_name: "reference.png", media_type: "image/png", byte_size: 128, width: 16, height: 8, created_at: "2026-08-15T09:00:00.000Z" };
-    const message = { id: "image-only-message", role: "user" as const, content: "[[hydroagent-image-attachment:6c08a0a0-68e0-4d1d-8e1a-9cece1c933ee]]", state: "complete", created_at: "2026-08-15T09:00:00.000Z", attachments: [attachment] };
+    const message = { id: "image-only-message", role: "user" as const, content: "[[hyperagent-image-attachment:6c08a0a0-68e0-4d1d-8e1a-9cece1c933ee]]", state: "complete", created_at: "2026-08-15T09:00:00.000Z", attachments: [attachment] };
 
     const { container } = render(<MessageView message={message} />);
 
@@ -413,7 +413,7 @@ describe("MessageView", () => {
 
     expect(screen.getByText("Context compacted. Full chat history is retained.")).toBeInTheDocument();
     expect(screen.queryByText("YOU")).not.toBeInTheDocument();
-    expect(screen.queryByText("HYDROAGENT")).not.toBeInTheDocument();
+    expect(screen.queryByText("HYPERAGENT")).not.toBeInTheDocument();
   });
 
   it("applies correct CSS classes for roles", () => {

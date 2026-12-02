@@ -1,1 +1,1 @@
-"""HydroAgent local runtime."""
+"""HyperAgent local runtime."""

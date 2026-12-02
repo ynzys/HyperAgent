@@ -17,6 +17,10 @@ vi.mock("../WebAccountManagement", () => ({
   WebAccountManagement: ({ selectedAccountId, onSelectedAccountChange }: { selectedAccountId: string; onSelectedAccountChange: (id: string) => void }) => <div data-testid="combined-account-operations"><h1>用户管理</h1><label>选择账号<select aria-label="选择账号" value={selectedAccountId} onChange={(event) => onSelectedAccountChange(event.target.value)}><option value="">未选择</option><option value="user-1">User</option><option value="target-1">Target</option></select></label></div>,
 }));
 
+vi.mock("../WebInvitationManagement", () => ({
+  WebInvitationManagement: () => <div data-testid="invitation-management-content">邀请码表单</div>,
+}));
+
 vi.mock("../ScheduleSettings", () => ({
   ScheduleSettings: () => <div data-testid="schedule-settings-content" />,
 }));
@@ -467,11 +471,11 @@ describe("Web Settings", () => {
     expect(await within(androidVersion).findByText("0.2.86")).toBeInTheDocument();
     expect(screen.getByText(/An administrator upgrades the Web service on the server/)).toBeInTheDocument();
     const downloadLink = screen.getByRole("link", { name: "Open Web release downloads" });
-    expect(downloadLink).toHaveAttribute("href", "https://hdupdate.myseek.fun/hydroagent/web/download.html");
+    expect(downloadLink).toHaveAttribute("href", "https://hdupdate.myseek.fun/hyperagent/web/download.html");
     expect(downloadLink).toHaveAttribute("target", "_blank");
     expect(downloadLink).toHaveAttribute("rel", "noopener noreferrer");
     const mobileDownloadLink = screen.getByRole("link", { name: "Open Android app download page" });
-    expect(mobileDownloadLink).toHaveAttribute("href", "https://hdupdate.myseek.fun/hydroagent/app/android/download.html");
+    expect(mobileDownloadLink).toHaveAttribute("href", "https://hdupdate.myseek.fun/hyperagent/app/android/download.html");
     expect(mobileDownloadLink).toHaveAttribute("target", "_blank");
     expect(mobileDownloadLink).toHaveAttribute("rel", "noopener noreferrer");
     expect(screen.queryByRole("button", { name: /check for updates|install update|restart now|save update/i })).not.toBeInTheDocument();
@@ -501,7 +505,7 @@ describe("Web Settings", () => {
     expect(within(webVersion).getByText(version)).toBeInTheDocument();
     expect(await within(androidVersion).findByText("0.2.86")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Open Web release downloads" })).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open Android app download page" })).toHaveAttribute("href", "https://hdupdate.myseek.fun/hydroagent/app/android/download.html");
+    expect(screen.getByRole("link", { name: "Open Android app download page" })).toHaveAttribute("href", "https://hdupdate.myseek.fun/hyperagent/app/android/download.html");
   });
 
   it("opens ordinary users on the shared account page with the standard page header", () => {
@@ -560,9 +564,12 @@ describe("Web Settings", () => {
     fireEvent.click(administrationToggle);
     expect(administrationToggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("button", { name: "用户管理" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "邀请码管理" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "账号管理" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "授权管理" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "SMTP服务管理" })).toBeInTheDocument();
+    expect(Array.from(document.querySelectorAll("#settings-nav-administration button:not(.settings-navigation-group-toggle)"), (button) => button.textContent))
+      .toEqual(["用户管理", "订阅管理", "邀请码管理", "SMTP服务管理"]);
     fireEvent.click(administrationToggle);
     expect(administrationToggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: "用户管理" })).not.toBeInTheDocument();
@@ -578,6 +585,21 @@ describe("Web Settings", () => {
     expect(navigationLabels.slice(contextIndex, contextIndex + 3)).toEqual(["Context", "Tool permissions", "Web features"]);
     expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "IM" })).not.toBeInTheDocument();
+  });
+
+  it("opens invitation management as a separate page under administration", () => {
+    render(<Settings
+      profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }}
+      webAccount={{ ...account, role: "admin" }}
+      onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()}
+    />);
+    fireEvent.click(screen.getByRole("button", { name: "用户与计费" }));
+    fireEvent.click(screen.getByRole("button", { name: "邀请码管理" }));
+    expect(screen.getByRole("heading", { name: "邀请码管理" })).toBeInTheDocument();
+    expect(screen.getByTestId("invitation-management-content")).toBeInTheDocument();
+    expect(screen.queryByTestId("combined-account-operations")).not.toBeInTheDocument();
   });
 
   it("restores a previously selected administrator section with its group expanded", () => {
@@ -622,7 +644,7 @@ describe("Web Settings", () => {
     fireEvent.change(screen.getByRole("combobox", { name: /链接类型|Link type/i }), { target: { value: "ip" } });
     fireEvent.change(await screen.findByRole("combobox", { name: /探测到的本机 IPv4|Detected local IPv4 addresses/i }), { target: { value: "192.168.1.20" } });
     expect(screen.getByLabelText(/服务器 IP 与协议|Server IP and scheme/i)).toHaveValue("http://192.168.1.20");
-    expect(screen.getByLabelText(/服务器 IP 与协议|Server IP and scheme/i).parentElement?.querySelector(".web-publication-ip-control > span")).toHaveTextContent(/8770/);
+    expect(screen.getByLabelText(/服务器 IP 与协议|Server IP and scheme/i).parentElement?.querySelector(".web-publication-ip-control > span")).toHaveTextContent(/8870/);
     expect(publicationSettings).toHaveBeenCalledOnce();
     expect(publicationAddresses).toHaveBeenCalledOnce();
     publicationSettings.mockRestore();

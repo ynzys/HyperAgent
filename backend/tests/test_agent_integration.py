@@ -40,7 +40,7 @@ def integration(monkeypatch, tmp_path):
     client = _legacy_client(main, monkeypatch)
     admin = {main.RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}
     record = client.post("/admin/agent-service-apps", headers=admin, json={"name": "Scoped tools"}).json()
-    headers = {"X-HydroAgent-App-Key": record["api_key"], main.RUNTIME_WRITE_TOKEN_HEADER: "not-admin"}
+    headers = {"X-HyperAgent-App-Key": record["api_key"], main.RUNTIME_WRITE_TOKEN_HEADER: "not-admin"}
     payload = {"agent_name": "specialized-geotech-assistant", "agent_content": PROFILE,
                "server_id": "geotech-workbench", "mcp_url": "https://geo.example/mcp", "mcp_bearer": "private-mcp-secret"}
     calls = []
@@ -94,7 +94,7 @@ def test_app_identity_requires_key_and_exposes_only_own_public_fields(integratio
     assert enable(integration).status_code == 200
     assert client.get("/agent/v1/app", headers=headers).json()["app"]["manage_integration"] is True
     other = client.post("/admin/agent-service-apps", headers=admin, json={"name": "Other identity"}).json()
-    assert client.get("/agent/v1/app", headers={"X-HydroAgent-App-Key": other["api_key"]}).json()["app"]["id"] == other["app"]["id"]
+    assert client.get("/agent/v1/app", headers={"X-HyperAgent-App-Key": other["api_key"]}).json()["app"]["id"] == other["app"]["id"]
     client.post(f"/admin/agent-service-apps/{record['app']['id']}/revoke", headers=admin)
     assert client.get("/agent/v1/app", headers=headers).status_code == 401
 
@@ -122,7 +122,7 @@ def test_install_is_app_owned_repeatable_and_used_by_existing_sessions(integrati
     assert client.put("/agent/v1/integration", headers=headers, json=updated).json()["agent_version"] == "0.5.0"
     assert main.agent_manager.resolve(payload["agent_name"], project).version == "0.5.0"
     other = client.post("/admin/agent-service-apps", headers=admin, json={"name": "Other app", "manage_integration": True}).json()
-    other_headers = {"X-HydroAgent-App-Key": other["api_key"]}
+    other_headers = {"X-HyperAgent-App-Key": other["api_key"]}
     assert client.get("/agent/v1/integration", headers=other_headers).json()["integration"] is None
     assert client.put("/agent/v1/integration", headers=other_headers, json=payload).json()["project_id"] != project.id
     assert main.mcp_manager.server_config("project", payload["server_id"], Path(project.canonical_path))["url"] == "https://new.example/mcp"
@@ -265,7 +265,7 @@ def test_embedded_agent_runs_reserve_usage_against_app_billing_account(monkeypat
         assert created.status_code == 200, created.text
         app = created.json()["app"]
         assert app["billing_account_id"] == admin.id
-        headers = {"X-HydroAgent-App-Key": created.json()["api_key"]}
+        headers = {"X-HyperAgent-App-Key": created.json()["api_key"]}
         session_response = client.post("/agent/v1/sessions", headers=headers, json={"external_key": "billable"})
         assert session_response.status_code == 200, session_response.text
         session = session_response.json()

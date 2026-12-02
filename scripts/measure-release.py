@@ -117,7 +117,7 @@ def build_report(
     runtime_scenarios: dict[str, Path] | None = None,
 ) -> dict[str, Any]:
     target_root = ROOT / "frontend" / "src-tauri" / "target" / target / "release"
-    sidecar_name = "hydroagent-runtime-" + target + (".exe" if target.endswith("-windows-msvc") else "")
+    sidecar_name = "hyperagent-runtime-" + target + (".exe" if target.endswith("-windows-msvc") else "")
     bundle = target_root / "bundle"
     files = sorted(
         path for path in bundle.rglob("*")
@@ -133,7 +133,7 @@ def build_report(
     for name, path in (runtime_scenarios or {}).items():
         scenarios[name] = json.loads(path.read_text(encoding="utf-8-sig"))
     return {
-        "schema": "hydroagent.release_measurement.v2",
+        "schema": "hyperagent.release_measurement.v2",
         "measured_at": datetime.now(UTC).isoformat(),
         "measurement_commit": git_commit(),
         "build_commit": build_commit,
@@ -212,7 +212,7 @@ def main() -> int:
     parser.add_argument("--runtime-json", type=Path)
     parser.add_argument("--venv", type=Path, default=ROOT / "backend" / ".venv")
     parser.add_argument("--build-commit")
-    parser.add_argument("--pyinstaller-toc", type=Path, default=ROOT / ".build" / "pyinstaller" / "hydroagent-runtime" / "Analysis-00.toc")
+    parser.add_argument("--pyinstaller-toc", type=Path, default=ROOT / ".build" / "pyinstaller" / "hyperagent-runtime" / "Analysis-00.toc")
     parser.add_argument("--runtime-scenario", action="append", default=[], metavar="NAME=JSON", help="Add a named runtime observation JSON")
     args = parser.parse_args()
     extra_scenarios: dict[str, Path] = {}

@@ -34,16 +34,16 @@ def main() -> int:
     output = args.out_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     apk = args.apk.resolve()
-    filename = f"HydroAgent-Android-{args.version}.apk"
+    filename = f"HyperAgent-Android-{args.version}.apk"
     release_path = output / filename
     shutil.copy2(apk, release_path)
-    stable_apk = "HydroAgentApp.apk"
+    stable_apk = "HyperAgentApp.apk"
     shutil.copy2(release_path, output / stable_apk)
 
     digest = hashlib.sha256(release_path.read_bytes()).hexdigest()
     artifact = {
         "platform": "android",
-        "package": "com.hydroagent.mobile",
+        "package": "com.hyperagent.mobile",
         "version": args.version,
         "versionCode": version_code,
         "artifact": filename,
@@ -62,7 +62,7 @@ def main() -> int:
     safe_digest = html.escape(digest)
     content = f"""    <section class="section">
       <div class="section-heading"><h2>Android {safe_version}</h2><p>正式版 · versionCode {version_code}</p></div>
-      <a class="download-cta" href="HydroAgentApp.apk" download>下载 Android 安装包 <span aria-hidden="true">↓</span></a>
+      <a class="download-cta" href="HyperAgentApp.apk" download>下载 Android 安装包 <span aria-hidden="true">↓</span></a>
     </section>
     <section class="section">
       <h2>安装与升级</h2>
@@ -79,7 +79,7 @@ def main() -> int:
       <p><code>{safe_digest}</code></p>
     </section>"""
     page = render_release_page(
-        title="HydroAgent Android 下载",
+        title="HyperAgent Android 下载",
         eyebrow="ANDROID RELEASE",
         heading="Android 版下载",
         description="下载正式签名的 Android 安装包，在手机上查看和继续你的工作。",

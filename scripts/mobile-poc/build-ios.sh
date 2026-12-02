@@ -3,7 +3,11 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 poc_root="${POC_ROOT:-$repo_root/.build/mobile-master}"
-api_url="${IOS_API_URL:-https://ha.myseek.fun}"
+api_url="${IOS_API_URL:-}"
+if [[ -z "$api_url" ]]; then
+  echo "Set IOS_API_URL to the HyperAgent HTTPS service URL." >&2
+  exit 1
+fi
 version="${IOS_APP_VERSION:-$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$repo_root/frontend/package.json")}"
 
 if [[ ! "$api_url" =~ ^https://[^/]+(/.*)?$ ]]; then
@@ -73,9 +77,9 @@ cp "$repo_root/scripts/mobile-poc/ios-app-icon.png" "$app_icon_dir/AppIcon-512@2
 ios_source="$repo_root/scripts/mobile-poc/ios"
 python3 "$ios_source/configure-project.py" "$poc_root/ios/App" "$ios_source" "$version" "$ios_hostname" "$api_origin"
 
-archive_path="$poc_root/build/HydroAgent.xcarchive"
+archive_path="$poc_root/build/HyperAgent.xcarchive"
 export_path="$poc_root/build/export"
-export_options_path="${RUNNER_TEMP:-$poc_root/build}/HydroAgent-ExportOptions.plist"
+export_options_path="${RUNNER_TEMP:-$poc_root/build}/HyperAgent-ExportOptions.plist"
 rm -rf "$archive_path" "$export_path"
 python3 - "$export_options_path" <<'PY'
 import os
@@ -90,7 +94,7 @@ options = {
     "teamID": os.environ["APPLE_TEAM_ID"],
     "uploadSymbols": True,
     "provisioningProfiles": {
-        "com.hydroagent.mobile": os.environ["IOS_PROFILE_NAME"],
+        "com.hyperagent.mobile": os.environ["IOS_PROFILE_NAME"],
     },
 }
 with open(sys.argv[1], "wb") as destination:
@@ -119,5 +123,5 @@ xcodebuild -exportArchive\
 
 mkdir -p "$repo_root/.build/ios-release"
 python3 "$ios_source/verify-ipa.py" "$export_path/App.ipa" "$version" "$api_origin"
-cp "$export_path/App.ipa" "$repo_root/.build/ios-release/HydroAgent-iOS-$version.ipa"
-shasum -a 256 "$repo_root/.build/ios-release/HydroAgent-iOS-$version.ipa"
+cp "$export_path/App.ipa" "$repo_root/.build/ios-release/HyperAgent-iOS-$version.ipa"
+shasum -a 256 "$repo_root/.build/ios-release/HyperAgent-iOS-$version.ipa"

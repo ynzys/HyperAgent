@@ -96,11 +96,11 @@ export function useMobileGestures(root: RefObject<HTMLElement | null>, options: 
     node.addEventListener("touchend", end);
     node.addEventListener("touchcancel", cancel);
     node.addEventListener("click", click, true);
-    window.addEventListener("hydroagent:back", back);
+    window.addEventListener("hyperagent:back", back);
     return () => {
       node.removeEventListener("touchstart", start); node.removeEventListener("touchmove", move);
       node.removeEventListener("touchend", end); node.removeEventListener("touchcancel", cancel);
-      node.removeEventListener("click", click, true); window.removeEventListener("hydroagent:back", back);
+      node.removeEventListener("click", click, true); window.removeEventListener("hyperagent:back", back);
     };
   }, [root, options.enabled]);
   return { swipe, pull, backDistance, closeSwipe };

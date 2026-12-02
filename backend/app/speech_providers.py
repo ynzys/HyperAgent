@@ -16,7 +16,7 @@ from starlette.websockets import WebSocketDisconnect
 logger = logging.getLogger(__name__)
 QWEN_REALTIME_MODEL = "qwen3-asr-flash-realtime"
 QWEN_REALTIME_REGIONS = frozenset({"cn-beijing", "ap-southeast-1"})
-QWEN_REALTIME_API_KEY_ENV = "HYDROAGENT_REALTIME_ASR_API_KEY"
+QWEN_REALTIME_API_KEY_ENV = "HYPERAGENT_REALTIME_ASR_API_KEY"
 
 
 def qwencloud_realtime_websocket_url(*, base_url: str, region: str, model: str = QWEN_REALTIME_MODEL) -> str:

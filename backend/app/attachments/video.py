@@ -137,7 +137,7 @@ def extract_video_audio(
         start_seconds, end_seconds = validate_video_time_range(start_seconds, end_seconds)
     except ValueError as exc:
         raise RuntimeError(str(exc)) from exc
-    ffmpeg = os.environ.get("HYDROAGENT_FFMPEG_PATH") or shutil.which("ffmpeg")
+    ffmpeg = os.environ.get("HYPERAGENT_FFMPEG_PATH") or shutil.which("ffmpeg")
     if not ffmpeg:
         try:
             import imageio_ffmpeg
@@ -147,7 +147,7 @@ def extract_video_audio(
     if not ffmpeg:
         raise RuntimeError("ffmpeg_unavailable")
     suffix = Path(filename).suffix or ".mp4"
-    with tempfile.TemporaryDirectory(prefix="hydroagent-video-audio-") as directory:
+    with tempfile.TemporaryDirectory(prefix="hyperagent-video-audio-") as directory:
         source = Path(directory) / f"source{suffix}"
         source.write_bytes(content)
         command = [
@@ -197,7 +197,7 @@ def extract_video_frames(
         start_seconds, end_seconds = validate_video_time_range(start_seconds, end_seconds)
     except ValueError as exc:
         raise RuntimeError(str(exc)) from exc
-    ffmpeg = os.environ.get("HYDROAGENT_FFMPEG_PATH") or shutil.which("ffmpeg")
+    ffmpeg = os.environ.get("HYPERAGENT_FFMPEG_PATH") or shutil.which("ffmpeg")
     if not ffmpeg:
         try:
             import imageio_ffmpeg
@@ -207,7 +207,7 @@ def extract_video_frames(
     if not ffmpeg:
         raise RuntimeError("ffmpeg_unavailable")
     suffix = Path(filename).suffix or ".mp4"
-    with tempfile.TemporaryDirectory(prefix="hydroagent-video-") as directory:
+    with tempfile.TemporaryDirectory(prefix="hyperagent-video-") as directory:
         source = Path(directory) / f"source{suffix}"
         source.write_bytes(content)
         detected_duration = _video_duration(ffmpeg, source)

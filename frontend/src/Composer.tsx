@@ -1,6 +1,6 @@
 import { LoaderCircle, Mic } from "lucide-react";
 import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, type AgentMode, type MessageAttachment, type ModelCapability, type Profile, type Project, type ReasoningLevelOption, type VisionInputState } from "./api";
+import { api, type AgentMode, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectPermissionPreset, type ReasoningLevelOption, type VisionInputState } from "./api";
 import { ComposerActions } from "./ComposerActions";
 import type { ModelDirectorySnapshot } from "./ModelPicker";
 import { ComposerCapabilities } from "./ComposerCapabilities";
@@ -36,7 +36,7 @@ type ComposerProps = {
   conversationRevision: string;
   projectPolicyVersion: number;
   messageHistory?: string[];
-  onSend: (content: string, capabilityRefs?: string[], attachments?: MessageAttachment[], agentMode?: AgentMode, explicitAgent?: string, reasoningLevel?: string, useModelDefault?: boolean) => Promise<void>;
+  onSend: (content: string, capabilityRefs?: string[], attachments?: MessageAttachment[], agentMode?: AgentMode, explicitAgent?: string, reasoningLevel?: string, useModelDefault?: boolean, draftFiles?: File[], permissionPreset?: ProjectPermissionPreset) => Promise<void>;
   onCompact: () => Promise<void>;
   onCancel: () => void;
   onModelSelect: (profileId: string, modelId: string) => Promise<void>;
@@ -80,6 +80,7 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
   const [submissionId, setSubmissionId] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const draftVoiceSessionIdRef = useRef<string | null>(null);
   const historyIndexRef = useRef<number | null>(null);
   const draftBeforeHistoryRef = useRef("");
   const realtimeShortcutDownRef = useRef(false);
@@ -92,6 +93,8 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
   const delegateMention = agentMode === "delegate" ? /(?:^|\s)@([a-z0-9-]*)$/i.exec(draft) : null;
   const delegateMentionCandidates = delegateMention ? selectedAgents.filter((name) => name.toLowerCase().startsWith(delegateMention[1].toLowerCase())) : [];
   const pendingImageAttachments = activeSessionState.pendingImageAttachments || [];
+  const pendingDraftFiles = activeSessionState.pendingDraftFiles || [];
+  if (!draftVoiceSessionIdRef.current) draftVoiceSessionIdRef.current = globalThis.crypto?.randomUUID?.() || `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const contextModelKey = `${selectedProfileId}:${selectedModelId}:${contextCapabilityKey}`;
   const messageHistoryKey = messageHistory.join("\u0000");
 
@@ -106,7 +109,7 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
     draftBeforeHistoryRef.current = "";
     setAttachmentError(null);
     updateDraft((current) => current ? `${current}${/\s$/.test(current) ? "" : " "}${text}` : text);
-  }, setAttachmentError);
+  }, setAttachmentError, false, project?.id, draftVoiceSessionIdRef.current || "");
 
   useEffect(() => {
     const isVoiceShortcut = (event: globalThis.KeyboardEvent) =>
@@ -206,22 +209,37 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
   async function submit(event: FormEvent) {
     event.preventDefault();
     const content = draft.trim();
-    if ((!content && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0) return;
+    if ((!content && pendingImageAttachments.length === 0 && pendingDraftFiles.length === 0) || archived || attachmentUploadCount > 0) return;
     historyIndexRef.current = null;
     draftBeforeHistoryRef.current = "";
-    updateDraft("");
+    updateSessionState((current) => ({ ...current, draft: "", pendingImageAttachments: [], pendingDraftFiles: [] }));
     const refs = [...activeSessionState.selectedMcpRefs, ...selectedAgents.map((name) => `agent:${name}`)];
     if (activeSessionState.webSearchEnabled) refs.push("builtin:web-access");
     if (activeSessionState.webResearchEnabled) refs.push("builtin:web-research");
     const attachments = pendingImageAttachments;
+    const draftFiles = pendingDraftFiles;
+    const permissionPreset = activeSessionState.permissionPreset;
     const explicitAgent = explicitDelegateFor(content, selectedAgents, agentMode);
-    updatePendingImageAttachments([]);
     setSubmissionId((current) => current + 1);
     try {
       const sendWithReasoningLevel = (args: [string, string[]?, MessageAttachment[]?, AgentMode?, string?]) => {
         const [message, capabilityRefs, attachments, selectedAgentMode, explicitAgent] = args;
-        if (!reasoningLevels.length) return onSend(...args);
-        return onSend(message, capabilityRefs, attachments, selectedAgentMode, explicitAgent, reasoningLevelOverride || undefined, !reasoningLevelOverride);
+        if (!reasoningLevels.length && !draftFiles.length && !permissionPreset) return onSend(...args);
+        if (!reasoningLevels.length || (!draftFiles.length && !permissionPreset)) {
+          if (!reasoningLevels.length) return onSend(message, capabilityRefs, attachments, selectedAgentMode, explicitAgent, undefined, undefined, draftFiles, permissionPreset);
+          return onSend(message, capabilityRefs, attachments, selectedAgentMode, explicitAgent, reasoningLevelOverride || undefined, !reasoningLevelOverride);
+        }
+        return onSend(
+          message,
+          capabilityRefs,
+          attachments,
+          selectedAgentMode,
+          explicitAgent,
+          reasoningLevels.length ? reasoningLevelOverride || undefined : undefined,
+          reasoningLevels.length ? !reasoningLevelOverride : undefined,
+          draftFiles,
+          permissionPreset,
+        );
       };
       if (attachments.length) {
         if (selectedAgents.length) {
@@ -235,7 +253,12 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
         } else await sendWithReasoningLevel([content, refs]);
       } else await sendWithReasoningLevel([content]);
     } catch {
-      updateSessionState((current) => ({ ...current, draft: current.draft || content, pendingImageAttachments: [...attachments, ...(current.pendingImageAttachments || [])].filter((attachment, index, all) => all.findIndex((candidate) => candidate.id === attachment.id) === index) }));
+      updateSessionState((current) => ({
+        ...current,
+        draft: current.draft || content,
+        pendingImageAttachments: [...attachments, ...(current.pendingImageAttachments || [])].filter((attachment, index, all) => all.findIndex((candidate) => candidate.id === attachment.id) === index),
+        pendingDraftFiles: [...draftFiles, ...(current.pendingDraftFiles || [])],
+      }));
     }
   }
 
@@ -252,13 +275,15 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
     const unsupported = regularFiles.filter((file) => !supportedFiles.includes(file));
     const oversizedImages = images.filter((file) => file.size > MAX_IMAGE_ATTACHMENT_BYTES);
     const oversizedFiles = supportedFiles.filter((file) => file.size > attachmentLimit(file));
-    const remainingSlots = Math.max(0, 8 - pendingImageAttachments.length);
+    const remainingSlots = Math.max(0, 8 - pendingImageAttachments.length - pendingDraftFiles.length);
     let valid = [...images.filter((file) => file.size <= MAX_IMAGE_ATTACHMENT_BYTES), ...supportedFiles.filter((file) => file.size <= attachmentLimit(file))];
-    const hasMedia = audioVideoFiles.length > 0 || pendingImageAttachments.some((attachment) => attachment.kind === "audio" || attachment.kind === "video");
-    const mediaConflict = hasMedia && (valid.length + pendingImageAttachments.length > 1);
+    const hasPendingMedia = pendingImageAttachments.some((attachment) => attachment.kind === "audio" || attachment.kind === "video")
+      || pendingDraftFiles.some((file) => SUPPORTED_MEDIA_EXTENSIONS.has(`.${file.name.split(".").pop()?.toLowerCase() || ""}`));
+    const mediaConflict = (audioVideoFiles.length > 0 || hasPendingMedia) && (valid.length + pendingImageAttachments.length + pendingDraftFiles.length > 1);
     if (mediaConflict) valid = [];
     const candidates: File[] = [];
-    let totalBytes = pendingImageAttachments.reduce((total, attachment) => total + attachment.byte_size, 0);
+    let totalBytes = pendingImageAttachments.reduce((total, attachment) => total + attachment.byte_size, 0)
+      + pendingDraftFiles.reduce((total, file) => total + file.size, 0);
     for (const file of valid) {
       if (candidates.length >= remainingSlots) break;
       if (totalBytes + file.size > MAX_MESSAGE_ATTACHMENT_BYTES) continue;
@@ -268,7 +293,13 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
     const exceedsMessageLimit = candidates.length < Math.min(valid.length, remainingSlots);
     const validationErrors = [unsupportedImages.length ? t("chat.unsupportedImage", { names: fileNames(unsupportedImages) }) : null, unsupported.length ? t("chat.unsupportedAttachment", { names: fileNames(unsupported) }) : null, oversizedImages.length ? t("chat.imageTooLarge", { names: fileNames(oversizedImages) }) : null, oversizedFiles.length ? t("chat.attachmentTooLarge", { names: fileNames(oversizedFiles) }) : null, mediaConflict ? t("chat.singleMediaAttachment") : null, valid.length > remainingSlots ? t("chat.attachmentLimit") : null, exceedsMessageLimit ? t("chat.attachmentMessageLimit") : null].filter((message): message is string => Boolean(message));
     if (!candidates.length) { setAttachmentError(validationErrors.join(" ") || t("chat.selectAttachment")); return; }
-    setAttachmentUploadCount(candidates.length); setAttachmentError(validationErrors.join(" ") || null);
+    setAttachmentError(validationErrors.join(" ") || null);
+    if (!conversationId) {
+      updateSessionState((current) => ({ ...current, pendingDraftFiles: [...(current.pendingDraftFiles || []), ...candidates] }));
+      if (imageInputRef.current) imageInputRef.current.value = "";
+      return;
+    }
+    setAttachmentUploadCount(candidates.length);
     try {
       const outcomes = await Promise.allSettled(candidates.map((file) => isSupportedImage(file) ? api.uploadImageAttachment(conversationId, file) : api.uploadFileAttachment(conversationId, file)));
       const uploaded = outcomes.filter((outcome): outcome is PromiseFulfilledResult<MessageAttachment> => outcome.status === "fulfilled").map((outcome) => outcome.value);
@@ -289,6 +320,14 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
     }
     catch (error) { setAttachmentError((error as Error).message || t("chat.unableRemoveImage")); }
   }
+
+  function removeDraftFile(file: File) {
+    updateSessionState((current) => ({
+      ...current,
+      pendingDraftFiles: (current.pendingDraftFiles || []).filter((item) => item !== file),
+    }));
+  }
+
   function pasteImages(event: ClipboardEvent<HTMLTextAreaElement>) {
     const files = Array.from(event.clipboardData.items).filter((item) => item.kind === "file").map((item) => item.getAsFile()).filter((file): file is File => file !== null);
     if (!files.length) return;
@@ -300,17 +339,17 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
   }
 
   return <form className="composer" onSubmit={submit}>
-    <div className="composer-status-row"><div className="composer-status-primary"><div className="queue-status" role="status">{sendingDisabled ? "Web 消息发送与 Agent 运行接入中" : t("chat.queue", { count: queueCount, noun: queueCount === 1 ? t("chat.queueMessage") : t("chat.queueMessages") })}</div>{runActive && <div className="composer-run-indicator"><LoaderCircle size={16} aria-hidden="true" /><span>{t("chat.runActive")}</span></div>}</div><ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive && !sendingDisabled} compacting={compacting} onCompact={() => void onCompact()} /></div>
+    <div className="composer-status-row"><div className="composer-status-primary"><div className="queue-status" role="status">{sendingDisabled ? "Web 消息发送与 Agent 运行接入中" : t("chat.queue", { count: queueCount, noun: queueCount === 1 ? t("chat.queueMessage") : t("chat.queueMessages") })}</div>{runActive && <div className="composer-run-indicator"><LoaderCircle size={16} aria-hidden="true" /><span>{t("chat.runActive")}</span></div>}</div>{conversationId && <ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive && !sendingDisabled} compacting={compacting} onCompact={() => void onCompact()} />}</div>
     <div className="composer-input-wrap">
-      <ComposerInput draft={draft} realtimePreview={realtimeVoice.interim} realtimeActive={realtimeVoice.phase !== "idle"} archived={archived} runActive={runActive} textareaRef={textareaRef} onDraftChange={handleDraftChange} onPaste={pasteImages} onHistoryNavigate={navigateMessageHistory} delegateMentionCandidates={delegateMentionCandidates} onCompleteDelegateMention={completeDelegateMention} pendingImageAttachments={pendingImageAttachments} attachmentUploadCount={attachmentUploadCount} attachmentError={attachmentError} onRemoveImage={(attachment) => void removeImageAttachment(attachment)} />
+      <ComposerInput draft={draft} realtimePreview={realtimeVoice.interim} realtimeActive={realtimeVoice.phase !== "idle"} archived={archived} runActive={runActive} textareaRef={textareaRef} onDraftChange={handleDraftChange} onPaste={pasteImages} onHistoryNavigate={navigateMessageHistory} delegateMentionCandidates={delegateMentionCandidates} onCompleteDelegateMention={completeDelegateMention} pendingImageAttachments={pendingImageAttachments} pendingDraftFiles={pendingDraftFiles} attachmentUploadCount={attachmentUploadCount} attachmentError={attachmentError} onRemoveImage={(attachment) => void removeImageAttachment(attachment)} onRemoveDraftFile={removeDraftFile} />
       {realtimeVoice.phase !== "idle" && <div className={`realtime-voice-status ${realtimeVoice.phase === "recording" ? "recording" : ""}`} role="status" aria-live="polite">
         {realtimeVoice.phase === "recording" ? <Mic size={15} aria-hidden="true" /> : <LoaderCircle size={15} className="icon-spin" aria-hidden="true" />}
         <span>{realtimeVoice.phase === "requesting-microphone" ? t("chat.realtimeVoiceMicrophone") : realtimeVoice.phase === "starting" ? t("chat.realtimeVoiceStarting") : realtimeVoice.phase === "stopping" ? t("chat.realtimeVoiceFinishing") : t("chat.realtimeVoiceListening")}</span>
       </div>}
       <div className="composer-controls">
-        <RealtimeVoiceButton phase={realtimeVoice.phase} disabled={archived || sendingDisabled || attachmentUploadCount > 0} start={realtimeVoice.start} stop={realtimeVoice.stop} />
-        <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onFocusDraft={() => textareaRef.current?.focus()} />
-          <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} reasoningLevels={reasoningLevels} modelDefaultReasoningLevel={modelDefaultReasoningLevel} reasoningLevelOverride={reasoningLevelOverride} onReasoningLevelChange={(level) => updateSessionState((current) => ({ ...current, reasoningLevelOverride: level }))} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop && !sendingDisabled} submitDisabled={sendingDisabled || (!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0 || realtimeVoice.phase !== "idle"} onCancel={onCancel} />
+        <RealtimeVoiceButton phase={realtimeVoice.phase} disabled={(!conversationId && !project) || archived || sendingDisabled || attachmentUploadCount > 0} start={realtimeVoice.start} stop={realtimeVoice.stop} />
+        <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length + pendingDraftFiles.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onFocusDraft={() => textareaRef.current?.focus()} />
+          <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} reasoningLevels={reasoningLevels} modelDefaultReasoningLevel={modelDefaultReasoningLevel} reasoningLevelOverride={reasoningLevelOverride} onReasoningLevelChange={(level) => updateSessionState((current) => ({ ...current, reasoningLevelOverride: level }))} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop && !sendingDisabled} submitDisabled={sendingDisabled || (!draft.trim() && pendingImageAttachments.length === 0 && pendingDraftFiles.length === 0) || archived || attachmentUploadCount > 0 || realtimeVoice.phase !== "idle"} onCancel={onCancel} />
       </div>
     </div>
   </form>;

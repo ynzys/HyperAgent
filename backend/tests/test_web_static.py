@@ -7,7 +7,7 @@ from app.web_static import mount_web_static
 
 
 def test_mount_web_static_serves_index_and_assets(tmp_path):
-    (tmp_path / "index.html").write_text("<html>HydroAgent</html>", encoding="utf-8")
+    (tmp_path / "index.html").write_text("<html>HyperAgent</html>", encoding="utf-8")
     (tmp_path / "assets").mkdir()
     (tmp_path / "assets" / "app.js").write_text("console.log('ok')", encoding="utf-8")
     app = FastAPI()
@@ -15,7 +15,7 @@ def test_mount_web_static_serves_index_and_assets(tmp_path):
 
     client = TestClient(app)
     assert client.get("/").status_code == 200
-    assert "HydroAgent" in client.get("/").text
+    assert "HyperAgent" in client.get("/").text
     assert client.get("/assets/app.js").status_code == 200
 
 

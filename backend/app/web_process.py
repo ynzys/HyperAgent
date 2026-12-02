@@ -38,7 +38,7 @@ class WebProcessLock:
         except OSError as exc:
             handle.close()
             raise WebProcessLockError(
-                f"Another HydroAgent Web process already owns {self.path}"
+                f"Another HyperAgent Web process already owns {self.path}"
             ) from exc
         self._handle = handle
 

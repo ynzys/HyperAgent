@@ -211,7 +211,7 @@ def create_resource_management_bundle(
 ) -> ToolBundle:
     """Build catalog tools with a shared authorization check for scope."""
 
-    is_web = web_runtime or os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web"
+    is_web = web_runtime or os.environ.get("HYPERAGENT_MODE", "desktop").strip().lower() == "web"
 
     def require_catalog_admin(operation: str) -> None:
         if is_web and not (authorize_web_global_catalog and authorize_web_global_catalog()):
@@ -482,7 +482,7 @@ def create_resource_management_bundle(
             name="install_agent",
             args_schema=_AgentInstallInput,
             description=(
-                "Install a complete HydroAgent package with a schema_version: 2 AGENT.md, preserving bundled Skills, "
+                "Install a complete HyperAgent package with a schema_version: 2 AGENT.md, preserving bundled Skills, "
                 "scripts and other resources. Use source_type=git (or github) for a repository URL, optionally with "
                 "ref and subdirectory. Web requires HTTPS. For a ZIP package, call source_type=zip directly "
                 "with the conversation attachment_id or, on Desktop, the absolute path to the .zip file. "

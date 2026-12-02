@@ -1,4 +1,4 @@
-"""Shared standalone HydroAgent release-page shell."""
+"""Shared standalone HyperAgent release-page shell."""
 
 from __future__ import annotations
 
@@ -79,7 +79,7 @@ footer { max-width:968px; margin:0 auto; padding:18px 24px 24px; border-top:1px 
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important; transition:none!important; } }
 """
 
-ICON_PATH = Path(__file__).resolve().parents[1] / "website" / "assets" / "hydroagent-app-icon.svg"
+ICON_PATH = Path(__file__).resolve().parents[1] / "website" / "assets" / "hyperagent-app-icon.svg"
 FAVICON_DATA_URI = "data:image/svg+xml;base64," + base64.b64encode(ICON_PATH.read_bytes()).decode("ascii")
 
 
@@ -91,7 +91,7 @@ def render_release_page(
     description: str,
     content: str,
     lang: str = "zh-CN",
-    footer: str = "HydroAgent · 官方发行渠道",
+    footer: str = "HyperAgent · 官方发行渠道",
     brand_href: str | None = None,
 ) -> str:
     safe_title = html.escape(title)
@@ -101,9 +101,9 @@ def render_release_page(
     safe_description = html.escape(description)
     safe_footer = html.escape(footer)
     brand = (
-        f'<a class="brand" href="{html.escape(brand_href, quote=True)}" aria-label="HydroAgent 首页"><span class="brand-mark" aria-hidden="true">H</span><span>HydroAgent</span></a>'
+        f'<a class="brand" href="{html.escape(brand_href, quote=True)}" aria-label="HyperAgent 首页"><span class="brand-mark" aria-hidden="true">H</span><span>HyperAgent</span></a>'
         if brand_href is not None
-        else '<div class="brand"><span class="brand-mark" aria-hidden="true">H</span><span>HydroAgent</span></div>'
+        else '<div class="brand"><span class="brand-mark" aria-hidden="true">H</span><span>HyperAgent</span></div>'
     )
     return f"""<!doctype html>
 <html lang="{safe_lang}">

@@ -412,7 +412,7 @@ def test_approval_decision_is_idempotent_after_conversation_permission_changes(t
     [("desktop", PermissionDecision.ALLOW), ("web", PermissionDecision.DENY)],
 )
 def test_approval_can_enable_full_access_for_current_run_only(tmp_path: Path, monkeypatch, mode, expected_execute):
-    monkeypatch.setenv("HYDROAGENT_MODE", mode)
+    monkeypatch.setenv("HYPERAGENT_MODE", mode)
 
     async def scenario() -> None:
         service, store, _project, conversation, adapter = tool_runtime(tmp_path)

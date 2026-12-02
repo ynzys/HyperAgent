@@ -1,6 +1,8 @@
-# HydroAgent 官网发布
+# HyperAgent 官网发布
 
-官网是独立静态站点，采用独立版本通道。官网页面、Docker 配置、发布工作流和打包脚本随同一个发布提交进入 `master`，正式发布由 annotated tag push 触发。
+官网是独立静态站点，采用独立版本通道。官网页面、Docker 配置、发布工作流和打包脚本随 HyperAgent 主分支的同一个发布提交提交，正式发布由 annotated tag push 触发。
+
+The release records below document historical HydroAgent website packages. New HyperAgent releases use the `/hyperagent/website/` OSS prefix described below.
 
 ## 版本与产物
 
@@ -8,12 +10,12 @@
 - 官网版本独立于桌面/Web/Android 产品版本，不改动应用版本字段。
 - CI 构建并启动 Docker 镜像，检查首页、下载页、样式和图标都可访问。
 - 官网发布流程先从 OSS 收集最近 3 个桌面版本的更新清单，并从对应 GitHub Release 下载 macOS DMG，再生成 Windows/macOS 独立下载页和安装帮助页。
-- CI 生成 `HydroAgent-website-X.Y.Z.zip`，其中包含 `website/` 页面、生成的桌面发行页、图标、Dockerfile、Nginx 配置和 Compose 文件。
-- ZIP 和 `latest.json` 发布到 GitHub Release；ZIP 上传至 `oss://<bucket>/hydroagent/website/releases/website-vX.Y.Z/`。
-- OSS 固定索引 `oss://<bucket>/hydroagent/website/latest.json` 指向最新包，并设置为不缓存。
+- CI 生成 `HyperAgent-website-X.Y.Z.zip`，其中包含 `website/` 页面、生成的桌面发行页、图标、Dockerfile、Nginx 配置和 Compose 文件。
+- ZIP 和 `latest.json` 发布到 GitHub Release；ZIP 上传至 `oss://<bucket>/hyperagent/website/releases/website-vX.Y.Z/`。
+- OSS 固定索引 `oss://<bucket>/hyperagent/website/latest.json` 指向最新包，并设置为不缓存。
 - 桌面下载页随官网包更新，链接到桌面发行 OSS 中的安装包；无需由桌面发布工作流生成官网专页。
 - OSS 仅保留最新 3 个官网版本；GitHub 官网 Release 保留最新 20 个。
-- 官网下载页中的 Windows/macOS 入口使用稳定 OSS 地址 `https://hdupdate.myseek.fun/hydroagent/website/desktop/`。官网包发布时镜像首页、下载页和资源到该前缀；每次桌面发布成功后，独立工作流自动刷新该前缀下的三个桌面版本页和安装帮助页。
+- 官网下载页中的 Windows/macOS 入口使用稳定 OSS 地址 `https://hdupdate.myseek.fun/hyperagent/website/desktop/`。官网包发布时镜像首页、下载页和资源到该前缀；每次桌面发布成功后，独立工作流自动刷新该前缀下的三个桌面版本页和安装帮助页。
 
 首发 `0.1.0` 已完成：tag `website-v0.1.0` 指向提交 `17c33e5ed6db7af331d2e5a400bfdd0aa7509020`，CI run `44289036105` 成功。官网包 URL 为 `https://hdupdate.myseek.fun/hydroagent/website/releases/website-v0.1.0/HydroAgent-website-0.1.0.zip`，SHA-256 为 `5ac86237eb9c05fc3ff2a9024a1f53faa0e4fca6d173e0dc3be68e4914cb985a`；OSS `latest.json` 和下载 URL 已核对。
 
@@ -40,25 +42,25 @@
 1. 检查工作区、目标标签和待发布差异；官网发布只包含官网与官网发布流程所需文件。
 2. 运行 `backend\.venv\Scripts\python.exe -m pytest backend\tests\test_prune_oss_website_releases.py`、`docker compose -f website/compose.yaml config` 和 `git diff --check`。
 3. 更新本文档和 `docs/VERSIONING.md` 中官网当前版本与状态，提交发布流程及页面改动。
-4. 将发布提交推送到 `origin/master`，在该提交上创建并推送 annotated tag：
+4. 将发布提交推送到 HyperAgent 仓库默认分支，在该提交上创建并推送 annotated tag：
 
    ```powershell
-   git tag -a website-vX.Y.Z RELEASE_COMMIT -m "HydroAgent Website X.Y.Z"
+   git tag -a website-vX.Y.Z RELEASE_COMMIT -m "HyperAgent Website X.Y.Z"
    git push origin website-vX.Y.Z
    ```
 
 5. 核对远端 tag 指向发布提交，跟踪 `Website Release` workflow 到结束。
 6. CI 成功后核对 GitHub Release 的 ZIP 和索引文件，核对 OSS 版本目录、`latest.json` 与 ZIP SHA-256，再确认 OSS 仅保留最新 3 个版本。
 
-工作流使用仓库变量 `OSS_ENDPOINT`、`OSS_REGION`、`OSS_BUCKET`、`UPDATE_BASE_URL`，以及密钥 `OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET`。`UPDATE_BASE_URL` 必须以 `/releases` 结尾，官网包公开前缀由工作流据此推导。
+工作流使用仓库变量 `OSS_ENDPOINT`、`OSS_REGION`、`OSS_BUCKET`、`UPDATE_BASE_URL`，以及密钥 `OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET`。`UPDATE_BASE_URL` 应指向 HyperAgent 的 `/hyperagent/releases`，未配置时工作流从产品更新地址推导；若变量仍指向 HydroAgent 路径，工作流会拒绝发布。
 
 ## Linux Docker 部署与升级
 
 从 `latest.json` 读取最新版本包 URL，下载并解压：
 
 ```sh
-curl -fsS https://hdupdate.myseek.fun/hydroagent/website/latest.json
-unzip HydroAgent-website-X.Y.Z.zip
+curl -fsS https://hdupdate.myseek.fun/hyperagent/website/latest.json
+unzip HyperAgent-website-X.Y.Z.zip
 cd website
 docker compose up -d --build
 ```

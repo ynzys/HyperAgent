@@ -1,18 +1,18 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "HydroAgent",
+  "productName": "HyperAgent",
   "version": "0.2.103",
-  "identifier": "com.hydroagent.desktop",
+  "identifier": "com.hyperagent.desktop",
   "build": {
     "frontendDist": "../dist",
-    "devUrl": "http://127.0.0.1:7173",
+    "devUrl": "http://127.0.0.1:7273",
     "beforeDevCommand": "node scripts/tauri-before-dev.mjs",
     "beforeBuildCommand": "npm run build"
   },
   "app": {
     "windows": [
       {
-        "title": "HydroAgent",
+        "title": "HyperAgent",
         "width": 1440,
         "height": 900,
         "minWidth": 1080,
@@ -28,9 +28,9 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNBMjg1RkNBMEZBMjgwOUYKUldTZmdLSVB5bDhvT3RtbW54aFN4TmxFT1VxS2ZiVnRna0RtOTQvK0Nkc0VwYmUxTWk3cWxkcDEK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY1REM0REVFNjNDNzE5RTEKUldUaEdjZGo3azNjWlVEL2s1Smk2Rnc0UU9WL3VNRE5MeW5QNWVha3Y1Witsd3pxUlFJUFc0UW8K",
       "endpoints": [
-        "https://hdupdate.myseek.fun/hydroagent/latest.json"
+        "https://hdupdate.myseek.fun/hyperagent/latest.json"
       ]
     }
   },
@@ -48,7 +48,7 @@
       "infoPlist": "Info.plist"
     },
     "externalBin": [
-      "binaries/hydroagent-runtime"
+      "binaries/hyperagent-runtime"
     ],
     "icon": [
       "icons/32x32.png",

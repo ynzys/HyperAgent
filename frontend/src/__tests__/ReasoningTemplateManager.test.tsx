@@ -8,7 +8,7 @@ import { ReasoningTemplateManager, type ReasoningTemplate } from "../ReasoningTe
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: vi.fn(() => false) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
 
-const storageKey = "hydroagent.reasoning-templates.v1";
+const storageKey = "hyperagent.reasoning-templates.v1";
 const builtInTemplates: ReasoningTemplate[] = [
   { id: "builtin-deepseek-chat-completions", name: "DeepSeek Chat Completions", provider: "openai_compatible", request_protocol: "chat_completions", is_builtin: true, levels: ["none", "low", "high", "max"].map((effort) => ({ id: effort, label: effort, parameters: { reasoning_effort: effort } })) },
   { id: "builtin-deepseek-responses", name: "DeepSeek Responses", provider: "openai_compatible", request_protocol: "responses", is_builtin: true, levels: ["none", "low", "high", "max"].map((effort) => ({ id: effort, label: effort, parameters: { reasoning: { effort } } })) },
@@ -21,7 +21,7 @@ const builtInTemplates: ReasoningTemplate[] = [
 function templateFile(template: unknown) {
   const file = new File([""], "reasoning-template.json", { type: "application/json" });
   Object.defineProperty(file, "text", {
-    value: async () => JSON.stringify({ format: "hydroagent.reasoning-template", version: 1, template }),
+    value: async () => JSON.stringify({ format: "hyperagent.reasoning-template", version: 1, template }),
   });
   return file;
 }
@@ -309,7 +309,7 @@ describe("ReasoningTemplateManager", () => {
     expect(createObjectURL.mock.calls[0][0]).toBeInstanceOf(Blob);
     const blob = createObjectURL.mock.calls[0][0] as Blob;
     expect(JSON.parse(await blob.text())).toEqual({
-      format: "hydroagent.reasoning-template",
+      format: "hyperagent.reasoning-template",
       version: 1,
       template: {
         name: "GPT Responses",
@@ -422,7 +422,7 @@ describe("ReasoningTemplateManager", () => {
       fileName: "GPT-Responses.json",
       title: "Export template",
       content: JSON.stringify({
-        format: "hydroagent.reasoning-template",
+        format: "hyperagent.reasoning-template",
         version: 1,
         template: {
           name: "GPT Responses",

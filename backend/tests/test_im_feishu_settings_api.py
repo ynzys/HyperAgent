@@ -51,7 +51,7 @@ def test_feishu_channel_settings_keep_credentials_out_of_sqlite_and_generic_env(
         assert listed[0]["channel_id"] == channel_id
         assert "app_secret" not in listed[0]
         managed_variables = client.get("/environment-settings").json()["variables"]
-        assert all(not item["name"].startswith("HYDROAGENT_IM_FEISHU_") for item in managed_variables)
+        assert all(not item["name"].startswith("HYPERAGENT_IM_FEISHU_") for item in managed_variables)
 
         enabled = client.patch(f"/im/channels/feishu/{channel_id}", json={
             "name": "Ops bot",

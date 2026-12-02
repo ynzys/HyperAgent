@@ -34,17 +34,17 @@ def test_web_preview_is_scoped_persistent_and_applies_to_existing_sites(publishe
     record = publisher.publish(project, web.scope + ":project", ".", source_environment=web.environment)
     other_record = publisher.publish(project, other.scope + ":project", ".", source_environment=other.environment)
     desktop_record = publisher.publish(project, desktop.scope + ":project", ".", source_environment=desktop.environment)
-    monkeypatch.delenv("HYDROAGENT_WEB_PUBLIC_ORIGIN", raising=False)
-    monkeypatch.setenv("HYDROAGENT_WEB_ORIGIN", "http://127.0.0.1:7174")
+    monkeypatch.delenv("HYPERAGENT_WEB_PUBLIC_ORIGIN", raising=False)
+    monkeypatch.setenv("HYPERAGENT_WEB_ORIGIN", "http://127.0.0.1:7274")
     web.start()
-    monkeypatch.setenv("HYDROAGENT_WEB_PUBLIC_ORIGIN", "https://other.example.test/")
+    monkeypatch.setenv("HYPERAGENT_WEB_PUBLIC_ORIGIN", "https://other.example.test/")
     other.start()
     desktop.start()
     registered = json.loads((publisher.root / ".preview-origins.json").read_text())
-    assert registered == {web.scope: "http://127.0.0.1:7174", other.scope: "https://other.example.test"}
+    assert registered == {web.scope: "http://127.0.0.1:7274", other.scope: "https://other.example.test"}
 
     for item, expected in (
-        (record, "'self' http://127.0.0.1:7174"),
+        (record, "'self' http://127.0.0.1:7274"),
         (other_record, "'self' https://other.example.test"),
         (desktop_record, "'self'"),
     ):
@@ -62,9 +62,9 @@ def test_web_preview_is_scoped_persistent_and_applies_to_existing_sites(publishe
             assert response.read() == b""
 
     restarted = LocalPublisher(publisher.root, publisher.port)
-    assert restarted.frame_ancestors(record["url"]) == "'self' http://127.0.0.1:7174"
+    assert restarted.frame_ancestors(record["url"]) == "'self' http://127.0.0.1:7274"
     # A configuration update applies to the old publication without copying it.
-    monkeypatch.setenv("HYDROAGENT_WEB_PUBLIC_ORIGIN", "https://web.example.test")
+    monkeypatch.setenv("HYPERAGENT_WEB_PUBLIC_ORIGIN", "https://web.example.test")
     web.start()
     with urlopen(record["url"]) as response:
         assert response.headers["Content-Security-Policy"].endswith("frame-ancestors 'self' https://web.example.test")

@@ -7,11 +7,11 @@ if [[ "${EUID}" -ne 0 ]]; then
 fi
 
 PACKAGE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PREFIX="${HYDROAGENT_WEB_PREFIX:-/opt/hydroagent-web}"
-STATE_ROOT="${HYDROAGENT_WEB_STATE_ROOT:-/var/lib/hydroagent-web}"
-LOG_ROOT="${HYDROAGENT_WEB_LOG_ROOT:-/var/log/hydroagent-web}"
-AUTO_INSTALL_CLAMAV="${HYDROAGENT_INSTALL_CLAMAV:-1}"
-INSTALL_CSRF_ORIGINS="${HYDROAGENT_WEB_CSRF_ORIGINS:-}"
+PREFIX="${HYPERAGENT_WEB_PREFIX:-/opt/hyperagent-web}"
+STATE_ROOT="${HYPERAGENT_WEB_STATE_ROOT:-/var/lib/hyperagent-web}"
+LOG_ROOT="${HYPERAGENT_WEB_LOG_ROOT:-/var/log/hyperagent-web}"
+AUTO_INSTALL_CLAMAV="${HYPERAGENT_INSTALL_CLAMAV:-1}"
+INSTALL_CSRF_ORIGINS="${HYPERAGENT_WEB_CSRF_ORIGINS:-}"
 
 has_clamav_signatures() {
   local root
@@ -30,7 +30,7 @@ install_clamav_packages() {
     return 0
   fi
   if [[ "${AUTO_INSTALL_CLAMAV}" == "0" || "${AUTO_INSTALL_CLAMAV}" == "false" ]]; then
-    echo "ClamAV is required for attachment uploads. Install it manually or rerun without HYDROAGENT_INSTALL_CLAMAV=0." >&2
+    echo "ClamAV is required for attachment uploads. Install it manually or rerun without HYPERAGENT_INSTALL_CLAMAV=0." >&2
     return 1
   fi
   echo "ClamAV scanner not found; attempting automatic installation..." >&2
@@ -79,7 +79,7 @@ refresh_clamav_signatures() {
 verify_clamav() {
   local probe
   probe="$(mktemp)"
-  printf 'HydroAgent ClamAV installation probe\n' > "${probe}"
+  printf 'HyperAgent ClamAV installation probe\n' > "${probe}"
   if ! clamscan --no-summary "${probe}" >/dev/null 2>&1; then
     rm -f "${probe}"
     echo "ClamAV is installed but its virus database is unavailable or unusable." >&2
@@ -138,39 +138,39 @@ for value in sys.argv[1].split(","):
         or parsed.fragment
         or not valid_port
     ):
-        raise SystemExit(f"Invalid HTTPS origin in HYDROAGENT_WEB_CSRF_ORIGINS: {origin}")
+        raise SystemExit(f"Invalid HTTPS origin in HYPERAGENT_WEB_CSRF_ORIGINS: {origin}")
 PY
 fi
 ensure_clamav
 
-if ! id hydroagent-web >/dev/null 2>&1; then
-  useradd --system --home-dir "${STATE_ROOT}" --shell /usr/sbin/nologin hydroagent-web
+if ! id hyperagent-web >/dev/null 2>&1; then
+  useradd --system --home-dir "${STATE_ROOT}" --shell /usr/sbin/nologin hyperagent-web
 fi
 mkdir -p "${PREFIX}" "${STATE_ROOT}/data" "${STATE_ROOT}/projects" "${LOG_ROOT}"
 # Stop a running instance before replacing files so an old process can never
 # keep serving mixed old/new code, and drop stale files from prior versions.
-if systemctl list-unit-files hydroagent-web.service --no-legend 2>/dev/null | grep -q hydroagent-web; then
-  systemctl stop hydroagent-web.service 2>/dev/null || true
+if systemctl list-unit-files hyperagent-web.service --no-legend 2>/dev/null | grep -q hyperagent-web; then
+  systemctl stop hyperagent-web.service 2>/dev/null || true
 fi
-systemctl stop hydroagent-publisher.service 2>/dev/null || true
+systemctl stop hyperagent-publisher.service 2>/dev/null || true
 rm -rf "${PREFIX}/backend" "${PREFIX}/frontend" "${PREFIX}/packages" "${PREFIX}/bin"
 cp -a "${PACKAGE_ROOT}/backend" "${PACKAGE_ROOT}/frontend" "${PACKAGE_ROOT}/packages" "${PACKAGE_ROOT}/product.config.json" "${PREFIX}/"
 cp -a "${PACKAGE_ROOT}/bin" "${PREFIX}/"
-chmod 0755 "${PREFIX}/bin/hydroagent-publisher"
+chmod 0755 "${PREFIX}/bin/hyperagent-publisher"
 if ! python3 -m venv --clear "${PREFIX}/venv"; then
   echo "Python could not bootstrap ensurepip. Install the matching python3.X-venv package and rerun ./install.sh." >&2
   exit 1
 fi
 "${PREFIX}/venv/bin/python" -m pip install --upgrade pip
-"${PREFIX}/venv/bin/python" -m pip install "${PREFIX}/packages/hydroagent-runtime"
+"${PREFIX}/venv/bin/python" -m pip install "${PREFIX}/packages/hyperagent-runtime"
 "${PREFIX}/venv/bin/python" -m pip install "${PREFIX}/backend[deepagents]"
-chown -R hydroagent-web:hydroagent-web "${STATE_ROOT}" "${LOG_ROOT}"
-install -d -m 0755 /etc/hydroagent-web /etc/systemd/system
-if [[ ! -f /etc/hydroagent-web/web.env ]]; then
-  install -m 0640 -o root -g hydroagent-web "${PACKAGE_ROOT}/config/web.env.example" /etc/hydroagent-web/web.env
+chown -R hyperagent-web:hyperagent-web "${STATE_ROOT}" "${LOG_ROOT}"
+install -d -m 0755 /etc/hyperagent-web /etc/systemd/system
+if [[ ! -f /etc/hyperagent-web/web.env ]]; then
+  install -m 0640 -o root -g hyperagent-web "${PACKAGE_ROOT}/config/web.env.example" /etc/hyperagent-web/web.env
 fi
 if [[ -n "${INSTALL_CSRF_ORIGINS}" ]]; then
-  python3 - /etc/hydroagent-web/web.env "${INSTALL_CSRF_ORIGINS}" <<'PY'
+  python3 - /etc/hyperagent-web/web.env "${INSTALL_CSRF_ORIGINS}" <<'PY'
 import re
 import sys
 from pathlib import Path
@@ -180,23 +180,23 @@ origins = ",".join(value.strip() for value in sys.argv[2].split(","))
 content = path.read_text(encoding="utf-8")
 lines = [
     line for line in content.splitlines()
-    if not re.match(r"^\s*HYDROAGENT_WEB_CSRF_ORIGINS\s*=", line)
+    if not re.match(r"^\s*HYPERAGENT_WEB_CSRF_ORIGINS\s*=", line)
 ]
-lines.append(f"HYDROAGENT_WEB_CSRF_ORIGINS={origins}")
+lines.append(f"HYPERAGENT_WEB_CSRF_ORIGINS={origins}")
 path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
-  chown root:hydroagent-web /etc/hydroagent-web/web.env
-  chmod 0640 /etc/hydroagent-web/web.env
+  chown root:hyperagent-web /etc/hyperagent-web/web.env
+  chmod 0640 /etc/hyperagent-web/web.env
 fi
-install -m 0644 "${PACKAGE_ROOT}/systemd/hydroagent-publisher.service" /etc/systemd/system/hydroagent-publisher.service
-install -m 0644 "${PACKAGE_ROOT}/systemd/hydroagent-web.service" /etc/systemd/system/hydroagent-web.service
+install -m 0644 "${PACKAGE_ROOT}/systemd/hyperagent-publisher.service" /etc/systemd/system/hyperagent-publisher.service
+install -m 0644 "${PACKAGE_ROOT}/systemd/hyperagent-web.service" /etc/systemd/system/hyperagent-web.service
 systemctl daemon-reload
-systemctl enable hydroagent-web.service hydroagent-publisher.service
-systemctl restart hydroagent-publisher.service
+systemctl enable hyperagent-web.service hyperagent-publisher.service
+systemctl restart hyperagent-publisher.service
 # Use restart instead of enable --now: enable --now is a no-op when the unit is
 # already running, which silently left upgraded code unloaded on upgrades.
 # restart both starts a fresh install and reloads new code on an upgrade.
-systemctl restart hydroagent-web.service
-echo "HydroAgent Web installed at ${PREFIX}."
-echo "Configuration: /etc/hydroagent-web/web.env"
+systemctl restart hyperagent-web.service
+echo "HyperAgent Web installed at ${PREFIX}."
+echo "Configuration: /etc/hyperagent-web/web.env"
 echo "Data: ${STATE_ROOT}/data"

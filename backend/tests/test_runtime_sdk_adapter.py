@@ -6,8 +6,8 @@ import pytest
 
 from app.models import ApprovalDecision, RunStatus
 from app.runtime_sdk_adapter import DesktopRuntimeAdapter
-from hydroagent_runtime.contracts import ApprovalDecisionRequest, CreateSessionRequest, StartRunRequest
-from hydroagent_runtime.errors import ConflictError
+from hyperagent_runtime.contracts import ApprovalDecisionRequest, CreateSessionRequest, StartRunRequest
+from hyperagent_runtime.errors import ConflictError
 
 
 def _run(run_id: str = "run-1", conversation_id: str = "conversation-1", status: RunStatus = RunStatus.QUEUED):

@@ -39,14 +39,14 @@ afterEach(() => { vi.unstubAllGlobals(); vi.resetAllMocks(); });
 it("stages a binary upload in bounded chunks and cleans up after the native request", async () => {
   startUpload();
   const bytes = new Uint8Array(1024 * 1024 + 7).fill(255);
-  const response = await iosBinaryFetch(url, { method: "PUT", body: new Blob([bytes]) }, new Headers({ "X-HydroAgent-CSRF": "csrf" }));
+  const response = await iosBinaryFetch(url, { method: "PUT", body: new Blob([bytes]) }, new Headers({ "X-HyperAgent-CSRF": "csrf" }));
   expect(await response.json()).toEqual({ ok: true });
   const calls = [...native.writeFile.mock.calls, ...native.appendFile.mock.calls];
   const chunks = calls.map(([{ data }]) => atob(data));
   expect(chunks.map((chunk) => chunk.length)).toEqual([512 * 1024, 512 * 1024, 7]);
   expect(chunks.join("")).toBe("\xff".repeat(bytes.length));
   const [{ id }] = native.upload.mock.calls[0];
-  expect(native.upload).toHaveBeenCalledWith({ id, url, method: "PUT", headers: { "content-type": "application/octet-stream", "x-hydroagent-csrf": "csrf" } });
+  expect(native.upload).toHaveBeenCalledWith({ id, url, method: "PUT", headers: { "content-type": "application/octet-stream", "x-hyperagent-csrf": "csrf" } });
   expect(native.rmdir).toHaveBeenCalledWith({ path: "mobile-transfers/" + id, directory: "CACHE", recursive: true });
 });
 
@@ -78,7 +78,7 @@ it("reads JSON response bytes unchanged for previews", async () => {
   const raw = '{ "a" : "dGVzdA==" }\n';
   const fetch = vi.fn().mockResolvedValue(new Response(raw, { headers: { "Content-Type": "application/json" } }));
   vi.stubGlobal("fetch", fetch);
-  const headers = new Headers({ "X-HydroAgent-Native-Origin": "capacitor://localhost" });
+  const headers = new Headers({ "X-HyperAgent-Native-Origin": "capacitor://localhost" });
   expect(await (await iosBinaryGet(url, headers)).text()).toBe(raw);
   expect(fetch).toHaveBeenCalledWith(url, { headers, credentials: "include", signal: undefined });
 });

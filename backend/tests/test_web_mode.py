@@ -23,13 +23,13 @@ def test_web_mode_config_requires_explicit_isolated_roots(tmp_path):
     project_root = tmp_path / "web-projects"
 
     config = WebModeConfig.from_env({
-        "HYDROAGENT_WEB_DATA_DIR": str(data_dir),
-        "HYDROAGENT_WEB_PROJECT_ROOT": str(project_root),
+        "HYPERAGENT_WEB_DATA_DIR": str(data_dir),
+        "HYPERAGENT_WEB_PROJECT_ROOT": str(project_root),
     })
 
     assert config.data_dir == data_dir.resolve()
     assert config.project_root == project_root.resolve()
-    assert config.port == 8766
+    assert config.port == 8866
     assert config.static_dir is None
     config.prepare_directories()
     assert data_dir.is_dir()
@@ -38,9 +38,9 @@ def test_web_mode_config_requires_explicit_isolated_roots(tmp_path):
 
 def test_web_mode_config_accepts_built_static_directory(tmp_path):
     config = WebModeConfig.from_env({
-        "HYDROAGENT_WEB_DATA_DIR": str(tmp_path / "data"),
-        "HYDROAGENT_WEB_PROJECT_ROOT": str(tmp_path / "projects"),
-        "HYDROAGENT_WEB_STATIC_DIR": str(tmp_path / "dist"),
+        "HYPERAGENT_WEB_DATA_DIR": str(tmp_path / "data"),
+        "HYPERAGENT_WEB_PROJECT_ROOT": str(tmp_path / "projects"),
+        "HYPERAGENT_WEB_STATIC_DIR": str(tmp_path / "dist"),
     })
 
     assert config.static_dir == (tmp_path / "dist").resolve()
@@ -52,16 +52,16 @@ def test_web_mode_config_rejects_overlapping_roots(tmp_path, project_suffix):
     project_root = (tmp_path / project_suffix).resolve()
     with pytest.raises(WebConfigurationError, match="separate, non-overlapping"):
         WebModeConfig.from_env({
-            "HYDROAGENT_WEB_DATA_DIR": str(data_dir),
-            "HYDROAGENT_WEB_PROJECT_ROOT": str(project_root),
+            "HYPERAGENT_WEB_DATA_DIR": str(data_dir),
+            "HYPERAGENT_WEB_PROJECT_ROOT": str(project_root),
         })
 
 
 def test_web_mode_config_validates_listener_port(tmp_path):
     values = {
-        "HYDROAGENT_WEB_DATA_DIR": str(tmp_path / "data"),
-        "HYDROAGENT_WEB_PROJECT_ROOT": str(tmp_path / "projects"),
-        "HYDROAGENT_WEB_PORT": "70000",
+        "HYPERAGENT_WEB_DATA_DIR": str(tmp_path / "data"),
+        "HYPERAGENT_WEB_PROJECT_ROOT": str(tmp_path / "projects"),
+        "HYPERAGENT_WEB_PORT": "70000",
     }
     with pytest.raises(WebConfigurationError, match="between 1 and 65535"):
         WebModeConfig.from_env(values)
@@ -69,8 +69,8 @@ def test_web_mode_config_validates_listener_port(tmp_path):
 
 def test_web_mode_requires_explicit_mode_selection():
     assert web_mode_enabled({}) is False
-    assert web_mode_enabled({"HYDROAGENT_MODE": "desktop"}) is False
-    assert web_mode_enabled({"HYDROAGENT_MODE": "WEB"}) is True
+    assert web_mode_enabled({"HYPERAGENT_MODE": "desktop"}) is False
+    assert web_mode_enabled({"HYPERAGENT_MODE": "WEB"}) is True
 
 
 def test_web_and_desktop_startup_use_separate_runtime_data_roots(tmp_path):
@@ -80,29 +80,29 @@ def test_web_and_desktop_startup_use_separate_runtime_data_roots(tmp_path):
     backend_root = Path(__file__).resolve().parents[1]
     startup_check = (
         "import os; from pathlib import Path; from app import main; "
-        "assert main.WEB_MODE is (os.environ['HYDROAGENT_EXPECT_WEB'] == '1'); "
-        "assert main.STATE_ROOT.resolve() == Path(os.environ['HYDROAGENT_EXPECT_STATE_ROOT']).resolve(); "
-        "assert main.store.path.resolve() == (Path(os.environ['HYDROAGENT_EXPECT_STATE_ROOT']) / 'foundation.sqlite3').resolve()"
+        "assert main.WEB_MODE is (os.environ['HYPERAGENT_EXPECT_WEB'] == '1'); "
+        "assert main.STATE_ROOT.resolve() == Path(os.environ['HYPERAGENT_EXPECT_STATE_ROOT']).resolve(); "
+        "assert main.store.path.resolve() == (Path(os.environ['HYPERAGENT_EXPECT_STATE_ROOT']) / 'foundation.sqlite3').resolve()"
     )
 
     def start_runtime(*, web: bool, expected_root: Path) -> None:
         child_env = {
             key: value for key, value in os.environ.items()
-            if not key.startswith(("HYDROAGENT_", "HYPERAGENT_"))
+            if not key.startswith(("HYPERAGENT_", "HYPERAGENT_"))
         }
         child_env.update({
-            "HYDROAGENT_MODE": "web" if web else "desktop",
-            "HYDROAGENT_DATA_DIR": str(desktop_root),
-            "HYDROAGENT_EXPECT_WEB": "1" if web else "0",
-            "HYDROAGENT_EXPECT_STATE_ROOT": str(expected_root),
+            "HYPERAGENT_MODE": "web" if web else "desktop",
+            "HYPERAGENT_DATA_DIR": str(desktop_root),
+            "HYPERAGENT_EXPECT_WEB": "1" if web else "0",
+            "HYPERAGENT_EXPECT_STATE_ROOT": str(expected_root),
             "PYTHONIOENCODING": "utf-8",
         })
         if web:
             child_env.update({
-                "HYDROAGENT_WEB_DATA_DIR": str(web_root),
-                "HYDROAGENT_WEB_PROJECT_ROOT": str(project_root),
-                "HYDROAGENT_WEB_PUBLIC_ORIGIN": "http://127.0.0.1:8766",
-                "HYDROAGENT_ENVIRONMENT": "development",
+                "HYPERAGENT_WEB_DATA_DIR": str(web_root),
+                "HYPERAGENT_WEB_PROJECT_ROOT": str(project_root),
+                "HYPERAGENT_WEB_PUBLIC_ORIGIN": "http://127.0.0.1:8866",
+                "HYPERAGENT_ENVIRONMENT": "development",
             })
         startup = subprocess.run(
             [sys.executable, "-c", startup_check],
@@ -129,20 +129,20 @@ def test_web_and_desktop_startup_use_separate_runtime_data_roots(tmp_path):
 
 def test_web_production_accepts_explicit_https_csrf_origin_for_cors(tmp_path):
     backend_root = Path(__file__).resolve().parents[1]
-    app_origin = "https://mobile.ha.myseek.fun"
+    app_origin = "https://mobile.hyperagent.example"
     child_env = {
         key: value for key, value in os.environ.items()
-        if not key.startswith(("HYDROAGENT_", "HYPERAGENT_"))
+        if not key.startswith(("HYPERAGENT_", "HYPERAGENT_"))
     }
     child_env.update({
-        "HYDROAGENT_MODE": "web",
-        "HYDROAGENT_ENVIRONMENT": "installed",
-        "HYDROAGENT_WEB_DATA_DIR": str(tmp_path / "data"),
-        "HYDROAGENT_WEB_PROJECT_ROOT": str(tmp_path / "projects"),
-        "HYDROAGENT_WEB_PUBLIC_ORIGIN": "https://ha.myseek.fun",
-        "HYDROAGENT_WEB_CSRF_ORIGINS": app_origin,
-        "HYDROAGENT_WEB_SMTP_HOST": "mail.example",
-        "HYDROAGENT_WEB_SMTP_FROM": "noreply@ha.myseek.fun",
+        "HYPERAGENT_MODE": "web",
+        "HYPERAGENT_ENVIRONMENT": "installed",
+        "HYPERAGENT_WEB_DATA_DIR": str(tmp_path / "data"),
+        "HYPERAGENT_WEB_PROJECT_ROOT": str(tmp_path / "projects"),
+        "HYPERAGENT_WEB_PUBLIC_ORIGIN": "https://api.hyperagent.example",
+        "HYPERAGENT_WEB_CSRF_ORIGINS": app_origin,
+        "HYPERAGENT_WEB_SMTP_HOST": "mail.example",
+        "HYPERAGENT_WEB_SMTP_FROM": "noreply@hyperagent.example",
         "PYTHONIOENCODING": "utf-8",
     })
     startup = subprocess.run(
@@ -151,9 +151,9 @@ def test_web_production_accepts_explicit_https_csrf_origin_for_cors(tmp_path):
             "-c",
             "from app import main; "
             "assert main.WEB_MODE; "
-            "assert 'https://mobile.ha.myseek.fun' in main.ALLOWED_ORIGINS; "
+            "assert 'https://mobile.hyperagent.example' in main.ALLOWED_ORIGINS; "
             "assert 'capacitor://localhost' in main.ALLOWED_ORIGINS; "
-            "assert 'https://mobile.ha.myseek.fun' in main.app.state.web_csrf_origins",
+            "assert 'https://mobile.hyperagent.example' in main.app.state.web_csrf_origins",
         ],
         cwd=backend_root,
         env=child_env,

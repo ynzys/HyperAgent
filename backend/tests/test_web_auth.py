@@ -61,7 +61,7 @@ def test_csrf_origin_allows_only_public_and_explicitly_configured_origins():
         return SimpleNamespace(
             app=SimpleNamespace(state=state),
             cookies={"csrf": "token"},
-            headers={"origin": origin, "x-hydroagent-csrf": "token"},
+            headers={"origin": origin, "x-hyperagent-csrf": "token"},
             state=SimpleNamespace(web_service_access_key=None),
         )
 
@@ -77,7 +77,7 @@ def test_csrf_origin_allows_only_public_and_explicitly_configured_origins():
     assert not _csrf_valid(native_without_cookie, "csrf")
     native_header = request(None, {ORIGIN, "capacitor://localhost"})
     native_header.headers.pop("origin")
-    native_header.headers["x-hydroagent-native-origin"] = "capacitor://localhost"
+    native_header.headers["x-hyperagent-native-origin"] = "capacitor://localhost"
     assert _csrf_valid(native_header, "csrf")
     native_header.cookies = {}
     assert _csrf_valid(native_header, "csrf")
@@ -109,7 +109,7 @@ def test_ios_capacitor_auth_uses_cross_site_cookies(tmp_path):
     store.verify_email(verification_token)
     login = client.post(
         "/api/web/v1/auth/login",
-        headers={"origin": native_origin, "x-hydroagent-csrf": csrf.json()["csrf_token"]},
+        headers={"origin": native_origin, "x-hyperagent-csrf": csrf.json()["csrf_token"]},
         json={"login": account.login_key, "password": "a-long-test-password"},
     )
     assert login.status_code == 200, login.text
@@ -117,7 +117,7 @@ def test_ios_capacitor_auth_uses_cross_site_cookies(tmp_path):
 
 
 def test_ios_native_http_auth_uses_marker_when_origin_header_is_missing(tmp_path):
-    native_marker = {"x-hydroagent-native-origin": "capacitor://localhost"}
+    native_marker = {"x-hyperagent-native-origin": "capacitor://localhost"}
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")
     app = FastAPI()
     app.state.web_public_origin = ORIGIN
@@ -136,7 +136,7 @@ def test_ios_native_http_auth_uses_marker_when_origin_header_is_missing(tmp_path
     store.verify_email(verification_token)
     login = client.post(
         "/api/web/v1/auth/login",
-        headers={**native_marker, "x-hydroagent-csrf": csrf.json()["csrf_token"]},
+        headers={**native_marker, "x-hyperagent-csrf": csrf.json()["csrf_token"]},
         json={"login": account.login_key, "password": "a-long-test-password"},
     )
     assert login.status_code == 200, login.text
@@ -404,7 +404,7 @@ def _csrf(client: TestClient) -> dict[str, str]:
     assert response.status_code == 200
     return {
         "origin": ORIGIN,
-        "x-hydroagent-csrf": response.json()["csrf_token"],
+        "x-hyperagent-csrf": response.json()["csrf_token"],
     }
 
 
@@ -470,7 +470,7 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
         assert templates.status_code == 200
         assert len(templates.json()["templates"]) == 12
         assert all(template["is_builtin"] for template in templates.json()["templates"])
-        csrf = {**_csrf(client), "x-hydroagent-runtime-token": "test-admin-token"}
+        csrf = {**_csrf(client), "x-hyperagent-runtime-token": "test-admin-token"}
         saved = client.post("/api/web/v1/models", headers=csrf, json={
             "name": "Primary", "provider": "openai_compatible", "base_url": "https://models.example/v1",
             "model": "model-a", "api_key": "secret-model-key", "is_default": True,
@@ -839,8 +839,8 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         owned_project = runtime.open_project(str(project_path))
         identity.set_project_owner(owned_project.id, admin_id)
         conversation = runtime.create_conversation(owned_project.id)
-        app_origin = "https://mobile.ha.myseek.fun"
-        api_host = "ha.myseek.fun"
+        app_origin = "https://mobile.hyperagent.example"
+        api_host = "api.hyperagent.example"
         app.state.web_csrf_origins = {ORIGIN, app_origin}
         session_route = f"/api/web/v1/conversations/{conversation.id}/realtime-speech-session"
         realtime_session = client.post(
@@ -851,31 +851,56 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         websocket_url = realtime_session.json()["websocket_url"]
         assert realtime_session.json()["vad_silence_duration_ms"] == 1200
         assert websocket_url == f"wss://{api_host}/api/web/v1/conversations/{conversation.id}/realtime-speech"
+        draft_route = f"/api/web/v1/projects/{owned_project.id}/realtime-speech-draft-sessions/draft-1"
+        draft_session = client.post(
+            draft_route,
+            headers={**_csrf(client), "origin": app_origin, "host": api_host},
+        )
+        assert draft_session.status_code == 200, draft_session.text
+        assert draft_session.json()["websocket_url"] == (
+            f"wss://{api_host}/api/web/v1/projects/{owned_project.id}/realtime-speech-drafts/draft-1/realtime-speech"
+        )
+        assert len(runtime.conversations(owned_project.id)) == 1
+        denied_draft_session = client.post(
+            f"/api/web/v1/projects/missing/realtime-speech-draft-sessions/draft-1",
+            headers=_csrf(client),
+        )
+        assert denied_draft_session.status_code == 404
         identity.adjust_account_balance(admin_id, 100, actor_account_id=admin_id, note="test realtime speech credit")
-        web_dev_origin = "http://127.0.0.1:7174"
+        web_dev_origin = "http://127.0.0.1:7274"
         app.state.web_csrf_origins.add(web_dev_origin)
         dev_session = client.post(
             session_route,
-            headers={**_csrf(client), "origin": web_dev_origin, "host": "127.0.0.1:8768"},
+            headers={**_csrf(client), "origin": web_dev_origin, "host": "127.0.0.1:8868"},
         )
         assert dev_session.status_code == 200, dev_session.text
         assert dev_session.json()["vad_silence_duration_ms"] == 1200
         assert dev_session.json()["websocket_url"] == (
-            f"ws://127.0.0.1:8768/api/web/v1/conversations/{conversation.id}/realtime-speech"
+            f"ws://127.0.0.1:8868/api/web/v1/conversations/{conversation.id}/realtime-speech"
         )
         native_origin = "capacitor://localhost"
         app.state.web_csrf_origins.add(native_origin)
         native_csrf = client.get(
-            "/api/web/v1/auth/csrf", headers={"x-hydroagent-native-origin": native_origin},
+            "/api/web/v1/auth/csrf", headers={"x-hyperagent-native-origin": native_origin},
         ).json()["csrf_token"]
         native_session = client.post(
             session_route,
-            headers={"x-hydroagent-native-origin": native_origin, "x-hydroagent-csrf": native_csrf, "host": api_host},
+            headers={"x-hyperagent-native-origin": native_origin, "x-hyperagent-csrf": native_csrf, "host": api_host},
         )
         assert native_session.status_code == 200, native_session.text
         native_ws_url = native_session.json()["websocket_url"]
         assert native_ws_url.startswith(f"wss://{api_host}/api/web/v1/conversations/{conversation.id}/realtime-speech?ticket=")
         native_ticket = native_ws_url.split("?ticket=", 1)[1]
+        native_draft_session = client.post(
+            f"/api/web/v1/projects/{owned_project.id}/realtime-speech-draft-sessions/draft-2",
+            headers={"x-hyperagent-native-origin": native_origin, "x-hyperagent-csrf": native_csrf, "host": api_host},
+        )
+        assert native_draft_session.status_code == 200, native_draft_session.text
+        native_draft_ws_url = native_draft_session.json()["websocket_url"]
+        assert native_draft_ws_url.startswith(
+            f"wss://{api_host}/api/web/v1/projects/{owned_project.id}/realtime-speech-drafts/draft-2/realtime-speech?ticket="
+        )
+        native_draft_ticket = native_draft_ws_url.split("?ticket=", 1)[1]
 
         async def proxy_test_websocket(websocket, *, on_audio_bytes, **_kwargs):
             await websocket.accept()
@@ -896,11 +921,18 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         ) as websocket:
             assert websocket.receive_text() == "proxy connected"
 
+        with client.websocket_connect(
+            f"/api/web/v1/projects/{owned_project.id}/realtime-speech-drafts/draft-2/realtime-speech?ticket={native_draft_ticket}",
+            headers={"origin": native_origin},
+        ) as websocket:
+            assert websocket.receive_text() == "proxy connected"
+        assert len(runtime.conversations(owned_project.id)) == 1
+
         audio_usage = [
             item for item in identity.billing_account(admin_id)["transactions"]
             if item["service_category"] == "audio"
         ]
-        assert len(audio_usage) == 2
+        assert len(audio_usage) == 3
         assert all(item["meter_quantity"] == 1000 for item in audio_usage)
         assert all(item["meter_unit"] == "millisecond" for item in audio_usage)
         assert all(item["provider"] == "qianwen_cloud" for item in audio_usage)
@@ -1428,8 +1460,8 @@ def test_web_project_and_conversation_lifecycle_is_owner_scoped(tmp_path):
         alice_id = _active_account(identity, client, login="alice")
         identity.set_project_owner(project.id, alice_id)
         identity.set_project_owner(second_project.id, alice_id)
-        alice_session = client.cookies.get("hydroagent_dev_session")
-        alice_csrf = client.cookies.get("hydroagent_dev_csrf")
+        alice_session = client.cookies.get("hyperagent_dev_session")
+        alice_csrf = client.cookies.get("hyperagent_dev_csrf")
 
         bob_id = _active_account(identity, client, login="bob")
         assert bob_id != alice_id
@@ -1446,8 +1478,8 @@ def test_web_project_and_conversation_lifecycle_is_owner_scoped(tmp_path):
         assert published == []
 
         client.cookies.clear()
-        client.cookies.set("hydroagent_dev_session", alice_session)
-        client.cookies.set("hydroagent_dev_csrf", alice_csrf)
+        client.cookies.set("hyperagent_dev_session", alice_session)
+        client.cookies.set("hyperagent_dev_csrf", alice_csrf)
         without_csrf = client.put(
             "/api/web/v1/projects/order",
             json={"state": "active", "project_ids": [second_project.id, project.id]},
@@ -1535,8 +1567,8 @@ def test_web_attachments_are_scoped_to_the_owned_conversation(tmp_path, monkeypa
     try:
         alice_id = _active_account(identity, client, login="alice")
         identity.set_project_owner(project.id, alice_id)
-        alice_session = client.cookies.get("hydroagent_dev_session")
-        alice_csrf = client.cookies.get("hydroagent_dev_csrf")
+        alice_session = client.cookies.get("hyperagent_dev_session")
+        alice_csrf = client.cookies.get("hyperagent_dev_csrf")
         headers = _csrf(client)
 
         image = BytesIO()
@@ -1619,8 +1651,8 @@ def test_web_attachments_are_scoped_to_the_owned_conversation(tmp_path, monkeypa
         ).status_code == 404
         assert runtime.attachment(image_id).conversation_id == conversation.id
 
-        client.cookies.set("hydroagent_dev_session", alice_session)
-        client.cookies.set("hydroagent_dev_csrf", alice_csrf)
+        client.cookies.set("hyperagent_dev_session", alice_session)
+        client.cookies.set("hyperagent_dev_csrf", alice_csrf)
         deleted = client.delete(
             f"/api/web/v1/conversations/{conversation.id}/attachments/{image_id}", headers=_csrf(client),
         )
@@ -1930,7 +1962,7 @@ def test_web_admin_message_can_authorize_global_catalog_tools(tmp_path, provide_
             store.adjust_account_balance(admin_id, 100, actor_account_id=admin_id, note="test balance")
             headers = _csrf(client)
             if provide_token:
-                headers["x-hydroagent-runtime-token"] = "catalog-test-token"
+                headers["x-hyperagent-runtime-token"] = "catalog-test-token"
             response = client.post(
                 "/api/web/v1/conversations/chat-a/messages",
                 headers=headers,
@@ -2060,7 +2092,7 @@ def test_web_project_resources_are_owner_scoped_with_safe_writes(tmp_path):
             content=export_content,
         )
         assert saved_export.status_code == 200
-        assert saved_export.json() == {"path": "hydrogen-expert/hydroagent-message-web-message-1.md", "name": "hydroagent-message-web-message-1.md"}
+        assert saved_export.json() == {"path": "hydrogen-expert/hyperagent-message-web-message-1.md", "name": "hyperagent-message-web-message-1.md"}
         assert (project_root / saved_export.json()["path"]).read_bytes() == export_content
         export_preview = client.get(
             "/api/web/v1/projects/project-a/resources/content",
@@ -2197,7 +2229,7 @@ def test_admin_project_owner_transfer_is_audited_and_takes_effect_immediately(tm
         alice_id = alice.id
         store.set_project_owner("project-a", alice_id)
         headers = _csrf(client)
-        headers["x-hydroagent-runtime-token"] = "test-admin-token"
+        headers["x-hyperagent-runtime-token"] = "test-admin-token"
         response = client.put("/api/web/v1/admin/projects/project-a/owner", headers=headers, json={"account_id": admin_id})
         assert response.status_code == 200
         assert store.owned_project_ids(admin_id) == ["project-a"]
@@ -2257,9 +2289,9 @@ def test_registration_verification_login_and_logout_cookie_lifecycle(tmp_path):
             "login": "alice", "password": "a-long-test-password"
         })
         assert login.status_code == 200
-        assert "hydroagent_dev_session" in login.headers["set-cookie"]
+        assert "hyperagent_dev_session" in login.headers["set-cookie"]
         assert "Max-Age=28800" in login.headers["set-cookie"]
-        assert client.cookies.get("hydroagent_dev_session")
+        assert client.cookies.get("hyperagent_dev_session")
         me = client.get("/api/web/v1/auth/me")
         assert me.status_code == 200
         assert me.json()["account"]["id"] == verify.json()["account"]["id"]
@@ -2277,7 +2309,7 @@ def test_registration_verification_login_and_logout_cookie_lifecycle(tmp_path):
         store.close()
 
 
-def test_admin_can_save_smtp_settings_without_reading_password(tmp_path):
+def test_admin_can_save_and_read_smtp_settings(tmp_path):
     env_store = LocalEnvStore(tmp_path / ".env")
     store, client = _client(tmp_path, env_store=env_store)
     try:
@@ -2288,22 +2320,40 @@ def test_admin_can_save_smtp_settings_without_reading_password(tmp_path):
         with store._lock:
             store._conn.execute("UPDATE web_accounts SET role='admin' WHERE id=?", (pending.id,))
         login_headers = _csrf(client)
-        login_headers["x-hydroagent-runtime-token"] = "test-admin-token"
+        login_headers["x-hyperagent-runtime-token"] = "test-admin-token"
         login = client.post("/api/web/v1/auth/login", headers=login_headers, json={
             "login": "admin", "password": "admin-password-123",
         })
         assert login.status_code == 200
         settings_headers = _csrf(client)
-        settings_headers["x-hydroagent-runtime-token"] = "test-admin-token"
+        settings_headers["x-hyperagent-runtime-token"] = "test-admin-token"
         saved = client.put("/api/web/v1/auth/admin/smtp", headers=settings_headers, json={
             "host": "smtp.163.com", "port": 465, "tls": "implicit",
             "from_address": "admin@example.com", "username": "admin@example.com", "password": "secret-code",
         })
         assert saved.status_code == 200
         assert saved.json()["password_configured"] is True
-        assert "secret-code" not in saved.text
-        assert env_store.value("HYDROAGENT_WEB_SMTP_HOST") == "smtp.163.com"
-        assert env_store.value("HYDROAGENT_WEB_SMTP_PASSWORD") == "secret-code"
+        assert saved.json()["password"] == "secret-code"
+        loaded = client.get("/api/web/v1/auth/admin/smtp", headers=settings_headers)
+        assert loaded.status_code == 200
+        assert loaded.json()["password"] == "secret-code"
+        assert env_store.value("HYPERAGENT_WEB_SMTP_HOST") == "smtp.163.com"
+        assert env_store.value("HYPERAGENT_WEB_SMTP_PASSWORD") == "secret-code"
+    finally:
+        client.close()
+        store.close()
+
+
+def test_admin_cannot_test_smtp_without_authorization_code(tmp_path):
+    env_store = LocalEnvStore(tmp_path / ".env")
+    env_store.set("HYPERAGENT_WEB_SMTP_HOST", "smtp.example.com")
+    store, client = _client(tmp_path, env_store=env_store)
+    try:
+        _active_account(store, client, login="admin", role="admin")
+        headers = {**_csrf(client), "x-hyperagent-runtime-token": "test-admin-token"}
+        checked = client.post("/api/web/v1/auth/admin/smtp/test", headers=headers)
+        assert checked.status_code == 409
+        assert "authorization code" in checked.json()["detail"]
     finally:
         client.close()
         store.close()
@@ -2315,14 +2365,14 @@ def test_admin_smtp_and_account_status_mutations_require_csrf(tmp_path):
     try:
         _active_account(store, client, login="admin", role="admin")
         target_id = _active_account(store, client, login="member")
-        headers = {"x-hydroagent-runtime-token": "test-admin-token"}
+        headers = {"x-hyperagent-runtime-token": "test-admin-token"}
 
         smtp = client.put("/api/web/v1/auth/admin/smtp", headers=headers, json={
             "host": "smtp.example.com", "port": 465, "tls": "implicit",
             "from_address": "admin@example.com", "username": "admin", "password": "secret",
         })
         assert smtp.status_code == 403
-        assert env_store.value("HYDROAGENT_WEB_SMTP_HOST") == ""
+        assert env_store.value("HYPERAGENT_WEB_SMTP_HOST") == ""
 
         status = client.put(
             f"/api/web/v1/auth/admin/accounts/{target_id}/status",
@@ -2340,14 +2390,14 @@ def test_admin_can_configure_unified_token_price_and_adjust_account_balance(tmp_
     store, client = _client(tmp_path)
     try:
         admin_id = _active_account(store, client, login="billing-admin", role="admin")
-        admin_headers = {**_csrf(client), "x-hydroagent-runtime-token": "test-admin-token"}
+        admin_headers = {**_csrf(client), "x-hyperagent-runtime-token": "test-admin-token"}
 
         initial_price = client.get("/api/web/v1/auth/admin/billing/price", headers=admin_headers).json()
         assert initial_price["input_price_fen_per_million"] == 100
         assert initial_price["output_price_fen_per_million"] == 200
         denied = client.put(
             "/api/web/v1/auth/admin/billing/price",
-            headers={"x-hydroagent-runtime-token": "test-admin-token"},
+            headers={"x-hyperagent-runtime-token": "test-admin-token"},
             json={"input_price_fen_per_million": 100, "output_price_fen_per_million": 250},
         )
         assert denied.status_code == 403
@@ -2405,9 +2455,9 @@ def test_admin_assigns_subscription_from_plan_catalog_only(tmp_path):
             period_kind="week", period_quota_fen=4000, active=True, actor_account_id=admin_id,
         )
         url = f"/api/web/v1/auth/admin/accounts/{target_id}/subscription"
-        admin_headers = {**_csrf(client), "x-hydroagent-runtime-token": "test-admin-token"}
+        admin_headers = {**_csrf(client), "x-hyperagent-runtime-token": "test-admin-token"}
 
-        no_csrf = client.post(url, headers={"x-hydroagent-runtime-token": "test-admin-token"}, json={"plan_id": plan["id"]})
+        no_csrf = client.post(url, headers={"x-hyperagent-runtime-token": "test-admin-token"}, json={"plan_id": plan["id"]})
         assert no_csrf.status_code == 403
         tampered = client.post(url, headers=admin_headers, json={"plan_id": plan["id"], "monthly_quota_fen": 1})
         assert tampered.status_code == 422
@@ -2434,7 +2484,7 @@ def test_admin_assigns_subscription_from_plan_catalog_only(tmp_path):
             )
 
         cancel_url = f"/api/web/v1/auth/admin/accounts/{target_id}/subscription"
-        no_csrf_cancel = client.delete(cancel_url, headers={"x-hydroagent-runtime-token": "test-admin-token"})
+        no_csrf_cancel = client.delete(cancel_url, headers={"x-hyperagent-runtime-token": "test-admin-token"})
         assert no_csrf_cancel.status_code == 403
         cancelled = client.delete(cancel_url, headers=admin_headers)
         assert cancelled.status_code == 200, cancelled.text
@@ -2455,13 +2505,13 @@ def test_admin_assigns_subscription_from_plan_catalog_only(tmp_path):
 
 
 def test_admin_can_manage_payhydro_key_and_https_service_address(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYDROAGENT_PAYHYDRO_API_KEY", "deployment-key")
-    monkeypatch.delenv("HYDROAGENT_PAYHYDRO_BASE_URL", raising=False)
+    monkeypatch.setenv("HYPERAGENT_PAYHYDRO_API_KEY", "deployment-key")
+    monkeypatch.delenv("HYPERAGENT_PAYHYDRO_BASE_URL", raising=False)
     env_store = LocalEnvStore(tmp_path / ".env")
     store, client = _client(tmp_path, env_store=env_store)
     try:
         _active_account(store, client, login="pay-admin", role="admin")
-        admin_headers = {**_csrf(client), "x-hydroagent-runtime-token": "test-admin-token"}
+        admin_headers = {**_csrf(client), "x-hyperagent-runtime-token": "test-admin-token"}
 
         initial = client.get("/api/web/v1/auth/admin/billing/payhydro", headers=admin_headers)
         assert initial.status_code == 200
@@ -2475,7 +2525,7 @@ def test_admin_can_manage_payhydro_key_and_https_service_address(tmp_path, monke
 
         missing_csrf = client.put(
             "/api/web/v1/auth/admin/billing/payhydro",
-            headers={"x-hydroagent-runtime-token": "test-admin-token"},
+            headers={"x-hyperagent-runtime-token": "test-admin-token"},
             json={"base_url": "https://pay.example.test/api/v1", "api_key": "new-secret"},
         )
         assert missing_csrf.status_code == 403
@@ -2485,7 +2535,7 @@ def test_admin_can_manage_payhydro_key_and_https_service_address(tmp_path, monke
             json={"base_url": "http://pay.example.test/api/v1", "api_key": "new-secret"},
         )
         assert invalid_url.status_code == 422
-        assert env_store.value("HYDROAGENT_PAYHYDRO_API_KEY") == ""
+        assert env_store.value("HYPERAGENT_PAYHYDRO_API_KEY") == ""
 
         saved = client.put(
             "/api/web/v1/auth/admin/billing/payhydro", headers=admin_headers,
@@ -2495,8 +2545,8 @@ def test_admin_can_manage_payhydro_key_and_https_service_address(tmp_path, monke
         assert saved.json()["api_key_configured"] is True
         assert saved.json()["api_key"] == "new-secret"
         assert saved.json()["base_url"] == "https://pay.example.test/api/v1"
-        assert env_store.value("HYDROAGENT_PAYHYDRO_API_KEY") == "new-secret"
-        assert env_store.value("HYDROAGENT_PAYHYDRO_BASE_URL") == "https://pay.example.test/api/v1"
+        assert env_store.value("HYPERAGENT_PAYHYDRO_API_KEY") == "new-secret"
+        assert env_store.value("HYPERAGENT_PAYHYDRO_BASE_URL") == "https://pay.example.test/api/v1"
 
         address_only = client.put(
             "/api/web/v1/auth/admin/billing/payhydro", headers=admin_headers,
@@ -2505,8 +2555,8 @@ def test_admin_can_manage_payhydro_key_and_https_service_address(tmp_path, monke
         assert address_only.status_code == 200
         assert address_only.json()["api_key_configured"] is True
         assert address_only.json()["api_key"] == "new-secret"
-        assert env_store.value("HYDROAGENT_PAYHYDRO_API_KEY") == "new-secret"
-        assert env_store.value("HYDROAGENT_PAYHYDRO_BASE_URL") == "https://pay.example.test/api/v2"
+        assert env_store.value("HYPERAGENT_PAYHYDRO_API_KEY") == "new-secret"
+        assert env_store.value("HYPERAGENT_PAYHYDRO_BASE_URL") == "https://pay.example.test/api/v2"
 
         cleared = client.put(
             "/api/web/v1/auth/admin/billing/payhydro", headers=admin_headers,
@@ -2515,12 +2565,12 @@ def test_admin_can_manage_payhydro_key_and_https_service_address(tmp_path, monke
         assert cleared.status_code == 200
         assert cleared.json()["api_key_configured"] is False
         assert cleared.json()["api_key"] == ""
-        assert env_store.value("HYDROAGENT_PAYHYDRO_API_KEY") == ""
+        assert env_store.value("HYPERAGENT_PAYHYDRO_API_KEY") == ""
     finally:
         client.close()
         store.close()
-        monkeypatch.delenv("HYDROAGENT_PAYHYDRO_API_KEY", raising=False)
-        monkeypatch.delenv("HYDROAGENT_PAYHYDRO_BASE_URL", raising=False)
+        monkeypatch.delenv("HYPERAGENT_PAYHYDRO_API_KEY", raising=False)
+        monkeypatch.delenv("HYPERAGENT_PAYHYDRO_BASE_URL", raising=False)
 
 
 def test_non_admin_cannot_read_payhydro_settings(tmp_path):
@@ -2530,7 +2580,7 @@ def test_non_admin_cannot_read_payhydro_settings(tmp_path):
         _active_account(store, client, login="pay-user")
         denied = client.get(
             "/api/web/v1/auth/admin/billing/payhydro",
-            headers={"x-hydroagent-runtime-token": "test-admin-token"},
+            headers={"x-hyperagent-runtime-token": "test-admin-token"},
         )
         assert denied.status_code == 403
     finally:
@@ -2541,9 +2591,9 @@ def test_non_admin_cannot_read_payhydro_settings(tmp_path):
 def test_user_top_up_accepts_custom_amount_and_verifies_gateway_before_credit(tmp_path, monkeypatch):
     import app.web_auth as web_auth_module
 
-    monkeypatch.setenv("HYDROAGENT_PAYHYDRO_API_KEY", "server-only-key")
-    monkeypatch.delenv("HYDROAGENT_PAYHYDRO_BASE_URL", raising=False)
-    monkeypatch.delenv("HYDROAGENT_PAYHYDRO_TOPUP_AMOUNTS_FEN", raising=False)
+    monkeypatch.setenv("HYPERAGENT_PAYHYDRO_API_KEY", "server-only-key")
+    monkeypatch.delenv("HYPERAGENT_PAYHYDRO_BASE_URL", raising=False)
+    monkeypatch.delenv("HYPERAGENT_PAYHYDRO_TOPUP_AMOUNTS_FEN", raising=False)
 
     class BillingEventService:
         def __init__(self):
@@ -2647,8 +2697,8 @@ def test_user_top_up_accepts_custom_amount_and_verifies_gateway_before_credit(tm
 def test_user_subscription_is_activated_only_after_verified_payment(tmp_path, monkeypatch):
     import app.web_auth as web_auth_module
 
-    monkeypatch.setenv("HYDROAGENT_PAYHYDRO_API_KEY", "server-only-key")
-    monkeypatch.delenv("HYDROAGENT_PAYHYDRO_BASE_URL", raising=False)
+    monkeypatch.setenv("HYPERAGENT_PAYHYDRO_API_KEY", "server-only-key")
+    monkeypatch.delenv("HYPERAGENT_PAYHYDRO_BASE_URL", raising=False)
 
     class FakeResponse:
         def __init__(self, payload):
@@ -2722,7 +2772,7 @@ def test_user_subscription_is_activated_only_after_verified_payment(tmp_path, mo
 
 def test_admin_smtp_save_ignores_readonly_password_configured_field(tmp_path):
     env_store = LocalEnvStore(tmp_path / ".env")
-    env_store.set("HYDROAGENT_WEB_SMTP_PASSWORD", "existing-secret")
+    env_store.set("HYPERAGENT_WEB_SMTP_PASSWORD", "existing-secret")
     store, client = _client(tmp_path, env_store=env_store)
     try:
         pending, token = store.create_pending_account(
@@ -2732,13 +2782,13 @@ def test_admin_smtp_save_ignores_readonly_password_configured_field(tmp_path):
         with store._lock:
             store._conn.execute("UPDATE web_accounts SET role='admin' WHERE id=?", (pending.id,))
         login_headers = _csrf(client)
-        login_headers["x-hydroagent-runtime-token"] = "test-admin-token"
+        login_headers["x-hyperagent-runtime-token"] = "test-admin-token"
         login = client.post("/api/web/v1/auth/login", headers=login_headers, json={
             "login": "admin", "password": "admin-password-123",
         })
         assert login.status_code == 200
         settings_headers = _csrf(client)
-        settings_headers["x-hydroagent-runtime-token"] = "test-admin-token"
+        settings_headers["x-hyperagent-runtime-token"] = "test-admin-token"
         saved = client.put("/api/web/v1/auth/admin/smtp", headers=settings_headers, json={
             "host": "smtp.163.com", "port": 465, "tls": "implicit",
             "from_address": "admin@example.com", "username": "admin@example.com",
@@ -2746,7 +2796,7 @@ def test_admin_smtp_save_ignores_readonly_password_configured_field(tmp_path):
         })
         assert saved.status_code == 200, saved.text
         assert saved.json()["password_configured"] is True
-        assert env_store.value("HYDROAGENT_WEB_SMTP_PASSWORD") == "existing-secret"
+        assert env_store.value("HYPERAGENT_WEB_SMTP_PASSWORD") == "existing-secret"
     finally:
         client.close()
         store.close()
@@ -2818,13 +2868,13 @@ def test_admin_invitation_lifecycle_and_single_use_registration(tmp_path):
             login="admin", email="admin@example.com", display_name="Admin", password="admin-password-123",
         )
         headers = _csrf(client)
-        headers["x-hydroagent-runtime-token"] = "test-admin-token"
+        headers["x-hyperagent-runtime-token"] = "test-admin-token"
         assert client.post("/api/web/v1/auth/login", headers=headers, json={
             "login": "admin", "password": "admin-password-123",
         }).status_code == 200
 
         created = client.post("/api/web/v1/auth/admin/invitations", headers=_csrf(client) | {
-            "x-hydroagent-runtime-token": "test-admin-token",
+            "x-hyperagent-runtime-token": "test-admin-token",
         }, json={"expires_in_hours": 72})
         assert created.status_code == 200, created.text
         invitation = created.json()
@@ -2834,7 +2884,7 @@ def test_admin_invitation_lifecycle_and_single_use_registration(tmp_path):
         assert stored["code_hash"] != invitation["code"]
         assert stored["code_hint"] == invitation["code_hint"]
 
-        listed = client.get("/api/web/v1/auth/admin/invitations", headers={"x-hydroagent-runtime-token": "test-admin-token"})
+        listed = client.get("/api/web/v1/auth/admin/invitations", headers={"x-hyperagent-runtime-token": "test-admin-token"})
         assert listed.status_code == 200
         assert invitation["code"] not in listed.text
         assert listed.json()["items"][0]["code_hint"] == invitation["code_hint"]
@@ -2855,15 +2905,15 @@ def test_admin_invitation_lifecycle_and_single_use_registration(tmp_path):
         used = store._conn.execute("SELECT redeemed_by,redeemed_at FROM web_invitations WHERE id=?", (invitation["id"],)).fetchone()
         assert used["redeemed_by"] is not None and used["redeemed_at"] is not None
         denied_delete = client.delete(f"/api/web/v1/auth/admin/invitations/{invitation['id']}", headers=_csrf(client) | {
-            "x-hydroagent-runtime-token": "test-admin-token",
+            "x-hyperagent-runtime-token": "test-admin-token",
         })
         assert denied_delete.status_code == 409
 
         unused = client.post("/api/web/v1/auth/admin/invitations", headers=_csrf(client) | {
-            "x-hydroagent-runtime-token": "test-admin-token",
+            "x-hyperagent-runtime-token": "test-admin-token",
         }, json={"expires_in_hours": 24}).json()
         removed = client.delete(f"/api/web/v1/auth/admin/invitations/{unused['id']}", headers=_csrf(client) | {
-            "x-hydroagent-runtime-token": "test-admin-token",
+            "x-hyperagent-runtime-token": "test-admin-token",
         })
         assert removed.status_code == 200
         deleted_code = client.post("/api/web/v1/auth/register", headers=_csrf(client), json={
@@ -2879,7 +2929,7 @@ def test_admin_invitation_lifecycle_and_single_use_registration(tmp_path):
             "login": non_admin.login_key, "password": "non-admin-password-123",
         })
         assert non_admin_login.status_code == 200
-        forbidden = client.get("/api/web/v1/auth/admin/invitations", headers={"x-hydroagent-runtime-token": "test-admin-token"})
+        forbidden = client.get("/api/web/v1/auth/admin/invitations", headers={"x-hyperagent-runtime-token": "test-admin-token"})
         assert forbidden.status_code == 403
     finally:
         client.close()
@@ -2902,7 +2952,7 @@ def test_password_reset_is_generic_one_use_and_revokes_existing_sessions(tmp_pat
             "login": "alice", "password": registration["password"],
         })
         assert login.status_code == 200
-        old_session = client.cookies.get("hydroagent_dev_session")
+        old_session = client.cookies.get("hyperagent_dev_session")
         assert store.account_for_session(old_session) is not None
 
         request_headers = _csrf(client)
@@ -3006,7 +3056,7 @@ def test_csrf_seed_is_uncached_and_cookie_is_readable_for_double_submit(tmp_path
         second = client.get("/api/web/v1/auth/csrf")
         assert first.headers["cache-control"] == "no-store"
         assert first.json()["csrf_token"] != second.json()["csrf_token"]
-        assert "hydroagent_dev_csrf" in first.headers["set-cookie"]
+        assert "hyperagent_dev_csrf" in first.headers["set-cookie"]
     finally:
         client.close()
         store.close()
@@ -3032,21 +3082,21 @@ def test_smtp_sender_uses_distinct_verification_and_password_reset_links(monkeyp
 
     monkeypatch.setattr(web_auth, "SMTP_SSL", FakeSMTP)
     sender = RegistrationEmailSender({
-        "HYDROAGENT_WEB_SMTP_HOST": "mail.example",
-        "HYDROAGENT_WEB_SMTP_FROM": "noreply@example.com",
-        "HYDROAGENT_WEB_SMTP_TLS": "implicit",
+        "HYPERAGENT_WEB_SMTP_HOST": "mail.example",
+        "HYPERAGENT_WEB_SMTP_FROM": "noreply@example.com",
+        "HYPERAGENT_WEB_SMTP_TLS": "implicit",
     })
-    sender.send_verification("alice@example.com", "verify-token", "https://hydroagent.example")
-    sender.send_password_reset("alice@example.com", "reset-token", "https://hydroagent.example")
+    sender.send_verification("alice@example.com", "verify-token", "https://hyperagent.example")
+    sender.send_password_reset("alice@example.com", "reset-token", "https://hyperagent.example")
 
-    assert "Verify your HydroAgent account" in messages[0]["Subject"]
-    assert "https://hydroagent.example/#/verify-email?token=verify-token" in messages[0].get_payload()[0].get_content()
+    assert "Verify your HyperAgent account" in messages[0]["Subject"]
+    assert "https://hyperagent.example/#/verify-email?token=verify-token" in messages[0].get_payload()[0].get_content()
     verification_html = messages[0].get_payload()[1].get_content()
-    assert '<a href="https://hydroagent.example/#/verify-email?token=verify-token">' in verification_html
-    assert "Reset your HydroAgent password" in messages[1]["Subject"]
-    assert "https://hydroagent.example/#/reset-password?token=reset-token" in messages[1].get_payload()[0].get_content()
+    assert '<a href="https://hyperagent.example/#/verify-email?token=verify-token">' in verification_html
+    assert "Reset your HyperAgent password" in messages[1]["Subject"]
+    assert "https://hyperagent.example/#/reset-password?token=reset-token" in messages[1].get_payload()[0].get_content()
     reset_html = messages[1].get_payload()[1].get_content()
-    assert '<a href="https://hydroagent.example/#/reset-password?token=reset-token">' in reset_html
+    assert '<a href="https://hyperagent.example/#/reset-password?token=reset-token">' in reset_html
 
 
 def test_admin_smtp_test_checks_connection_and_authentication(tmp_path, monkeypatch):
@@ -3068,12 +3118,13 @@ def test_admin_smtp_test_checks_connection_and_authentication(tmp_path, monkeypa
             self.calls.append(("login", username, password))
 
     monkeypatch.setattr(web_auth, "SMTP_SSL", FakeSMTP)
-    monkeypatch.setenv("HYDROAGENT_WEB_SMTP_HOST", "smtp.163.com")
-    monkeypatch.setenv("HYDROAGENT_WEB_SMTP_PORT", "465")
-    monkeypatch.setenv("HYDROAGENT_WEB_SMTP_TLS", "implicit")
-    monkeypatch.setenv("HYDROAGENT_WEB_SMTP_USERNAME", "admin@example.com")
-    monkeypatch.setenv("HYDROAGENT_WEB_SMTP_PASSWORD", "secret-code")
+    monkeypatch.setenv("HYPERAGENT_WEB_SMTP_HOST", "smtp.163.com")
+    monkeypatch.setenv("HYPERAGENT_WEB_SMTP_PORT", "465")
+    monkeypatch.setenv("HYPERAGENT_WEB_SMTP_TLS", "implicit")
+    monkeypatch.setenv("HYPERAGENT_WEB_SMTP_USERNAME", "admin@example.com")
+    monkeypatch.setenv("HYPERAGENT_WEB_SMTP_PASSWORD", "secret-code")
     env_store = LocalEnvStore(tmp_path / ".env")
+    env_store.set("HYPERAGENT_WEB_SMTP_PASSWORD", "secret-code")
     store, client = _client(tmp_path, env_store=env_store)
     try:
         pending, token = store.create_pending_account(
@@ -3083,12 +3134,12 @@ def test_admin_smtp_test_checks_connection_and_authentication(tmp_path, monkeypa
         with store._lock:
             store._conn.execute("UPDATE web_accounts SET role='admin' WHERE id=?", (pending.id,))
         login_headers = _csrf(client)
-        login_headers["x-hydroagent-runtime-token"] = "test-admin-token"
+        login_headers["x-hyperagent-runtime-token"] = "test-admin-token"
         assert client.post("/api/web/v1/auth/login", headers=login_headers, json={
             "login": "admin", "password": "admin-password-123",
         }).status_code == 200
         headers = _csrf(client)
-        headers["x-hydroagent-runtime-token"] = "test-admin-token"
+        headers["x-hyperagent-runtime-token"] = "test-admin-token"
         checked = client.post("/api/web/v1/auth/admin/smtp/test", headers=headers)
         assert checked.status_code == 200, checked.text
         assert FakeSMTP.calls[0][1:] == ("smtp.163.com", 465, 10.0)
@@ -3150,18 +3201,18 @@ def test_admin_account_controls_require_admin_role_and_runtime_token(tmp_path):
             "login": "admin", "password": body["password"],
         })
 
-        denied = client.get("/api/web/v1/auth/admin/accounts", headers={"x-hydroagent-runtime-token": "wrong"})
+        denied = client.get("/api/web/v1/auth/admin/accounts", headers={"x-hyperagent-runtime-token": "wrong"})
         assert denied.status_code == 403
-        listed = client.get("/api/web/v1/auth/admin/accounts", headers={"x-hydroagent-runtime-token": "test-admin-token"})
+        listed = client.get("/api/web/v1/auth/admin/accounts", headers={"x-hyperagent-runtime-token": "test-admin-token"})
         assert listed.status_code == 200
         assert listed.json()["items"][0]["role"] == "admin"
 
         missing_reauth = client.put("/api/web/v1/auth/admin/accounts/fake/status", headers={
-            "x-hydroagent-runtime-token": "test-admin-token", **_csrf(client),
+            "x-hyperagent-runtime-token": "test-admin-token", **_csrf(client),
         }, json={"status": "deleting"})
         assert missing_reauth.status_code == 422
         last_admin = client.put(f"/api/web/v1/auth/admin/accounts/{account_id}/status", headers={
-            "x-hydroagent-runtime-token": "test-admin-token", **_csrf(client),
+            "x-hyperagent-runtime-token": "test-admin-token", **_csrf(client),
         }, json={"status": "disabled"})
         assert last_admin.status_code == 409
         assert store.account(account_id).status == "active"
@@ -3195,7 +3246,7 @@ def test_approving_a_permission_request_enables_the_grant_end_to_end(tmp_path):
         with store._lock:
             store._conn.execute("UPDATE web_accounts SET role='admin' WHERE id=?", (alice_id,))
             store._conn.commit()
-        admin_headers = {"x-hydroagent-runtime-token": "test-admin-token"}
+        admin_headers = {"x-hyperagent-runtime-token": "test-admin-token"}
         pending = client.get("/api/web/v1/auth/admin/permission-requests", headers=admin_headers)
         assert pending.status_code == 200
         assert [item["id"] for item in pending.json()["items"]] == [request_id]
@@ -3279,7 +3330,7 @@ def test_approving_all_agents_with_default_limits_is_valid(tmp_path):
         with store._lock:
             store._conn.execute("UPDATE web_accounts SET role='admin' WHERE id=?", (account_id,))
             store._conn.commit()
-        admin_headers = {"x-hydroagent-runtime-token": "test-admin-token"}
+        admin_headers = {"x-hyperagent-runtime-token": "test-admin-token"}
         reviewed = client.post(
             f"/api/web/v1/auth/admin/permission-requests/{requested.json()['request']['id']}/review",
             headers={**admin_headers, **_csrf(client)},
@@ -3316,7 +3367,7 @@ def test_permission_review_ignores_stale_form_fields(tmp_path):
             store._conn.commit()
         reviewed = client.post(
             f"/api/web/v1/auth/admin/permission-requests/{requested.json()['request']['id']}/review",
-            headers={"x-hydroagent-runtime-token": "test-admin-token", **_csrf(client)},
+            headers={"x-hyperagent-runtime-token": "test-admin-token", **_csrf(client)},
             json={"approved": True, "all_agents": True, "allowed_agents": [], "allowed_models": [],
                   "concurrency_limit": 1, "service_enabled": True},
         )
@@ -3399,7 +3450,7 @@ def test_mobile_voice_input_requires_ownership_csrf_and_cleans_temporary_audio(t
 @pytest.mark.parametrize('trigger', ['billing', 'poll'])
 def test_payment_fallback_reconciles_hidden_paid_orders_for_current_account(tmp_path, monkeypatch, trigger):
     import app.web_auth as module
-    monkeypatch.setenv('HYDROAGENT_PAYHYDRO_API_KEY', 'test-payment-key')
+    monkeypatch.setenv('HYPERAGENT_PAYHYDRO_API_KEY', 'test-payment-key')
     store, client = _client(tmp_path)
     try:
         other_id = _active_account(store, client, login='other-payer')
@@ -3438,7 +3489,7 @@ def test_payment_fallback_reconciles_hidden_paid_orders_for_current_account(tmp_
 def test_payment_fallback_rotates_batches_and_isolates_gateway_failures(tmp_path, monkeypatch):
     import app.web_auth as module
     import httpx
-    monkeypatch.setenv('HYDROAGENT_PAYHYDRO_API_KEY','test-payment-key')
+    monkeypatch.setenv('HYPERAGENT_PAYHYDRO_API_KEY','test-payment-key')
     store,client=_client(tmp_path)
     try:
         account_id=_active_account(store,client,login='batch-payer')
@@ -3477,7 +3528,7 @@ def test_billing_sends_local_snapshot_before_slow_gateway_reconciliation(tmp_pat
     from concurrent.futures import ThreadPoolExecutor
     import app.web_auth as module
 
-    monkeypatch.setenv("HYDROAGENT_PAYHYDRO_API_KEY", "test-payment-key")
+    monkeypatch.setenv("HYPERAGENT_PAYHYDRO_API_KEY", "test-payment-key")
     store, client = _client(tmp_path)
     released = threading.Event()
     response_sent = threading.Event()
@@ -3535,7 +3586,7 @@ def test_billing_history_pagination_is_consistent_and_account_scoped(tmp_path):
         seen = []
         for page in range(1, 8):
             user = client.get(f"/api/web/v1/auth/me/billing?page={page}")
-            admin = client.get(f"/api/web/v1/auth/admin/accounts/{account_id}/billing?page={page}", headers={"x-hydroagent-runtime-token": "test-admin-token"})
+            admin = client.get(f"/api/web/v1/auth/admin/accounts/{account_id}/billing?page={page}", headers={"x-hyperagent-runtime-token": "test-admin-token"})
             assert user.status_code == admin.status_code == 200
             assert user.json()["transactions"] == admin.json()["transactions"]
             assert user.json()["transactions_pagination"] == admin.json()["transactions_pagination"]
@@ -3563,7 +3614,7 @@ def test_admin_balance_adjustment_reason_is_optional(tmp_path, note_fields):
         account_id = _active_account(store, client, login="optional-reason", role="admin")
         response = client.post(
             f"/api/web/v1/auth/admin/accounts/{account_id}/billing/adjust",
-            headers={**_csrf(client), "x-hydroagent-runtime-token": "test-admin-token"},
+            headers={**_csrf(client), "x-hyperagent-runtime-token": "test-admin-token"},
             json={"amount_fen": 100, **note_fields},
         )
         assert response.status_code == 200, response.text

@@ -551,27 +551,27 @@ def test_audio_and_video_profiles_get_isolated_api_key_environment_names(tmp_pat
 
     first_audio = store.save_audio_transcription_profile({
         "name": "First ASR", "base_url": "https://asr.example/v1", "model": "model-a",
-        "api_key_env": "HYDROAGENT_ASR_API_KEY",
+        "api_key_env": "HYPERAGENT_ASR_API_KEY",
     })
     second_audio = store.save_audio_transcription_profile({
         "name": "Second ASR", "base_url": "https://asr.example/v1", "model": "model-b",
-        "api_key_env": "HYDROAGENT_ASR_API_KEY",
+        "api_key_env": "HYPERAGENT_ASR_API_KEY",
     })
     assert first_audio["api_key_env"] != second_audio["api_key_env"]
-    assert first_audio["api_key_env"].startswith("HYDROAGENT_ASR_PROFILE_")
-    assert second_audio["api_key_env"].startswith("HYDROAGENT_ASR_PROFILE_")
+    assert first_audio["api_key_env"].startswith("HYPERAGENT_ASR_PROFILE_")
+    assert second_audio["api_key_env"].startswith("HYPERAGENT_ASR_PROFILE_")
 
     first_video = store.save_video_understanding_profile({
         "name": "First video", "base_url": "https://video.example/v1", "model": "video-a",
-        "api_key_env": "HYDROAGENT_QIANWEN_VIDEO_API_KEY",
+        "api_key_env": "HYPERAGENT_QIANWEN_VIDEO_API_KEY",
     })
     second_video = store.save_video_understanding_profile({
         "name": "Second video", "base_url": "https://video.example/v1", "model": "video-b",
-        "api_key_env": "HYDROAGENT_QIANWEN_VIDEO_API_KEY",
+        "api_key_env": "HYPERAGENT_QIANWEN_VIDEO_API_KEY",
     })
     assert first_video["api_key_env"] != second_video["api_key_env"]
-    assert first_video["api_key_env"].startswith("HYDROAGENT_VIDEO_PROFILE_")
-    assert second_video["api_key_env"].startswith("HYDROAGENT_VIDEO_PROFILE_")
+    assert first_video["api_key_env"].startswith("HYPERAGENT_VIDEO_PROFILE_")
+    assert second_video["api_key_env"].startswith("HYPERAGENT_VIDEO_PROFILE_")
 
 
 def test_legacy_duplicate_attachment_key_names_are_split(tmp_path: Path):
@@ -591,7 +591,7 @@ def test_legacy_duplicate_attachment_key_names_are_split(tmp_path: Path):
     profiles = store.audio_transcription_profiles()
     assert migrations
     assert len({profile["api_key_env"] for profile in profiles}) == 2
-    assert store.audio_transcription_profile(second["id"])["api_key_env"].startswith("HYDROAGENT_ASR_PROFILE_")
+    assert store.audio_transcription_profile(second["id"])["api_key_env"].startswith("HYPERAGENT_ASR_PROFILE_")
 
     first_video = store.save_video_understanding_profile({
         "name": "First video", "base_url": "https://video.example/v1", "model": "video-a",
@@ -739,8 +739,8 @@ def test_qianwen_filetrans_uses_upload_submit_poll_and_result_download(monkeypat
             "transcription_url": "https://result.example/transcript.json",
         }]}}),
         FakeResponse(200, {"transcripts": [{
-            "text": "你好，HydroAgent。",
-            "sentences": [{"begin_time": 0, "end_time": 1000, "text": "你好，HydroAgent。"}],
+            "text": "你好，HyperAgent。",
+            "sentences": [{"begin_time": 0, "end_time": 1000, "text": "你好，HyperAgent。"}],
         }]}),
     ])
 
@@ -766,8 +766,8 @@ def test_qianwen_filetrans_uses_upload_submit_poll_and_result_download(monkeypat
         language="zh",
     )
 
-    assert result.text == "你好，HydroAgent。"
-    assert result.segments[0]["text"] == "你好，HydroAgent。"
+    assert result.text == "你好，HyperAgent。"
+    assert result.segments[0]["text"] == "你好，HyperAgent。"
     assert result.token_usage is None
     assert calls[0][0:2] == ("GET", "https://maas.qianwenaiapi.com/api/v1/uploads")
     upload = calls[1]
@@ -845,8 +845,8 @@ def test_packaged_clamav_scanner_uses_bundled_database(tmp_path: Path, monkeypat
     source.write_text("safe", encoding="utf-8")
     calls: list[list[str]] = []
     monkeypatch.setattr(file_validation, "os", SimpleNamespace(name="posix", environ=file_validation.os.environ))
-    monkeypatch.setenv("HYDROAGENT_CLAMAV_DIR", str(resource_root))
-    monkeypatch.delenv("HYDROAGENT_CLAMAV_DB_DIR", raising=False)
+    monkeypatch.setenv("HYPERAGENT_CLAMAV_DIR", str(resource_root))
+    monkeypatch.delenv("HYPERAGENT_CLAMAV_DB_DIR", raising=False)
     monkeypatch.setattr(file_validation.subprocess, "run", lambda command, **_kwargs: calls.append(command) or type("Result", (), {"returncode": 0})())
 
     file_validation.scan_file(source)

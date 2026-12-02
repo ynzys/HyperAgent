@@ -1,4 +1,4 @@
-package com.hydroagent.mobile;
+package com.hyperagent.mobile;
 
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
@@ -30,8 +30,8 @@ import org.json.JSONObject;
 
 @CapacitorPlugin(name = "AppUpdater")
 public class AppUpdaterPlugin extends Plugin {
-    private static final String BASE_URL = "https://hdupdate.myseek.fun/hydroagent/app/android/";
-    private static final String PACKAGE_ID = "com.hydroagent.mobile";
+    private static final String BASE_URL = "https://hdupdate.myseek.fun/hyperagent/app/android/";
+    private static final String PACKAGE_ID = "com.hyperagent.mobile";
     private static final long MAX_APK_BYTES = 512L * 1024L * 1024L;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private volatile File pendingApk;
@@ -127,7 +127,7 @@ public class AppUpdaterPlugin extends Plugin {
             return;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getContext().getPackageManager().canRequestPackageInstalls()) {
-            reject(call, "Allow HydroAgent to install unknown apps, then try again", "install_permission_denied");
+            reject(call, "Allow HyperAgent to install unknown apps, then try again", "install_permission_denied");
             return;
         }
         openInstaller(call, apk);
@@ -191,7 +191,7 @@ public class AppUpdaterPlugin extends Plugin {
         connection.setInstanceFollowRedirects(true);
         File directory = new File(getContext().getCacheDir(), "updates");
         if (!directory.exists() && !directory.mkdirs()) throw new IllegalStateException("Cannot create update cache");
-        File apk = new File(directory, "HydroAgentApp.apk");
+        File apk = new File(directory, "HyperAgentApp.apk");
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try {
             int status = connection.getResponseCode();

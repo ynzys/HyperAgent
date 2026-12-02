@@ -79,7 +79,7 @@ def test_context_usage_uses_the_same_counter_as_runtime_compaction():
     )
 
     expected = count_tokens_approximately([
-        SystemMessage(content="You are HydroAgent in base chat mode. Answer from the conversation only. This Run has no filesystem, shell, web, MCP, or subagent tools. Do not claim to inspect project files, execute commands, or change local data."),
+        SystemMessage(content="You are HyperAgent in base chat mode. Answer from the conversation only. This Run has no filesystem, shell, web, MCP, or subagent tools. Do not claim to inspect project files, execute commands, or change local data."),
         *messages,
         HumanMessage(content=draft),
     ])

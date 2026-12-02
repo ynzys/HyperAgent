@@ -252,7 +252,7 @@ def _npm_global_root() -> Path:
             timeout=15,
         )
     except FileNotFoundError as exc:
-        raise ValueError("npm was not found on PATH. Install Node.js, then restart HydroAgent.") from exc
+        raise ValueError("npm was not found on PATH. Install Node.js, then restart HyperAgent.") from exc
     except subprocess.TimeoutExpired as exc:
         raise ValueError("npm did not respond while locating its global installation directory") from exc
     if result.returncode != 0 or not result.stdout.strip():
@@ -271,7 +271,7 @@ def _npm_global_bin() -> Path:
             timeout=15,
         )
     except FileNotFoundError as exc:
-        raise ValueError("npm was not found on PATH. Install Node.js, then restart HydroAgent.") from exc
+        raise ValueError("npm was not found on PATH. Install Node.js, then restart HyperAgent.") from exc
     except subprocess.TimeoutExpired as exc:
         raise ValueError("npm did not respond while locating its global executable directory") from exc
     if result.returncode != 0 or not result.stdout.strip():
@@ -329,7 +329,7 @@ def install_npm_global(package_name: str, command: str | None = None) -> NpmGlob
             timeout=180,
         )
     except FileNotFoundError as exc:
-        raise ValueError("npm was not found on PATH. Install Node.js, then restart HydroAgent.") from exc
+        raise ValueError("npm was not found on PATH. Install Node.js, then restart HyperAgent.") from exc
     except subprocess.TimeoutExpired as exc:
         raise ValueError("npm global installation timed out after 180 seconds") from exc
     if result.returncode != 0:
@@ -449,7 +449,7 @@ def _safe_json(path: Path) -> dict[str, Any]:
 
 
 def _with_default_management_fields(config: Mapping[str, Any]) -> dict[str, Any]:
-    """Add HydroAgent-only defaults to otherwise standard MCP entries."""
+    """Add HyperAgent-only defaults to otherwise standard MCP entries."""
 
     normalized = dict(config)
     normalized.setdefault("enabled", True)

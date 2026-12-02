@@ -37,12 +37,12 @@ def test_real_agent_publishing_tool_waits_for_approval_and_publishes(tmp_path, m
     def transport(*_args, **_kwargs):
         yield object()
 
-    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "fake-key")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "fake-key")
     monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
     monkeypatch.setattr(runtime, "model_http_client", transport)
     publisher = get_local_publisher(tmp_path / "state")
     now = datetime.now(UTC)
-    profile = ModelProfile(id="profile", name="Test", model="test-model", api_key_env="HYDROAGENT_TEST_API_KEY",
+    profile = ModelProfile(id="profile", name="Test", model="test-model", api_key_env="HYPERAGENT_TEST_API_KEY",
                            api_key_configured=True, created_at=now, updated_at=now)
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
 

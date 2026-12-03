@@ -8,7 +8,7 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [0.2.94] - 2026-12-03（HyperAgent Android）
 
-- 发布 HyperAgent Android 独立签名 APK，使用专用 Android Release 签名密钥。
+- 发布 HyperAgent Android 独立签名 APK，使用专用 Android Release 签名密钥；Android Release 与 iOS 统一使用 `capacitor://localhost` 本地 WebView 来源。
 
 ## [0.2.106] - 2026-12-03（HyperAgent Web 模式修复）
 

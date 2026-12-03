@@ -12,7 +12,7 @@ The release records below document historical HydroAgent builds. The current Hyp
 - Legacy direct APK alias: `https://hdupdate.myseek.fun/hyperagent/app/android/latest.apk`
 - Manifest: `https://hdupdate.myseek.fun/hyperagent/app/android/latest.json`
 
-Android/iOS release workflows require the repository variable `HYPERAGENT_API_URL` to point to the HyperAgent HTTPS service. The Android WebView asset origin must also be included in that service's `HYPERAGENT_WEB_CSRF_ORIGINS`.
+Android/iOS release workflows require the repository variable `HYPERAGENT_API_URL` to point to the HyperAgent HTTPS service. Android Release and iOS both use `capacitor://localhost` as the local WebView origin, which the backend permits for native Capacitor clients.
 
 ## Signing Setup
 

@@ -6,6 +6,13 @@ import { ACCENT_STORAGE_KEY, LAYOUT_STORAGE_KEY, THEME_STORAGE_KEY } from "../pr
 import { api, ApiError, type Conversation, type Detail, type ImStatusEvent, type Project, type McpServerDescriptor, type RuntimeRunEvent, type Schedule, type SendResult } from "../api";
 import { createInitialState } from "../app-state";
 
+const nativeRuntime = vi.hoisted(() => ({ enabled: false }));
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@tauri-apps/api/core")>(),
+  isTauri: () => nativeRuntime.enabled,
+}));
+vi.mock("../useStartupUpdateCheck", () => ({ useStartupUpdateCheck: () => undefined }));
+
 const project: Project = {
   id: "project-1",
   canonical_path: "C:/workspace/demo",
@@ -122,6 +129,7 @@ describe("App transcript scrolling", () => {
   });
 
   afterEach(() => {
+    nativeRuntime.enabled = false;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     window.localStorage.clear();
@@ -142,6 +150,40 @@ describe("App transcript scrolling", () => {
     expect(await screen.findByText("Restored response")).toBeInTheDocument();
     expect(screen.getByText("Second", { selector: ".conversation-title .eyebrow" })).toBeInTheDocument();
     expect(api.conversation).toHaveBeenCalledWith(secondConversation.id);
+  });
+
+  it("restores the most recently updated active conversation when no remembered conversation exists", async () => {
+    nativeRuntime.enabled = true;
+    vi.spyOn(api, "waitForRuntime").mockResolvedValue();
+    vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockImplementation(async (projectId) => projectId === secondProject.id ? [secondConversation] : [conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue({ ...detail, conversation: secondConversation, messages: [{ ...detail.messages[0], content: "Latest response" }] });
+
+    render(<App />);
+
+    expect(await screen.findByText("Latest response")).toBeInTheDocument();
+    expect(screen.getByText("Second", { selector: ".conversation-title .eyebrow" })).toBeInTheDocument();
+  });
+
+  it("keeps the desktop workspace hidden until workspace bootstrap finishes", async () => {
+    nativeRuntime.enabled = true;
+    vi.spyOn(api, "waitForRuntime").mockResolvedValue();
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    let resolveProjects!: (value: Project[]) => void;
+    vi.spyOn(api, "projects").mockReturnValue(new Promise((resolve) => { resolveProjects = resolve; }));
+
+    render(<App />);
+
+    expect(await screen.findByText("Starting the Runtime")).toBeInTheDocument();
+    expect(document.querySelector("main.shell")).toHaveAttribute("hidden");
+    expect(document.querySelector(".runtime-startup")).toHaveClass("runtime-startup");
+    expect(document.querySelector(".runtime-startup")).toHaveClass("shell");
+    expect(document.querySelector(".runtime-startup")).toHaveAttribute("data-accent", "mono");
+
+    await act(async () => resolveProjects([]));
+    await waitFor(() => expect(document.querySelector(".runtime-startup")).not.toBeInTheDocument());
+    expect(document.querySelector("main.shell")).not.toHaveAttribute("hidden");
   });
 
   it("opens the first project draft when no previous conversation is available", async () => {

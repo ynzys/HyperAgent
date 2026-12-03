@@ -3,6 +3,7 @@ import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { api, AudioTranscriptionProfile, AudioTranscriptionProfileInput, RealtimeSpeechProfile, RealtimeSpeechProfileInput } from "./api";
 import { useI18n } from "./i18n";
 import { IS_WEB_MODE } from "./product";
+import { writeClipboardText } from "./clipboard";
 
 const EMPTY_PROFILE: AudioTranscriptionProfileInput = { name: "", base_url: "", model: "", api_key_env: "HYPERAGENT_ASR_API_KEY", language: "", protocol: "auto", is_active: false };
 const PROVIDED_PROFILE_IDS = new Set(["audio-siliconflow", "audio-qianwen"]);
@@ -68,7 +69,7 @@ function RealtimeSpeechSettings() {
     if (!apiKey) return;
     try {
       const value = apiKeyMasked ? (await api.realtimeSpeechApiKey()).api_key : apiKey;
-      await navigator.clipboard.writeText(value);
+      await writeClipboardText(value);
       setApiKeyCopied(true);
       window.setTimeout(() => setApiKeyCopied(false), 2000);
     } catch (reason) {
@@ -180,7 +181,7 @@ export function AudioTranscriptionSettings() {
   function restoreApiKeyMask() { if (!apiKey && keyConfigured) { setApiKey(apiKeyMask(draft.id ? profiles.find((item) => item.id === draft.id)?.api_key_length : undefined)); setApiKeyMasked(true); } }
   async function copyApiKey() {
     if (!apiKey) return;
-    try { const value = apiKeyMasked && draft.id ? (await api.audioTranscriptionProfileApiKey(draft.id)).api_key : apiKey; await navigator.clipboard.writeText(value); setApiKeyCopied(true); window.setTimeout(() => setApiKeyCopied(false), 2000); } catch (reason) { setError((reason as Error).message); }
+    try { const value = apiKeyMasked && draft.id ? (await api.audioTranscriptionProfileApiKey(draft.id)).api_key : apiKey; await writeClipboardText(value); setApiKeyCopied(true); window.setTimeout(() => setApiKeyCopied(false), 2000); } catch (reason) { setError((reason as Error).message); }
   }
   async function toggleApiKeyVisible() {
     if (apiKeyVisible) { setApiKeyVisible(false); return; }

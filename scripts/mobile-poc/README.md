@@ -112,4 +112,4 @@ iOS 使用同一 Capacitor 前端和 Bundle ID `com.hyperagent.mobile`。Xcode �
 
 iOS 的 Capacitor 本地来源固定为 `capacitor://localhost`。Web 后端仅在 Web 模式下允许这个精确来源，并对它签发 `SameSite=None; Secure` 会话与 CSRF Cookie。iOS 构建会将 `localhost` 和 API 主机加入 `WKAppBoundDomains`，并启用 `limitsNavigationsToAppBoundDomains`，以支持 WKWebView 向远端 API 保留会话 Cookie。TestFlight 真机验收仍需确认登录、项目加载、项目创建、外部链接、会话恢复、语音录制和附件上传。
 
-Android Release 构建也固定使用 `capacitor://localhost` 作为本地来源，与 iOS 共享后端允许的原生来源；Android debug 构建仍根据 API 地址选择 HTTP 或 HTTPS 来源以支持模拟器、USB reverse 和 LAN 开发模式。
+Android Release 使用 HTTPS 本地来源 `https://mobile.<API host>`，并须在后端 `HYPERAGENT_WEB_CSRF_ORIGINS` 中允许该精确来源。Android debug 构建仍根据 API 地址选择 HTTP 或 HTTPS 来源以支持模拟器、USB reverse 和 LAN 开发模式。Android WebView 使用非 HTTP(S) 自定义 scheme 可能无法在较新的 WebView 版本中正确路由。

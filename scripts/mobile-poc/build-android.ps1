@@ -50,18 +50,13 @@ if (-not (Test-Path $vite)) { throw "Frontend dependencies not found. Run npm ci
 & (Join-Path $PSScriptRoot "prepare-android.ps1") -PocRoot $PocRoot
 $capacitorConfigPath = Join-Path $PocRoot "capacitor.config.json"
 $capacitorConfig = Get-Content -LiteralPath $capacitorConfigPath -Raw | ConvertFrom-Json
+$capacitorConfig.server.androidScheme = $apiUri.Scheme
 $capacitorHostname = $apiUri.Host
-if ($Release) {
-  $capacitorConfig.server.androidScheme = "capacitor"
-  $capacitorHostname = "localhost"
-} else {
-  $capacitorConfig.server.androidScheme = $apiUri.Scheme
-  if ($apiUri.Scheme -eq "https" -and $apiUri.Port -eq 443) {
-    if ([Uri]::CheckHostName($apiUri.Host) -ne [UriHostNameType]::Dns -or $apiUri.Host -eq "localhost") {
-      throw "HTTPS API URLs on the default port must use a DNS hostname so the local WebView origin can stay separate from the API origin."
-    }
-    $capacitorHostname = "mobile.$($apiUri.Host)"
+if ($apiUri.Scheme -eq "https" -and $apiUri.Port -eq 443) {
+  if ([Uri]::CheckHostName($apiUri.Host) -ne [UriHostNameType]::Dns -or $apiUri.Host -eq "localhost") {
+    throw "HTTPS API URLs on the default port must use a DNS hostname so the local WebView origin can stay separate from the API origin."
   }
+  $capacitorHostname = "mobile.$($apiUri.Host)"
 }
 $capacitorConfig.server.hostname = $capacitorHostname
 $capacitorConfig.server.cleartext = [bool]($isEmulatorHttpApi -or ($UsbReverse -and $isUsbReverseHttpApi) -or $isLanHttpApi)

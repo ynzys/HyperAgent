@@ -65,7 +65,6 @@ type ConversationWorkbenchProps = {
   transcriptFollowRef: MutableRefObject<boolean>;
   chatDensity: ChatDensity;
   composerProps: ComponentProps<typeof Composer>;
-  onStartConversationDraft: () => void;
   onOpenProject: () => void;
   onImBindingsChanged: (conversationId: string) => Promise<void>;
   onPreviewImage: (attachment: MessageAttachment) => void;
@@ -80,7 +79,7 @@ type ConversationWorkbenchProps = {
   onDismissAttachmentChoices?: () => void;
 };
 
-export function ConversationWorkbench({ project, detail, draftMode = false, imBindings, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onStartConversationDraft, onOpenProject, onImBindingsChanged, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized, onAttachmentsOpenChange, attachmentChoices, onChooseAttachment, onDismissAttachmentChoices }: ConversationWorkbenchProps) {
+export function ConversationWorkbench({ project, detail, draftMode = false, imBindings, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onOpenProject, onImBindingsChanged, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized, onAttachmentsOpenChange, attachmentChoices, onChooseAttachment, onDismissAttachmentChoices }: ConversationWorkbenchProps) {
   const { t } = useI18n();
   const draftPrompt = project ? t("chat.projectDraftPrompt", { project: project.display_name }) : "";
   const draftProjectStart = project ? draftPrompt.indexOf(project.display_name) : -1;
@@ -339,7 +338,7 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
         <button type="button" className="preview-toggle" onClick={onTogglePreview} title={previewOpen ? t("chat.closePreview") : t("chat.openPreview")} aria-label={previewOpen ? t("chat.closePreview") : t("chat.openPreview")} aria-pressed={previewOpen}>{previewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
       </div>
     </header>
-    {loading && !draftMode ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>{t("chat.loadingChat")}</h2></section> : !detail ? draftMode && project ? <section className="project-draft-stage" aria-label={draftPrompt}><img src={hyperagentAppIcon} alt="" /><h2 aria-label={draftPrompt}>{draftProjectStart >= 0 ? <><span className="project-draft-copy">{draftPrompt.slice(0, draftProjectStart)}</span><span className="project-draft-name">{project.display_name}</span><span className="project-draft-copy">{draftPrompt.slice(draftProjectStart + project.display_name.length)}</span></> : draftPrompt}</h2></section> : !project ? <section className="project-draft-stage empty-project-stage"><img src={hyperagentAppIcon} alt="" /><h2>{t("chat.startInProject")}</h2><p>{t("chat.welcome")}</p><button type="button" className="primary" onClick={onOpenProject}>{t("chat.createOrOpenProject")}</button></section> : <section className="empty-stage"><h2>{t("chat.startInProject")}</h2><p>{t("chat.createChatDescription")}</p><button type="button" className="primary" onClick={onStartConversationDraft}>{t("workspace.newChat")}</button></section> : <>
+    {loading && !draftMode ? <section className="project-transition-stage" role="status" aria-live="polite" aria-busy="true"><span className="project-transition-indicator" aria-hidden="true" /><h2>{t("chat.loadingChat")}</h2></section> : !detail ? draftMode && project ? <section className="project-draft-stage" aria-label={draftPrompt}><img src={hyperagentAppIcon} alt="" /><h2 aria-label={draftPrompt}>{draftProjectStart >= 0 ? <><span className="project-draft-copy">{draftPrompt.slice(0, draftProjectStart)}</span><span className="project-draft-name">{project.display_name}</span><span className="project-draft-copy">{draftPrompt.slice(draftProjectStart + project.display_name.length)}</span></> : draftPrompt}</h2></section> : !project ? <section className="project-draft-stage empty-project-stage"><img src={hyperagentAppIcon} alt="" /><h2>{t("chat.startInProject")}</h2><p>{t("chat.welcome")}</p><button type="button" className="primary" onClick={onOpenProject}>{t("chat.createOrOpenProject")}</button></section> : null : <>
       {archived && <div className="archived-conversation-notice" role="status">{t("chat.archivedNotice")}</div>}
       {!IS_WEB_MODE && imBindingsOpen && <ImBindingsPanel
           conversationId={detail.conversation.id}

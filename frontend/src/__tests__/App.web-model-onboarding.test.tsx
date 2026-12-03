@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { api, type WebAccount } from "../api";
@@ -41,7 +41,8 @@ it("prompts Web administrators to configure a model when none exists", async () 
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Enter as administrator" }));
 
-  expect(await screen.findByRole("status")).toHaveTextContent("No language model is configured yet.");
+  await waitFor(() => expect(document.querySelector(".runtime-startup")).not.toBeInTheDocument());
+  expect(await screen.findByText(/No language model is configured yet/)).toBeInTheDocument();
 });
 
 it("does not prompt regular Web users to configure the service model", async () => {

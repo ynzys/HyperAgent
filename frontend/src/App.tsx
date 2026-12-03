@@ -165,6 +165,7 @@ export function App() {
 function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccount | null; onWebAccountChange?: (account: WebAccount | null) => void } = {}) {
   const { t } = useI18n();
   const [state, dispatch] = useReducer(appReducer, null, createInitialState);
+  const [workspaceInitialized, setWorkspaceInitialized] = useState(!IS_WEB_MODE);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(IS_WEB_MODE ? "account" : "models");
   const [systemTheme, setSystemTheme] = useState<"dark" | "light">(() => typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
   const [viewportWidth, setViewportWidth] = useState(() => typeof window === "undefined" ? DESKTOP_LAYOUT_FALLBACK_WIDTH : window.innerWidth);
@@ -177,6 +178,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const [pendingProjectRemoval, setPendingProjectRemoval] = useState<Project | null>(null);
   const [createProjectDialogOpen, setCreateProjectDialogOpen] = useState(false);
   const [creatingProject, setCreatingProject] = useState(false);
+  const [projectNavigationPending, setProjectNavigationPending] = useState(false);
+  const projectNavigationRequestRef = useRef(0);
   const [composerSessionStates, setComposerSessionStates] = useState<Record<string, ComposerSessionState>>({});
   const [draftConversationProjectId, setDraftConversationProjectId] = useState<string | null>(null);
   const [draftModelSelections, setDraftModelSelections] = useState<Record<string, { profileId: string; modelId: string | null }>>({});
@@ -275,12 +278,15 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
 
   async function createWebProject(name: string) {
     setCreatingProject(true);
+    const requestId = ++projectNavigationRequestRef.current;
+    setProjectNavigationPending(true);
     try {
       const openedProject = await workspace.openProject(name);
       if (openedProject) setDraftConversationProjectId(openedProject.id);
       setCreateProjectDialogOpen(false);
     } finally {
       setCreatingProject(false);
+      if (projectNavigationRequestRef.current === requestId) setProjectNavigationPending(false);
     }
   }
 
@@ -798,6 +804,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     } catch (error) {
       setRuntimeReady(true);
       dispatch({ type: "SET", key: "notice", value: t("chat.localRuntimeUnavailable", { message: (error as Error).message }) });
+    } finally {
+      if (IS_WEB_MODE) setWorkspaceInitialized(true);
     }
   }
 
@@ -854,29 +862,34 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
 
   async function activateProjectFromName(project: Project) {
     if (state.project?.id === project.id && state.conversation?.conversation.project_id === project.id && state.conversation.conversation.lifecycle_state === "active") return;
-    const expandedProjectIds = new Set(state.expandedProjectIds);
-    expandedProjectIds.add(project.id);
-    dispatch({ type: "SET_EXPANDED_PROJECTS", value: expandedProjectIds });
-    if (state.project?.id !== project.id || state.conversation) await workspace.activateProject(project, undefined, false);
-
+    const requestId = ++projectNavigationRequestRef.current;
+    setProjectNavigationPending(true);
     try {
-      const activeConversations = await workspace.refreshConversationList(project.id, "active");
-      const latestConversation = activeConversations
-        .filter((conversation) => conversation.lifecycle_state === "active")
-        .sort((left, right) => right.updated_at.localeCompare(left.updated_at))[0];
-      const selectConversation = selectConversationRef.current;
-      if (latestConversation && selectConversation) {
-        setDraftConversationProjectId(null);
-        await selectConversation(latestConversation.id, project);
-      } else {
-        setDraftConversationProjectId(project.id);
-      }
-    } catch (error) {
-      setDraftConversationProjectId(project.id);
-      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
-    }
+      const expandedProjectIds = new Set(state.expandedProjectIds);
+      expandedProjectIds.add(project.id);
+      dispatch({ type: "SET_EXPANDED_PROJECTS", value: expandedProjectIds });
+      if (state.project?.id !== project.id || state.conversation) await workspace.activateProject(project, undefined, false);
 
-    if (viewportWidth <= 570) setLayoutPrefs((current) => current.sidebarCollapsed ? current : { ...current, sidebarCollapsed: true });
+      try {
+        const activeConversations = await workspace.refreshConversationList(project.id, "active");
+        const latestConversation = activeConversations
+          .filter((conversation) => conversation.lifecycle_state === "active")
+          .sort((left, right) => right.updated_at.localeCompare(left.updated_at))[0];
+        const selectConversation = selectConversationRef.current;
+        if (latestConversation && selectConversation) {
+          setDraftConversationProjectId(null);
+          await selectConversation(latestConversation.id, project);
+        } else {
+          setDraftConversationProjectId(project.id);
+        }
+      } catch (error) {
+        setDraftConversationProjectId(project.id);
+        dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+      }
+      if (viewportWidth <= 570) setLayoutPrefs((current) => current.sidebarCollapsed ? current : { ...current, sidebarCollapsed: true });
+    } finally {
+      if (projectNavigationRequestRef.current === requestId) setProjectNavigationPending(false);
+    }
   }
 
   function conversationModelSelection(projectId: string) {
@@ -1379,8 +1392,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   }
 
   return <>
-    <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} data-accent={state.accent} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
-    {isTauri() && !runtimeReady && <div className="runtime-startup" role="status" aria-live="polite" aria-busy="true"><div className="runtime-startup-card"><span className="runtime-startup-spinner" aria-hidden="true" /><strong>{t("chat.startingRuntime")}</strong><div className="runtime-startup-progress" aria-hidden="true"><span /></div></div></div>}
+    {((IS_WEB_MODE && !workspaceInitialized) || (isTauri() && !runtimeReady)) && <div className={`runtime-startup${IS_WEB_MODE ? " workspace-restoring" : ""}`} data-theme={resolvedTheme} role="status" aria-live="polite" aria-busy="true"><div className="runtime-startup-card"><span className="runtime-startup-spinner" aria-hidden="true" /><strong>{t(IS_WEB_MODE ? "chat.restoringWorkspace" : "chat.startingRuntime")}</strong><div className="runtime-startup-progress" aria-hidden="true"><span /></div></div></div>}
+    <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} data-accent={state.accent} hidden={state.showSettings} aria-hidden={state.showSettings || (IS_WEB_MODE && !workspaceInitialized) || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
     {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} showProjectTree={state.projects.length > 0} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={requestOpenProject} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onLogout={IS_WEB_MODE && webAccount ? () => void logoutWebAccount() : undefined} onReload={() => window.location.reload()} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
       <WorkspaceProjectList
@@ -1457,7 +1470,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       detail={state.conversation}
       draftMode={isProjectDraft}
       imBindings={state.conversation ? imBindingsByConversation[state.conversation.conversation.id] || [] : []}
-      loading={state.isLoadingConversation}
+      loading={state.isLoadingConversation || projectNavigationPending}
       hidden={state.showSettings}
       sidebarCollapsed={shellLayout.sidebarCollapsed}
       previewOpen={previewOpen}
@@ -1498,7 +1511,6 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         sessionState: composerSessionState,
         onSessionStateChange: updateComposerSessionState,
       }}
-      onStartConversationDraft={() => state.project ? void activateProjectDraft(state.project) : undefined}
       onOpenProject={requestOpenProject}
       onPreviewImage={previewMessageImageStable}
       onOpenReference={openMessageReferenceStable}

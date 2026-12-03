@@ -18,10 +18,10 @@ Android/iOS release workflows require the repository variable `HYPERAGENT_API_UR
 
 Create a dedicated upload keystore once and keep a protected offline backup. Never commit it or use a debug keystore. Configure these repository Actions secrets:
 
-- `ANDROID_RELEASE_KEYSTORE_BASE64`: base64-encoded JKS or PKCS12 keystore
-- `ANDROID_KEYSTORE_PASSWORD`: keystore password
-- `ANDROID_KEY_ALIAS`: signing key alias
-- `ANDROID_KEY_PASSWORD`: signing key password
+- `HYPERAGENT_ANDROID_RELEASE_KEYSTORE_BASE64`: base64-encoded HyperAgent JKS keystore
+- `HYPERAGENT_ANDROID_KEYSTORE_PASSWORD`: HyperAgent keystore password
+- `HYPERAGENT_ANDROID_KEY_ALIAS`: HyperAgent signing key alias
+- `HYPERAGENT_ANDROID_KEY_PASSWORD`: HyperAgent signing key password
 
 The workflow fails before building if any signing secret is missing. Keep the same keystore for every release: Android only permits in-place upgrades when package ID and signing identity match. Losing the keystore means users must uninstall the existing app before installing a differently signed package, which clears local app data.
 

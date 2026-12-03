@@ -45,23 +45,23 @@ jobs:
       - name: Resolve release version and signing key
         shell: pwsh
         env:
-          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          HYPERAGENT_ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.HYPERAGENT_ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          HYPERAGENT_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.HYPERAGENT_ANDROID_KEYSTORE_PASSWORD }}
+          HYPERAGENT_ANDROID_KEY_ALIAS: ${{ secrets.HYPERAGENT_ANDROID_KEY_ALIAS }}
+          HYPERAGENT_ANDROID_KEY_PASSWORD: ${{ secrets.HYPERAGENT_ANDROID_KEY_PASSWORD }}
         run: |
           $tag = "${{ github.ref_name }}"
           if ($tag -notmatch '^android-v(\d+\.\d+\.\d+)$') { throw "Invalid Android release tag: $tag" }
           $version = $Matches[1]
           "ANDROID_VERSION=$version" >> $env:GITHUB_ENV
-          foreach ($name in @("ANDROID_RELEASE_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD")) {
+          foreach ($name in @("HYPERAGENT_ANDROID_RELEASE_KEYSTORE_BASE64", "HYPERAGENT_ANDROID_KEYSTORE_PASSWORD", "HYPERAGENT_ANDROID_KEY_ALIAS", "HYPERAGENT_ANDROID_KEY_PASSWORD")) {
             if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing GitHub Actions secret: $name" }
           }
-          "ANDROID_KEYSTORE_PASSWORD=$env:ANDROID_KEYSTORE_PASSWORD" >> $env:GITHUB_ENV
-          "ANDROID_KEY_ALIAS=$env:ANDROID_KEY_ALIAS" >> $env:GITHUB_ENV
-          "ANDROID_KEY_PASSWORD=$env:ANDROID_KEY_PASSWORD" >> $env:GITHUB_ENV
+          "ANDROID_KEYSTORE_PASSWORD=$env:HYPERAGENT_ANDROID_KEYSTORE_PASSWORD" >> $env:GITHUB_ENV
+          "ANDROID_KEY_ALIAS=$env:HYPERAGENT_ANDROID_KEY_ALIAS" >> $env:GITHUB_ENV
+          "ANDROID_KEY_PASSWORD=$env:HYPERAGENT_ANDROID_KEY_PASSWORD" >> $env:GITHUB_ENV
           $keystorePath = Join-Path $env:RUNNER_TEMP "hyperagent-android-release.jks"
-          [IO.File]::WriteAllBytes($keystorePath, [Convert]::FromBase64String($env:ANDROID_RELEASE_KEYSTORE_BASE64))
+          [IO.File]::WriteAllBytes($keystorePath, [Convert]::FromBase64String($env:HYPERAGENT_ANDROID_RELEASE_KEYSTORE_BASE64))
           "ANDROID_KEYSTORE_PATH=$keystorePath" >> $env:GITHUB_ENV
 
       - name: Build signed Android APK

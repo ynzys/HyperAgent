@@ -78,7 +78,7 @@ HydroAgent 的 UI 以“中正、清晰、克制、可扫描”为基准。后�
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **HydroAgent** (9514 symbols, 53693 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **HyperAgent** (8505 symbols, 52689 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > If any GitNexus tool warns the index is stale, run `npx gitnexus analyze` in terminal first.
 
@@ -94,7 +94,7 @@ This project is indexed by GitNexus as **HydroAgent** (9514 symbols, 53693 relat
 
 1. `gitnexus_query({query: "<error or symptom>"})` — find execution flows related to the issue
 2. `gitnexus_context({name: "<suspect function>"})` — see all callers, callees, and process participation
-3. `READ gitnexus://repo/HydroAgent/process/{processName}` — trace the full execution flow step by step
+3. `READ gitnexus://repo/HyperAgent/process/{processName}` — trace the full execution flow step by step
 4. For regressions: `gitnexus_detect_changes({scope: "compare", base_ref: "main"})` — see what your branch changed
 
 ## When Refactoring
@@ -133,10 +133,10 @@ This project is indexed by GitNexus as **HydroAgent** (9514 symbols, 53693 relat
 
 | Resource | Use for |
 |----------|---------|
-| `gitnexus://repo/HydroAgent/context` | Codebase overview, check index freshness |
-| `gitnexus://repo/HydroAgent/clusters` | All functional areas |
-| `gitnexus://repo/HydroAgent/processes` | All execution flows |
-| `gitnexus://repo/HydroAgent/process/{name}` | Step-by-step execution trace |
+| `gitnexus://repo/HyperAgent/context` | Codebase overview, check index freshness |
+| `gitnexus://repo/HyperAgent/clusters` | All functional areas |
+| `gitnexus://repo/HyperAgent/processes` | All execution flows |
+| `gitnexus://repo/HyperAgent/process/{name}` | Step-by-step execution trace |
 
 ## Self-Check Before Finishing
 
@@ -164,15 +164,10 @@ To check whether embeddings exist, inspect `.gitnexus/meta.json` — the `stats.
 
 > Claude Code users: A PostToolUse hook handles this automatically after `git commit` and `git merge`.
 
-## CLI
+## GitNexus CLI
 
-| Task | Read this skill file |
-|------|---------------------|
-| Understand architecture / "How does X work?" | `.claude/skills/gitnexus/gitnexus-exploring/SKILL.md` |
-| Blast radius / "What breaks if I change X?" | `.claude/skills/gitnexus/gitnexus-impact-analysis/SKILL.md` |
-| Trace bugs / "Why is X failing?" | `.claude/skills/gitnexus/gitnexus-debugging/SKILL.md` |
-| Rename / extract / split / refactor | `.claude/skills/gitnexus/gitnexus-refactoring/SKILL.md` |
-| Tools, resources, schema reference | `.claude/skills/gitnexus/gitnexus-guide/SKILL.md` |
-| Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus/gitnexus-cli/SKILL.md` |
+- Use `npx gitnexus --help` to find available commands.
+- Use `npx gitnexus <command> --help` for command-specific options.
+- Use the GitNexus MCP tools above for code exploration, debugging, impact analysis, and refactoring workflows.
 
 <!-- gitnexus:end -->

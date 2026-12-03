@@ -41,6 +41,7 @@ The release entries below record the source HydroAgent history. They are not Hyp
 - 官网发布 tag：`website-v0.1.6`（发布提交与 CI run [45745054674](https://github.com/ynzys/HydroAgent/actions/runs/45745054674) 成功；Docker 冒烟、GitHub Release 和 OSS `latest.json` 已核验）。
 - 官网发布 tag：`website-v0.1.7`（提交 `15da269fbdd095b390d3cff043b0e0824d75da40`；CI run [45952002291](https://github.com/ynzys/HydroAgent/actions/runs/45952002291) 成功，Docker 冒烟、GitHub Release 和 OSS `latest.json` 已核验；下载页同步桌面 `0.2.84`）。
 - 官网发布 tag：`website-v0.1.8`（提交 `5e512699ee26796891316041f26b98614bb4b7e2`；CI run [45955596456](https://github.com/ynzys/HydroAgent/actions/runs/45955596456) 成功，Docker 冒烟、GitHub Release、OSS 网站镜像和稳定桌面下载页已核验）。
+- 官网发布 tag：`website-v0.1.9`（提交 `20206e8f6d567c8a0cf54d082b1683aaf5b38c9a`；CI run [47030341315](https://github.com/ynzys/HyperAgent/actions/runs/47030341315) 成功；GitHub Release 与 OSS 包 SHA-256 已核验）。
 - Android App 发布 tag：`android-v0.2.84`（提交 `cb83861bcf96f58e2dd02b5dd004fa1421a31512`；CI run [44305483612](https://github.com/ynzys/HydroAgent/actions/runs/44305483612) 成功，正式签名 APK 与 OSS 下载页已发布）。
 - 官网发布 tag：`website-v0.1.5`（已于 2026-11-20 发布；官网静态桌面下载页当时同步到桌面 `0.2.81`）。
 - 桌面发布 tag：`v0.2.83`（发布提交与桌面 CI run [45740030461](https://github.com/ynzys/HydroAgent/actions/runs/45740030461) 成功；Windows x64、macOS Apple Silicon 与 Intel 安装包及更新包已发布）。

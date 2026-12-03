@@ -35,6 +35,8 @@ The release records below document historical HydroAgent website packages. New H
 
 官网 `0.1.8` 已完成发布：tag `website-v0.1.8` 指向提交 `5e512699ee26796891316041f26b98614bb4b7e2`，CI run [45955596456](https://github.com/ynzys/HydroAgent/actions/runs/45955596456) 成功，Docker 构建与冒烟、OSS 上传、稳定网站镜像、GitHub Release 和保留策略清理均通过。官网包 URL 为 `https://hdupdate.myseek.fun/hydroagent/website/releases/website-v0.1.8/HydroAgent-website-0.1.8.zip`，SHA-256 为 `e09d958b1ae9f31e39e025bc319b687cf4a2a17d2a765232f7d7cbf9fd282d10`，大小为 254,297 字节。OSS `latest.json` 与 Release 资产一致。稳定 Windows/macOS 下载页返回 HTTP 200，均列出桌面 `0.2.84`；下载页中的稳定链接已验证，Docker 包含 `back-to-top.js` 复制项，OSS 文件返回 200。
 
+官网 `0.1.9` 已完成发布：tag `website-v0.1.9` 指向提交 `20206e8f6d567c8a0cf54d082b1683aaf5b38c9a`，CI run [47030341315](https://github.com/ynzys/HyperAgent/actions/runs/47030341315) 成功，桌面清单生成、Docker 构建与冒烟、OSS 上传、稳定网站镜像、GitHub Release 和保留策略清理均通过。官网包 URL 为 `https://hdupdate.myseek.fun/hyperagent/website/releases/website-v0.1.9/HyperAgent-website-0.1.9.zip`，SHA-256 为 `752e20d93784d40d26a44b71db4e3a0505611f8c12b37cc06b6f53011946b207`，大小为 254,128 字节；GitHub Release 资产摘要、OSS `latest.json` 和下载包 SHA-256 一致。
+
 官网 `0.1.8` 的桌面下载入口使用稳定 OSS 地址 `https://hdupdate.myseek.fun/hydroagent/website/desktop/`。每次桌面发布成功后，`Refresh stable desktop download pages` 工作流会自动重建并上传最近三个桌面版本和安装帮助页，无需重新发布官网 Docker 包。
 
 ## 发布步骤

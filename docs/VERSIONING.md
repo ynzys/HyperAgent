@@ -16,7 +16,7 @@ The release entries below record the source HydroAgent history. They are not Hyp
 - macOS Intel `macos-x86_64-v0.2.98` 于 2026-11-30 被版本校验拒绝，未生成产物；标签已占用，修复发布须使用下一个未占用版本。
 - macOS Intel `macos-x86_64-v0.2.99` 的首次运行因 OSS 缺少 Apple Silicon 专属清单而未通过版本校验，未生成产物；标签已占用。
 - Web 最新发布版本：`0.2.98`
-- 当前 Android App 版本：`0.2.94`
+- 当前 Android App 版本：`0.2.95`
 - HyperAgent Android `android-v0.2.94` 指向提交 `61fe984d7ef033bb384217be8dcf32e853051711`。签名 APK、GitHub Release 和 OSS 下载清单均已核验成功，Android Release WebView 来源与 iOS 统一为 `capacitor://localhost`。APK SHA-256：`b39e93417b07a69a8b7b50abde08f704a5ecca34a394da8269460c42542402df`。[Android CI](https://github.com/ynzys/HyperAgent/actions/runs/47024943581) · [GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/android-v0.2.94) · [Android 下载页](https://hdupdate.myseek.fun/hyperagent/app/android/download.html)
 - 当前 iOS App 版本：`0.2.101`
 - iOS `ios-v0.2.101` 指向 `be23e094fd5b47cc3651a80fbc9f2938f2e9610d`。签名 IPA 已核验包含 `HydroAgentTransfers` 原生注册项，TestFlight 上传与 GitHub Release 均成功。[iOS CI](https://github.com/ynzys/HydroAgent/actions/runs/46352825648)

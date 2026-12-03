@@ -25,7 +25,7 @@ The release entries below record the source HydroAgent history. They are not Hyp
 - iOS `ios-v0.2.99` 指向 `465b3c892cd188f39c7982555fb4c9233512447f`。签名 IPA、包内配置检查、GitHub Release 和 TestFlight 上传均通过。[iOS CI](https://github.com/ynzys/HydroAgent/actions/runs/46276396078)
 - iOS App `0.2.98` 在 Swift 插件协议校验失败，未生成 IPA 或上传 TestFlight。修复使用新版本 `0.2.99`。[CI 记录](https://github.com/ynzys/HydroAgent/actions/runs/46276122012)
 - iOS App 使用独立版本标签 `ios-vX.Y.Z`；正式发布记录见 GitHub Release，IPA 同时上传至 TestFlight。
-- 当前官网版本：`0.1.8`
+- 当前官网版本：`0.1.9`
 - 标签 `v0.2.96`、`web-v0.2.96`、`android-v0.2.88` 与 `ios-v0.2.94` 已推送，但一次推送包含 4 个标签，超过 [GitHub push 事件的标签数限制](https://docs.github.com/en/webhooks/webhook-events-and-payloads#push)，因此没有触发构建或生成发布产物；本次使用新版本重新发布。
 - 发布基线提交：`5ba2cb0a2d6edf169d380f258cd33fd435c77d92`（桌面/Web `0.2.83` 发布记录已核验）。
 - Web 发布 tag：`web-v0.2.87`（提交 `5affa4cf666037cf2882f4c2401e6289088def8d`；CI run [46028119730](https://github.com/ynzys/HydroAgent/actions/runs/46028119730) 成功；前后端测试、Linux x86_64/aarch64 构建与冒烟、GitHub Release 和 OSS 清单已核验）。
@@ -80,6 +80,7 @@ The release entries below record the source HydroAgent history. They are not Hyp
 - 官网 `0.1.6`：官网桌面下载子页与安装帮助页的 HydroAgent 品牌标识可返回首页，并同步桌面 `0.2.83`；已发布官网包和 OSS 索引。
 - 官网 `0.1.7`：官网桌面下载页同步桌面 `0.2.84` 的 Windows/macOS 安装包与更新地址。
 - 官网 `0.1.8`：官网桌面下载入口改用稳定 OSS 页面，桌面发布成功后自动刷新最近三个版本。
+- 官网 `0.1.9`：移除官网首页与下载页中指向 GitHub 仓库的入口。
 - 桌面/Web `0.2.82`：新增 Qwen 实时语音输入及移动端支持；完善推理等级和 Anthropic thinking 摘要；六个内置推理模板改为可持久化定义并允许编辑；修复聊天草稿预览路径插入，并修复普通用户模型授权对配置档主模型的识别。
 - 桌面/Web `0.2.81`：新增 Agent、Skill 与 MCP 配置助手，强化资源包校验、整包更新与同名冲突处理，并支持受项目边界约束的本地包导入。
 - 桌面/Web `0.2.80`：新会话标题在创建时本地化并持久化；新增 Agent 资源管理与来源校验；改进运行取消、工作区布局和预览宽度，并统一界面图标与主题样式。

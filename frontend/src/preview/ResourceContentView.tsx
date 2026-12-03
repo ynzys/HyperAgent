@@ -25,6 +25,7 @@ type ResourceContentViewProps = {
   onOpenExternal: () => void;
   showExternalAction?: boolean;
   onWebOpenRequest?: (url: string) => void;
+  onMarkdownLink?: (href: string) => void;
 };
 
 type WebContentViewProps = {
@@ -344,7 +345,7 @@ function ImageContentView({ src, alt, fit, zoom, unavailableTitle, unavailableDe
   }} onError={() => setFailedSource(src)} /></div></div><div className="resource-image-zoom-badge" aria-label={t("preview.imageZoom")}>{Math.round(effectiveZoom * 100)}%</div></div>;
 }
 
-export function ResourceContentView({ projectId, tab, blobUrl: suppliedBlobUrl, content, loading, error, encoding, editing, imageFit = true, imageZoom = 1, onContentChange, onImageZoom, onOpenExternal, showExternalAction = true, onWebOpenRequest }: ResourceContentViewProps) {
+export function ResourceContentView({ projectId, tab, blobUrl: suppliedBlobUrl, content, loading, error, encoding, editing, imageFit = true, imageZoom = 1, onContentChange, onImageZoom, onOpenExternal, showExternalAction = true, onWebOpenRequest, onMarkdownLink }: ResourceContentViewProps) {
   const { t } = useI18n();
   const encodingNote = encoding && encoding !== "utf-8" && encoding !== "utf-8-sig" ? <p className="resource-encoding-note">{t("preview.encodingKeptOnSave", { encoding })}</p> : null;
   const wrapDocument = (body: ReactNode) => encodingNote ? <div className="resource-document">{encodingNote}{body}</div> : body;
@@ -368,6 +369,12 @@ export function ResourceContentView({ projectId, tab, blobUrl: suppliedBlobUrl, 
     if (!(event.target instanceof Element)) return;
     const link = event.target.closest<HTMLAnchorElement>("a[href]");
     if (!link) return;
+    const href = link.getAttribute("href") || "";
+    if (/\.md(?:$|[?#])/i.test(href) && !/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href)) {
+      event.preventDefault();
+      onMarkdownLink?.(href);
+      return;
+    }
     event.preventDefault();
     try {
       const url = new URL(link.href);

@@ -749,6 +749,27 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
         : (lastError as Error)?.message || "Unable to open preview path");
   }
 
+  async function openMarkdownLink(sourcePath: string, href: string) {
+    try {
+      const basePath = sourcePath.split("/").map(encodeURIComponent).join("/");
+      const target = new URL(href, `http://preview.local/${basePath}`);
+      if (target.origin !== "http://preview.local") return;
+      const relativePath = decodeURIComponent(target.pathname.slice(1));
+      if (project) {
+        try {
+          const resource = await api.resourceMetadata(project.id, relativePath);
+          await openResolvedResource(resource, false, true);
+          return;
+        } catch {
+          // Some workspace documents use project-root-relative links.
+        }
+      }
+      await openPathInPreview(href.split(/[?#]/, 1)[0]);
+    } catch {
+      onNotice(t("preview.unableLoadFile"));
+    }
+  }
+
   function openWebAtUrl(url: string, allowInitialUrl = false) {
     if (!project) return;
     pathOpenRequestVersionRef.current += 1;
@@ -1083,9 +1104,9 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
         : ownerKind === "html"
           ? <>
             <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.source === "local" ? api.localPreviewUrl(tab.path) : api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !((IS_DESKTOP_MODE || IS_WEB_MODE) && ownerWorkspace.editing)} visible={active && !((IS_DESKTOP_MODE || IS_WEB_MODE) && ownerWorkspace.editing) && open && !occluded && !renameTarget} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onNativeError={onNotice} />
-            {(IS_DESKTOP_MODE || IS_WEB_MODE) && active && ownerWorkspace.editing && tab.source !== "local" && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} encoding={ownerContent?.encoding} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} showExternalAction={!IS_WEB_MODE} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}
+            {(IS_DESKTOP_MODE || IS_WEB_MODE) && active && ownerWorkspace.editing && tab.source !== "local" && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} encoding={ownerContent?.encoding} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} showExternalAction={!IS_WEB_MODE} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} onMarkdownLink={(href) => openMarkdownLink(tab.path, href)} />}
           </>
-          : <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} blobUrl={tab.source === "local" ? api.localPreviewBlobUrl(tab.path) : undefined} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} encoding={ownerContent?.encoding} editing={(IS_DESKTOP_MODE || IS_WEB_MODE) && active && ownerWorkspace.editing && tab.source !== "local"} imageFit={ownerWorkspace.imageFits?.[tab.id] ?? true} imageZoom={ownerWorkspace.imageZooms[tab.id] || 1} onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onImageZoom={(zoom) => updateWorkspace(ownerWorkspaceKey, ownerWorkspace.projectId, (current) => ({ ...current, imageFits: { ...(current.imageFits || {}), [tab.id]: false }, imageZooms: { ...(current.imageZooms || {}), [tab.id]: Math.round(Math.min(IMAGE_ZOOM_MAX, Math.max(IMAGE_ZOOM_MIN, zoom)) * 100) / 100 } }))} showExternalAction={!IS_WEB_MODE} onOpenExternal={() => void (tab.source === "local" ? openLocalPathExternally(tab.path) : openResourceExternally(ownerWorkspace.projectId, tab.path))} onWebOpenRequest={openWebAtUrl} />}
+          : <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} blobUrl={tab.source === "local" ? api.localPreviewBlobUrl(tab.path) : undefined} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} encoding={ownerContent?.encoding} editing={(IS_DESKTOP_MODE || IS_WEB_MODE) && active && ownerWorkspace.editing && tab.source !== "local"} imageFit={ownerWorkspace.imageFits?.[tab.id] ?? true} imageZoom={ownerWorkspace.imageZooms[tab.id] || 1} onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onImageZoom={(zoom) => updateWorkspace(ownerWorkspaceKey, ownerWorkspace.projectId, (current) => ({ ...current, imageFits: { ...(current.imageFits || {}), [tab.id]: false }, imageZooms: { ...(current.imageZooms || {}), [tab.id]: Math.round(Math.min(IMAGE_ZOOM_MAX, Math.max(IMAGE_ZOOM_MIN, zoom)) * 100) / 100 } }))} showExternalAction={!IS_WEB_MODE} onOpenExternal={() => void (tab.source === "local" ? openLocalPathExternally(tab.path) : openResourceExternally(ownerWorkspace.projectId, tab.path))} onWebOpenRequest={openWebAtUrl} onMarkdownLink={(href) => openMarkdownLink(tab.path, href)} />}
     </div>;
   }));
 

@@ -106,6 +106,29 @@ describe("PreviewRail", () => {
     expect(await screen.findByRole("heading", { name: "Notes rewritten by the model" })).toBeInTheDocument();
   });
 
+  it("opens relative Markdown links in the file preview", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "resourceMetadata").mockImplementation(async (_projectId, path) => ({
+      kind: "file",
+      name: path.split("/").at(-1) || path,
+      path,
+    }));
+    vi.spyOn(api, "resourceContent").mockImplementation(async (_projectId, path) => ({
+      path,
+      name: path.split("/").at(-1) || path,
+      media_type: "text/markdown",
+      content: path === "docs/index.md" ? "[Open target](target.md)" : "# Target document",
+      revision: "1",
+    }));
+    vi.spyOn(api, "localPreviewMetadata").mockRejectedValue(new Error("Local path not found"));
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "docs/index.md", requestId: "markdown-link" }} />);
+    fireEvent.click(await screen.findByRole("link", { name: "Open target" }));
+
+    expect(await screen.findByRole("heading", { name: "Target document" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "target.md" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("opens one tab per file and routes its active actions to the resource API", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
     vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "# Notes", revision: "1" });

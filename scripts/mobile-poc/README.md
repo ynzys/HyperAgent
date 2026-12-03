@@ -113,3 +113,5 @@ iOS 使用同一 Capacitor 前端和 Bundle ID `com.hyperagent.mobile`。Xcode �
 iOS 的 Capacitor 本地来源固定为 `capacitor://localhost`。Web 后端仅在 Web 模式下允许这个精确来源，并对它签发 `SameSite=None; Secure` 会话与 CSRF Cookie。iOS 构建会将 `localhost` 和 API 主机加入 `WKAppBoundDomains`，并启用 `limitsNavigationsToAppBoundDomains`，以支持 WKWebView 向远端 API 保留会话 Cookie。TestFlight 真机验收仍需确认登录、项目加载、项目创建、外部链接、会话恢复、语音录制和附件上传。
 
 Android Release 使用 HTTPS 本地来源 `https://mobile.<API host>`，并须在后端 `HYPERAGENT_WEB_CSRF_ORIGINS` 中允许该精确来源。Android debug 构建仍根据 API 地址选择 HTTP 或 HTTPS 来源以支持模拟器、USB reverse 和 LAN 开发模式。Android WebView 使用非 HTTP(S) 自定义 scheme 可能无法在较新的 WebView 版本中正确路由。
+
+Android Release 的登录状态检查通过 `GET /api/web/v1/auth/me` 验证会话。`/health` 返回正常只证明设备能访问服务，不证明 WebView 来源通过 CORS/CSRF 校验或登录 Cookie 可用。若 App 显示“暂时无法验证登录状态”，确认 Release 包使用的 `https://mobile.<API host>` 已加入服务器 `HYPERAGENT_WEB_CSRF_ORIGINS`，并重启 `hyperagent-web.service`；可用同一 Origin 对 `/api/web/v1/auth/login` 发 OPTIONS 预检，检查返回 200 和匹配的 `Access-Control-Allow-Origin`。调试请求期间不要记录或分享会话 Cookie、CSRF token 或登录凭据。

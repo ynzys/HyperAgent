@@ -12,7 +12,26 @@ The release records below document historical HydroAgent builds. The current Hyp
 - Legacy direct APK alias: `https://hdupdate.myseek.fun/hyperagent/app/android/latest.apk`
 - Manifest: `https://hdupdate.myseek.fun/hyperagent/app/android/latest.json`
 
-Android/iOS release workflows require the repository variable `HYPERAGENT_API_URL` to point to the HyperAgent HTTPS service. Android Release uses `https://mobile.<API host>` as its local WebView origin and that exact origin must be included in the service's `HYPERAGENT_WEB_CSRF_ORIGINS`. iOS uses `capacitor://localhost`, which the backend permits for native Capacitor clients.
+Android/iOS release workflows require the repository variable `HYPERAGENT_API_URL` to point to the HyperAgent HTTPS service. For the default-port HTTPS API, Android Release uses `https://mobile.<API host>` as its local WebView origin; configure the exact origin shown in the generated `capacitor.config.json` in the service's `HYPERAGENT_WEB_CSRF_ORIGINS`. iOS uses `capacitor://localhost`, which the backend permits for native Capacitor clients.
+
+For the production service `https://ha.myseek.fun`, the Android Release WebView origin is `https://mobile.ha.myseek.fun`. Add that exact origin to `/etc/hyperagent-web/web.env` on the server:
+
+```env
+HYPERAGENT_WEB_CSRF_ORIGINS=https://mobile.ha.myseek.fun
+```
+
+If the variable already contains origins, append this origin with a comma and keep the existing entries. Then restart `hyperagent-web.service`. The application reads this setting for both CSRF origin validation and CORS, so the Nginx proxy does not need a separate `Access-Control-Allow-Origin` override. `HYPERAGENT_ALLOWED_HOSTS` validates the API request's Host, which remains `ha.myseek.fun`, so the Android WebView origin does not need to be added there. When reinstalling or upgrading the Linux Web package, the installer also accepts `HYPERAGENT_WEB_CSRF_ORIGINS` and writes it to `web.env`. Pass the complete desired comma-separated value because the installer replaces the configured value.
+
+Verify the production CORS preflight from any machine that can reach the service:
+
+```bash
+curl -i -X OPTIONS 'https://ha.myseek.fun/api/web/v1/auth/login' \
+  -H 'Origin: https://mobile.ha.myseek.fun' \
+  -H 'Access-Control-Request-Method: POST' \
+  -H 'Access-Control-Request-Headers: content-type,x-hyperagent-csrf'
+```
+
+The response should be `200` and include `Access-Control-Allow-Origin: https://mobile.ha.myseek.fun`.
 
 ## Signing Setup
 
@@ -28,6 +47,10 @@ The workflow fails before building if any signing secret is missing. Keep the sa
 The USB-installed package created during setup is debug-signed. It cannot be upgraded in place with the formal release key. Before installing the first release, uninstall that debug build once; this clears local preferences and login state, while server-side projects and messages remain intact. Later release-signed versions can upgrade in place.
 
 ## Release
+
+HyperAgent Android `0.2.95` is the current release. The signed APK, GitHub Release, and OSS download manifest were verified. Android Release uses the HTTPS WebView origin described above. See the release record and SHA-256 in [`VERSIONING.md`](VERSIONING.md).
+
+Android `0.2.94` was built and published successfully, but its Android WebView used the nonstandard `capacitor://localhost` scheme. Capacitor 8.6 warns that non-HTTP(S) schemes can break URL routing on Android WebView 117 and later. Use `0.2.95` or later for Android testing.
 
 Android `0.2.87` is published from commit `155b10f03af7bb09c65e714293dae4e9a6593423`; CI run [46021628178](https://github.com/ynzys/HydroAgent/actions/runs/46021628178) succeeded, including APK signature verification, GitHub Release publication, and OSS upload. APK SHA-256: `611f8733b14395c4b9edbbdff51392bc051fe98bcb75e9f96574ad2413ebf7c5`.
 

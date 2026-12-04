@@ -18,19 +18,26 @@ export type UpdateReadyState = {
 
 export function useUpdateReadyReload(): {
   ready: UpdateReadyState;
+  refresh: () => Promise<void>;
   restart: () => Promise<void>;
 } {
   const [update, setUpdate] = useState<UpdateDownloadedEvent | null>(null);
+
+  async function refresh() {
+    try {
+      const pending = await getPendingUpdate();
+      if (pending) clearUpdateProgress();
+      setUpdate(pending);
+    } catch {
+      // The download completion event remains the primary ready-state signal.
+    }
+  }
 
   useEffect(() => {
     if (!UPDATES_ENABLED || !isTauri()) return;
     let disposed = false;
     let unlisten: (() => void) | null = null;
-    void getPendingUpdate().then((pending) => {
-      if (disposed) return;
-      if (pending) clearUpdateProgress();
-      setUpdate(pending);
-    }).catch(() => {});
+    void refresh();
     void onUpdateDownloaded((payload) => {
       if (disposed) return;
       clearUpdateProgress();
@@ -75,5 +82,5 @@ export function useUpdateReadyReload(): {
     }
   }
 
-  return { ready: { ready: update !== null, update }, restart };
+  return { ready: { ready: update !== null, update }, refresh, restart };
 }

@@ -164,6 +164,25 @@ describe("update ready state", () => {
     expect(nativeUpdate.relaunch).toHaveBeenCalledTimes(1);
   });
 
+  it("shows the restart action after download when the completion event is missed", async () => {
+    nativeUpdate.invoke.mockImplementation((command: string) => {
+      if (command === "get_pending_update") {
+        return Promise.resolve(nativeUpdate.invoke.mock.calls.filter(([name]) => name === "get_pending_update").length > 1
+          ? { version: "0.2.23", body: null }
+          : null);
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<UpdateSettings
+      initialUpdate={{ available: true, version: "0.2.23", currentVersion: "0.2.22", body: null }}
+    />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Install update" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Update downloaded (0.2.23)");
+    expect(screen.getByRole("button", { name: "Restart to finish" })).toBeInTheDocument();
+  });
+
   it("does not show an install error when the app exits during the updater command", async () => {
     nativeUpdate.invoke.mockImplementation((command: string) => {
       if (command === "get_pending_update") {

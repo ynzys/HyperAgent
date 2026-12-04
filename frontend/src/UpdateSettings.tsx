@@ -156,9 +156,9 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
 
   async function installUpdateAndRelaunch() {
     if (!update) return;
-    // Start the download in the background. It keeps running even if the user
-    // leaves this page; completion is surfaced via the update-downloaded event
-    // which App.tsx listens for to install and relaunch.
+    // The completed-download event updates the ready state. Re-read the
+    // persisted pending update after the command too, so a missed event cannot
+    // leave the page showing a completed download without a restart action.
     setInstalling(true);
     setError(null);
     setProgress(null);
@@ -169,6 +169,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
         // Storage is best-effort.
       }
       await downloadUpdate(updateUrl);
+      await updateReady.refresh();
     } catch (reason) {
       try {
         window.localStorage.removeItem(UPDATE_INSTALLING_KEY);

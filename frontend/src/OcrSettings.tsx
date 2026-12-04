@@ -3,6 +3,7 @@ import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { api, OcrProfile, OcrProfileInput } from "./api";
 import { useI18n } from "./i18n";
 import { IS_WEB_MODE } from "./product";
+import { writeClipboardText } from "./clipboard";
 
 const EMPTY_PROFILE: OcrProfileInput = {
   name: "Qwen3.5 OCR",
@@ -106,7 +107,7 @@ export function OcrSettings() {
     if (!apiKey) return;
     try {
       const value = apiKeyMasked && draft.id ? (await api.ocrProfileApiKey(draft.id)).api_key : apiKey;
-      await navigator.clipboard.writeText(value);
+      await writeClipboardText(value);
       setApiKeyCopied(true);
       window.setTimeout(() => setApiKeyCopied(false), 2000);
     } catch (reason) {

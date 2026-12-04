@@ -24,6 +24,7 @@ import { ModelConfigurationTemplateManager } from "./ModelConfigurationTemplateM
 import { isValidReasoningLevels, loadReasoningTemplates, ReasoningTemplateManager, type ReasoningTemplate } from "./ReasoningTemplateManager";
 import { toModelConfigurationTemplate, toModelConfigurationTemplateRecord, type ModelConfigurationTemplate } from "./model-templates";
 import { IS_WEB_MODE } from "./product";
+import { writeClipboardText } from "./clipboard";
 import { localeLabels, type LocalePreference, type MessageKey, SUPPORTED_LOCALES, useI18n } from "./i18n";
 import type { UpdateCheckInfo } from "./useStartupUpdateCheck";
 import "./Settings.css";
@@ -935,7 +936,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         const result = await api.profileApiKey(selected.id);
         keyToCopy = result.api_key;
       }
-      await navigator.clipboard.writeText(keyToCopy);
+      await writeClipboardText(keyToCopy);
       setApiKeyCopied(true);
       setTimeout(() => setApiKeyCopied(false), 2000);
     } catch (reason) {
@@ -1020,7 +1021,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       if (tavilyApiKeyMasked) {
         keyToCopy = (await api.tavilyApiKey()).api_key;
       }
-      await navigator.clipboard.writeText(keyToCopy);
+      await writeClipboardText(keyToCopy);
       setTavilyApiKeyCopied(true);
       setTimeout(() => setTavilyApiKeyCopied(false), 2000);
     } catch (reason) {
@@ -1064,7 +1065,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     if (!deepseekApiKey) return;
     try {
       const keyToCopy = deepseekApiKeyMasked ? (await api.deepseekApiKey()).api_key : deepseekApiKey;
-      await navigator.clipboard.writeText(keyToCopy);
+      await writeClipboardText(keyToCopy);
       setDeepseekApiKeyCopied(true);
       setTimeout(() => setDeepseekApiKeyCopied(false), 2000);
     } catch (reason) {
@@ -1314,7 +1315,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       const value = Object.hasOwn(revealedEnvironmentValues, name)
         ? revealedEnvironmentValues[name]
         : (await api.environmentVariableValue(name)).value;
-      await navigator.clipboard.writeText(value);
+      await writeClipboardText(value);
       setEnvironmentValueCopied(name);
       setTimeout(() => setEnvironmentValueCopied((current) => current === name ? null : current), 2000);
     } catch {

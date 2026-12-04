@@ -130,32 +130,16 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   z-index: 90;
   display: grid;
   place-items: center;
-  background: color-mix(in srgb, var(--canvas) 88%, transparent);
+  background: var(--canvas);
   color: var(--text-strong);
+}
+
+.runtime-startup.shell {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .runtime-startup.workspace-restoring {
   background: var(--canvas);
-}
-
-.runtime-startup.workspace-restoring[data-theme="light"] {
-  --canvas: #fafbfa;
-  --surface-elevated: #ffffff;
-  --text-strong: #1d211e;
-  --border: #dfe3de;
-  --border-control: #c9d0c7;
-  --accent: #4b7724;
-  --shadow: rgb(0 0 0 / 12%);
-}
-
-.runtime-startup.workspace-restoring[data-theme="dark"] {
-  --canvas: #111311;
-  --surface-elevated: #1f251e;
-  --text-strong: #f4f4f5;
-  --border: #35373e;
-  --border-control: #393c45;
-  --accent: #b6e85b;
-  --shadow: rgb(0 0 0 / 53%);
 }
 
 .runtime-startup-card {
@@ -169,6 +153,11 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   border-radius: var(--radius-lg);
   background: var(--surface-elevated);
   box-shadow: 0 12px 30px var(--shadow);
+}
+
+.runtime-startup-error {
+  grid-template-columns: 1fr;
+  justify-items: start;
 }
 
 .runtime-startup-spinner {

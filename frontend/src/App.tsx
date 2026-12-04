@@ -190,6 +190,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const [messageImagePreview, setMessageImagePreview] = useState<(MessageImagePreview & { conversationId: string }) | null>(null);
   const [previewOpenRequest, setPreviewOpenRequest] = useState<(PreviewOpenRequest & { conversationId: string }) | null>(null);
   const [runtimeReady, setRuntimeReady] = useState(false);
+  const [startupComplete, setStartupComplete] = useState(false);
+  const [startupError, setStartupError] = useState<string | null>(null);
   const [modelSetupPromptOpen, setModelSetupPromptOpen] = useState(false);
   const [imBindingsByConversation, setImBindingsByConversation] = useState<Record<string, ImBinding[]>>({});
   const imBindingRevisionsRef = useRef<Record<string, number>>({});
@@ -775,12 +777,13 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   }, [layoutPrefs]);
 
   async function bootstrap() {
+    setStartupError(null);
     try {
       if (isTauri()) await api.waitForRuntime();
-      setRuntimeReady(true);
       const [savedProjects, savedProfiles] = await Promise.all([api.projects(), api.profiles()]);
       dispatch({ type: "SET", key: "projects", value: savedProjects });
       dispatch({ type: "SET", key: "profiles", value: savedProfiles });
+      setRuntimeReady(true);
       if (savedProfiles.length === 0 && (!IS_WEB_MODE || webAccount?.role === "admin")) {
         setModelSetupPromptOpen(true);
       }
@@ -794,15 +797,36 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
           if (availableConversation) {
             await workspace.expandProject(owner, true, conversations);
             await selectConversation(availableConversation.id, owner);
+            setStartupComplete(true);
             return;
           }
         } catch {
           // An unavailable remembered conversation should not block workspace startup.
         }
       }
-      if (savedProjects[0]) await activateProjectDraft(savedProjects[0]);
+      const activeProjects = savedProjects.filter((project) => !project.archived && !project.removed);
+      if (isTauri() && (!lastConversation || !owner)) {
+        const conversationsByProject = await Promise.all(activeProjects.map(async (project) => ({
+          project,
+          conversations: await api.conversations(project.id, "active"),
+        })));
+        const latest = conversationsByProject
+          .flatMap(({ project, conversations }) => conversations
+            .filter((conversation) => conversation.lifecycle_state === "active")
+            .map((conversation) => ({ project, conversation })))
+          .sort((left, right) => right.conversation.updated_at.localeCompare(left.conversation.updated_at))[0];
+        if (latest) {
+          await workspace.expandProject(latest.project, true, conversationsByProject.find(({ project }) => project.id === latest.project.id)?.conversations);
+          await selectConversation(latest.conversation.id, latest.project);
+          setStartupComplete(true);
+          return;
+        }
+      }
+      const firstProject = activeProjects[0];
+      if (firstProject) await activateProjectDraft(firstProject);
+      setStartupComplete(true);
     } catch (error) {
-      setRuntimeReady(true);
+      setStartupError((error as Error).message);
       dispatch({ type: "SET", key: "notice", value: t("chat.localRuntimeUnavailable", { message: (error as Error).message }) });
     } finally {
       if (IS_WEB_MODE) setWorkspaceInitialized(true);
@@ -1392,8 +1416,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   }
 
   return <>
-    {((IS_WEB_MODE && !workspaceInitialized) || (isTauri() && !runtimeReady)) && <div className={`runtime-startup${IS_WEB_MODE ? " workspace-restoring" : ""}`} data-theme={resolvedTheme} role="status" aria-live="polite" aria-busy="true"><div className="runtime-startup-card"><span className="runtime-startup-spinner" aria-hidden="true" /><strong>{t(IS_WEB_MODE ? "chat.restoringWorkspace" : "chat.startingRuntime")}</strong><div className="runtime-startup-progress" aria-hidden="true"><span /></div></div></div>}
-    <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} data-accent={state.accent} hidden={state.showSettings} aria-hidden={state.showSettings || (IS_WEB_MODE && !workspaceInitialized) || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
+    {((IS_WEB_MODE && !workspaceInitialized) || (isTauri() && !startupComplete)) && <div className={`runtime-startup shell${IS_WEB_MODE ? " workspace-restoring" : ""}`} data-theme={resolvedTheme} data-accent={state.accent} role={startupError ? "alert" : "status"} aria-live="polite" aria-busy={!startupError}><div className={`runtime-startup-card${startupError ? " runtime-startup-error" : ""}`}>{!startupError && <><span className="runtime-startup-spinner" aria-hidden="true" /><strong>{t(IS_WEB_MODE ? "chat.restoringWorkspace" : "chat.startingRuntime")}</strong><div className="runtime-startup-progress" aria-hidden="true"><span /></div></>}{startupError && <><strong>{t("chat.localRuntimeUnavailable", { message: startupError })}</strong><button type="button" className="primary" onClick={() => void bootstrap()}>{t("mobile.retryConnection")}</button></>}</div></div>}
+    <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings || (isTauri() && !startupComplete) ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} data-accent={state.accent} hidden={state.showSettings || (isTauri() && !startupComplete)} aria-hidden={state.showSettings || (IS_WEB_MODE && !workspaceInitialized) || (isTauri() && !startupComplete) || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
     {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} showProjectTree={state.projects.length > 0} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={requestOpenProject} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onLogout={IS_WEB_MODE && webAccount ? () => void logoutWebAccount() : undefined} onReload={() => window.location.reload()} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
       <WorkspaceProjectList

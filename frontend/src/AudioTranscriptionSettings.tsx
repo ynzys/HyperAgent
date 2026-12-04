@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { api, AudioTranscriptionProfile, AudioTranscriptionProfileInput, RealtimeSpeechProfile, RealtimeSpeechProfileInput } from "./api";
 import { useI18n } from "./i18n";
@@ -39,6 +39,8 @@ function RealtimeSpeechSettings() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [savedFeedback, setSavedFeedback] = useState(false);
+  const savedFeedbackTimer = useRef<number | null>(null);
 
   useEffect(() => {
     void api.realtimeSpeechProfile().then((saved) => {
@@ -50,6 +52,10 @@ function RealtimeSpeechSettings() {
       setAudioChunkSizeSamples(saved.audio_chunk_size_samples ?? 4096);
       setIsActive(saved.is_active);
     }).catch((reason) => setError((reason as Error).message)).finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => () => {
+    if (savedFeedbackTimer.current !== null) window.clearTimeout(savedFeedbackTimer.current);
   }, []);
 
   function beginRealtimeApiKeyEdit() {
@@ -99,6 +105,8 @@ function RealtimeSpeechSettings() {
     event.preventDefault();
     setSaving(true);
     setError(null);
+    setSavedFeedback(false);
+    if (savedFeedbackTimer.current !== null) window.clearTimeout(savedFeedbackTimer.current);
     const input: RealtimeSpeechProfileInput = {
       provider: "qianwen_cloud", model: "qwen3-asr-flash-realtime", region, is_active: isActive,
       vad_silence_duration_ms: vadSilenceDurationMs,
@@ -113,6 +121,11 @@ function RealtimeSpeechSettings() {
       setApiKeyVisible(false);
       setVadSilenceDurationMs(saved.vad_silence_duration_ms ?? 800);
       setAudioChunkSizeSamples(saved.audio_chunk_size_samples ?? 4096);
+      setSavedFeedback(true);
+      savedFeedbackTimer.current = window.setTimeout(() => {
+        setSavedFeedback(false);
+        savedFeedbackTimer.current = null;
+      }, 3000);
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -142,6 +155,7 @@ function RealtimeSpeechSettings() {
       <label className="realtime-speech-active"><input type="checkbox" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />{t("settings.realtimeSpeechEnable")}</label>
       {profile?.is_active && <p className="secret-note">{t("settings.realtimeSpeechEnabled")}</p>}
       {error && <div className="form-error" role="alert">{error}</div>}
+      {savedFeedback && <div className="settings-action-feedback" role="status" aria-live="polite"><Check size={16} aria-hidden="true" /><span>{t("settings.saved")}</span></div>}
       <footer className="settings-save-footer"><button className="primary" disabled={saving || loading || (isActive && !profile?.api_key_configured && !apiKey.trim())}>{saving ? t("common.saving") : t("settings.saveConfiguration")}</button></footer>
     </form>;
 }

@@ -180,6 +180,7 @@ describe("Web attachment API key controls", () => {
       vad_silence_duration_ms: 1200, is_active: false,
       audio_chunk_size_samples: 2048,
     }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
 
     fireEvent.focus(realtimeKey);
     fireEvent.change(realtimeKey, { target: { value: "replacement-secret" } });

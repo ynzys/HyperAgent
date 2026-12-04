@@ -14,9 +14,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 - 发布 HyperAgent Android 独立签名 APK，使用专用 Android Release 签名密钥。
 
-## [0.2.106] - 2026-12-03（HyperAgent Web 模式修复）
+## [0.2.106] - 2026-12-04（HyperAgent Web 与 macOS Apple Silicon）
 
 - 修正 Web 前端构建模式变量名，使 Linux Web 安装包显示账号登录界面并使用 Web API。
+- 发布 macOS Apple Silicon 桌面版，包含 macOS 剪贴板修复与启动遮罩调整。
+- 修复 Markdown 预览中的相对 `.md` 链接被当作网站路由打开的问题。
 
 ## [0.2.105] - 2026-12-02（HyperAgent 首发）
 

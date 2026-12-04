@@ -428,6 +428,19 @@ class Store:
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS image_generation_profiles (
+              id TEXT PRIMARY KEY,
+              provider TEXT NOT NULL CHECK (provider IN ('google', 'qianwen_cloud', 'bytedance')),
+              name TEXT NOT NULL,
+              base_url TEXT NOT NULL,
+              model TEXT NOT NULL,
+              api_key_env TEXT NOT NULL,
+              transport_mode TEXT NOT NULL DEFAULT 'system' CHECK (transport_mode IN ('system', 'direct', 'proxy')),
+              proxy_url TEXT NOT NULL DEFAULT '',
+              is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS runs (
               id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
               trigger_message_id TEXT NOT NULL REFERENCES messages(id), sequence INTEGER NOT NULL,
@@ -635,6 +648,7 @@ class Store:
         if version < 26:
             self._ensure_video_understanding_profiles_table()
         self._ensure_ocr_profiles_table()
+        self._ensure_image_generation_profiles_table()
         self._ensure_realtime_speech_profile_columns()
         if version < 30:
             self._migrate_conversation_permission_policies()
@@ -1336,6 +1350,19 @@ class Store:
             """CREATE TABLE IF NOT EXISTS ocr_profiles (
               id TEXT PRIMARY KEY, name TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,
               api_key_env TEXT NOT NULL, is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            )"""
+        )
+
+    def _ensure_image_generation_profiles_table(self) -> None:
+        self.conn.execute(
+            """CREATE TABLE IF NOT EXISTS image_generation_profiles (
+              id TEXT PRIMARY KEY, provider TEXT NOT NULL CHECK (provider IN ('google', 'qianwen_cloud', 'bytedance')),
+              name TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,
+              api_key_env TEXT NOT NULL, transport_mode TEXT NOT NULL DEFAULT 'system'
+                CHECK (transport_mode IN ('system', 'direct', 'proxy')),
+              proxy_url TEXT NOT NULL DEFAULT '',
+              is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
               created_at TEXT NOT NULL, updated_at TEXT NOT NULL
             )"""
         )
@@ -2682,6 +2709,97 @@ class Store:
                 if replacement:
                     conn.execute("UPDATE ocr_profiles SET is_active = 1 WHERE id = ?", (replacement["id"],))
         return profile
+
+    def ensure_default_image_generation_profile(self) -> dict[str, Any]:
+        from .image_generation import (
+            GOOGLE_IMAGE_API_KEY_ENV,
+            GOOGLE_IMAGE_DEFAULT_BASE_URL,
+            GOOGLE_IMAGE_DEFAULT_MODEL,
+            GOOGLE_IMAGE_PROFILE_ID,
+        )
+
+        profile_id = GOOGLE_IMAGE_PROFILE_ID
+        try:
+            return self.image_generation_profile(profile_id)
+        except KeyError:
+            self.save_image_generation_profile({
+                "id": profile_id,
+                "provider": "google",
+                "name": "Google Gemini Image",
+                "base_url": GOOGLE_IMAGE_DEFAULT_BASE_URL,
+                "model": GOOGLE_IMAGE_DEFAULT_MODEL,
+                "api_key_env": GOOGLE_IMAGE_API_KEY_ENV,
+                "transport_mode": "system",
+                "proxy_url": "",
+                "is_active": False,
+            })
+            return self.image_generation_profile(profile_id)
+
+    def image_generation_profile(self, profile_id: str) -> dict[str, Any]:
+        row = self.conn.execute("SELECT * FROM image_generation_profiles WHERE id = ?", (profile_id,)).fetchone()
+        if not row:
+            raise KeyError("Image-generation profile not found")
+        return dict(row)
+
+    def active_image_generation_profile(self) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT * FROM image_generation_profiles WHERE is_active = 1 ORDER BY updated_at DESC LIMIT 1"
+        ).fetchone()
+        return dict(row) if row else None
+
+    def save_image_generation_profile(self, data: dict[str, Any]) -> dict[str, Any]:
+        from urllib.parse import urlsplit
+
+        from .image_generation import GOOGLE_IMAGE_API_KEY_ENV, GOOGLE_IMAGE_PROFILE_ID
+        from .models import normalize_transport_settings
+
+        profile_id = str(data.get("id") or GOOGLE_IMAGE_PROFILE_ID).strip()
+        provider = str(data.get("provider") or "google").strip().lower()
+        name, base_url, model = (str(data.get(key, "")).strip() for key in ("name", "base_url", "model"))
+        api_key_env = str(data.get("api_key_env") or GOOGLE_IMAGE_API_KEY_ENV).strip()
+        try:
+            transport_mode, proxy_url = normalize_transport_settings(
+                data.get("transport_mode", "system"), data.get("proxy_url", "")
+            )
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
+        parsed_base_url = urlsplit(base_url)
+        if provider != "google":
+            raise ValueError("Only Google image-generation profiles are supported in this release")
+        if profile_id != GOOGLE_IMAGE_PROFILE_ID:
+            raise ValueError("The Google image-generation profile ID is fixed")
+        if (
+            not name
+            or not model
+            or not parsed_base_url.netloc
+            or parsed_base_url.scheme not in {"http", "https"}
+            or parsed_base_url.username is not None
+            or parsed_base_url.password is not None
+            or parsed_base_url.query
+            or parsed_base_url.fragment
+        ):
+            raise ValueError("Image-generation profile requires a name, model, and absolute HTTP(S) endpoint")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", api_key_env):
+            raise ValueError("API key environment variable must be an environment-variable name")
+        timestamp = now()
+        is_active = bool(data.get("is_active"))
+        with self.transaction() as conn:
+            if is_active:
+                conn.execute("UPDATE image_generation_profiles SET is_active = 0, updated_at = ?", (timestamp,))
+            existing = conn.execute("SELECT created_at FROM image_generation_profiles WHERE id = ?", (profile_id,)).fetchone()
+            conn.execute(
+                """INSERT INTO image_generation_profiles
+                   (id, provider, name, base_url, model, api_key_env, transport_mode, proxy_url,
+                    is_active, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET provider=excluded.provider, name=excluded.name,
+                   base_url=excluded.base_url, model=excluded.model, api_key_env=excluded.api_key_env,
+                   transport_mode=excluded.transport_mode, proxy_url=excluded.proxy_url,
+                   is_active=excluded.is_active, updated_at=excluded.updated_at""",
+                (profile_id, provider, name, base_url.rstrip("/"), model, api_key_env,
+                 transport_mode.value, proxy_url, int(is_active), existing["created_at"] if existing else timestamp, timestamp),
+            )
+        return self.image_generation_profile(profile_id)
 
     def attachment_extraction_storage_keys_for_conversation(self, conversation_id: str) -> list[str]:
         return [

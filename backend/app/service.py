@@ -22,6 +22,7 @@ from .conversation_history import (
 )
 from .attachments.service import AttachmentService
 from .attachments.tools import ATTACHMENT_CAPABILITY, create_attachment_tool_bundle
+from .image_generation import IMAGE_GENERATION_CAPABILITY, create_image_generation_tool_bundle
 from .attachments.vision import attachment_marker
 from .agents import AgentManager, AgentProfile
 from pydantic import ValidationError
@@ -141,6 +142,11 @@ class RuntimeService:
                 )
         if ATTACHMENT_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(ATTACHMENT_CAPABILITY, create_attachment_tool_bundle)
+        if IMAGE_GENERATION_CAPABILITY not in self.builtin_tool_catalog.capabilities:
+            self.builtin_tool_catalog.register(
+                IMAGE_GENERATION_CAPABILITY,
+                lambda **kwargs: create_image_generation_tool_bundle(store=self.store, **kwargs),
+            )
         self.store.sanitize_model_profile_env_names()
         self.store.redact_legacy_model_key_references()
         self.store.interrupt_incomplete_runs()

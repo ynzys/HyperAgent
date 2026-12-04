@@ -298,6 +298,21 @@
   gap: 13px;
 }
 
+.image-generation-form .settings-toggle:focus-visible,
+.image-generation-form .settings-save-footer button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.image-generation-form .settings-save-footer button {
+  min-height: var(--control-height);
+}
+
+.image-generation-form .settings-save-footer button:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+
 .profile-config-tabs {
   display: inline-flex;
   width: fit-content;
@@ -419,6 +434,16 @@
 
 .api-key-control button:nth-last-child(2) {
   right: 39px;
+}
+
+.api-key-control button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.api-key-control button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .api-key-control.has-clear-action button:nth-last-child(3) {

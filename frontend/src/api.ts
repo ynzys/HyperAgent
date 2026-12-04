@@ -243,6 +243,33 @@ export type VideoUnderstandingProfileInput = {
 };
 export type OcrProfile = VideoUnderstandingProfile;
 export type OcrProfileInput = VideoUnderstandingProfileInput;
+export type ImageGenerationSettings = {
+  id: string;
+  provider: "google";
+  name: string;
+  base_url: string;
+  model: string;
+  api_key_env: string;
+  transport_mode: TransportMode;
+  proxy_url: string;
+  is_active: boolean;
+  api_key_configured: boolean;
+  api_key_length: number;
+  created_at: string;
+  updated_at: string;
+};
+export type ImageGenerationSettingsInput = {
+  id: string;
+  provider: "google";
+  name: string;
+  base_url: string;
+  model: string;
+  transport_mode: TransportMode;
+  proxy_url: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+  is_active: boolean;
+};
 export type ImMessageSource = {
   provider: ImProvider;
   subject_type: "direct" | "group";
@@ -1132,7 +1159,7 @@ function adminActionFeedbackKind(path: string, method: string, surface: "desktop
     ? route.startsWith("/admin/") || route.startsWith("/auth/admin/")
     : surface === "web-catalog"
       ? route.startsWith("/admin/") || route === "/models" || (/^\/models\/[^/]+(?:\/default|\/parameters|\/capabilities(?:\/auto)?)?$/.test(route) && !/^\/models\/(?:preview|detect-protocol)$/.test(route)) || route === "/context-settings" || route === "/schedules" || /^\/schedules\/[^/]+$/.test(route) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route)
-      : (/^\/(?:model-profiles|context-settings|application-settings|web-settings|publication-settings|environment-settings|audio-transcription-profiles|video-understanding-profiles|ocr-profiles|schedules|im\/channels|skills|agents|mcp)(?:\/|$)/.test(route) && !/^\/(?:model-profiles\/models\/(?:preview|detect-protocol)|skills\/choose-directory|agents\/choose-directory|mcp\/choose-file)$/.test(route)) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route);
+      : (/^\/(?:model-profiles|context-settings|application-settings|web-settings|publication-settings|environment-settings|audio-transcription-profiles|video-understanding-profiles|ocr-profiles|image-generation-settings|schedules|im\/channels|skills|agents|mcp)(?:\/|$)/.test(route) && !/^\/(?:model-profiles\/models\/(?:preview|detect-protocol)|skills\/choose-directory|agents\/choose-directory|mcp\/choose-file)$/.test(route)) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route);
   if (!adminRoute) return null;
   if (method === "PUT" || method === "PATCH") return "saved";
   if (method === "DELETE") return "deleted";
@@ -1679,6 +1706,15 @@ export const api = {
     ? webCatalogRequest<{ ok: boolean }>(`/admin/settings/ocr-profiles/${encodeURIComponent(id)}`, { method: "DELETE" })
     : request<{ ok: boolean }>(`/ocr-profiles/${encodeURIComponent(id)}`, { method: "DELETE" }),
   ocrProfileApiKey: (id: string) => IS_WEB_MODE ? webCatalogRequest<{ api_key: string }>(`/admin/settings/ocr-profiles/${encodeURIComponent(id)}/api-key`, { cache: "no-store" }) : request<{ api_key: string }>(`/ocr-profiles/${encodeURIComponent(id)}/api-key`, undefined, false, true),
+  imageGenerationSettings: () => IS_WEB_MODE
+    ? webCatalogRequest<ImageGenerationSettings>("/admin/settings/image-generation")
+    : request<ImageGenerationSettings>("/image-generation-settings"),
+  saveImageGenerationSettings: (settings: ImageGenerationSettingsInput) => IS_WEB_MODE
+    ? webCatalogRequest<ImageGenerationSettings>("/admin/settings/image-generation", { method: "PUT", body: JSON.stringify(settings) })
+    : request<ImageGenerationSettings>("/image-generation-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
+  imageGenerationApiKey: () => IS_WEB_MODE
+    ? webCatalogRequest<{ api_key: string }>("/admin/settings/image-generation/api-key", { cache: "no-store" })
+    : request<{ api_key: string }>("/image-generation-settings/api-key", undefined, false, true),
   waitForRuntime,
   projects: async (state: ProjectListState = "active") => IS_WEB_MODE
     ? (await webCatalogRequest<{ items: WebProjectSummary[] }>(`/projects?state=${state}`)).items.map(webProjectAsDesktopProject)

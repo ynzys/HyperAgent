@@ -347,6 +347,15 @@ def test_builtin_capability_builder_declares_resource_tools_and_authoring_skill(
     assert "do not list or read distribution Agents" in profile.instructions
 
 
+def test_builtin_image_creator_declares_the_image_generation_tool(tmp_path: Path):
+    distribution_root = Path(__file__).parents[1] / "app" / "agents"
+    profile = AgentManager(tmp_path / "data", distribution_root).resolve("image-creator")
+
+    assert profile.builtin_capability_refs == ("builtin:image-generation",)
+    assert profile.native_tool_allowlist == ()
+    assert "call `generate_image` once" in profile.instructions
+
+
 def test_v2_manifest_separates_native_external_and_bundled_resources(tmp_path: Path):
     distribution_root = tmp_path / "distribution"
     directory = distribution_root / "portable-research"

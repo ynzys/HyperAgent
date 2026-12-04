@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .web_access import DEEPSEEK_API_KEY_ENV, TAVILY_API_KEY_ENV
+from .image_generation_settings import register_web_image_generation_routes
 
 
 def agent_use_catalog(
@@ -44,6 +45,13 @@ def register_web_settings_extensions(
     router: APIRouter, *, identity, runtime, env, skills, mcp,
     require_account: Callable, require_admin: Callable, require_project: Callable,
 ) -> None:
+    register_web_image_generation_routes(
+        router,
+        runtime_store=runtime,
+        env_store=env,
+        require_admin=require_admin,
+    )
+
     async def use_project(request: Request, project_id: str | None):
         account = await require_account(request)
         if account.role != "admin":

@@ -51,6 +51,8 @@ it("starts and stops live speech from the composer microphone button", async () 
   }
 
   render(<Draft />);
+  expect(screen.getByRole("textbox")).toHaveAttribute("placeholder", "Ask about this project... (hold Ctrl+Shift to speak)");
+  expect(screen.getByRole("button", { name: "Start live voice input" })).toHaveAttribute("title", "Click the microphone to start or finish live dictation, or focus the input and hold Ctrl+Shift; release either key to finish.");
   fireEvent.click(screen.getByRole("button", { name: "Start live voice input" }));
   await waitFor(() => expect(startRealtimeSpeech).toHaveBeenCalledWith("chat-1", expect.any(Object), expect.any(AbortSignal)));
   fireEvent.click(await screen.findByRole("button", { name: "Stop live voice input" }));

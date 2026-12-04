@@ -25,13 +25,14 @@ export function RealtimeVoiceButton({ phase, disabled = false, unavailable = fal
       ? active ? "chat.realtimeVoiceRelease" : "chat.realtimeVoiceHold"
       : active ? "chat.realtimeVoiceStop" : "chat.realtimeVoiceStart";
   const label = t(labelKey);
+  const title = holdToTalk ? label : t("chat.realtimeVoiceShortcutHint");
   return <button
     type="button"
     className={`composer-btn voice-record-button realtime-voice-button${className ? ` ${className}` : ""}${phase === "recording" ? " recording" : ""}`}
     aria-label={label}
     aria-pressed={active}
     aria-busy={busy}
-    title={label}
+    title={title}
     disabled={disabled || (busy && !holdToTalk)}
     onPointerDown={holdToTalk ? (event) => {
       if (disabled || event.button !== 0 || event.isPrimary === false || pointerId.current !== null) return;

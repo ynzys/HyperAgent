@@ -40,20 +40,6 @@
   color: var(--text-strong);
 }
 
-.rail-head {
-  flex: 0 0 auto;
-  height: 48px;
-  padding: 0 13px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--text-muted);
-  font-size: var(--font-size-meta);
-  font-weight: 600;
-  letter-spacing: .04em;
-}
-
-.rail-head button,
 .rail-footer button {
   border: 0;
   background: transparent;
@@ -62,39 +48,7 @@
   font-size: var(--font-size-control);
 }
 
-.rail-head button:hover,
 .rail-footer button:hover { color: var(--text-link-hover); }
-
-.rail-tools {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.rail-tools > button {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  display: inline-grid;
-  place-items: center;
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs);
-}
-
-.rail-tools > button:hover:not(:disabled) {
-  border-color: var(--border-control);
-  background: var(--surface-hover);
-}
-
-.rail-tools > button.active {
-  background: var(--surface-selected);
-  color: var(--text-strong);
-}
-
-.rail-tools > button:disabled {
-  color: var(--text-disabled);
-  cursor: not-allowed;
-}
 
 .project-list {
   flex: 1 1 auto;
@@ -325,7 +279,23 @@
 .workspace-label { flex: 0 0 auto; padding: 0 13px 10px; border-bottom: 1px solid var(--border-subtle); color: var(--text-control); font-size: var(--font-size-help); font-weight: 600; }
 
 .project-chat-group .conversation-row { margin: 1px 0; }
-.chat-navigation-head { flex: 0 0 auto; height: 39px; padding: 0 13px; display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--border-subtle); color: var(--text-muted); font-size: var(--font-size-meta); font-weight: 600; letter-spacing: .04em; }
+.chat-navigation-head { flex: 0 0 auto; min-height: 39px; padding: 0 13px; display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: var(--font-size-meta); font-weight: 600; letter-spacing: .04em; }
+.chat-navigation-head > span { flex: 0 0 auto; }
+.project-header-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.project-open-button { width: 28px; height: 28px; padding: 0; display: inline-grid; flex: 0 0 auto; place-items: center; border: 1px solid transparent; border-radius: var(--radius-xs); background: transparent; color: var(--text-secondary); cursor: pointer; }
+.project-open-button:hover:not(:disabled) { border-color: var(--border-control); background: var(--surface-hover); color: var(--text-strong); }
+.project-open-button:focus-visible { outline: 2px solid var(--accent-muted); outline-offset: 2px; }
+.project-open-button:disabled { color: var(--text-disabled); cursor: not-allowed; }
+.project-filter-menu-wrap { position: relative; display: inline-flex; flex: 0 0 auto; }
+.project-filter-trigger { width: 36px; height: 28px; padding: 0 3px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; border: 1px solid transparent; border-radius: var(--radius-xs); background: transparent; color: var(--text-secondary); cursor: pointer; }
+.project-filter-trigger:hover,
+.project-filter-trigger[aria-expanded="true"] { border-color: var(--border-control); background: var(--surface-hover); color: var(--text-strong); }
+.project-filter-trigger:focus-visible,
+.project-filter-option:focus-visible { outline: 2px solid var(--accent-muted); outline-offset: 2px; }
+.project-filter-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 12; min-width: 40px; padding: 4px; display: grid; gap: 2px; border: 1px solid var(--border-control); border-radius: var(--radius-sm); background: var(--surface-elevated); box-shadow: 0 6px 18px var(--shadow); }
+.project-filter-option { width: 28px; height: 28px; padding: 0; display: inline-grid; place-items: center; border: 1px solid transparent; border-radius: var(--radius-xs); background: transparent; color: var(--text-secondary); cursor: pointer; }
+.project-filter-option:hover { background: var(--surface-hover); color: var(--text-strong); }
+.project-filter-option.selected { background: var(--surface-selected); color: var(--text-strong); }
 .chat-navigation-head .conversation-state-filter { min-width: 82px; min-height: 29px; }
 .conversation-toolbar { flex: 0 0 auto; padding: 9px 13px; border-bottom: 1px solid var(--border-subtle); }
 .conversation-state-filter { min-width: 0; min-height: 24px; padding: 0; display: flex; align-items: center; justify-content: flex-end; gap: 6px; border: 0; border-radius: 0; outline: none; background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--font-size-meta); font-weight: 600; letter-spacing: 0; text-align: left; cursor: pointer; }

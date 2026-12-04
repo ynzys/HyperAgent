@@ -23,18 +23,20 @@ describe("WorkspaceSidebar", () => {
     expect(onReload).toHaveBeenCalledOnce();
   });
 
-  it("places icon project filters before the open-folder action", () => {
+  it("keeps opening projects direct and combines icon filters in a menu", () => {
     const onProjectListStateChange = vi.fn();
-    render(<I18nProvider><WorkspaceSidebar projectListState="active" isChoosingFolder={false} isLoadingConversations={false} conversationListState="active" theme="dark" resolvedTheme="dark" onOpenProject={vi.fn()} onProjectListStateChange={onProjectListStateChange} onConversationListStateChange={vi.fn()} onOpenSettings={vi.fn()} onReload={vi.fn()} onToggleTheme={vi.fn()} onCollapse={vi.fn()}><div /></WorkspaceSidebar></I18nProvider>);
+    const onOpenProject = vi.fn();
+    render(<I18nProvider><WorkspaceSidebar projectListState="active" isChoosingFolder={false} isLoadingConversations={false} conversationListState="active" theme="dark" resolvedTheme="dark" onOpenProject={onOpenProject} onProjectListStateChange={onProjectListStateChange} onConversationListStateChange={vi.fn()} onOpenSettings={vi.fn()} onReload={vi.fn()} onToggleTheme={vi.fn()} onCollapse={vi.fn()}><div /></WorkspaceSidebar></I18nProvider>);
 
-    const tools = screen.getByRole("group", { name: "Project state" });
-    const buttons = within(tools).getAllByRole("button");
-    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
-      "Show active projects", "Show archived projects", "Show removed projects", "Open local folder",
-    ]);
-    expect(buttons.slice(0, 3).every((button) => button.querySelector("svg"))).toBe(true);
-    fireEvent.click(buttons[1]);
+    const filterTrigger = screen.getByRole("button", { name: "Show active projects" });
+    fireEvent.click(filterTrigger);
+    const archivedFilter = screen.getByRole("menuitemradio", { name: "Show archived projects" });
+    expect(archivedFilter.querySelector("svg")).toBeInTheDocument();
+    fireEvent.click(archivedFilter);
     expect(onProjectListStateChange).toHaveBeenCalledWith("archived");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open local folder" }));
+    expect(onOpenProject).toHaveBeenCalledOnce();
   });
 
   it("uses project and conversation wording in the navigation headers and state switch", () => {
@@ -62,10 +64,11 @@ describe("WorkspaceSidebar", () => {
     const onProjectListStateChange = vi.fn();
     render(<I18nProvider><WorkspaceSidebar projectListState="archived" isChoosingFolder={false} isLoadingConversations={false} showProjectTree={false} conversationListState="active" theme="dark" resolvedTheme="dark" onOpenProject={vi.fn()} onProjectListStateChange={onProjectListStateChange} onConversationListStateChange={vi.fn()} onOpenSettings={vi.fn()} onReload={vi.fn()} onToggleTheme={vi.fn()} onCollapse={vi.fn()}><div>Project tree</div></WorkspaceSidebar></I18nProvider>);
 
-    expect(screen.getByRole("group", { name: "Project state" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show archived projects" })).toBeInTheDocument();
     expect(document.querySelector(".chat-navigation-head")).toBeInTheDocument();
     expect(screen.queryByText("Project tree")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Show active projects" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show archived projects" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Show active projects" }));
     expect(onProjectListStateChange).toHaveBeenCalledWith("active");
   });
 

@@ -83,6 +83,8 @@ export const settings = {
   "settings.realtimeSpeechEnabled": "已启用。聊天输入框可使用按住说话快捷操作。",
   "settings.realtimeSpeechVadSilenceDuration": "语音段静音阈值（毫秒）",
   "settings.realtimeSpeechVadSilenceHelp": "连续静音达到该时长后结束当前语音段。设长些可容忍自然停顿，但最终校正会更晚（200-6000ms）。",
+  "settings.realtimeSpeechAudioChunkSize": "实时音频分块大小（采样点）",
+  "settings.realtimeSpeechAudioChunkSizeHelp": "较小分块可能让实时文字更快出现，但会增加发送频率。默认 4096。",
   "settings.audioTranscriptionPresetHint": "选择一个模板开始配置；模板不包含 API Key，也不会自动激活。",
   "settings.usePreset": "使用模板",
   "settings.audioTranscriptionProfiles": "识别模型",

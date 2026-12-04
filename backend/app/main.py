@@ -2156,6 +2156,7 @@ class RealtimeSpeechProfileRequest(BaseModel):
     model: Literal["qwen3-asr-flash-realtime"] = "qwen3-asr-flash-realtime"
     region: Literal["cn-beijing", "ap-southeast-1"] = "cn-beijing"
     vad_silence_duration_ms: int | None = Field(default=None, ge=200, le=6000)
+    audio_chunk_size_samples: Literal[1024, 2048, 4096, 8192] | None = None
     is_active: bool = False
 
 
@@ -4929,6 +4930,7 @@ def realtime_speech_profile_response(profile: dict[str, Any] | None) -> dict[str
             "provider": "qianwen_cloud", "secret_env": QWEN_REALTIME_API_KEY_ENV,
             "model": "qwen3-asr-flash-realtime", "region": "cn-beijing",
             "vad_silence_duration_ms": 800, "is_active": False,
+            "audio_chunk_size_samples": 4096,
         }
     api_key_env = QWEN_REALTIME_API_KEY_ENV
     api_key = local_env.value(api_key_env) or os.environ.get(api_key_env, "")
@@ -4939,6 +4941,7 @@ def realtime_speech_profile_response(profile: dict[str, Any] | None) -> dict[str
         "model": "qwen3-asr-flash-realtime",
         "region": region,
         "vad_silence_duration_ms": int(profile.get("vad_silence_duration_ms", 800)),
+        "audio_chunk_size_samples": int(profile.get("audio_chunk_size_samples", 4096)),
         "is_active": bool(profile.get("is_active")),
         "api_key_configured": bool(api_key),
         "api_key_length": len(api_key),
@@ -4972,6 +4975,7 @@ def save_realtime_speech_profile(body: RealtimeSpeechProfileRequest):
             "model": body.model,
             "region": body.region,
             "vad_silence_duration_ms": body.vad_silence_duration_ms,
+            "audio_chunk_size_samples": body.audio_chunk_size_samples,
             "is_active": body.is_active,
         })
     except ValueError as exc:
@@ -5018,6 +5022,7 @@ async def create_realtime_speech_session(conversation_id: str, request: Request,
             "provider": "qianwen_cloud",
             "websocket_url": websocket_url,
             "vad_silence_duration_ms": int(profile.get("vad_silence_duration_ms", 800)),
+            "audio_chunk_size_samples": int(profile.get("audio_chunk_size_samples", 4096)),
         }
     except RuntimeError as exc:
         raise HTTPException(502, f"Unable to create a real-time speech session ({exc})") from exc
@@ -5048,6 +5053,7 @@ async def create_project_draft_realtime_speech_session(project_id: str, draft_id
             "provider": "qianwen_cloud",
             "websocket_url": websocket_url,
             "vad_silence_duration_ms": int(profile.get("vad_silence_duration_ms", 800)),
+            "audio_chunk_size_samples": int(profile.get("audio_chunk_size_samples", 4096)),
         }
     except RuntimeError as exc:
         raise HTTPException(502, f"Unable to create a real-time speech session ({exc})") from exc

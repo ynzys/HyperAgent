@@ -34,6 +34,7 @@ function RealtimeSpeechSettings() {
   const [apiKeyCopied, setApiKeyCopied] = useState(false);
   const [region, setRegion] = useState("cn-beijing");
   const [vadSilenceDurationMs, setVadSilenceDurationMs] = useState(800);
+  const [audioChunkSizeSamples, setAudioChunkSizeSamples] = useState(4096);
   const [isActive, setIsActive] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -46,6 +47,7 @@ function RealtimeSpeechSettings() {
       setApiKeyMasked(saved.api_key_configured);
       setRegion(saved.region);
       setVadSilenceDurationMs(saved.vad_silence_duration_ms ?? 800);
+      setAudioChunkSizeSamples(saved.audio_chunk_size_samples ?? 4096);
       setIsActive(saved.is_active);
     }).catch((reason) => setError((reason as Error).message)).finally(() => setLoading(false));
   }, []);
@@ -100,6 +102,7 @@ function RealtimeSpeechSettings() {
     const input: RealtimeSpeechProfileInput = {
       provider: "qianwen_cloud", model: "qwen3-asr-flash-realtime", region, is_active: isActive,
       vad_silence_duration_ms: vadSilenceDurationMs,
+      audio_chunk_size_samples: audioChunkSizeSamples,
       ...(!apiKeyMasked && apiKey.trim() ? { api_key: apiKey.trim() } : {}),
     };
     try {
@@ -109,6 +112,7 @@ function RealtimeSpeechSettings() {
       setApiKeyMasked(saved.api_key_configured);
       setApiKeyVisible(false);
       setVadSilenceDurationMs(saved.vad_silence_duration_ms ?? 800);
+      setAudioChunkSizeSamples(saved.audio_chunk_size_samples ?? 4096);
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -131,6 +135,10 @@ function RealtimeSpeechSettings() {
       <label>{t("settings.audioTranscriptionLanguage")}<input value="zh" readOnly /></label>
       <label>{t("settings.realtimeSpeechVadSilenceDuration")}<input type="number" min={200} max={6000} step={100} required value={vadSilenceDurationMs} onChange={(event) => setVadSilenceDurationMs(event.currentTarget.valueAsNumber || 800)} /></label>
       <p className="secret-note">{t("settings.realtimeSpeechVadSilenceHelp")}</p>
+      <label>{t("settings.realtimeSpeechAudioChunkSize")}<select className="settings-select" value={audioChunkSizeSamples} onChange={(event) => setAudioChunkSizeSamples(Number(event.target.value))}>
+        {[1024, 2048, 4096, 8192].map((size) => <option key={size} value={size}>{size.toLocaleString()}</option>)}
+      </select></label>
+      <p className="secret-note">{t("settings.realtimeSpeechAudioChunkSizeHelp")}</p>
       <label className="realtime-speech-active"><input type="checkbox" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />{t("settings.realtimeSpeechEnable")}</label>
       {profile?.is_active && <p className="secret-note">{t("settings.realtimeSpeechEnabled")}</p>}
       {error && <div className="form-error" role="alert">{error}</div>}

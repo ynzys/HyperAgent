@@ -823,13 +823,14 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
             headers=_csrf(client), json={
                 "provider": "qianwen_cloud", "api_key": "qwen-realtime-secret",
                 "model": "qwen3-asr-flash-realtime", "region": "cn-beijing",
-                "vad_silence_duration_ms": 1200, "is_active": True,
+                "vad_silence_duration_ms": 1200, "audio_chunk_size_samples": 2048, "is_active": True,
             },
         )
         assert realtime.status_code == 200, realtime.text
         assert realtime.json()["api_key_configured"] is True
         assert realtime.json()["endpoint"] == "wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime"
         assert realtime.json()["vad_silence_duration_ms"] == 1200
+        assert realtime.json()["audio_chunk_size_samples"] == 2048
         assert "qwen-realtime-secret" not in realtime.text
         realtime_key = client.get("/api/web/v1/admin/settings/realtime-speech/api-key")
         assert realtime_key.status_code == 200
@@ -850,6 +851,7 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         assert realtime_session.status_code == 200, realtime_session.text
         websocket_url = realtime_session.json()["websocket_url"]
         assert realtime_session.json()["vad_silence_duration_ms"] == 1200
+        assert realtime_session.json()["audio_chunk_size_samples"] == 2048
         assert websocket_url == f"wss://{api_host}/api/web/v1/conversations/{conversation.id}/realtime-speech"
         draft_route = f"/api/web/v1/projects/{owned_project.id}/realtime-speech-draft-sessions/draft-1"
         draft_session = client.post(
@@ -857,6 +859,7 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
             headers={**_csrf(client), "origin": app_origin, "host": api_host},
         )
         assert draft_session.status_code == 200, draft_session.text
+        assert draft_session.json()["audio_chunk_size_samples"] == 2048
         assert draft_session.json()["websocket_url"] == (
             f"wss://{api_host}/api/web/v1/projects/{owned_project.id}/realtime-speech-drafts/draft-1/realtime-speech"
         )

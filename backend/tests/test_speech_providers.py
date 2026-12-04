@@ -132,22 +132,31 @@ def test_realtime_speech_profile_is_independent_of_file_transcription_profiles(t
         assert profile["secret_env"] == QWEN_REALTIME_API_KEY_ENV
         assert profile["model"] == "qwen3-asr-flash-realtime"
         assert profile["vad_silence_duration_ms"] == 800
+        assert profile["audio_chunk_size_samples"] == 4096
         configured = store.save_realtime_speech_profile({
             "provider": "qianwen_cloud", "secret_env": QWEN_REALTIME_API_KEY_ENV,
             "model": "qwen3-asr-flash-realtime", "region": "cn-beijing",
-            "vad_silence_duration_ms": 1600, "is_active": True,
+            "vad_silence_duration_ms": 1600, "audio_chunk_size_samples": 2048, "is_active": True,
         })
         assert configured["vad_silence_duration_ms"] == 1600
+        assert configured["audio_chunk_size_samples"] == 2048
         preserved = store.save_realtime_speech_profile({
             "provider": "qianwen_cloud", "secret_env": QWEN_REALTIME_API_KEY_ENV,
             "model": "qwen3-asr-flash-realtime", "region": "cn-beijing", "is_active": True,
         })
         assert preserved["vad_silence_duration_ms"] == 1600
+        assert preserved["audio_chunk_size_samples"] == 2048
         with pytest.raises(ValueError, match="between 200 and 6000"):
             store.save_realtime_speech_profile({
                 "provider": "qianwen_cloud", "secret_env": QWEN_REALTIME_API_KEY_ENV,
                 "model": "qwen3-asr-flash-realtime", "region": "cn-beijing",
                 "vad_silence_duration_ms": 100, "is_active": True,
+            })
+        with pytest.raises(ValueError, match="audio chunk size"):
+            store.save_realtime_speech_profile({
+                "provider": "qianwen_cloud", "secret_env": QWEN_REALTIME_API_KEY_ENV,
+                "model": "qwen3-asr-flash-realtime", "region": "cn-beijing",
+                "audio_chunk_size_samples": 3000, "is_active": True,
             })
         with pytest.raises(ValueError, match="QwenCloud"):
             store.save_realtime_speech_profile({
@@ -166,6 +175,7 @@ def test_realtime_speech_vad_duration_defaults_for_existing_profile_migration(tm
         "model": "qwen3-asr-flash-realtime", "region": "cn-beijing", "is_active": True,
     })
     store.conn.execute("ALTER TABLE realtime_speech_profiles DROP COLUMN vad_silence_duration_ms")
+    store.conn.execute("ALTER TABLE realtime_speech_profiles DROP COLUMN audio_chunk_size_samples")
     store.conn.execute("PRAGMA user_version = 31")
     store.conn.commit()
     store.conn.close()
@@ -176,5 +186,6 @@ def test_realtime_speech_vad_duration_defaults_for_existing_profile_migration(tm
         profile = migrated.realtime_speech_profile()
         assert profile is not None
         assert profile["vad_silence_duration_ms"] == 800
+        assert profile["audio_chunk_size_samples"] == 4096
     finally:
         migrated.conn.close()

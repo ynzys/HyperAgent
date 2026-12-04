@@ -128,13 +128,14 @@ describe("Web attachment API key controls", () => {
     vi.spyOn(api, "realtimeSpeechProfile").mockResolvedValue({
       provider: "qianwen_cloud", endpoint: "wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime",
       model: "qwen3-asr-flash-realtime", region: "cn-beijing", is_active: false,
-      api_key_configured: true, api_key_length: 19,
+      api_key_configured: true, api_key_length: 19, audio_chunk_size_samples: 4096,
     });
     const readRealtimeKey = vi.spyOn(api, "realtimeSpeechApiKey").mockResolvedValue({ api_key: "qwen-realtime-secret" });
     const saveRealtime = vi.spyOn(api, "saveRealtimeSpeechProfile").mockResolvedValue({
       provider: "qianwen_cloud", endpoint: "wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime",
       model: "qwen3-asr-flash-realtime", region: "cn-beijing", is_active: false,
       vad_silence_duration_ms: 1200, api_key_configured: true, api_key_length: 19,
+      audio_chunk_size_samples: 2048,
     });
     const clipboardWrite = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: clipboardWrite } });
@@ -156,6 +157,9 @@ describe("Web attachment API key controls", () => {
     const vadSilenceDuration = document.querySelector<HTMLInputElement>(".realtime-speech-form input[type=number]")!;
     expect(vadSilenceDuration).toHaveValue(800);
     fireEvent.change(vadSilenceDuration, { target: { value: "1200" } });
+    const audioChunkSize = screen.getByRole("combobox", { name: "Real-time audio chunk size (samples)" });
+    expect(audioChunkSize).toHaveValue("4096");
+    fireEvent.change(audioChunkSize, { target: { value: "2048" } });
     expect(screen.queryByRole("button", { name: "QwenCloud API Key" })).not.toBeInTheDocument();
     const realtimeKey = document.querySelector<HTMLInputElement>(".realtime-speech-form .api-key-control input")!;
     expect(realtimeKey.closest("label")).toHaveClass("realtime-api-key-field");
@@ -174,6 +178,7 @@ describe("Web attachment API key controls", () => {
       provider: "qianwen_cloud",
       model: "qwen3-asr-flash-realtime", region: "cn-beijing",
       vad_silence_duration_ms: 1200, is_active: false,
+      audio_chunk_size_samples: 2048,
     }));
 
     fireEvent.focus(realtimeKey);
@@ -183,6 +188,7 @@ describe("Web attachment API key controls", () => {
       provider: "qianwen_cloud", api_key: "replacement-secret",
       model: "qwen3-asr-flash-realtime", region: "cn-beijing",
       vad_silence_duration_ms: 1200, is_active: false,
+      audio_chunk_size_samples: 2048,
     }));
   });
 });

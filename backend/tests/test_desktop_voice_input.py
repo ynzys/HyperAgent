@@ -73,6 +73,7 @@ def test_desktop_realtime_speech_configuration_and_session_are_separate_from_bat
         assert saved.status_code == 200, saved.text
         assert saved.json()["api_key_configured"] is True
         assert saved.json()["vad_silence_duration_ms"] == 800
+        assert saved.json()["audio_chunk_size_samples"] == 4096
         assert saved.json()["endpoint"] == "wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime"
         assert main.local_env.value("HYPERAGENT_REALTIME_ASR_API_KEY") == "test-qwen-api-key"
         key_route = "/realtime-speech-profile/api-key"
@@ -93,6 +94,7 @@ def test_desktop_realtime_speech_configuration_and_session_are_separate_from_bat
         assert session.status_code == 200, session.text
         assert session.json()["websocket_url"].startswith("ws://testserver/conversations/")
         assert session.json()["vad_silence_duration_ms"] == 800
+        assert session.json()["audio_chunk_size_samples"] == 4096
         assert "token=" in session.json()["websocket_url"]
         assert "test-qwen-api-key" not in session.text
 
@@ -120,12 +122,20 @@ def test_desktop_realtime_speech_configuration_and_session_are_separate_from_bat
 
         updated = client.put("/realtime-speech-profile", json={
             "provider": "qianwen_cloud", "model": "qwen3-asr-flash-realtime",
-            "region": "cn-beijing", "vad_silence_duration_ms": 1600, "is_active": True,
+            "region": "cn-beijing", "vad_silence_duration_ms": 1600,
+            "audio_chunk_size_samples": 2048, "is_active": True,
         })
         assert updated.status_code == 200, updated.text
         assert updated.json()["vad_silence_duration_ms"] == 1600
+        assert updated.json()["audio_chunk_size_samples"] == 2048
+        invalid_chunk_size = client.put("/realtime-speech-profile", json={
+            "provider": "qianwen_cloud", "model": "qwen3-asr-flash-realtime",
+            "region": "cn-beijing", "audio_chunk_size_samples": 3000, "is_active": True,
+        })
+        assert invalid_chunk_size.status_code == 422
         updated_session = client.post(route, headers={main.RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN})
         assert updated_session.status_code == 200, updated_session.text
         assert updated_session.json()["vad_silence_duration_ms"] == 1600
+        assert updated_session.json()["audio_chunk_size_samples"] == 2048
     finally:
         client.close()

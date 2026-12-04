@@ -198,6 +198,7 @@ export type RealtimeSpeechProfile = {
   model: "qwen3-asr-flash-realtime";
   region: string;
   vad_silence_duration_ms?: number;
+  audio_chunk_size_samples?: number;
   is_active: boolean;
   api_key_configured: boolean;
   api_key_length: number;
@@ -208,12 +209,14 @@ export type RealtimeSpeechProfileInput = {
   model: "qwen3-asr-flash-realtime";
   region: string;
   vad_silence_duration_ms?: number;
+  audio_chunk_size_samples?: number;
   is_active: boolean;
 };
 export type RealtimeSpeechSession = {
   provider: "qianwen_cloud";
   websocket_url: string;
   vad_silence_duration_ms?: number;
+  audio_chunk_size_samples?: number;
 };
 export type RealtimeSpeechStatus = { enabled: boolean };
 export type VideoUnderstandingProfile = {

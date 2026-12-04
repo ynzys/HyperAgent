@@ -500,6 +500,7 @@ class WebRealtimeSpeechProfileBody(BaseModel):
     model: Literal["qwen3-asr-flash-realtime"] = "qwen3-asr-flash-realtime"
     region: Literal["cn-beijing", "ap-southeast-1"] = "cn-beijing"
     vad_silence_duration_ms: int | None = Field(default=None, ge=200, le=6000)
+    audio_chunk_size_samples: Literal[1024, 2048, 4096, 8192] | None = None
     is_active: bool = False
 
 
@@ -1891,6 +1892,7 @@ def create_web_auth_router(
                 "provider": "qianwen_cloud",
                 "websocket_url": websocket_url,
                 "vad_silence_duration_ms": int(profile.get("vad_silence_duration_ms", 800)),
+                "audio_chunk_size_samples": int(profile.get("audio_chunk_size_samples", 4096)),
             }
         except (KeyError, RuntimeError) as exc:
             raise HTTPException(502, f"Unable to prepare a QwenCloud real-time speech session ({exc})") from exc
@@ -1931,6 +1933,7 @@ def create_web_auth_router(
                 "provider": "qianwen_cloud",
                 "websocket_url": websocket_url,
                 "vad_silence_duration_ms": int(profile.get("vad_silence_duration_ms", 800)),
+                "audio_chunk_size_samples": int(profile.get("audio_chunk_size_samples", 4096)),
             }
         except (KeyError, RuntimeError) as exc:
             raise HTTPException(502, f"Unable to prepare a QwenCloud real-time speech session ({exc})") from exc
@@ -2875,6 +2878,7 @@ def create_web_auth_router(
                 "provider": "qianwen_cloud", "secret_env": QWEN_REALTIME_API_KEY_ENV,
                 "model": "qwen3-asr-flash-realtime", "region": "cn-beijing",
                 "vad_silence_duration_ms": 800, "is_active": False,
+                "audio_chunk_size_samples": 4096,
             }
         api_key_env = QWEN_REALTIME_API_KEY_ENV
         api_key = env_store.value(api_key_env) or os.environ.get(api_key_env, "")
@@ -2884,6 +2888,7 @@ def create_web_auth_router(
             "endpoint": qwencloud_realtime_websocket_url(base_url="https://maas.qianwenaiapi.com", region=region),
             "model": "qwen3-asr-flash-realtime", "region": region,
             "vad_silence_duration_ms": int(profile.get("vad_silence_duration_ms", 800)),
+            "audio_chunk_size_samples": int(profile.get("audio_chunk_size_samples", 4096)),
             "is_active": bool(profile.get("is_active")),
             "api_key_configured": bool(api_key), "api_key_length": len(api_key),
         }
@@ -2909,6 +2914,7 @@ def create_web_auth_router(
                     "model": body.model,
                     "region": body.region,
                     "vad_silence_duration_ms": body.vad_silence_duration_ms,
+                    "audio_chunk_size_samples": body.audio_chunk_size_samples,
                     "is_active": body.is_active,
                 },
             )
@@ -2921,6 +2927,7 @@ def create_web_auth_router(
             "endpoint": qwencloud_realtime_websocket_url(base_url="https://maas.qianwenaiapi.com", region=body.region),
             "model": body.model, "region": body.region,
             "vad_silence_duration_ms": profile["vad_silence_duration_ms"],
+            "audio_chunk_size_samples": profile["audio_chunk_size_samples"],
             "is_active": body.is_active,
             "api_key_configured": bool(api_key), "api_key_length": len(api_key),
         }

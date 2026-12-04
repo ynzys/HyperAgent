@@ -403,6 +403,7 @@ class Store:
               audio_profile_id TEXT NOT NULL DEFAULT '',
               model TEXT NOT NULL DEFAULT 'qwen3-asr-flash-realtime',
               vad_silence_duration_ms INTEGER NOT NULL DEFAULT 800 CHECK (vad_silence_duration_ms BETWEEN 200 AND 6000),
+              audio_chunk_size_samples INTEGER NOT NULL DEFAULT 4096 CHECK (audio_chunk_size_samples IN (1024, 2048, 4096, 8192)),
               is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL
@@ -1315,6 +1316,7 @@ class Store:
             "audio_profile_id": "TEXT NOT NULL DEFAULT ''",
             "model": "TEXT NOT NULL DEFAULT 'qwen3-asr-flash-realtime'",
             "vad_silence_duration_ms": "INTEGER NOT NULL DEFAULT 800 CHECK (vad_silence_duration_ms BETWEEN 200 AND 6000)",
+            "audio_chunk_size_samples": "INTEGER NOT NULL DEFAULT 4096 CHECK (audio_chunk_size_samples IN (1024, 2048, 4096, 8192))",
         }
         for name, definition in additions.items():
             if name not in columns:
@@ -2440,7 +2442,7 @@ class Store:
         timestamp = now()
         with self.transaction() as conn:
             existing = conn.execute(
-                "SELECT created_at, vad_silence_duration_ms FROM realtime_speech_profiles WHERE id = ?", (profile_id,)
+                "SELECT created_at, vad_silence_duration_ms, audio_chunk_size_samples FROM realtime_speech_profiles WHERE id = ?", (profile_id,)
             ).fetchone()
             silence_duration = data.get("vad_silence_duration_ms")
             if silence_duration is None:
@@ -2453,16 +2455,28 @@ class Store:
                 raise ValueError("Real-time speech VAD silence duration must be an integer") from exc
             if not 200 <= silence_duration <= 6000:
                 raise ValueError("Real-time speech VAD silence duration must be between 200 and 6000 ms")
+            audio_chunk_size = data.get("audio_chunk_size_samples")
+            if audio_chunk_size is None:
+                audio_chunk_size = existing["audio_chunk_size_samples"] if existing else 4096
+            if isinstance(audio_chunk_size, bool):
+                raise ValueError("Real-time speech audio chunk size must be one of 1024, 2048, 4096, or 8192 samples")
+            try:
+                audio_chunk_size = int(audio_chunk_size)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Real-time speech audio chunk size must be an integer") from exc
+            if audio_chunk_size not in {1024, 2048, 4096, 8192}:
+                raise ValueError("Real-time speech audio chunk size must be one of 1024, 2048, 4096, or 8192 samples")
             conn.execute(
                 """INSERT INTO realtime_speech_profiles
-                   (id, provider, app_key, access_key_id, secret_env, region, audio_profile_id, model, vad_silence_duration_ms, is_active, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   (id, provider, app_key, access_key_id, secret_env, region, audio_profile_id, model, vad_silence_duration_ms, audio_chunk_size_samples, is_active, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(id) DO UPDATE SET provider=excluded.provider, app_key=excluded.app_key,
                    access_key_id=excluded.access_key_id, secret_env=excluded.secret_env, region=excluded.region,
                    audio_profile_id=excluded.audio_profile_id, model=excluded.model,
                    vad_silence_duration_ms=excluded.vad_silence_duration_ms,
+                   audio_chunk_size_samples=excluded.audio_chunk_size_samples,
                    is_active=excluded.is_active, updated_at=excluded.updated_at""",
-                (profile_id, provider, "", "", secret_env, region, "", model, silence_duration,
+                (profile_id, provider, "", "", secret_env, region, "", model, silence_duration, audio_chunk_size,
                  int(bool(data.get("is_active"))), existing["created_at"] if existing else timestamp, timestamp),
             )
         return self.realtime_speech_profile() or {}

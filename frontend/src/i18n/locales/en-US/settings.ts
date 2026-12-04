@@ -83,6 +83,8 @@ export const settings = {
   "settings.realtimeSpeechEnabled": "Enabled. Press and hold the speech shortcut in the chat composer.",
   "settings.realtimeSpeechVadSilenceDuration": "Speech pause threshold (ms)",
   "settings.realtimeSpeechVadSilenceHelp": "A speech segment ends after this much continuous silence. Longer pauses reduce natural phrase splits but delay final correction (200-6000 ms).",
+  "settings.realtimeSpeechAudioChunkSize": "Real-time audio chunk size (samples)",
+  "settings.realtimeSpeechAudioChunkSizeHelp": "Smaller chunks may show live text sooner but increase send frequency. Default is 4096.",
   "settings.audioTranscriptionPresetHint": "Choose a template to start. Templates contain no API key and are not activated automatically.",
   "settings.usePreset": "Use template",
   "settings.audioTranscriptionProfiles": "Recognition models",

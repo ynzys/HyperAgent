@@ -45,6 +45,7 @@ describe("QwenCloud real-time speech protocol helpers", () => {
     const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
     const sentEvents: Array<{ type: string; session?: { turn_detection?: unknown } }> = [];
     let socket: FakeWebSocket | null = null;
+    const createScriptProcessorSpy = vi.fn((_bufferSize: number, _inputChannels: number, _outputChannels: number) => ({ connect: vi.fn(), disconnect: vi.fn(), onaudioprocess: null }));
 
     class FakeWebSocket {
       static OPEN = 1;
@@ -91,7 +92,9 @@ describe("QwenCloud real-time speech protocol helpers", () => {
       state = "running";
       destination = {};
       createMediaStreamSource() { return { connect: vi.fn(), disconnect: vi.fn() }; }
-      createScriptProcessor() { return { connect: vi.fn(), disconnect: vi.fn(), onaudioprocess: null }; }
+      createScriptProcessor(bufferSize: number, inputChannels: number, outputChannels: number) {
+        return createScriptProcessorSpy(bufferSize, inputChannels, outputChannels);
+      }
       createGain() { return { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() }; }
       async close() { this.state = "closed"; }
     }
@@ -100,7 +103,7 @@ describe("QwenCloud real-time speech protocol helpers", () => {
     vi.stubGlobal("AudioContext", FakeAudioContext);
     vi.spyOn(api, "realtimeSpeechSession").mockResolvedValue({
       provider: "qianwen_cloud", websocket_url: "wss://example.test/realtime",
-      vad_silence_duration_ms: 1400,
+      vad_silence_duration_ms: 1400, audio_chunk_size_samples: 2048,
     });
     Object.defineProperty(navigator, "mediaDevices", {
       configurable: true,
@@ -129,6 +132,7 @@ describe("QwenCloud real-time speech protocol helpers", () => {
         type: "session.update",
         session: { turn_detection: { type: "server_vad", silence_duration_ms: 1400 } },
       });
+      expect(createScriptProcessorSpy).toHaveBeenCalledWith(2048, 1, 1);
       expect(sentEvents.some((event) => event.type === "input_audio_buffer.commit")).toBe(false);
       expect(sentEvents.some((event) => event.type === "session.finish")).toBe(true);
       expect(onFinal).toHaveBeenCalledWith("今天天气晴朗");

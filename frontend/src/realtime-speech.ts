@@ -14,6 +14,7 @@ export type RealtimeSpeechConnection = {
 export type RealtimeSpeechConnectionPhase = "idle" | "requesting-microphone" | "starting" | "recording" | "stopping";
 
 const STARTUP_TIMEOUT_MS = 15_000;
+const DEFAULT_AUDIO_CHUNK_SIZE_SAMPLES = 4096;
 const VAD_SILENCE_DURATION_MS = 800;
 const SESSION_FINISH_TIMEOUT_PADDING_MS = 2_000;
 
@@ -197,7 +198,7 @@ export async function startRealtimeSpeech(
     socket.addEventListener("error", () => { if (!stopped) callbacks.onError("实时语音连接发生错误"); });
     audioContext = new AudioContext();
     source = audioContext.createMediaStreamSource(stream);
-    processor = audioContext.createScriptProcessor(4096, 1, 1);
+    processor = audioContext.createScriptProcessor(session.audio_chunk_size_samples ?? DEFAULT_AUDIO_CHUNK_SIZE_SAMPLES, 1, 1);
     mute = audioContext.createGain();
     mute.gain.value = 0;
     processor.onaudioprocess = (event) => {

@@ -198,7 +198,7 @@ describe("App transcript scrolling", () => {
     expect(createConversation).not.toHaveBeenCalled();
   });
 
-  it("opens a project draft from the project name when the project has no active chats", async () => {
+  it("expands a project from its name without changing the current chat", async () => {
     vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);
     vi.spyOn(api, "conversations").mockImplementation(async (projectId) => projectId === secondProject.id ? [] : [conversation]);
@@ -207,7 +207,8 @@ describe("App transcript scrolling", () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Second" }));
 
-    expect(await screen.findByRole("heading", { name: "Let’s make something together in Second." })).toBeInTheDocument();
+    expect(await screen.findByText("No active chats.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Let’s make something together in Demo." })).toBeInTheDocument();
     expect(createConversation).not.toHaveBeenCalled();
   });
 
@@ -224,12 +225,14 @@ describe("App transcript scrolling", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Let’s make something together in Demo." })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Show archived projects" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show active projects" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Show archived projects" }));
     fireEvent.click(await screen.findByLabelText("Expand chats for Second"));
     await waitFor(() => expect(conversationRequests).toHaveBeenCalledWith(archivedProject.id, "active"));
 
     archivedProjectDeleted = true;
-    fireEvent.click(screen.getByRole("button", { name: "Show active projects" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show archived projects" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Show active projects" }));
     await screen.findByText("Demo", { selector: ".project-select span" });
     const previousRequestCount = conversationRequests.mock.calls.length;
     fireEvent.click(screen.getByRole("switch", { name: "Conversation state" }));
@@ -346,7 +349,7 @@ describe("App transcript scrolling", () => {
     render(<App />);
 
     expect(await screen.findByText("Create or open a project first, then create a chat inside it.")).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Project state" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show active projects" })).toBeInTheDocument();
     expect(screen.queryByText("Open a local folder to add a project.")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Create or open project" }));
     await waitFor(() => expect(chooseProjectFolder).toHaveBeenCalledOnce());
@@ -748,13 +751,14 @@ describe("App transcript scrolling", () => {
     });
 
     render(<App />);
+    await screen.findByRole("heading", { name: "Let’s make something together in Demo." });
     const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
     if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
     fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
     await screen.findByText("Existing response");
     scrollWrites.length = 0;
 
-    const input = screen.getByPlaceholderText("Ask about this project...");
+    const input = screen.getByPlaceholderText(/Ask about this project/);
     fireEvent.change(input, { target: { value: "Follow the latest reply" } });
     if (submitMethod === "Enter") fireEvent.keyDown(input, { key: "Enter" });
     else fireEvent.click(screen.getByRole("button", { name: "Send message" }));
@@ -836,6 +840,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
 
     render(<App />);
+    await screen.findByRole("heading", { name: "Let’s make something together in Demo." });
     const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
     if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
     fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
@@ -844,7 +849,7 @@ describe("App transcript scrolling", () => {
 
     // The first keystroke materializes the session state. Seeding that write from an
     // empty state instead of the same defaults silently turned the capability back off.
-    fireEvent.change(screen.getByPlaceholderText("Ask about this project..."), { target: { value: "hello" } });
+    fireEvent.change(screen.getByPlaceholderText(/Ask about this project/), { target: { value: "hello" } });
 
     expect(screen.getByRole("button", { name: "Network capability: Web search" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Network capability: Off" })).not.toBeInTheDocument();
@@ -1382,7 +1387,7 @@ describe("App transcript scrolling", () => {
     await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(900));
   });
 
-  it("opens the latest chat from the project name while plus starts a draft", async () => {
+  it("expands from the project name without opening a chat while plus starts a draft", async () => {
     const olderConversation: Conversation = { ...secondConversation, id: "conversation-older", title: "Older chat", updated_at: "2026-07-28T00:00:00Z" };
     vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);
@@ -1395,15 +1400,16 @@ describe("App transcript scrolling", () => {
       messages: [{ ...detail.messages[0], content: conversationId === secondConversation.id ? "Second response" : conversationId === olderConversation.id ? "Older response" : "Existing response" }],
     }));
     const createConversation = vi.spyOn(api, "createConversation");
+    const loadConversation = vi.spyOn(api, "conversation");
 
     render(<App />);
     await screen.findByText("Existing chat");
 
     fireEvent.click(screen.getByRole("button", { name: "Second" }));
     await waitFor(() => expect(conversations).toHaveBeenCalledWith(secondProject.id, "active"));
-    expect(await screen.findByText("Second response")).toBeInTheDocument();
-    expect(await screen.findByRole("heading", { name: "Second chat" })).toBeInTheDocument();
-    expect(screen.queryByText("Older response")).not.toBeInTheDocument();
+    expect(await screen.findByText("Second chat")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Let’s make something together in Demo." })).toBeInTheDocument();
+    expect(loadConversation).not.toHaveBeenCalled();
     expect(createConversation).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "New chat in Second" }));
@@ -1516,6 +1522,7 @@ describe("App transcript scrolling", () => {
     render(<App />);
     await screen.findByText("Existing chat");
     fireEvent.click(screen.getByRole("button", { name: "Second" }));
+    fireEvent.click(await screen.findByText("Second chat"));
     await screen.findByRole("heading", { name: "Second chat" });
     await screen.findByText("Existing response");
 

@@ -884,38 +884,6 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     if (viewportWidth <= 570) setLayoutPrefs((current) => current.sidebarCollapsed ? current : { ...current, sidebarCollapsed: true });
   }
 
-  async function activateProjectFromName(project: Project) {
-    if (state.project?.id === project.id && state.conversation?.conversation.project_id === project.id && state.conversation.conversation.lifecycle_state === "active") return;
-    const requestId = ++projectNavigationRequestRef.current;
-    setProjectNavigationPending(true);
-    try {
-      const expandedProjectIds = new Set(state.expandedProjectIds);
-      expandedProjectIds.add(project.id);
-      dispatch({ type: "SET_EXPANDED_PROJECTS", value: expandedProjectIds });
-      if (state.project?.id !== project.id || state.conversation) await workspace.activateProject(project, undefined, false);
-
-      try {
-        const activeConversations = await workspace.refreshConversationList(project.id, "active");
-        const latestConversation = activeConversations
-          .filter((conversation) => conversation.lifecycle_state === "active")
-          .sort((left, right) => right.updated_at.localeCompare(left.updated_at))[0];
-        const selectConversation = selectConversationRef.current;
-        if (latestConversation && selectConversation) {
-          setDraftConversationProjectId(null);
-          await selectConversation(latestConversation.id, project);
-        } else {
-          setDraftConversationProjectId(project.id);
-        }
-      } catch (error) {
-        setDraftConversationProjectId(project.id);
-        dispatch({ type: "SET", key: "notice", value: (error as Error).message });
-      }
-      if (viewportWidth <= 570) setLayoutPrefs((current) => current.sidebarCollapsed ? current : { ...current, sidebarCollapsed: true });
-    } finally {
-      if (projectNavigationRequestRef.current === requestId) setProjectNavigationPending(false);
-    }
-  }
-
   function conversationModelSelection(projectId: string) {
     const draftSelection = draftConversationProjectId === projectId ? draftModelSelections[projectId] : undefined;
     const profile = draftSelection
@@ -1452,7 +1420,6 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         onNewProjectSchedule={requestProjectSchedule}
         onCancelProjectRename={workspace.cancelProjectRename}
         onRenameProject={workspace.renameProject}
-        onActivateProject={activateProjectFromName}
         onStartConversationDraft={activateProjectDraft}
         onExpandProject={workspace.expandProject}
         onRestoreProject={workspace.restoreProject}

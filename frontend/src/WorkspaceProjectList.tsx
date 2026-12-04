@@ -161,7 +161,6 @@ type WorkspaceProjectListProps = {
   onNewProjectSchedule: (item: Project) => void;
   onCancelProjectRename: () => void;
   onRenameProject: (event: FormEvent, projectId: string) => Promise<void>;
-  onActivateProject: (item: Project) => Promise<void>;
   onStartConversationDraft: (item: Project) => Promise<void>;
   onExpandProject: (item: Project) => Promise<void>;
   onRestoreProject: (item: Project) => Promise<void>;
@@ -197,7 +196,7 @@ export function WorkspaceProjectList({
   selectedConversationId, runningConversationIds, schedulesByConversation, busyScheduleIds, imBindingsByConversation, activeProjectDragId, activeConversationDrag, projectActionId, conversationActionId,
   openProjectMenuId, openConversationMenuId, renamingProjectId, projectRenameValue, renamingConversationId, renameValue,
   conversationOverlayRoot, onProjectMenuChange, onConversationMenuChange, onProjectRenameValueChange, onBeginProjectRename, onNewProjectSchedule,
-  onCancelProjectRename, onRenameProject, onActivateProject, onStartConversationDraft, onExpandProject, onRestoreProject,
+  onCancelProjectRename, onRenameProject, onStartConversationDraft, onExpandProject, onRestoreProject,
   onRestoreProjectToList, onDeleteProject, onOpenProjectDirectory, onPinProjectToTop, onArchiveProject, onRemoveProject,
   onProjectSortStart, onProjectSortCancel, onProjectSortEnd, onConversationSortStart, onConversationSortCancel, onConversationSortEnd,
    onSelectConversation, onManageImBindings, onBeginConversationRename, onRenameConversation, onConversationRenameValueChange, onCancelConversationRename,
@@ -251,7 +250,7 @@ export function WorkspaceProjectList({
         >
           <div className="project-main">
             <button type="button" className="project-expand" disabled={item.removed || projectActionId === item.id} onClick={() => void onExpandProject(item)} title={expandedProjectIds.has(item.id) ? t("workspace.collapseChats") : t("workspace.expandChats")} aria-label={expandedProjectIds.has(item.id) ? t("workspace.collapseChatsFor", { name: item.display_name }) : t("workspace.expandChatsFor", { name: item.display_name })}>{expandedProjectIds.has(item.id) ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>
-            <button type="button" className="project-select" disabled={item.archived || item.removed || projectActionId === item.id} onClick={() => void onActivateProject(item)} title={item.canonical_path}><span>{item.display_name}</span></button>
+            <button type="button" className="project-select" disabled={item.removed || projectActionId === item.id} onClick={() => void onExpandProject(item)} title={item.canonical_path}><span>{item.display_name}</span></button>
             <button type="button" className="project-new-chat" disabled={item.archived || item.removed || projectActionId === item.id} onClick={() => void onStartConversationDraft(item)} title={t("workspace.newChat")} aria-label={t("workspace.newChatIn", { name: item.display_name })}><Plus size={14} /></button>
           </div>
           <ProjectActionMenu item={item} projects={projects} open={openProjectMenuId === item.id} busy={projectActionId === item.id} onMenuChange={onProjectMenuChange} onRestoreProject={onRestoreProject} onRestoreProjectToList={onRestoreProjectToList} onDeleteProject={onDeleteProject} onOpenProjectDirectory={onOpenProjectDirectory} onPinProjectToTop={onPinProjectToTop} onArchiveProject={onArchiveProject} onRemoveProject={onRemoveProject} onBeginProjectRename={onBeginProjectRename} onNewProjectSchedule={onNewProjectSchedule} />

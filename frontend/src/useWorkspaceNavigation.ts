@@ -79,6 +79,7 @@ export function useWorkspaceNavigation({
       if (data.cancelled || !data.project || !data.conversations) return null;
       updateProjectListState("active");
       dispatch({ type: "SET", key: "projects", value: await api.projects() });
+      await activateProject(data.project, data.conversations, false);
       await expandProject(data.project, true, data.conversations);
       return data.project;
     } catch (error) {
@@ -371,7 +372,6 @@ export function useWorkspaceNavigation({
     }
     expanded.add(item.id);
     dispatch({ type: "SET_EXPANDED_PROJECTS", value: expanded });
-    if (stateRef.current.project?.id !== item.id) await activateProject(item, initialConversations, false);
     if (initialConversations) {
       dispatch({ type: "SET_PROJECT_CONVERSATIONS", projectId: item.id, stateFilter: "active", items: initialConversations });
       return;

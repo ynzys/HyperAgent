@@ -64,8 +64,8 @@ class ImageGenerationInput(BaseModel):
         default_factory=list,
         max_length=14,
         description=(
-            "Optional reference images. Use attachment IDs returned by list_attachments, or project-relative "
-            "image paths such as generated/images/image-....png. Do not use absolute host paths."
+            "Optional reference images. Use attachment IDs returned by list_attachments, project-relative image paths "
+            "such as generated/images/image-....png, or an absolute local image path explicitly provided by the user."
         ),
     )
     image_count: int = Field(
@@ -664,13 +664,12 @@ def _resolve_reference_images(
                 raise ImageGenerationError("reference_image_unavailable", "The current image attachment could not be read.") from exc
         else:
             if "://" in reference:
-                raise ImageGenerationError("invalid_reference_image", "Reference images must be attachment IDs or project-relative image paths.")
+                raise ImageGenerationError("invalid_reference_image", "Reference images must be attachment IDs or local image paths.")
             candidate = Path(reference)
-            if candidate.is_absolute():
-                raise ImageGenerationError("invalid_reference_image", "Use a project-relative image path, not an absolute host path.")
             try:
-                image_path = (root / candidate).resolve(strict=True)
-                image_path.relative_to(root)
+                image_path = candidate.resolve(strict=True) if candidate.is_absolute() else (root / candidate).resolve(strict=True)
+                if not candidate.is_absolute():
+                    image_path.relative_to(root)
                 if not image_path.is_file():
                     raise OSError("Reference image is not a file")
                 content = image_path.read_bytes()
@@ -750,9 +749,7 @@ def _validate_image_generation_options(
         if image_count != 1:
             raise ImageGenerationError("unsupported_parameter", "Set image_count to 1 when requesting layer decomposition.")
         return
-    if image_count > 1:
-        if not seedream_4 and not endpoint_model:
-            raise ImageGenerationError("unsupported_parameter", "Seedream 5.5/5.0 generates one image per request. Multi-image output is available with Seedream 4.0 group generation.")
+    if image_count > 1 and seedream_4:
         if reference_image_count + image_count > 15:
             raise ImageGenerationError("unsupported_parameter", "Seedream 4.0 limits reference images plus generated images to 15 total.")
 
@@ -842,16 +839,57 @@ def create_image_generation_tool_bundle(
                 decompose_layers=decompose_layers,
                 max_layer_images=max_layer_images,
             )
-            generated = selected_provider.generate(
-                profile=profile,
-                api_key=api_key,
-                prompt=prompt,
-                aspect_ratio=aspect_ratio,
-                reference_images=resolved_reference_images,
-                image_count=image_count,
-                decompose_layers=decompose_layers,
-                max_layer_images=max_layer_images,
+            batch_errors: list[dict[str, Any]] = []
+            separate_image_requests = (
+                profile["provider"] == "bytedance"
+                and image_count > 1
+                and "seedream-4" not in str(profile["model"]).lower()
             )
+            if separate_image_requests:
+                generated = []
+                total_generated_bytes = 0
+                for image_index in range(image_count):
+                    variation_prompt = (
+                        f"{prompt}\n\nCreate independent variation {image_index + 1} of {image_count}. Vary composition, viewpoint, or color treatment while following the prompt."
+                    )
+                    try:
+                        images = selected_provider.generate(
+                            profile=profile,
+                            api_key=api_key,
+                            prompt=variation_prompt,
+                            aspect_ratio=aspect_ratio,
+                            reference_images=resolved_reference_images,
+                            image_count=1,
+                            decompose_layers=False,
+                            max_layer_images=max_layer_images,
+                        )
+                    except ImageGenerationError as exc:
+                        batch_errors.append({"index": image_index + 1, "code": exc.code, "message": str(exc)})
+                        continue
+                    if not isinstance(images, (list, tuple)) or not images:
+                        batch_errors.append({"index": image_index + 1, "code": "no_image", "message": "The provider returned no image for this variation."})
+                        continue
+                    image = images[0]
+                    total_generated_bytes += len(image.content)
+                    if total_generated_bytes > MAX_GENERATED_IMAGE_BATCH_BYTES:
+                        raise ImageGenerationError("invalid_image", "The generated image batch exceeds 100 MiB.")
+                    generated.append(image)
+                if not generated:
+                    first_error = batch_errors[0] if batch_errors else None
+                    if first_error:
+                        raise ImageGenerationError(first_error["code"], first_error["message"])
+                    raise ImageGenerationError("no_image", "The image provider returned no output images.")
+            else:
+                generated = selected_provider.generate(
+                    profile=profile,
+                    api_key=api_key,
+                    prompt=prompt,
+                    aspect_ratio=aspect_ratio,
+                    reference_images=resolved_reference_images,
+                    image_count=image_count,
+                    decompose_layers=decompose_layers,
+                    max_layer_images=max_layer_images,
+                )
             if not isinstance(generated, (list, tuple)):
                 raise ImageGenerationError("invalid_response", "The image provider returned an unsupported output shape.")
             output_limit = max_layer_images if decompose_layers else image_count
@@ -880,6 +918,13 @@ def create_image_generation_tool_bundle(
             "paths": paths,
             "images": image_results,
         }
+        if batch_errors:
+            result["requested_image_count"] = image_count
+            result["errors"] = batch_errors
+            result["partial"] = True
+        if separate_image_requests:
+            result["requested_image_count"] = image_count
+            result["generation_mode"] = "separate_single_image_requests"
         if image_results:
             result.update(image_results[0])
         return result
@@ -890,7 +935,7 @@ def create_image_generation_tool_bundle(
         args_schema=ImageGenerationInput,
         description=(
             "Generate or edit images and save every result in the current project. Uses the active image profile and its selected model by default. "
-            "Use reference_images with attachment IDs from list_attachments or project-relative image paths to edit, fuse, or reference existing images. "
+            "Use reference_images with attachment IDs from list_attachments, project-relative paths, or user-provided absolute image paths to edit or fuse images. "
             "Set image_count for output variations where supported. Set decompose_layers only when the user wants separately editable layers from one reference image. "
             "Provider/model limits differ and are reported by the tool. Set model to a profile ID or name, or to a model ID listed for one provider."
         ),

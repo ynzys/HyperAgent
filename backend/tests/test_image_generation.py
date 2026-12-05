@@ -613,6 +613,65 @@ def test_image_tool_resolves_reference_attachments_and_saves_multiple_outputs(tm
     })
     assert rejected["ok"] is False
     assert rejected["error"]["code"] == "reference_image_not_found"
+
+    absolute_path_result = bundle.tools[0].invoke({
+        "prompt": "use the explicitly supplied absolute image path",
+        "reference_images": [str(outside_path.resolve())],
+    })
+    assert absolute_path_result["ok"] is True
+    assert calls["reference_images"][0].media_type == "image/png"
+    store.close()
+
+
+def test_bytedance_fans_out_independent_variations_for_seedream_55(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "foundation.sqlite3")
+    store.save_image_generation_profile({
+        "id": "image-bytedance",
+        "provider": "bytedance",
+        "name": "ByteDance image",
+        "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+        "model": "doubao-seedream-5-5-261028",
+        "api_key_env": "HYPERAGENT_TEST_IMAGE_API_KEY",
+        "transport_mode": "direct",
+        "proxy_url": "",
+        "is_active": True,
+    })
+    monkeypatch.setenv("HYPERAGENT_TEST_IMAGE_API_KEY", "test-key")
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    calls = []
+
+    def fake_generate(_self, **kwargs):
+        calls.append(kwargs)
+        from app.attachments.image_validation import normalize_image
+
+        image = normalize_image(png_bytes())
+        if len(calls) == 2:
+            raise ImageGenerationError("provider_error", "simulated request failure")
+        return [GeneratedImage(image.content, image.media_type, image.width, image.height)]
+
+    monkeypatch.setattr("app.image_generation.OpenAICompatibleImageGenerationProvider.generate", fake_generate)
+    bundle = create_image_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(project_root)),
+    )
+
+    result = bundle.tools[0].invoke({
+        "prompt": "a mountain cabin at sunrise",
+        "image_count": 3,
+    })
+
+    assert len(calls) == 3
+    assert all(call["image_count"] == 1 for call in calls)
+    assert all("Create independent variation" in call["prompt"] for call in calls)
+    assert result["ok"] is True
+    assert result["requested_image_count"] == 3
+    assert result["image_count"] == 2
+    assert result["generation_mode"] == "separate_single_image_requests"
+    assert result["errors"] == [{"index": 2, "code": "provider_error", "message": "simulated request failure"}]
+    assert result["partial"] is True
+    assert len(result["paths"]) == 2
+    assert all((project_root / path).is_file() for path in result["paths"])
     store.close()
 
 

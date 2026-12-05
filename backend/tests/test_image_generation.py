@@ -23,6 +23,7 @@ from app.image_generation import (
     GoogleImageGenerationProvider,
     OpenAICompatibleImageGenerationProvider,
     ImageGenerationError,
+    GeneratedImage,
     QianwenImageGenerationProvider,
     QIANWEN_IMAGE_DEFAULT_MODELS,
     QIANWEN_IMAGE_DEFAULT_BASE_URL,
@@ -31,6 +32,7 @@ from app.image_generation import (
     extract_google_image,
     google_image_endpoint,
     google_image_request,
+    ReferenceImage,
     qianwen_image_endpoint,
 )
 from app.image_generation_settings import register_local_image_generation_routes, register_web_image_generation_routes
@@ -89,7 +91,9 @@ def test_google_provider_uses_scoped_client_and_validates_image(monkeypatch):
     class Client:
         def post(self, url, *, headers, json):
             calls.update({"url": url, "headers": headers, "json": json})
-            return httpx.Response(200, json=google_payload())
+            payload = google_payload()
+            payload["candidates"].append(payload["candidates"][0])
+            return httpx.Response(200, json=payload)
 
     @contextmanager
     def fake_client(mode, proxy_url, *, timeout):
@@ -102,14 +106,21 @@ def test_google_provider_uses_scoped_client_and_validates_image(monkeypatch):
         api_key="test-key",
         prompt="a lighthouse",
         aspect_ratio="16:9",
+        reference_images=[ReferenceImage(png_bytes(), "image/png")],
+        image_count=2,
     )
 
-    assert result.media_type == "image/png"
-    assert (result.width, result.height) == (8, 6)
+    assert len(result) == 2
+    assert result[0].media_type == "image/png"
+    assert (result[0].width, result[0].height) == (8, 6)
     assert calls["mode"] == "proxy"
     assert calls["proxy_url"] == "http://127.0.0.1:7890"
     assert calls["headers"]["x-goog-api-key"] == "test-key"
     assert calls["json"]["generationConfig"]["imageConfig"]["aspectRatio"] == "16:9"
+    assert calls["json"]["generationConfig"]["candidateCount"] == 2
+    reference_part = calls["json"]["contents"][0]["parts"][1]["inlineData"]
+    assert reference_part["mimeType"] == "image/png"
+    assert base64.b64decode(reference_part["data"]) == png_bytes()
 
 
 def test_bytedance_openai_compatible_image_provider_request(monkeypatch):
@@ -134,27 +145,85 @@ def test_bytedance_openai_compatible_image_provider_request(monkeypatch):
         "transport_mode": "direct",
         "proxy_url": "",
     }
-    result = provider.generate(profile=profile, api_key="test-key", prompt="a lighthouse", aspect_ratio="16:9")
-    assert result.media_type == "image/png"
+    reference_images = [ReferenceImage(png_bytes(), "image/png"), ReferenceImage(png_bytes(), "image/png")]
+    result = provider.generate(
+        profile=profile,
+        api_key="test-key",
+        prompt="combine these references",
+        aspect_ratio="16:9",
+        reference_images=reference_images,
+    )
+    assert result[0].media_type == "image/png"
     assert calls[-1][0] == "https://ark.cn-beijing.volces.com/api/v3/images/generations"
     assert calls[-1][1]["Authorization"] == "Bearer test-key"
     assert calls[-1][2]["model"] == "doubao-seedream-5-5-261028"
     assert calls[-1][2]["size"] == "1792x1024"
+    assert calls[-1][2]["image"] == [
+        f"data:image/png;base64,{base64.b64encode(image.content).decode('ascii')}"
+        for image in reference_images
+    ]
+
+
+def test_bytedance_supports_seedream4_group_output_and_layer_decomposition(monkeypatch):
+    calls = []
+    encoded = base64.b64encode(png_bytes()).decode("ascii")
+
+    class Client:
+        def post(self, _url, *, headers, json):
+            calls.append(json)
+            return httpx.Response(200, json={"data": [{"b64_json": encoded}, {"b64_json": encoded}]})
+
+    @contextmanager
+    def fake_client(*_args, **_kwargs):
+        yield Client()
+
+    monkeypatch.setattr("app.image_generation.model_http_client", fake_client)
+    provider = OpenAICompatibleImageGenerationProvider()
+    profile = {
+        "provider": "bytedance",
+        "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+        "model": "doubao-seedream-4-0-250828",
+        "transport_mode": "direct",
+        "proxy_url": "",
+    }
+    group = provider.generate(profile=profile, api_key="key", prompt="storyboard", image_count=3)
+    assert len(group) == 2
+    assert calls[-1]["sequential_image_generation"] == "auto"
+    assert calls[-1]["sequential_image_generation_options"] == {"max_images": 3}
+
+    profile["model"] = "doubao-seedream-5-5-261028"
+    layers = provider.generate(
+        profile=profile,
+        api_key="key",
+        prompt="separate the subject into editable layers",
+        reference_images=[ReferenceImage(png_bytes(), "image/png")],
+        decompose_layers=True,
+        max_layer_images=17,
+    )
+    assert len(layers) == 2
+    assert calls[-1]["layer_decomposition"] is True
+    assert calls[-1]["layer_decomposition_options"] == {"max_images": 17}
+    with pytest.raises(ImageGenerationError, match="generates one image per request"):
+        provider.generate(profile=profile, api_key="key", prompt="three variants", image_count=3)
 
 
 def test_qianwen_provider_uses_native_cloud_endpoint_and_response(monkeypatch):
-    calls = {}
+    calls = {"download_urls": []}
 
     class Client:
         def post(self, url, *, headers, json):
             calls.update(url=url, headers=headers, json=json)
             return httpx.Response(200, json={
-                "output": {"choices": [{"message": {"content": [{"image": "https://images.example.test/result.png?signature=temporary"}]}}]},
+                "output": {"choices": [{"message": {"content": [
+                    {"image": "https://images.example.test/result-1.png?signature=temporary"},
+                    {"image": "https://images.example.test/result-2.png?signature=temporary"},
+                ]}}]},
             })
 
         @contextmanager
         def stream(self, method, url, *, follow_redirects):
-            calls.update(download_method=method, download_url=url, follow_redirects=follow_redirects)
+            calls["download_urls"].append(url)
+            calls.update(download_method=method, follow_redirects=follow_redirects)
             yield httpx.Response(200, content=png_bytes(), headers={"content-type": "image/png"})
 
     @contextmanager
@@ -171,6 +240,12 @@ def test_qianwen_provider_uses_native_cloud_endpoint_and_response(monkeypatch):
     }
     result = QianwenImageGenerationProvider().generate(
         profile=profile, api_key="test-key", prompt="a lighthouse", aspect_ratio="16:9",
+        reference_images=[
+            ReferenceImage(png_bytes(), "image/png"),
+            ReferenceImage(png_bytes(), "image/png"),
+            ReferenceImage(png_bytes(), "image/png"),
+        ],
+        image_count=2,
     )
 
     assert qianwen_image_endpoint(profile["base_url"]) == (
@@ -181,13 +256,21 @@ def test_qianwen_provider_uses_native_cloud_endpoint_and_response(monkeypatch):
     assert calls["headers"]["Authorization"] == "Bearer test-key"
     assert calls["json"] == {
         "model": "qwen-image-3.0-pro",
-        "input": {"messages": [{"role": "user", "content": [{"text": "a lighthouse"}]}]},
-        "parameters": {"n": 1, "response_format": "url", "size": "2048*1152"},
+        "input": {"messages": [{"role": "user", "content": [
+            {"text": "a lighthouse"},
+            *[
+                {"image": f"data:image/png;base64,{base64.b64encode(png_bytes()).decode('ascii')}"}
+                for _ in range(3)
+            ],
+        ]}]},
+        "parameters": {"n": 2, "response_format": "url", "size": "2048*1152"},
     }
     assert calls["download_method"] == "GET"
     assert calls["follow_redirects"] is False
-    assert result.media_type == "image/png"
-    assert (result.width, result.height) == (8, 6)
+    assert len(calls["download_urls"]) == 2
+    assert len(result) == 2
+    assert result[0].media_type == "image/png"
+    assert (result[0].width, result[0].height) == (8, 6)
 
 
 def test_provider_image_download_rejects_non_https_urls():
@@ -437,12 +520,12 @@ def test_image_generation_tool_writes_image_under_project(tmp_path: Path, monkey
             from app.attachments.image_validation import normalize_image
 
             normalized = normalize_image(png_bytes())
-            return SimpleNamespace(
+            return [GeneratedImage(
                 content=normalized.content,
                 media_type=normalized.media_type,
                 width=normalized.width,
                 height=normalized.height,
-            )
+            )]
 
     bundle = create_image_generation_tool_bundle(
         store=store,
@@ -465,6 +548,74 @@ def test_image_generation_tool_writes_image_under_project(tmp_path: Path, monkey
     store.close()
 
 
+def test_image_tool_resolves_reference_attachments_and_saves_multiple_outputs(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "foundation.sqlite3")
+    store.save_image_generation_profile({
+        "id": GOOGLE_IMAGE_PROFILE_ID,
+        "provider": "google",
+        "name": "Google image",
+        "base_url": "https://generativelanguage.googleapis.com",
+        "model": GOOGLE_IMAGE_DEFAULT_MODEL,
+        "api_key_env": GOOGLE_IMAGE_API_KEY_ENV,
+        "transport_mode": "system",
+        "proxy_url": "",
+        "is_active": True,
+    })
+    monkeypatch.setenv(GOOGLE_IMAGE_API_KEY_ENV, "test-key")
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    attachment = SimpleNamespace(id="reference-1", media_type="image/png", storage_key="storage-key")
+    attachment_service = SimpleNamespace(read=lambda storage_key: png_bytes())
+    calls = {}
+
+    class Provider:
+        def generate(self, **kwargs):
+            calls.update(kwargs)
+            from app.attachments.image_validation import normalize_image
+
+            normalized = normalize_image(png_bytes())
+            image = GeneratedImage(normalized.content, normalized.media_type, normalized.width, normalized.height)
+            return [image, image]
+
+    bundle = create_image_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(project_root)),
+        provider=Provider(),
+        attachments=[attachment],
+        attachment_service=attachment_service,
+    )
+    result = bundle.tools[0].invoke({
+        "prompt": "make this image look cinematic",
+        "reference_images": ["reference-1"],
+        "image_count": 2,
+    })
+
+    assert result["ok"] is True
+    assert calls["image_count"] == 2
+    assert len(calls["reference_images"]) == 1
+    assert calls["reference_images"][0].media_type == "image/png"
+    assert len(result["paths"]) == 2
+    assert result["path"] == result["paths"][0]
+    assert all((project_root / path).is_file() for path in result["paths"])
+    assert len(result["images"]) == 2
+
+    refined = bundle.tools[0].invoke({
+        "prompt": "make the car red",
+        "reference_images": [result["path"]],
+    })
+    assert refined["ok"] is True
+    assert calls["reference_images"][0].media_type == "image/png"
+    outside_path = tmp_path / "outside.png"
+    outside_path.write_bytes(png_bytes())
+    rejected = bundle.tools[0].invoke({
+        "prompt": "use an outside file",
+        "reference_images": ["../outside.png"],
+    })
+    assert rejected["ok"] is False
+    assert rejected["error"]["code"] == "reference_image_not_found"
+    store.close()
+
+
 def test_image_tool_can_select_a_non_active_configured_model(tmp_path: Path, monkeypatch):
     store = Store(tmp_path / "foundation.sqlite3")
     store.save_image_generation_profile({
@@ -479,7 +630,7 @@ def test_image_tool_can_select_a_non_active_configured_model(tmp_path: Path, mon
         assert profile["model"] == "qwen-image-3.0"
         from app.attachments.image_validation import normalize_image
         image = normalize_image(png_bytes())
-        return SimpleNamespace(content=image.content, media_type=image.media_type, width=image.width, height=image.height)
+        return [GeneratedImage(image.content, image.media_type, image.width, image.height)]
 
     monkeypatch.setattr("app.image_generation.QianwenImageGenerationProvider.generate", fake_generate)
     project_root = tmp_path / "project"

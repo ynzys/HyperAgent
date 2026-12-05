@@ -353,7 +353,10 @@ def test_builtin_image_creator_declares_the_image_generation_tool(tmp_path: Path
 
     assert profile.builtin_capability_refs == ("builtin:image-generation",)
     assert profile.native_tool_allowlist == ()
-    assert "call `generate_image` once" in profile.instructions
+    assert "list_attachments" in profile.instructions
+    assert "reference_images" in profile.instructions
+    assert "image_count" in profile.instructions
+    assert "decompose_layers" in profile.instructions
 
 
 def test_v2_manifest_separates_native_external_and_bundled_resources(tmp_path: Path):

@@ -4,6 +4,7 @@ import base64
 import os
 import tempfile
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -46,6 +47,7 @@ BYTEDANCE_IMAGE_DEFAULT_MODELS = (
     "doubao-seedream-5-0-flash-260915",
 )
 IMAGE_GENERATION_MAX_PROMPT_CHARS = 4_000
+MAX_GENERATED_IMAGE_BATCH_BYTES = 100 * 1024 * 1024
 ImageAspectRatio = Literal["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"]
 
 
@@ -58,6 +60,30 @@ class ImageGenerationInput(BaseModel):
         description="Optional standard ratio, supported values include 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, 2:3, and 21:9.",
     )
     model: str | None = Field(default=None, max_length=512, description="Optional image selector. Use a configured profile ID or name, or a model ID in that profile's model list. Leave empty to use the active profile and its selected default model.")
+    reference_images: list[str] = Field(
+        default_factory=list,
+        max_length=14,
+        description=(
+            "Optional reference images. Use attachment IDs returned by list_attachments, or project-relative "
+            "image paths such as generated/images/image-....png. Do not use absolute host paths."
+        ),
+    )
+    image_count: int = Field(
+        default=1,
+        ge=1,
+        le=15,
+        description="Number of generated images or variations when supported by the selected provider and model.",
+    )
+    decompose_layers: bool = Field(
+        default=False,
+        description="For supported ByteDance Seedream models, split one reference image into a background and separate image layers.",
+    )
+    max_layer_images: int = Field(
+        default=17,
+        ge=2,
+        le=100,
+        description="Maximum total images returned in ByteDance layer-decomposition mode, including the background.",
+    )
 
     @field_validator("prompt")
     @classmethod
@@ -65,6 +91,16 @@ class ImageGenerationInput(BaseModel):
         normalized = value.strip()
         if not normalized:
             raise ValueError("A non-empty image prompt is required")
+        return normalized
+
+    @field_validator("reference_images")
+    @classmethod
+    def normalize_reference_images(cls, values: list[str]) -> list[str]:
+        normalized = [value.strip() for value in values]
+        if any(not value for value in normalized):
+            raise ValueError("Reference image values must be non-empty")
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("Reference images must not contain duplicates")
         return normalized
 
 
@@ -80,6 +116,12 @@ class GeneratedImage:
     media_type: str
     width: int
     height: int
+
+
+@dataclass(frozen=True)
+class ReferenceImage:
+    content: bytes
+    media_type: str
 
 
 def google_image_endpoint(base_url: str, model: str) -> str:
@@ -100,21 +142,40 @@ def google_image_endpoint(base_url: str, model: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}{path}/models/{quote(model, safe='-_.')}:generateContent"
 
 
-def google_image_request(prompt: str, aspect_ratio: str | None) -> dict[str, Any]:
+def google_image_request(
+    prompt: str,
+    aspect_ratio: str | None,
+    reference_images: Sequence[ReferenceImage] = (),
+    image_count: int = 1,
+) -> dict[str, Any]:
     image_config = {"aspectRatio": aspect_ratio} if aspect_ratio else {}
     generation_config: dict[str, Any] = {"responseModalities": ["IMAGE"]}
     if image_config:
         generation_config["imageConfig"] = image_config
+    if image_count > 1:
+        generation_config["candidateCount"] = image_count
+    parts: list[dict[str, Any]] = [{"text": prompt}]
+    parts.extend(
+        {
+            "inlineData": {
+                "mimeType": image.media_type,
+                "data": base64.b64encode(image.content).decode("ascii"),
+            }
+        }
+        for image in reference_images
+    )
     return {
-        "contents": [{"parts": [{"text": prompt}]}],
+        "contents": [{"parts": parts}],
         "generationConfig": generation_config,
     }
 
 
-def extract_google_image(payload: Any) -> tuple[bytes, str]:
+def extract_google_images(payload: Any, *, max_images: int | None = None) -> list[tuple[bytes, str]]:
     candidates = payload.get("candidates") if isinstance(payload, dict) else None
     if not isinstance(candidates, list):
         raise ImageGenerationError("invalid_response", "Google returned no image candidates.")
+    images: list[tuple[bytes, str]] = []
+    total_bytes = 0
     for candidate in candidates:
         content = candidate.get("content") if isinstance(candidate, dict) else None
         parts = content.get("parts") if isinstance(content, dict) else None
@@ -132,8 +193,21 @@ def extract_google_image(payload: Any) -> tuple[bytes, str]:
                 image_bytes = base64.b64decode(data, validate=True)
             except (ValueError, TypeError) as exc:
                 raise ImageGenerationError("invalid_response", "Google returned invalid image data.") from exc
-            return image_bytes, media_type
+            if len(image_bytes) + total_bytes > MAX_GENERATED_IMAGE_BATCH_BYTES:
+                raise ImageGenerationError("invalid_image", "The generated image batch exceeds 100 MiB.")
+            total_bytes += len(image_bytes)
+            images.append((image_bytes, media_type))
+            if max_images is not None and len(images) >= max_images:
+                break
+        if max_images is not None and len(images) >= max_images:
+            break
+    if images:
+        return images
     raise ImageGenerationError("no_image", "Google completed the request without returning an image.")
+
+
+def extract_google_image(payload: Any) -> tuple[bytes, str]:
+    return extract_google_images(payload, max_images=1)[0]
 
 
 def _google_error_message(response: httpx.Response) -> str:
@@ -155,10 +229,20 @@ class GoogleImageGenerationProvider:
         profile: dict[str, Any],
         api_key: str,
         prompt: str,
-        aspect_ratio: str | None,
-    ) -> GeneratedImage:
+        aspect_ratio: str | None = None,
+        reference_images: Sequence[ReferenceImage] = (),
+        image_count: int = 1,
+        decompose_layers: bool = False,
+        max_layer_images: int = 17,
+    ) -> list[GeneratedImage]:
+        if decompose_layers:
+            raise ImageGenerationError("unsupported_parameter", "Google image models do not support layer decomposition.")
+        if image_count > 6:
+            raise ImageGenerationError("unsupported_parameter", "Google image models support up to 6 candidates per request.")
+        if len(reference_images) > 14:
+            raise ImageGenerationError("unsupported_parameter", "Google Nano Banana models support up to 14 reference images.")
         endpoint = google_image_endpoint(profile["base_url"], profile["model"])
-        request_body = google_image_request(prompt, aspect_ratio)
+        request_body = google_image_request(prompt, aspect_ratio, reference_images, image_count)
         try:
             with model_http_client(
                 profile.get("transport_mode", TransportMode.SYSTEM.value),
@@ -181,23 +265,27 @@ class GoogleImageGenerationProvider:
             payload = response.json()
         except ValueError as exc:
             raise ImageGenerationError("invalid_response", "Google returned an invalid JSON response.") from exc
-        image_bytes, response_media_type = extract_google_image(payload)
-        try:
-            normalized = normalize_image(image_bytes)
-        except InvalidImage as exc:
-            raise ImageGenerationError("invalid_image", "Google returned an image that could not be validated.") from exc
-        response_media_type = response_media_type.strip().lower().split(";", 1)[0]
-        compatible_types = {normalized.media_type}
-        if normalized.media_type == "image/jpeg":
-            compatible_types.add("image/jpg")
-        if response_media_type not in compatible_types:
-            raise ImageGenerationError("invalid_response", "Google image metadata did not match its image data.")
-        return GeneratedImage(
-            content=normalized.content,
-            media_type=normalized.media_type,
-            width=normalized.width,
-            height=normalized.height,
-        )
+        generated: list[GeneratedImage] = []
+        for image_bytes, response_media_type in extract_google_images(payload, max_images=image_count):
+            try:
+                normalized = normalize_image(image_bytes)
+            except InvalidImage as exc:
+                raise ImageGenerationError("invalid_image", "Google returned an image that could not be validated.") from exc
+            response_media_type = response_media_type.strip().lower().split(";", 1)[0]
+            compatible_types = {normalized.media_type}
+            if normalized.media_type == "image/jpeg":
+                compatible_types.add("image/jpg")
+            if response_media_type not in compatible_types:
+                raise ImageGenerationError("invalid_response", "Google image metadata did not match its image data.")
+            if sum(len(item.content) for item in generated) + len(normalized.content) > MAX_GENERATED_IMAGE_BATCH_BYTES:
+                raise ImageGenerationError("invalid_image", "The generated image batch exceeds 100 MiB.")
+            generated.append(GeneratedImage(
+                content=normalized.content,
+                media_type=normalized.media_type,
+                width=normalized.width,
+                height=normalized.height,
+            ))
+        return generated
 
 
 def image_api_key_env(profile_id: str) -> str:
@@ -215,8 +303,10 @@ def _openai_image_endpoint(base_url: str) -> str:
     return normalized if parsed.path.endswith("/images/generations") else f"{normalized}/images/generations"
 
 
-def extract_openai_image(payload: Any) -> tuple[bytes | str, str]:
+def extract_openai_images(payload: Any, *, max_images: int | None = None) -> list[tuple[bytes | str, str]]:
     items = payload.get("data") if isinstance(payload, dict) else None
+    images: list[tuple[bytes | str, str]] = []
+    total_bytes = 0
     if isinstance(items, list):
         for item in items:
             if not isinstance(item, dict):
@@ -224,13 +314,28 @@ def extract_openai_image(payload: Any) -> tuple[bytes | str, str]:
             encoded = item.get("b64_json")
             if isinstance(encoded, str):
                 try:
-                    return base64.b64decode(encoded, validate=True), "image/png"
+                    image_bytes = base64.b64decode(encoded, validate=True)
                 except (ValueError, TypeError) as exc:
                     raise ImageGenerationError("invalid_response", "Provider returned invalid image data.") from exc
-            url = item.get("url")
-            if isinstance(url, str) and url.strip():
-                return url.strip(), "image/png"
+                if len(image_bytes) > MAX_IMAGE_BYTES:
+                    raise ImageGenerationError("invalid_image", "Provider returned an image larger than 20 MiB.")
+                if len(image_bytes) + total_bytes > MAX_GENERATED_IMAGE_BATCH_BYTES:
+                    raise ImageGenerationError("invalid_image", "The generated image batch exceeds 100 MiB.")
+                total_bytes += len(image_bytes)
+                images.append((image_bytes, "image/png"))
+            else:
+                url = item.get("url")
+                if isinstance(url, str) and url.strip():
+                    images.append((_validated_provider_image_url(url.strip()), "image/png"))
+            if max_images is not None and len(images) >= max_images:
+                break
+    if images:
+        return images
     raise ImageGenerationError("no_image", "Provider completed the request without returning an image.")
+
+
+def extract_openai_image(payload: Any) -> tuple[bytes | str, str]:
+    return extract_openai_images(payload, max_images=1)[0]
 
 
 def _validated_provider_image_url(value: str) -> str:
@@ -254,29 +359,60 @@ def qianwen_image_endpoint(base_url: str) -> str:
     return base + QIANWEN_IMAGE_ENDPOINT_PATH
 
 
-def _extract_qianwen_image_url(payload: dict[str, Any]) -> str:
+def _extract_qianwen_image_urls(payload: dict[str, Any]) -> list[str]:
     output = payload.get("output")
     choices = output.get("choices") if isinstance(output, dict) else None
+    urls: list[str] = []
     for choice in choices if isinstance(choices, list) else ():
         message = choice.get("message") if isinstance(choice, dict) else None
         parts = message.get("content") if isinstance(message, dict) else None
         for part in parts if isinstance(parts, list) else ():
             url = part.get("image") if isinstance(part, dict) else None
             if isinstance(url, str) and url.strip():
-                return _validated_provider_image_url(url.strip())
+                urls.append(_validated_provider_image_url(url.strip()))
+    if urls:
+        return urls
     raise ImageGenerationError("no_image", "Qwen Cloud completed the request without returning an image.")
 
 
+def _extract_qianwen_image_url(payload: dict[str, Any]) -> str:
+    return _extract_qianwen_image_urls(payload)[0]
+
+
 class QianwenImageGenerationProvider:
-    def generate(self, *, profile: dict[str, Any], api_key: str, prompt: str, aspect_ratio: str | None) -> GeneratedImage:
-        parameters: dict[str, Any] = {"n": 1, "response_format": "url"}
+    def generate(
+        self,
+        *,
+        profile: dict[str, Any],
+        api_key: str,
+        prompt: str,
+        aspect_ratio: str | None = None,
+        reference_images: Sequence[ReferenceImage] = (),
+        image_count: int = 1,
+        decompose_layers: bool = False,
+        max_layer_images: int = 17,
+    ) -> list[GeneratedImage]:
+        if decompose_layers:
+            raise ImageGenerationError("unsupported_parameter", "Qwen Image models do not support layer decomposition.")
+        if image_count > 6:
+            raise ImageGenerationError("unsupported_parameter", "Qwen Image 3.0 models support up to 6 output images per request.")
+        if len(reference_images) > 3:
+            raise ImageGenerationError("unsupported_parameter", "Qwen Image 3.0 models support up to 3 reference images.")
+        if any(len(image.content) > 10 * 1024 * 1024 for image in reference_images):
+            raise ImageGenerationError("invalid_reference_image", "Qwen Cloud limits each reference image to 10 MiB.")
+        parameters: dict[str, Any] = {"n": image_count, "response_format": "url"}
         if aspect_ratio:
             width, height = map(int, aspect_ratio.split(":"))
             scale = 2048 // max(width, height)
             parameters["size"] = f"{width * scale}*{height * scale}"
+        content = [{"text": prompt}]
+        content.extend(
+            {"image": f"data:{image.media_type};base64,{base64.b64encode(image.content).decode('ascii')}"}
+            for image in reference_images
+        )
         request_body = {
             "model": profile["model"],
-            "input": {"messages": [{"role": "user", "content": [{"text": prompt}]}]},
+            "input": {"messages": [{"role": "user", "content": content}]},
             "parameters": parameters,
         }
         try:
@@ -302,24 +438,30 @@ class QianwenImageGenerationProvider:
                     raise ImageGenerationError("provider_error", detail)
                 if not isinstance(payload, dict):
                     raise ImageGenerationError("invalid_response", "Qwen Cloud returned an invalid JSON response.")
-                image_url = _extract_qianwen_image_url(payload)
-                image_bytes = bytearray()
-                with client.stream("GET", image_url, follow_redirects=False) as image_response:
-                    if not image_response.is_success:
-                        raise ImageGenerationError("image_download_failed", "Qwen Cloud image URL could not be downloaded.")
-                    for chunk in image_response.iter_bytes(chunk_size=65536):
-                        if len(image_bytes) + len(chunk) > MAX_IMAGE_BYTES:
-                            raise ImageGenerationError("invalid_image", "Qwen Cloud returned an image larger than 20 MiB.")
-                        image_bytes.extend(chunk)
+                images: list[GeneratedImage] = []
+                total_image_bytes = 0
+                for image_url in _extract_qianwen_image_urls(payload)[:image_count]:
+                    image_bytes = bytearray()
+                    with client.stream("GET", image_url, follow_redirects=False) as image_response:
+                        if not image_response.is_success:
+                            raise ImageGenerationError("image_download_failed", "Qwen Cloud image URL could not be downloaded.")
+                        for chunk in image_response.iter_bytes(chunk_size=65536):
+                            if len(image_bytes) + len(chunk) > MAX_IMAGE_BYTES:
+                                raise ImageGenerationError("invalid_image", "Qwen Cloud returned an image larger than 20 MiB.")
+                            image_bytes.extend(chunk)
+                    try:
+                        normalized = normalize_image(bytes(image_bytes))
+                    except InvalidImage as exc:
+                        raise ImageGenerationError("invalid_image", "Qwen Cloud returned an image that could not be validated.") from exc
+                    total_image_bytes += len(normalized.content)
+                    if total_image_bytes > MAX_GENERATED_IMAGE_BATCH_BYTES:
+                        raise ImageGenerationError("invalid_image", "The generated image batch exceeds 100 MiB.")
+                    images.append(GeneratedImage(normalized.content, normalized.media_type, normalized.width, normalized.height))
         except httpx.TimeoutException as exc:
             raise ImageGenerationError("provider_timeout", "Qwen Cloud image generation timed out.") from exc
         except httpx.HTTPError as exc:
             raise ImageGenerationError("provider_unavailable", "Could not connect to Qwen Cloud image generation.") from exc
-        try:
-            normalized = normalize_image(bytes(image_bytes))
-        except InvalidImage as exc:
-            raise ImageGenerationError("invalid_image", "Qwen Cloud returned an image that could not be validated.") from exc
-        return GeneratedImage(normalized.content, normalized.media_type, normalized.width, normalized.height)
+        return images
 
 
 def _openai_error_message(response: httpx.Response) -> str:
@@ -333,15 +475,75 @@ def _openai_error_message(response: httpx.Response) -> str:
 
 
 class OpenAICompatibleImageGenerationProvider:
-    def generate(self, *, profile: dict[str, Any], api_key: str, prompt: str, aspect_ratio: str | None) -> GeneratedImage:
+    def generate(
+        self,
+        *,
+        profile: dict[str, Any],
+        api_key: str,
+        prompt: str,
+        aspect_ratio: str | None = None,
+        reference_images: Sequence[ReferenceImage] = (),
+        image_count: int = 1,
+        decompose_layers: bool = False,
+        max_layer_images: int = 17,
+    ) -> list[GeneratedImage]:
+        model = profile["model"].strip().lower()
+        seedream_4 = "seedream-4" in model
+        endpoint_model = model.startswith("ep-")
+        supports_reference_images = (
+            seedream_4
+            or "seedream-5-5" in model
+            or "seedream-5-0-pro" in model
+            or "seedream-5-0-flash" in model
+            or endpoint_model
+        )
+        if reference_images and not supports_reference_images:
+            raise ImageGenerationError("unsupported_parameter", "Ark documentation does not list reference-image editing for this Seedream model ID.")
+        if len(reference_images) > (14 if seedream_4 else 10):
+            limit = 14 if seedream_4 else 10
+            raise ImageGenerationError("unsupported_parameter", f"This Ark image model supports up to {limit} reference images.")
+        if decompose_layers:
+            supports_layer_decomposition = (
+                "seedream-5-5" in model
+                or "seedream-5-0-pro" in model
+                or "seedream-5-0-flash" in model
+                or endpoint_model
+            )
+            if not supports_layer_decomposition:
+                raise ImageGenerationError("unsupported_parameter", "Layer decomposition requires a Seedream 5.5/5.0 Pro/Flash model or an Ark endpoint configured for one of them.")
+            if len(reference_images) != 1:
+                raise ImageGenerationError("unsupported_parameter", "Layer decomposition requires exactly one reference image.")
+            max_supported_layers = 100 if "seedream-5-5" in model else 17
+            if max_layer_images > max_supported_layers:
+                raise ImageGenerationError("unsupported_parameter", f"This Ark model supports up to {max_supported_layers} total images in layer-decomposition mode.")
+            if image_count != 1:
+                raise ImageGenerationError("unsupported_parameter", "Set image_count to 1 when requesting layer decomposition.")
+        elif image_count > 1:
+            if not seedream_4 and not endpoint_model:
+                raise ImageGenerationError("unsupported_parameter", "Seedream 5.5/5.0 generates one image per request. Multi-image output is available with Seedream 4.0 group generation.")
+            if len(reference_images) + image_count > 15:
+                raise ImageGenerationError("unsupported_parameter", "Seedream 4.0 limits reference images plus generated images to 15 total.")
         endpoint = _openai_image_endpoint(profile["base_url"])
         request_body: dict[str, Any] = {"model": profile["model"], "prompt": prompt, "response_format": "b64_json"}
+        if reference_images:
+            reference_data = [
+                f"data:{image.media_type};base64,{base64.b64encode(image.content).decode('ascii')}"
+                for image in reference_images
+            ]
+            request_body["image"] = reference_data[0] if len(reference_data) == 1 else reference_data
         if aspect_ratio:
             request_body["size"] = {
                 "1:1": "1024x1024", "2:3": "1024x1536", "3:2": "1536x1024",
                 "3:4": "1024x1365", "4:3": "1365x1024", "9:16": "1024x1792",
                 "16:9": "1792x1024", "21:9": "2048x878",
             }[aspect_ratio]
+        if decompose_layers:
+            request_body["layer_decomposition"] = True
+            request_body["layer_decomposition_options"] = {"max_images": max_layer_images}
+        elif image_count > 1:
+            request_body["sequential_image_generation"] = "auto"
+            request_body["sequential_image_generation_options"] = {"max_images": image_count}
+        requested_images = max_layer_images if decompose_layers else image_count
         try:
             with model_http_client(profile.get("transport_mode", TransportMode.SYSTEM.value), profile.get("proxy_url", ""), timeout=httpx.Timeout(GOOGLE_IMAGE_TIMEOUT_SECONDS, connect=15.0)) as client:
                 response = client.post(endpoint, headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}, json=request_body)
@@ -351,26 +553,37 @@ class OpenAICompatibleImageGenerationProvider:
                     payload = response.json()
                 except ValueError as exc:
                     raise ImageGenerationError("invalid_response", "Provider returned an invalid JSON response.") from exc
-                image_data, media_type = extract_openai_image(payload)
-                if isinstance(image_data, str):
-                    image_response = client.get(_validated_provider_image_url(image_data))
-                    if image_response.is_error:
-                        raise ImageGenerationError("image_download_failed", "Provider image URL could not be downloaded.")
-                    image_data = image_response.content
-                    media_type = image_response.headers.get("content-type", media_type).split(";", 1)[0].lower()
+                images: list[GeneratedImage] = []
+                total_image_bytes = 0
+                for image_data, media_type in extract_openai_images(payload, max_images=requested_images):
+                    if isinstance(image_data, str):
+                        image_bytes = bytearray()
+                        with client.stream("GET", _validated_provider_image_url(image_data), follow_redirects=False) as image_response:
+                            if not image_response.is_success:
+                                raise ImageGenerationError("image_download_failed", "Provider image URL could not be downloaded.")
+                            for chunk in image_response.iter_bytes(chunk_size=65536):
+                                if len(image_bytes) + len(chunk) > MAX_IMAGE_BYTES:
+                                    raise ImageGenerationError("invalid_image", "Provider returned an image larger than 20 MiB.")
+                                image_bytes.extend(chunk)
+                        image_data = bytes(image_bytes)
+                        media_type = image_response.headers.get("content-type", media_type).split(";", 1)[0].lower()
+                    try:
+                        normalized = normalize_image(image_data)
+                    except InvalidImage as exc:
+                        raise ImageGenerationError("invalid_image", "Provider returned an image that could not be validated.") from exc
+                    if media_type and media_type not in {normalized.media_type, "image/jpg" if normalized.media_type == "image/jpeg" else normalized.media_type}:
+                        raise ImageGenerationError("invalid_response", "Provider image metadata did not match its image data.")
+                    total_image_bytes += len(normalized.content)
+                    if total_image_bytes > MAX_GENERATED_IMAGE_BATCH_BYTES:
+                        raise ImageGenerationError("invalid_image", "The generated image batch exceeds 100 MiB.")
+                    images.append(GeneratedImage(normalized.content, normalized.media_type, normalized.width, normalized.height))
         except ImageGenerationError:
             raise
         except httpx.TimeoutException as exc:
             raise ImageGenerationError("provider_timeout", "Image generation timed out.") from exc
         except httpx.HTTPError as exc:
             raise ImageGenerationError("provider_unavailable", "Could not connect to the image endpoint.") from exc
-        try:
-            normalized = normalize_image(image_data)
-        except InvalidImage as exc:
-            raise ImageGenerationError("invalid_image", "Provider returned an image that could not be validated.") from exc
-        if media_type and media_type not in {normalized.media_type, "image/jpg" if normalized.media_type == "image/jpeg" else normalized.media_type}:
-            raise ImageGenerationError("invalid_response", "Provider image metadata did not match its image data.")
-        return GeneratedImage(normalized.content, normalized.media_type, normalized.width, normalized.height)
+        return images
 
 
 def _write_generated_image(project_root: Path, image: GeneratedImage) -> str:
@@ -380,7 +593,10 @@ def _write_generated_image(project_root: Path, image: GeneratedImage) -> str:
         raise ImageGenerationError("invalid_image", "The generated image could not be validated before saving.") from exc
     root = project_root.resolve()
     output_dir = root / "generated" / "images"
-    output_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        output_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ImageGenerationError("file_write_failed", "The generated-image directory could not be created in the project.") from exc
     resolved_output_dir = output_dir.resolve()
     try:
         relative_dir = resolved_output_dir.relative_to(root)
@@ -402,11 +618,152 @@ def _write_generated_image(project_root: Path, image: GeneratedImage) -> str:
     return (relative_dir / file_name).as_posix()
 
 
+def _write_generated_images(project_root: Path, images: Sequence[GeneratedImage]) -> list[str]:
+    if not images:
+        raise ImageGenerationError("no_image", "The image provider returned no output images.")
+    paths: list[str] = []
+    try:
+        for image in images:
+            paths.append(_write_generated_image(project_root, image))
+    except ImageGenerationError:
+        root = project_root.resolve()
+        for path in paths:
+            try:
+                (root / path).unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+    return paths
+
+
+def _resolve_reference_images(
+    references: Sequence[str],
+    *,
+    project_root: Path,
+    attachments: Sequence[Any],
+    attachment_service: Any,
+) -> tuple[ReferenceImage, ...]:
+    indexed_attachments = {
+        str(getattr(attachment, "id", "")): attachment
+        for attachment in attachments
+        if getattr(attachment, "id", None)
+    }
+    resolved: list[ReferenceImage] = []
+    total_reference_bytes = 0
+    root = project_root.resolve()
+    for reference in references:
+        attachment = indexed_attachments.get(reference)
+        if attachment is not None:
+            if not str(getattr(attachment, "media_type", "")).startswith("image/"):
+                raise ImageGenerationError("invalid_reference_image", "Only image attachments can be used as reference images.")
+            if attachment_service is None:
+                raise ImageGenerationError("reference_image_unavailable", "The current image attachment cannot be read by this tool.")
+            try:
+                content = attachment_service.read(attachment.storage_key)
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise ImageGenerationError("reference_image_unavailable", "The current image attachment could not be read.") from exc
+        else:
+            if "://" in reference:
+                raise ImageGenerationError("invalid_reference_image", "Reference images must be attachment IDs or project-relative image paths.")
+            candidate = Path(reference)
+            if candidate.is_absolute():
+                raise ImageGenerationError("invalid_reference_image", "Use a project-relative image path, not an absolute host path.")
+            try:
+                image_path = (root / candidate).resolve(strict=True)
+                image_path.relative_to(root)
+                if not image_path.is_file():
+                    raise OSError("Reference image is not a file")
+                content = image_path.read_bytes()
+            except (OSError, ValueError) as exc:
+                raise ImageGenerationError("reference_image_not_found", "A reference image was not found inside the current project.") from exc
+        try:
+            normalized = normalize_image(content)
+        except InvalidImage as exc:
+            raise ImageGenerationError("invalid_reference_image", str(exc)) from exc
+        total_reference_bytes += len(normalized.content)
+        if total_reference_bytes > MAX_GENERATED_IMAGE_BATCH_BYTES:
+            raise ImageGenerationError("invalid_reference_image", "The reference image batch exceeds 100 MiB.")
+        resolved.append(ReferenceImage(normalized.content, normalized.media_type))
+    return tuple(resolved)
+
+
+def _validate_image_generation_options(
+    *,
+    profile: dict[str, Any],
+    reference_image_count: int,
+    image_count: int,
+    decompose_layers: bool,
+    max_layer_images: int,
+) -> None:
+    provider = profile.get("provider")
+    model = str(profile.get("model", "")).strip().lower()
+    endpoint_model = model.startswith("ep-")
+    seedream_4 = "seedream-4" in model
+
+    if provider == "google":
+        if reference_image_count > 14:
+            raise ImageGenerationError("unsupported_parameter", "Google Nano Banana supports up to 14 reference images.")
+        if image_count > 6:
+            raise ImageGenerationError("unsupported_parameter", "Google Nano Banana supports up to 6 candidate images per request.")
+        if decompose_layers:
+            raise ImageGenerationError("unsupported_parameter", "Google image models do not support layer decomposition.")
+        return
+
+    if provider == "qianwen_cloud":
+        if reference_image_count > 3:
+            raise ImageGenerationError("unsupported_parameter", "Qwen Image 3.0 supports up to 3 reference images.")
+        if image_count > 6:
+            raise ImageGenerationError("unsupported_parameter", "Qwen Image 3.0 supports up to 6 output images per request.")
+        if decompose_layers:
+            raise ImageGenerationError("unsupported_parameter", "Qwen Image models do not support layer decomposition.")
+        return
+
+    if provider != "bytedance":
+        raise ImageGenerationError("unsupported_provider", "The selected image provider is not supported.")
+
+    supports_reference_images = (
+        seedream_4
+        or "seedream-5-5" in model
+        or "seedream-5-0-pro" in model
+        or "seedream-5-0-flash" in model
+        or endpoint_model
+    )
+    if reference_image_count and not supports_reference_images:
+        raise ImageGenerationError("unsupported_parameter", "Ark documentation does not list reference-image editing for this Seedream model ID.")
+    reference_limit = 14 if seedream_4 else 10
+    if reference_image_count > reference_limit:
+        raise ImageGenerationError("unsupported_parameter", f"This Ark image model supports up to {reference_limit} reference images.")
+    if decompose_layers:
+        supports_layer_decomposition = (
+            "seedream-5-5" in model
+            or "seedream-5-0-pro" in model
+            or "seedream-5-0-flash" in model
+            or endpoint_model
+        )
+        if not supports_layer_decomposition:
+            raise ImageGenerationError("unsupported_parameter", "Layer decomposition requires a Seedream 5.5/5.0 Pro/Flash model or an Ark endpoint configured for one of them.")
+        if reference_image_count != 1:
+            raise ImageGenerationError("unsupported_parameter", "Layer decomposition requires exactly one reference image.")
+        max_supported_images = 100 if "seedream-5-5" in model else 17
+        if max_layer_images > max_supported_images:
+            raise ImageGenerationError("unsupported_parameter", f"This Ark model supports up to {max_supported_images} total images in layer-decomposition mode.")
+        if image_count != 1:
+            raise ImageGenerationError("unsupported_parameter", "Set image_count to 1 when requesting layer decomposition.")
+        return
+    if image_count > 1:
+        if not seedream_4 and not endpoint_model:
+            raise ImageGenerationError("unsupported_parameter", "Seedream 5.5/5.0 generates one image per request. Multi-image output is available with Seedream 4.0 group generation.")
+        if reference_image_count + image_count > 15:
+            raise ImageGenerationError("unsupported_parameter", "Seedream 4.0 limits reference images plus generated images to 15 total.")
+
+
 def create_image_generation_tool_bundle(
     *,
     store,
     project: Any = None,
     provider: Any = None,
+    attachments: Sequence[Any] = (),
+    attachment_service: Any = None,
     **_kwargs: Any,
 ) -> ToolBundle:
     if project is None:
@@ -417,7 +774,15 @@ def create_image_generation_tool_bundle(
         "bytedance": OpenAICompatibleImageGenerationProvider(),
     }
 
-    def generate_image(prompt: str, aspect_ratio: str | None = None, model: str | None = None) -> dict[str, Any]:
+    def generate_image(
+        prompt: str,
+        aspect_ratio: str | None = None,
+        model: str | None = None,
+        reference_images: list[str] | None = None,
+        image_count: int = 1,
+        decompose_layers: bool = False,
+        max_layer_images: int = 17,
+    ) -> dict[str, Any]:
         try:
             profiles = store.image_generation_profiles()
         except KeyError:
@@ -464,34 +829,71 @@ def create_image_generation_tool_bundle(
             }
         try:
             selected_provider = providers[profile["provider"]]
+            resolved_reference_images = _resolve_reference_images(
+                reference_images or [],
+                project_root=Path(project.canonical_path),
+                attachments=attachments,
+                attachment_service=attachment_service,
+            )
+            _validate_image_generation_options(
+                profile=profile,
+                reference_image_count=len(resolved_reference_images),
+                image_count=image_count,
+                decompose_layers=decompose_layers,
+                max_layer_images=max_layer_images,
+            )
             generated = selected_provider.generate(
                 profile=profile,
                 api_key=api_key,
                 prompt=prompt,
                 aspect_ratio=aspect_ratio,
+                reference_images=resolved_reference_images,
+                image_count=image_count,
+                decompose_layers=decompose_layers,
+                max_layer_images=max_layer_images,
             )
-            path = _write_generated_image(Path(project.canonical_path), generated)
+            if not isinstance(generated, (list, tuple)):
+                raise ImageGenerationError("invalid_response", "The image provider returned an unsupported output shape.")
+            output_limit = max_layer_images if decompose_layers else image_count
+            generated = list(generated[:output_limit])
+            paths = _write_generated_images(Path(project.canonical_path), generated)
         except ImageGenerationError as exc:
             return {
                 "ok": False,
                 "error": {"code": exc.code, "message": str(exc)},
             }
-        return {
+        image_results = [
+            {
+                "path": path,
+                "media_type": image.media_type,
+                "width": image.width,
+                "height": image.height,
+            }
+            for path, image in zip(paths, generated)
+        ]
+        result = {
             "ok": True,
             "provider": profile["provider"],
             "profile_id": profile["id"],
             "model": profile["model"],
-            "path": path,
-            "media_type": generated.media_type,
-            "width": generated.width,
-            "height": generated.height,
+            "image_count": len(image_results),
+            "paths": paths,
+            "images": image_results,
         }
+        if image_results:
+            result.update(image_results[0])
+        return result
 
     tool = StructuredTool.from_function(
         func=generate_image,
         name=IMAGE_GENERATION_TOOL_NAME,
         args_schema=ImageGenerationInput,
-        description="Generate one image and save it in the current project. Uses the active image profile and its selected model by default. Set model to a profile ID or name, or to a model ID listed for one provider.",
+        description=(
+            "Generate or edit images and save every result in the current project. Uses the active image profile and its selected model by default. "
+            "Use reference_images with attachment IDs from list_attachments or project-relative image paths to edit, fuse, or reference existing images. "
+            "Set image_count for output variations where supported. Set decompose_layers only when the user wants separately editable layers from one reference image. "
+            "Provider/model limits differ and are reported by the tool. Set model to a profile ID or name, or to a model ID listed for one provider."
+        ),
     )
     return ToolBundle.from_tools(
         [tool],

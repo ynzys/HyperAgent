@@ -21,12 +21,27 @@ API keys remain in Runtime-managed credential storage, outside SQLite and ordina
 ## Tool contract
 
 ```text
-generate_image(prompt, aspect_ratio?, model?)
+generate_image(prompt, aspect_ratio?, model?, reference_images?, image_count?, decompose_layers?, max_layer_images?)
 ```
 
-`prompt` is required and bounded. `aspect_ratio` is optional and accepts the common ratios defined in the tool schema. `model` is optional and can select a configured provider profile by ID/name or a model ID in a provider's model list. Without it, the active profile and selected model are used.
+`prompt` is required and bounded. `aspect_ratio` is optional and accepts the common ratios defined in the tool schema. `model` can select a configured provider profile by ID/name or a model ID in a provider's model list. `reference_images` accepts current-conversation attachment IDs or project-relative image paths. `image_count` requests output variations where the model supports them. `decompose_layers` requests a background and separate editable image layers from one reference image on supported Ark models. Without `model`, the active profile and selected model are used.
 
-Provider-specific request and response shapes stay inside adapters. Google returns inline image data. Qwen Cloud accepts a user message in `input.messages`, generates with its native `parameters`, returns an image URL in `output.choices[].message.content[].image`, and requires downloading the result URL. ByteDance returns base64 image data or a temporary URL through the OpenAI-compatible response format. Adapters normalize and validate bytes before writing to the active project's `generated/images/` directory. The result contains `ok`, `provider`, `profile_id`, `model`, `path`, `media_type`, `width`, and `height`.
+Provider-specific request and response shapes stay inside adapters. Google Gemini uses inline image parts and `candidateCount`. Qwen Cloud uses ordered image/text parts, `parameters.n`, and downloads each result URL. ByteDance uses Ark's `image` URL/data-URI field, supports Seedream 4.0 sequential group generation, and exposes Seedream 5.5/5.0 layer decomposition. Adapters normalize and validate every result before writing to the active project's `generated/images/` directory. The result includes a list of image paths and per-image dimensions while retaining the first image's `path`, `media_type`, `width`, and `height` for existing callers.
+
+Reference inputs and generated output batches are each capped at 100 MiB total. Individual images retain the existing 20 MiB validation limit, and Qwen Cloud's 10 MiB reference-image limit is enforced by its adapter.
+
+## Provider capabilities
+
+| Provider/model | Reference input | Output count | Editing and model-specific behavior |
+| --- | --- | --- | --- |
+| Google Nano Banana 2.1 | Up to 14 images | Up to 6 candidates via `candidateCount` | Text-and-image editing and multi-turn visual iteration |
+| Qwen Cloud Qwen Image 3.0 / 3.0 Pro | 1–3 images | 1–6 via `parameters.n` | Prompt-guided editing and multi-image fusion use the same model IDs |
+| Ark Seedream 5.5 / 5.0 Pro / Flash | Up to 10 images | One image | Prompt-guided image editing and reference composition; 5.5 supports layer decomposition up to 100 total outputs, 5.0 Pro/Flash up to 17 |
+| Ark Seedream 4.0 | Up to 14 images | Up to 15 group images, with reference plus output total at most 15 | Group generation uses `sequential_image_generation=auto` |
+
+Seedream 5.x does not support ordinary multi-variation output in one request. The tool returns a capability error if `image_count` asks for multiple images on those models. Seedream 4.0 remains manually selectable through model-ID settings and enables group output.
+
+The current Ark image-generation documentation lists reference-image editing for Seedream 5.5, 5.0 Pro/Flash, and 4.0. It does not list it for the base Seedream 5.0 model ID, so that profile remains text-to-image only until Ark documents the capability.
 
 Provider errors return a bounded code and the provider's actionable message without exposing credentials. A failed provider request creates no output file. The tool binding requests approval under the existing tool-permission flow.
 
@@ -36,10 +51,10 @@ The profile table migration preserves existing Google rows and API-key environme
 
 ## Tests
 
-Provider tests cover endpoint construction, request mapping, response extraction, image download, image validation, and normalized provider errors. Store/API tests cover profile seeding, migration, per-profile credentials, model-list persistence, default activation, and model selection. Frontend tests cover the fixed provider list, model selection, model-list add/remove, and credential reveal/copy controls.
+Provider tests cover endpoint construction, text-to-image requests, reference images, multi-image output, image-layer requests, response extraction, image download, image validation, and normalized provider errors. Store/API tests cover profile seeding, migration, per-profile credentials, model-list persistence, default activation, and model selection. Frontend tests cover the fixed provider list, model selection, model-list add/remove, and credential reveal/copy controls.
 
 ## Provider references
 
-- Qwen Cloud text-to-image API documents the native regional endpoint and current Qwen Image model IDs. https://platform.qianwenai.com/docs/developer-guides/image-generation/text-to-image
-- Volcengine image-generation docs list Seedream model IDs and the Ark image-generation API. https://www.volcengine.com/docs/82379/1541523
-- Google Gemini image-generation docs list current image models and the Gemini API response format. https://ai.google.dev/gemini-api/docs/image-generation
+- Qwen Cloud image model capability list and Qwen Image editing API. https://platform.qianwenai.com/docs/developer-guides/getting-started/image-models.md https://platform.qianwenai.com/docs/developer-guides/image-generation/image-editing.md
+- Volcengine Ark image-generation API and Seedream capabilities. https://www.volcengine.com/docs/82379/1541523
+- Gemini Nano Banana image generation/editing and `GenerateContent` candidate configuration. https://ai.google.dev/gemini-api/docs/image-generation https://ai.google.dev/api/generate-content

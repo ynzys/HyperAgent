@@ -24,6 +24,7 @@ from .attachments.service import AttachmentService
 from .attachments.tools import ATTACHMENT_CAPABILITY, create_attachment_tool_bundle
 from .image_generation import IMAGE_GENERATION_CAPABILITY, create_image_generation_tool_bundle
 from .video_generation import VIDEO_GENERATION_CAPABILITY, create_video_generation_tool_bundle
+from .podcast_generation import PODCAST_GENERATION_CAPABILITY, create_podcast_generation_tool_bundle
 from .attachments.vision import attachment_marker
 from .agents import AgentManager, AgentProfile
 from pydantic import ValidationError
@@ -152,6 +153,11 @@ class RuntimeService:
             self.builtin_tool_catalog.register(
                 VIDEO_GENERATION_CAPABILITY,
                 lambda **kwargs: create_video_generation_tool_bundle(store=self.store, **kwargs),
+            )
+        if PODCAST_GENERATION_CAPABILITY not in self.builtin_tool_catalog.capabilities:
+            self.builtin_tool_catalog.register(
+                PODCAST_GENERATION_CAPABILITY,
+                lambda **kwargs: create_podcast_generation_tool_bundle(store=self.store, **kwargs),
             )
         self.store.sanitize_model_profile_env_names()
         self.store.redact_legacy_model_key_references()

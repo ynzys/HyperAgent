@@ -546,6 +546,7 @@ def test_media_generation_billing_reserves_requested_units_and_settles_actual_un
             ocr_price_fen_per_page=current["ocr_price_fen_per_page"],
             image_generation_price_fen_per_image=12,
             video_generation_price_fen_per_second=25,
+            podcast_generation_price_fen_per_minute=90,
             actor_account_id=account.id,
         )
         meter = WebBillingMeter(store, account.id, parent_run_id="media-run", conversation_id="media-chat")
@@ -559,9 +560,14 @@ def test_media_generation_billing_reserves_requested_units_and_settles_actual_un
         )
         assert meter.settle_native(video_reservation, 4, note="文生视频生成用量") is True
 
+        podcast_reservation = meter.reserve_native(
+            "podcast_generation", 90_000, provider="qianwen_cloud", model="qwen-audio-3.1-tts-next",
+        )
+        assert meter.settle_native(podcast_reservation, 63_240, note="播客生成用量") is True
+
         media_transactions = [
             item for item in store.billing_account(account.id)["transactions"]
-            if item["service_category"] in {"image_generation", "video_generation"}
+            if item["service_category"] in {"image_generation", "video_generation", "podcast_generation"}
         ]
         by_category = {item["service_category"]: item for item in media_transactions}
         assert by_category["image_generation"]["meter_quantity"] == 2
@@ -573,7 +579,11 @@ def test_media_generation_billing_reserves_requested_units_and_settles_actual_un
         assert by_category["video_generation"]["meter_unit"] == "second"
         assert by_category["video_generation"]["native_rate_fen"] == 25
         assert by_category["video_generation"]["native_amount_units"] == 100_000_000
-        assert store.billing_account(account.id)["balance_units"] == 876_000_000
+        assert by_category["podcast_generation"]["meter_quantity"] == 63_240
+        assert by_category["podcast_generation"]["meter_unit"] == "millisecond"
+        assert by_category["podcast_generation"]["native_rate_fen"] == 90
+        assert by_category["podcast_generation"]["native_amount_units"] == 94_860_000
+        assert store.billing_account(account.id)["balance_units"] == 781_140_000
     finally:
         store.close()
 
@@ -819,6 +829,7 @@ def test_native_billing_defaults_fill_zero_rates_and_preserve_custom_prices(tmp_
         "web_research_price_fen_per_call": 100,
         "image_generation_price_fen_per_image": 0,
         "video_generation_price_fen_per_second": 0,
+        "podcast_generation_price_fen_per_minute": 0,
     }
     store._conn.execute(
         "UPDATE web_billing_settings SET web_search_price_fen_per_1000_calls=123,ocr_price_fen_per_page=0 WHERE id=1"
@@ -826,7 +837,7 @@ def test_native_billing_defaults_fill_zero_rates_and_preserve_custom_prices(tmp_
     store._conn.execute(
         "INSERT INTO web_audit_events(id,actor_account_id,action,result,created_at) VALUES('price-configured','account','billing.price.update','success','2026-11-16T00:00:00Z')"
     )
-    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26,27,28,29)")
+    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26,27,28,29,30)")
     store._conn.commit()
     store.close()
 
@@ -853,7 +864,7 @@ def test_native_billing_defaults_repair_legacy_all_zero_prices_after_audit(tmp_p
         "INSERT INTO web_audit_events(id,actor_account_id,action,result,created_at) "
         "VALUES('legacy-price-configured','account','billing.price.update','success','2026-11-16T00:00:00Z')"
     )
-    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26,27,28,29)")
+    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26,27,28,29,30)")
     store._conn.commit()
     store.close()
 

@@ -72,7 +72,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 44
+SCHEMA_VERSION = 45
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 _UNCHANGED = object()
 
@@ -651,6 +651,7 @@ class Store:
         self._ensure_ocr_profiles_table()
         self._ensure_image_generation_profiles_table()
         self._ensure_video_generation_profiles_table()
+        self._ensure_podcast_generation_profiles_table()
         if version < 40:
             self._migrate_image_generation_profile_defaults()
         if version < 41:
@@ -661,6 +662,8 @@ class Store:
             self._migrate_google_and_qianwen_image_model_defaults()
         if version < 44:
             self._migrate_bytedance_seedream_versioned_model_ids()
+        if version < 45:
+            self._migrate_qianwen_podcast_endpoint()
         self._ensure_realtime_speech_profile_columns()
         if version < 30:
             self._migrate_conversation_permission_policies()
@@ -1413,6 +1416,35 @@ class Store:
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL
             )"""
+        )
+
+    def _ensure_podcast_generation_profiles_table(self) -> None:
+        self.conn.execute(
+            """CREATE TABLE IF NOT EXISTS podcast_generation_profiles (
+              id TEXT PRIMARY KEY CHECK (id = 'podcast-qianwen-cloud'),
+              provider TEXT NOT NULL CHECK (provider = 'qianwen_cloud'),
+              name TEXT NOT NULL,
+              base_url TEXT NOT NULL,
+              model TEXT NOT NULL,
+              api_key_env TEXT NOT NULL,
+              transport_mode TEXT NOT NULL DEFAULT 'direct' CHECK (transport_mode IN ('system', 'direct', 'proxy')),
+              proxy_url TEXT NOT NULL DEFAULT '',
+              model_ids_json TEXT NOT NULL DEFAULT '[]',
+              is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            )"""
+        )
+
+    def _migrate_qianwen_podcast_endpoint(self) -> None:
+        from .podcast_generation import PODCAST_GENERATION_DEFAULT_BASE_URL
+
+        self.conn.execute(
+            """UPDATE podcast_generation_profiles
+               SET base_url = ?, updated_at = ?
+               WHERE id = 'podcast-qianwen-cloud'
+                 AND base_url = 'https://maas.qianwenaiapi.com'""",
+            (PODCAST_GENERATION_DEFAULT_BASE_URL, now()),
         )
 
     def _migrate_image_generation_profile_defaults(self) -> None:
@@ -3244,6 +3276,151 @@ class Store:
                     next_model_ids.insert(0, next_model)
                 self.save_video_generation_profile({**profile, "model": next_model, "model_ids": next_model_ids})
         return self.video_generation_profiles()
+
+    def ensure_default_podcast_generation_profile(self) -> dict[str, Any]:
+        from .podcast_generation import (
+            PODCAST_GENERATION_API_KEY_ENV,
+            PODCAST_GENERATION_DEFAULT_BASE_URL,
+            PODCAST_GENERATION_DEFAULT_MODEL,
+            PODCAST_GENERATION_DEFAULT_MODELS,
+            PODCAST_GENERATION_PROFILE_ID,
+        )
+
+        try:
+            profile = self.podcast_generation_profile(PODCAST_GENERATION_PROFILE_ID)
+        except KeyError:
+            return self.save_podcast_generation_profile({
+                "id": PODCAST_GENERATION_PROFILE_ID,
+                "provider": "qianwen_cloud",
+                "name": "千问云播客生成",
+                "base_url": PODCAST_GENERATION_DEFAULT_BASE_URL,
+                "model": PODCAST_GENERATION_DEFAULT_MODEL,
+                "model_ids": list(PODCAST_GENERATION_DEFAULT_MODELS),
+                "api_key_env": PODCAST_GENERATION_API_KEY_ENV,
+                "transport_mode": "direct",
+                "proxy_url": "",
+                "is_active": False,
+            })
+        if not profile.get("model_ids"):
+            model_ids = list(PODCAST_GENERATION_DEFAULT_MODELS)
+            if profile["model"] not in model_ids:
+                model_ids.insert(0, profile["model"])
+            profile = self.save_podcast_generation_profile({**profile, "model_ids": model_ids})
+        return profile
+
+    @staticmethod
+    def _podcast_generation_profile_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        profile = dict(row)
+        try:
+            model_ids = json.loads(profile.pop("model_ids_json", "[]") or "[]")
+        except (TypeError, json.JSONDecodeError):
+            model_ids = []
+        if not isinstance(model_ids, list):
+            model_ids = []
+        selected_model = str(profile.get("model") or "").strip()
+        profile["model_ids"] = list(dict.fromkeys(
+            [str(value).strip() for value in model_ids if isinstance(value, str) and value.strip()]
+            + ([selected_model] if selected_model else [])
+        ))
+        return profile
+
+    def podcast_generation_profile(self, profile_id: str) -> dict[str, Any]:
+        row = self.conn.execute("SELECT * FROM podcast_generation_profiles WHERE id = ?", (profile_id,)).fetchone()
+        if not row:
+            raise KeyError("Podcast-generation profile not found")
+        return self._podcast_generation_profile_from_row(row)
+
+    def podcast_generation_profiles(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM podcast_generation_profiles ORDER BY is_active DESC, name, id"
+        ).fetchall()
+        return [self._podcast_generation_profile_from_row(row) for row in rows]
+
+    def active_podcast_generation_profile(self) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT * FROM podcast_generation_profiles WHERE is_active = 1 ORDER BY updated_at DESC LIMIT 1"
+        ).fetchone()
+        return self._podcast_generation_profile_from_row(row) if row else None
+
+    def activate_podcast_generation_profile(self, profile_id: str) -> dict[str, Any]:
+        self.podcast_generation_profile(profile_id)
+        timestamp = now()
+        with self.transaction() as conn:
+            conn.execute("UPDATE podcast_generation_profiles SET is_active = 0, updated_at = ?", (timestamp,))
+            conn.execute("UPDATE podcast_generation_profiles SET is_active = 1, updated_at = ? WHERE id = ?", (timestamp, profile_id))
+        return self.podcast_generation_profile(profile_id)
+
+    def save_podcast_generation_profile(self, data: dict[str, Any]) -> dict[str, Any]:
+        from urllib.parse import urlsplit
+
+        from .models import normalize_transport_settings
+        from .podcast_generation import (
+            PODCAST_GENERATION_API_KEY_ENV,
+            PODCAST_GENERATION_DEFAULT_MODELS,
+            PODCAST_GENERATION_PROFILE_ID,
+            validate_podcast_generation_base_url,
+        )
+
+        profile_id = str(data.get("id") or PODCAST_GENERATION_PROFILE_ID).strip()
+        provider = str(data.get("provider") or "qianwen_cloud").strip().lower()
+        name = str(data.get("name") or "").strip()
+        base_url = str(data.get("base_url") or "").strip()
+        model = str(data.get("model") or "").strip()
+        if profile_id != PODCAST_GENERATION_PROFILE_ID or provider != "qianwen_cloud":
+            raise ValueError("Choose the built-in Qwen Cloud podcast profile")
+        if not name or not model:
+            raise ValueError("Podcast-generation profile requires a name and model")
+        base_url = validate_podcast_generation_base_url(base_url)
+        try:
+            transport_mode, proxy_url = normalize_transport_settings(
+                data.get("transport_mode", "direct"), data.get("proxy_url", "")
+            )
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
+        supplied_ids = data.get("model_ids")
+        if supplied_ids is None:
+            try:
+                row = self.conn.execute(
+                    "SELECT model_ids_json FROM podcast_generation_profiles WHERE id = ?", (profile_id,)
+                ).fetchone()
+                model_ids = json.loads(row["model_ids_json"] or "[]") if row else list(PODCAST_GENERATION_DEFAULT_MODELS)
+            except (TypeError, json.JSONDecodeError):
+                model_ids = list(PODCAST_GENERATION_DEFAULT_MODELS)
+        elif not isinstance(supplied_ids, list) or len(supplied_ids) > 100:
+            raise ValueError("Podcast-generation model list must contain at most 100 model IDs")
+        else:
+            model_ids = [value.strip() for value in supplied_ids if isinstance(value, str) and value.strip()]
+        model_ids = list(dict.fromkeys(model_ids))
+        if not model_ids:
+            raise ValueError("Podcast-generation model list cannot be empty")
+        if any(len(value) > 512 for value in model_ids):
+            raise ValueError("Podcast-generation model IDs must be 512 characters or fewer")
+        if model not in model_ids:
+            model_ids.insert(0, model)
+        api_key_env = str(data.get("api_key_env") or PODCAST_GENERATION_API_KEY_ENV).strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", api_key_env):
+            raise ValueError("API key environment variable must be an environment-variable name")
+        timestamp = now()
+        is_active = bool(data.get("is_active"))
+        with self.transaction() as conn:
+            if is_active:
+                conn.execute("UPDATE podcast_generation_profiles SET is_active = 0, updated_at = ?", (timestamp,))
+            existing = conn.execute(
+                "SELECT created_at FROM podcast_generation_profiles WHERE id = ?", (profile_id,)
+            ).fetchone()
+            conn.execute(
+                """INSERT INTO podcast_generation_profiles
+                   (id, provider, name, base_url, model, api_key_env, transport_mode, proxy_url, model_ids_json,
+                    is_active, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET provider=excluded.provider, name=excluded.name,
+                   base_url=excluded.base_url, model=excluded.model, api_key_env=excluded.api_key_env,
+                   transport_mode=excluded.transport_mode, proxy_url=excluded.proxy_url,
+                   model_ids_json=excluded.model_ids_json, is_active=excluded.is_active, updated_at=excluded.updated_at""",
+                (profile_id, provider, name, base_url, model, api_key_env, transport_mode.value, proxy_url,
+                 json.dumps(model_ids, ensure_ascii=False), int(is_active), existing["created_at"] if existing else timestamp, timestamp),
+            )
+        return self.podcast_generation_profile(profile_id)
 
     @staticmethod
     def _video_generation_profile_from_row(row: sqlite3.Row) -> dict[str, Any]:

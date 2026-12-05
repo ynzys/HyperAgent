@@ -301,6 +301,35 @@ export type VideoGenerationSettingsInput = {
   clear_api_key?: boolean;
   is_active: boolean;
 };
+export type PodcastGenerationSettings = {
+  id: string;
+  provider: "qianwen_cloud";
+  name: string;
+  base_url: string;
+  model: string;
+  model_ids: string[];
+  api_key_env: string;
+  transport_mode: TransportMode;
+  proxy_url: string;
+  is_active: boolean;
+  api_key_configured: boolean;
+  api_key_length: number;
+  created_at: string;
+  updated_at: string;
+};
+export type PodcastGenerationSettingsInput = {
+  id: string;
+  provider: "qianwen_cloud";
+  name: string;
+  base_url: string;
+  model: string;
+  model_ids: string[];
+  transport_mode: TransportMode;
+  proxy_url: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+  is_active: boolean;
+};
 export type ImMessageSource = {
   provider: ImProvider;
   subject_type: "direct" | "group";
@@ -1190,7 +1219,7 @@ function adminActionFeedbackKind(path: string, method: string, surface: "desktop
     ? route.startsWith("/admin/") || route.startsWith("/auth/admin/")
     : surface === "web-catalog"
       ? route.startsWith("/admin/") || route === "/models" || (/^\/models\/[^/]+(?:\/default|\/parameters|\/capabilities(?:\/auto)?)?$/.test(route) && !/^\/models\/(?:preview|detect-protocol)$/.test(route)) || route === "/context-settings" || route === "/schedules" || /^\/schedules\/[^/]+$/.test(route) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route)
-      : (/^\/(?:model-profiles|context-settings|application-settings|web-settings|publication-settings|environment-settings|audio-transcription-profiles|video-understanding-profiles|video-generation-settings|ocr-profiles|image-generation-settings|schedules|im\/channels|skills|agents|mcp)(?:\/|$)/.test(route) && !/^\/(?:model-profiles\/models\/(?:preview|detect-protocol)|skills\/choose-directory|agents\/choose-directory|mcp\/choose-file)$/.test(route)) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route);
+      : (/^\/(?:model-profiles|context-settings|application-settings|web-settings|publication-settings|environment-settings|audio-transcription-profiles|video-understanding-profiles|video-generation-settings|podcast-generation-settings|ocr-profiles|image-generation-settings|schedules|im\/channels|skills|agents|mcp)(?:\/|$)/.test(route) && !/^\/(?:model-profiles\/models\/(?:preview|detect-protocol)|skills\/choose-directory|agents\/choose-directory|mcp\/choose-file)$/.test(route)) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route);
   if (!adminRoute) return null;
   if (method === "PUT" || method === "PATCH") return "saved";
   if (method === "DELETE") return "deleted";
@@ -1272,11 +1301,11 @@ export type WebInvitation = {
 };
 export type WebGrant = { account_id: string; api_enabled: boolean; service_enabled: boolean; all_agents: boolean; allowed_agents: string[]; allowed_models: string[]; monthly_quota_fen?: number; subscription_period_kind?: "none" | "day" | "week"; subscription_period_quota_fen?: number; concurrency_limit: number; revision: number };
 export type WebBillingTransaction = { id: string; amount_units: number; subscription_amount_units?: number; unpaid_amount_units?: number; payment_order_id?: string | null; kind: "usage" | "adjustment"; tokens: number; token_price_fen_per_million: number; input_tokens: number | null; output_tokens: number | null; input_price_fen_per_million: number; output_price_fen_per_million: number; input_amount_units: number | null; output_amount_units: number | null; native_amount_units?: number | null; reservation_id?: string | null; service_category?: string | null; meter_unit?: string | null; meter_quantity?: number | null; provider?: string | null; model?: string | null; native_rate_fen?: number; native_rate_denominator?: number; parent_run_id?: string | null; run_id: string | null; note: string; created_at: string };
-export type WebBillingPriceConfig = { input_price_fen_per_million: number; output_price_fen_per_million: number; web_search_price_fen_per_1000_calls?: number; web_fetch_price_fen_per_1000_calls?: number; web_research_price_fen_per_call?: number; audio_price_fen_per_minute?: number; video_price_fen_per_100_frames?: number; ocr_price_fen_per_page?: number; image_generation_price_fen_per_image?: number; video_generation_price_fen_per_second?: number; currency: "CNY"; unit: "per_million_tokens" };
+export type WebBillingPriceConfig = { input_price_fen_per_million: number; output_price_fen_per_million: number; web_search_price_fen_per_1000_calls?: number; web_fetch_price_fen_per_1000_calls?: number; web_research_price_fen_per_call?: number; audio_price_fen_per_minute?: number; video_price_fen_per_100_frames?: number; ocr_price_fen_per_page?: number; image_generation_price_fen_per_image?: number; video_generation_price_fen_per_second?: number; podcast_generation_price_fen_per_minute?: number; currency: "CNY"; unit: "per_million_tokens" };
 export type WebBillingPaymentOrder = { id: string; amount_fen: number; status: "creating" | "pending" | "paid" | "closed" | "failed"; qr_data?: string | null; created_at: string; paid_at?: string | null; product_kind?: "topup" | "subscription"; plan_name?: string };
 export type WebSubscriptionPlan = { id: string; name: string; price_fen: number; monthly_quota_fen: number; period_kind: "none" | "day" | "week"; period_quota_fen: number; active: boolean; created_at?: string; updated_at?: string };
 export type WebPayHydroSettings = { api_key: string; api_key_configured: boolean; base_url: string; managed_settings_available: boolean };
-export type WebBillingAccount = { account_id: string; balance_units: number; debt_units?: number; monthly_subscription?: { month_key: string; quota_fen: number; used_units: number; reserved_units: number; remaining_units: number; period_kind?: "none" | "day" | "week"; period_quota_fen?: number; period_used_units?: number; period_reserved_units?: number; period_remaining_units?: number }; current_subscription?: { id: string; plan_name: string; price_fen: number; starts_at: string; expires_at: string } | null; upcoming_subscriptions?: { id: string; plan_name: string; price_fen: number; monthly_quota_fen: number; period_kind: "none" | "day" | "week"; period_quota_fen: number; starts_at: string; expires_at: string }[]; subscription_plans?: WebSubscriptionPlan[]; transactions_pagination?: { page: number; page_size: number; total: number; pages: number }; transactions: WebBillingTransaction[]; input_price_fen_per_million?: number; output_price_fen_per_million?: number; web_search_price_fen_per_1000_calls?: number; web_fetch_price_fen_per_1000_calls?: number; web_research_price_fen_per_call?: number; audio_price_fen_per_minute?: number; video_price_fen_per_100_frames?: number; ocr_price_fen_per_page?: number; image_generation_price_fen_per_image?: number; video_generation_price_fen_per_second?: number; topup_amounts_fen?: number[]; topup_enabled?: boolean; pending_topup_order?: WebBillingPaymentOrder | null };
+export type WebBillingAccount = { account_id: string; balance_units: number; debt_units?: number; monthly_subscription?: { month_key: string; quota_fen: number; used_units: number; reserved_units: number; remaining_units: number; period_kind?: "none" | "day" | "week"; period_quota_fen?: number; period_used_units?: number; period_reserved_units?: number; period_remaining_units?: number }; current_subscription?: { id: string; plan_name: string; price_fen: number; starts_at: string; expires_at: string } | null; upcoming_subscriptions?: { id: string; plan_name: string; price_fen: number; monthly_quota_fen: number; period_kind: "none" | "day" | "week"; period_quota_fen: number; starts_at: string; expires_at: string }[]; subscription_plans?: WebSubscriptionPlan[]; transactions_pagination?: { page: number; page_size: number; total: number; pages: number }; transactions: WebBillingTransaction[]; input_price_fen_per_million?: number; output_price_fen_per_million?: number; web_search_price_fen_per_1000_calls?: number; web_fetch_price_fen_per_1000_calls?: number; web_research_price_fen_per_call?: number; audio_price_fen_per_minute?: number; video_price_fen_per_100_frames?: number; ocr_price_fen_per_page?: number; image_generation_price_fen_per_image?: number; video_generation_price_fen_per_second?: number; podcast_generation_price_fen_per_minute?: number; topup_amounts_fen?: number[]; topup_enabled?: boolean; pending_topup_order?: WebBillingPaymentOrder | null };
 export type WebPermissionRequest = { id: string; account_id: string; kind: "api_access" | "service_grant"; payload: Record<string, unknown>; status: string; created_at: string; reviewed_by: string | null; reviewed_at: string | null };
 export type WebServiceGrantApproval = { all_agents: boolean; allowed_agents: string[]; allowed_models?: string[]; concurrency_limit: number };
 export type WebPermissions = { account: WebAccount; grant: WebGrant; projects: string[]; effective: { api_access: boolean; service_grant: boolean }; requests: WebPermissionRequest[] };
@@ -1479,7 +1508,7 @@ const webAuth = {
   adminSubscriptionPlans: () => webAuthRequest<{ items: WebSubscriptionPlan[] }>("/admin/billing/plans"),
   createAdminSubscriptionPlan: (plan: Omit<WebSubscriptionPlan, "id" | "created_at" | "updated_at">) => webAuthRequest<{ plan: WebSubscriptionPlan }>("/admin/billing/plans", { method: "POST", body: JSON.stringify(plan) }),
   updateAdminSubscriptionPlan: (id: string, plan: Omit<WebSubscriptionPlan, "id" | "created_at" | "updated_at">) => webAuthRequest<{ plan: WebSubscriptionPlan }>(`/admin/billing/plans/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(plan) }),
-  saveAdminBillingPrice: (input_price_fen_per_million: number, output_price_fen_per_million: number, nativePrices: Pick<WebBillingPriceConfig, "web_search_price_fen_per_1000_calls" | "web_fetch_price_fen_per_1000_calls" | "web_research_price_fen_per_call" | "audio_price_fen_per_minute" | "video_price_fen_per_100_frames" | "ocr_price_fen_per_page" | "image_generation_price_fen_per_image" | "video_generation_price_fen_per_second">) => webAuthRequest<WebBillingPriceConfig & { message: string }>("/admin/billing/price", { method: "PUT", body: JSON.stringify({ input_price_fen_per_million, output_price_fen_per_million, ...nativePrices }) }),
+  saveAdminBillingPrice: (input_price_fen_per_million: number, output_price_fen_per_million: number, nativePrices: Pick<WebBillingPriceConfig, "web_search_price_fen_per_1000_calls" | "web_fetch_price_fen_per_1000_calls" | "web_research_price_fen_per_call" | "audio_price_fen_per_minute" | "video_price_fen_per_100_frames" | "ocr_price_fen_per_page" | "image_generation_price_fen_per_image" | "video_generation_price_fen_per_second" | "podcast_generation_price_fen_per_minute">) => webAuthRequest<WebBillingPriceConfig & { message: string }>("/admin/billing/price", { method: "PUT", body: JSON.stringify({ input_price_fen_per_million, output_price_fen_per_million, ...nativePrices }) }),
   adminPayHydroSettings: () => webAuthRequest<WebPayHydroSettings>("/admin/billing/payhydro"),
   saveAdminPayHydroSettings: (settings: { api_key?: string; clear_api_key?: boolean; base_url: string }) => webAuthRequest<WebPayHydroSettings & { message: string }>("/admin/billing/payhydro", { method: "PUT", body: JSON.stringify(settings) }),
   adminAccountBilling: (id: string, page?: number) => webAuthRequest<WebBillingAccount>(`/admin/accounts/${encodeURIComponent(id)}/billing${page ? `?page=${page}` : ""}`),
@@ -1767,6 +1796,18 @@ export const api = {
   videoGenerationApiKey: (id: string) => IS_WEB_MODE
     ? webCatalogRequest<{ api_key: string }>(`/admin/settings/video-generation/${encodeURIComponent(id)}/api-key`, { cache: "no-store" })
     : request<{ api_key: string }>(`/video-generation-settings/${encodeURIComponent(id)}/api-key`, undefined, false, true),
+  podcastGenerationSettings: () => IS_WEB_MODE
+    ? webCatalogRequest<PodcastGenerationSettings[]>("/admin/settings/podcast-generation")
+    : request<PodcastGenerationSettings[]>("/podcast-generation-settings"),
+  savePodcastGenerationSettings: (settings: PodcastGenerationSettingsInput) => IS_WEB_MODE
+    ? webCatalogRequest<PodcastGenerationSettings>("/admin/settings/podcast-generation", { method: "PUT", body: JSON.stringify(settings) })
+    : request<PodcastGenerationSettings>("/podcast-generation-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
+  activatePodcastGenerationProfile: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<PodcastGenerationSettings>(`/admin/settings/podcast-generation/${encodeURIComponent(id)}/activate`, { method: "POST" })
+    : request<PodcastGenerationSettings>(`/podcast-generation-settings/${encodeURIComponent(id)}/activate`, { method: "POST" }),
+  podcastGenerationApiKey: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ api_key: string }>(`/admin/settings/podcast-generation/${encodeURIComponent(id)}/api-key`, { cache: "no-store" })
+    : request<{ api_key: string }>(`/podcast-generation-settings/${encodeURIComponent(id)}/api-key`, undefined, false, true),
   waitForRuntime,
   projects: async (state: ProjectListState = "active") => IS_WEB_MODE
     ? (await webCatalogRequest<{ items: WebProjectSummary[] }>(`/projects?state=${state}`)).items.map(webProjectAsDesktopProject)

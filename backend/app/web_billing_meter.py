@@ -17,6 +17,7 @@ _NATIVE_RATES = {
     "ocr": ("ocr_price_fen_per_page", 1, "page"),
     "image_generation": ("image_generation_price_fen_per_image", 1, "image"),
     "video_generation": ("video_generation_price_fen_per_second", 1, "second"),
+    "podcast_generation": ("podcast_generation_price_fen_per_minute", 60_000, "millisecond"),
 }
 
 

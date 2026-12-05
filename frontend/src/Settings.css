@@ -2091,11 +2091,11 @@
 .web-settings-form .secret-note { margin: 0; }
 .web-settings-form .settings-save-footer { margin-top: 0; }
 
-.environment-settings-page { max-width: 860px; }
-.environment-settings-form { max-width: 620px; }
+.environment-settings-page { max-width: none; }
+.environment-settings-form { width: 100%; max-width: none; }
 .environment-variable-list { display: grid; gap: 6px; }
 .environment-variable-head,
-.environment-variable-row { display: grid; grid-template-columns: minmax(130px, .75fr) minmax(0, 1.25fr); gap: 6px; align-items: center; }
+.environment-variable-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 6px; align-items: center; }
 .environment-variable-head { padding: 0 1px; color: var(--text-muted); }
 .environment-variable-row input { min-width: 0; }
 .environment-variable-name { color: var(--text-strong); }

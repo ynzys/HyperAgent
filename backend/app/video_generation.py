@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import base64
+import ipaddress
 import os
+import socket
 import tempfile
 import time
 import uuid
@@ -17,8 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .model_catalog import model_http_client
 from .models import TransportMode
 from .tooling import BUILTIN_TOOL_SOURCE, ToolBundle
-from .attachments.audio_video_validation import media_duration_milliseconds
-from .attachments.file_validation import InvalidFile
+from .attachments.audio_video_validation import media_duration_milliseconds, validate_audio_video
+from .attachments.file_validation import InvalidFile, MAX_VIDEO_FILE_BYTES
 
 
 VIDEO_GENERATION_CAPABILITY = "builtin:video-generation"
@@ -41,11 +43,11 @@ BYTEDANCE_VIDEO_DEFAULT_MODELS = (
     "doubao-seedance-2-5-flash-261115",
 )
 VIDEO_GENERATION_MAX_PROMPT_CHARS = 4_000
-VIDEO_GENERATION_MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
+VIDEO_GENERATION_MAX_DOWNLOAD_BYTES = MAX_VIDEO_FILE_BYTES
 VIDEO_GENERATION_TIMEOUT_SECONDS = 900.0
 VIDEO_GENERATION_POLL_INTERVAL_SECONDS = 10.0
 VIDEO_GENERATION_MAX_POLL_SECONDS = 600.0
-VideoAspectRatio = Literal["16:9", "9:16", "1:1", "4:3", "3:4"]
+VideoAspectRatio = Literal["16:9", "9:16", "1:1", "4:3", "3:4", "adaptive"]
 VideoResolution = Literal["360p", "480p", "720p", "1080p", "4k"]
 
 
@@ -176,12 +178,44 @@ def _safe_video_url(value: Any, provider: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise VideoGenerationError("invalid_response", f"{provider} returned no video URL.")
     parsed = urlsplit(value.strip())
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise VideoGenerationError("invalid_response", f"{provider} returned an invalid video URL.") from exc
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.fragment
+        or port not in {None, 443}
+    ):
         raise VideoGenerationError("invalid_response", f"{provider} returned an unsafe video URL.")
+    hostname = parsed.hostname.rstrip(".").casefold()
+    trusted_suffixes = {
+        "Qwen Cloud": ("aliyuncs.com",),
+        "ByteDance Ark": ("volces.com", "byteimg.com"),
+    }.get(provider, ())
+    if not any(hostname == suffix or hostname.endswith(f".{suffix}") for suffix in trusted_suffixes):
+        raise VideoGenerationError("invalid_response", f"{provider} returned a video URL outside its trusted download domains.")
+    try:
+        addresses = {
+            ipaddress.ip_address(info[4][0])
+            for info in socket.getaddrinfo(hostname, port or 443, type=socket.SOCK_STREAM)
+        }
+    except (OSError, ValueError) as exc:
+        raise VideoGenerationError("invalid_response", f"{provider} video URL could not be resolved safely.") from exc
+    if not addresses or any(not address.is_global for address in addresses):
+        raise VideoGenerationError("invalid_response", f"{provider} video URL resolves to a non-public network address.")
     return value.strip()
 
 
-def _decode_google_video(payload: Any, *, duration: int | None, aspect_ratio: str | None, resolution: str | None) -> GeneratedVideo:
+def _raise_if_cancelled(cancel_event: Any) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise VideoGenerationError("generation_cancelled", "Video generation was canceled.")
+
+
+def _decode_google_video(payload: Any, *, aspect_ratio: str | None, resolution: str | None) -> GeneratedVideo:
     if not isinstance(payload, dict):
         raise VideoGenerationError("invalid_response", "Google returned an invalid video response.")
     if payload.get("status") in {"failed", "error"}:
@@ -202,7 +236,7 @@ def _decode_google_video(payload: Any, *, duration: int | None, aspect_ratio: st
                     video_bytes = base64.b64decode(data, validate=True)
                 except (ValueError, TypeError) as exc:
                     raise VideoGenerationError("invalid_response", "Google returned invalid video data.") from exc
-                return GeneratedVideo(video_bytes, duration, aspect_ratio, resolution)
+                return GeneratedVideo(video_bytes, None, aspect_ratio, resolution)
     raise VideoGenerationError("no_video", "Google completed the request without returning a video.")
 
 
@@ -216,7 +250,7 @@ class _VideoProvider:
                     raise VideoGenerationError("video_download_failed", f"{provider} video URL could not be downloaded.")
                 for chunk in response.iter_bytes(chunk_size=1024 * 1024):
                     if len(content) + len(chunk) > VIDEO_GENERATION_MAX_DOWNLOAD_BYTES:
-                        raise VideoGenerationError("video_too_large", "The generated video exceeds the 512 MiB project file limit.")
+                        raise VideoGenerationError("video_too_large", "The generated video exceeds the 500 MiB project file limit.")
                     content.extend(chunk)
         except httpx.TimeoutException as exc:
             raise VideoGenerationError("provider_timeout", f"Downloading the {provider} video timed out.") from exc
@@ -307,7 +341,8 @@ def _video_url(output: Any, provider: str) -> str:
 
 
 class GoogleGeminiVideoProvider:
-    def generate(self, *, profile: dict[str, Any], api_key: str, prompt: str, aspect_ratio: str | None, duration: int | None, resolution: str | None) -> GeneratedVideo:
+    def generate(self, *, profile: dict[str, Any], api_key: str, prompt: str, aspect_ratio: str | None, duration: int | None, resolution: str | None, cancel_event: Any = None) -> GeneratedVideo:
+        _raise_if_cancelled(cancel_event)
         endpoint = google_video_endpoint(profile["base_url"])
         request_body = google_video_request(
             model=profile["model"],
@@ -335,23 +370,26 @@ class GoogleGeminiVideoProvider:
             raise VideoGenerationError("provider_error", _provider_error(response, "Google"))
         try:
             return _decode_google_video(
-                response.json(), duration=duration, aspect_ratio=aspect_ratio, resolution=resolution,
+                response.json(), aspect_ratio=aspect_ratio, resolution=resolution,
             )
         except ValueError as exc:
             raise VideoGenerationError("invalid_response", "Google returned an invalid video response.") from exc
 
 
 class QianwenCloudVideoProvider(_VideoProvider):
-    def generate(self, *, profile: dict[str, Any], api_key: str, prompt: str, aspect_ratio: str | None, duration: int | None, resolution: str | None) -> GeneratedVideo:
+    def generate(self, *, profile: dict[str, Any], api_key: str, prompt: str, aspect_ratio: str | None, duration: int | None, resolution: str | None, cancel_event: Any = None) -> GeneratedVideo:
+        _raise_if_cancelled(cancel_event)
         endpoint = qianwen_video_endpoint(profile["base_url"])
-        parameters: dict[str, Any] = {"prompt_extend": True}
+        parameters: dict[str, Any] = {}
         if aspect_ratio:
             parameters["ratio"] = aspect_ratio
         if duration is not None:
             parameters["duration"] = duration
         if resolution:
             parameters["resolution"] = resolution.upper()
-        request_body = {"model": profile["model"], "input": {"prompt": prompt}, "parameters": parameters}
+        request_body: dict[str, Any] = {"model": profile["model"], "input": {"prompt": prompt}}
+        if parameters:
+            request_body["parameters"] = parameters
         provider = "Qwen Cloud"
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "X-DashScope-Async": "enable"}
         try:
@@ -394,11 +432,14 @@ class QianwenCloudVideoProvider(_VideoProvider):
 
 
 class ByteDanceArkVideoProvider(_VideoProvider):
-    def generate(self, *, profile: dict[str, Any], api_key: str, prompt: str, aspect_ratio: str | None, duration: int | None, resolution: str | None) -> GeneratedVideo:
+    def generate(self, *, profile: dict[str, Any], api_key: str, prompt: str, aspect_ratio: str | None, duration: int | None, resolution: str | None, cancel_event: Any = None) -> GeneratedVideo:
+        _raise_if_cancelled(cancel_event)
         if duration is not None and not 4 <= duration <= 30:
             raise VideoGenerationError("unsupported_parameter", "Seedance video duration must be between 4 and 30 seconds.")
         if aspect_ratio and aspect_ratio not in {"16:9", "9:16", "1:1", "adaptive"}:
             raise VideoGenerationError("unsupported_parameter", "Seedance does not support this aspect ratio.")
+        if "flash" in str(profile["model"]).casefold() and resolution and resolution.lower() not in {"480p", "720p"}:
+            raise VideoGenerationError("unsupported_parameter", "Seedance 2.5 Flash supports 480p and 720p resolution only.")
         endpoint = bytedance_video_endpoint(profile["base_url"])
         text = prompt
         request_body: dict[str, Any] = {
@@ -454,7 +495,7 @@ def _write_generated_video(project_root: Path, generated: GeneratedVideo) -> str
     if len(generated.content) < 12 or b"ftyp" not in generated.content[:32]:
         raise VideoGenerationError("invalid_video", "The provider returned data that is not a valid MP4 video.")
     if len(generated.content) > VIDEO_GENERATION_MAX_DOWNLOAD_BYTES:
-        raise VideoGenerationError("video_too_large", "The generated video exceeds the 512 MiB project file limit.")
+        raise VideoGenerationError("video_too_large", "The generated video exceeds the 500 MiB project file limit.")
     project_root = project_root.resolve()
     output_dir = (project_root / "generated" / "videos").resolve()
     if not output_dir.is_relative_to(project_root):
@@ -467,10 +508,21 @@ def _write_generated_video(project_root: Path, generated: GeneratedVideo) -> str
         with tempfile.NamedTemporaryFile("wb", dir=output_dir, delete=False) as temp_file:
             temporary_path = Path(temp_file.name)
             temp_file.write(generated.content)
+        validate_audio_video(temporary_path, file_name)
         temporary_path.replace(output_path)
+    except InvalidFile as exc:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise VideoGenerationError("invalid_video", f"The provider returned an unreadable MP4 video: {exc}") from exc
     except OSError as exc:
         if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
         raise VideoGenerationError("file_write_failed", "The generated video could not be saved in the project.") from exc
     return (Path("generated") / "videos" / file_name).as_posix()
 
@@ -499,6 +551,7 @@ def create_video_generation_tool_bundle(
     project: Any = None,
     web_runtime: bool = False,
     billing_meter: Any = None,
+    cancel_event: Any = None,
     **_kwargs: Any,
 ) -> ToolBundle:
     if project is None:
@@ -517,6 +570,7 @@ def create_video_generation_tool_bundle(
         duration: int | None = None,
         resolution: str | None = None,
     ) -> dict[str, Any]:
+        _raise_if_cancelled(cancel_event)
         if web_runtime and billing_meter is None:
             return {
                 "ok": False,
@@ -590,6 +644,7 @@ def create_video_generation_tool_bundle(
                 "aspect_ratio": aspect_ratio,
                 "duration": effective_duration,
                 "resolution": resolution,
+                "cancel_event": cancel_event,
             }
             generated = provider.generate(**arguments)
             settled_duration = (
@@ -597,7 +652,8 @@ def create_video_generation_tool_bundle(
                 or _probe_generated_video_duration_seconds(generated.content)
                 or effective_duration
             )
-            path = _write_generated_video(Path(project.canonical_path), generated)
+            canceled_after_submission = cancel_event is not None and cancel_event.is_set()
+            path = None if canceled_after_submission else _write_generated_video(Path(project.canonical_path), generated)
             if billing_meter is not None and reservation is not None:
                 settlement_error = None
                 try:
@@ -615,7 +671,8 @@ def create_video_generation_tool_bundle(
                     except Exception:
                         pass
                     try:
-                        (Path(project.canonical_path).resolve() / path).unlink(missing_ok=True)
+                        if path is not None:
+                            (Path(project.canonical_path).resolve() / path).unlink(missing_ok=True)
                     except OSError:
                         pass
                     reservation = None
@@ -627,6 +684,19 @@ def create_video_generation_tool_bundle(
                         },
                     }
                 reservation = None
+            if cancel_event is not None and cancel_event.is_set():
+                if path is not None:
+                    try:
+                        (Path(project.canonical_path).resolve() / path).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                return {
+                    "ok": False,
+                    "error": {
+                        "code": "generation_cancelled",
+                        "message": "The provider task completed after cancellation. The output was discarded.",
+                    },
+                }
         except VideoGenerationError as exc:
             if reservation is not None:
                 try:

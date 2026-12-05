@@ -715,6 +715,70 @@ def test_reconcile_releases_stale_service_reservations(tmp_path):
         store.close()
 
 
+def test_reconcile_keeps_stale_service_reservations_for_active_runs_and_conversations(tmp_path):
+    store = WebIdentityStore(tmp_path / "active-service-reservations.sqlite3")
+    try:
+        account, token = store.create_pending_account(
+            login="active-meter-user", email="active-meter@example.com", display_name="Active Meter User",
+            password="active-meter-user-password-123",
+        )
+        account = store.verify_email(token)
+        store.adjust_account_balance(account.id, 100, actor_account_id=account.id, note="test credit")
+
+        reservations = (
+            ("active-run-service", "active-chat", "active-run"),
+            ("active-chat-service", "active-conversation", None),
+            ("orphan-service", "orphan-chat", None),
+        )
+        for reservation_id, conversation_id, parent_run_id in reservations:
+            store.reserve_service_quota(
+                account.id,
+                reservation_id=reservation_id,
+                conversation_id=conversation_id,
+                service_category="video_generation",
+                meter_unit="second",
+                estimated_quantity=5,
+                native_rate_fen=5,
+                parent_run_id=parent_run_id,
+            )
+        store._conn.execute(
+            "UPDATE web_run_quota_reservations SET created_at='2000-01-01T00:00:00Z' "
+            "WHERE id IN ('active-run-service','active-chat-service','orphan-service')"
+        )
+        store._conn.commit()
+
+        assert store.reconcile_run_quota_reservations(
+            account.id,
+            active_run_ids={"active-run"},
+            active_conversation_ids={"active-conversation"},
+            run_usage={},
+        ) == (0, 1)
+        statuses = {
+            row["id"]: row["status"]
+            for row in store._conn.execute(
+                "SELECT id,status FROM web_run_quota_reservations WHERE reservation_type='service'"
+            )
+        }
+        assert statuses == {
+            "active-run-service": "reserved",
+            "active-chat-service": "reserved",
+            "orphan-service": "released",
+        }
+
+        assert store.reconcile_run_quota_reservations(
+            account.id, active_run_ids=set(), active_conversation_ids=set(), run_usage={},
+        ) == (0, 2)
+        statuses = {
+            row["id"]: row["status"]
+            for row in store._conn.execute(
+                "SELECT id,status FROM web_run_quota_reservations WHERE reservation_type='service'"
+            )
+        }
+        assert set(statuses.values()) == {"released"}
+    finally:
+        store.close()
+
+
 def test_service_reservations_do_not_consume_run_concurrency_slots(tmp_path):
     store = WebIdentityStore(tmp_path / "service-concurrency.sqlite3")
     try:

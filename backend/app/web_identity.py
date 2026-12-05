@@ -3203,11 +3203,13 @@ class WebIdentityStore:
                     (account_id,),
                 ).fetchall()
                 stale_service_rows = self._conn.execute(
-                    "SELECT id FROM web_run_quota_reservations "
+                    "SELECT id,parent_run_id,conversation_id FROM web_run_quota_reservations "
                     "WHERE account_id=? AND reservation_type='service' AND status='reserved' AND created_at<?",
                     (account_id, stale_before),
                 ).fetchall()
                 for row in stale_service_rows:
+                    if row["parent_run_id"] in active_run_ids or row["conversation_id"] in active_conversation_ids:
+                        continue
                     released += self._conn.execute(
                         "UPDATE web_run_quota_reservations SET status='released',updated_at=? "
                         "WHERE id=? AND reservation_type='service' AND status='reserved'",

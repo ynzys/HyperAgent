@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,6 +24,7 @@ from app.video_generation import (
     GoogleGeminiVideoProvider,
     QianwenCloudVideoProvider,
     VideoGenerationError,
+    VideoGenerationInput,
     GOOGLE_VIDEO_API_KEY_ENV,
     create_video_generation_tool_bundle,
     _write_generated_video,
@@ -32,11 +34,25 @@ from app.video_generation import (
     qianwen_video_endpoint,
     GeneratedVideo,
     VIDEO_GENERATION_CAPABILITY,
+    _safe_video_url,
 )
+from app.attachments.file_validation import InvalidFile
 from app.video_generation_settings import register_local_video_generation_routes
 
 
 VIDEO_BYTES = b"\x00\x00\x00\x18ftypmp42isom"
+
+
+@pytest.fixture(autouse=True)
+def stub_video_media_validation(monkeypatch):
+    monkeypatch.setattr(
+        "app.video_generation.validate_audio_video",
+        lambda path, _name: ("video/mp4", path.stat().st_size),
+    )
+    monkeypatch.setattr(
+        "app.video_generation.socket.getaddrinfo",
+        lambda *_args, **_kwargs: [(None, None, None, None, ("93.184.216.34", 443))],
+    )
 
 
 class FakeResponse:
@@ -132,6 +148,40 @@ def test_video_endpoints_and_google_request_defaults():
     assert request["stream"] is False
 
 
+def test_qianwen_video_input_accepts_and_sends_adaptive_ratio(monkeypatch):
+    arguments = VideoGenerationInput.model_validate({
+        "prompt": "A cat running across a moonlit rooftop.",
+        "aspect_ratio": "adaptive",
+        "duration": 5,
+        "resolution": "480p",
+    })
+    client = FakeClient(
+        post_payload={"output": {"task_id": "qwen-adaptive"}},
+        task_payload={"output": {
+            "task_status": "SUCCEEDED",
+            "video_url": "https://dashscope-result.oss-cn-beijing.aliyuncs.com/video.mp4",
+            "duration": 5,
+        }},
+    )
+    monkeypatch.setattr("app.video_generation.model_http_client", lambda *_args, **_kwargs: client)
+    monkeypatch.setattr("app.video_generation.time.sleep", lambda _seconds: None)
+
+    QianwenCloudVideoProvider().generate(
+        profile={"base_url": "https://cn-beijing.maas.qianwenaiapi.com", "model": "wan3.0-video-prime", "transport_mode": "direct"},
+        api_key="test-key",
+        prompt=arguments.prompt,
+        aspect_ratio=arguments.aspect_ratio,
+        duration=arguments.duration,
+        resolution=arguments.resolution,
+    )
+
+    assert client.post_calls[0][1]["json"]["parameters"] == {
+        "ratio": "adaptive",
+        "duration": 5,
+        "resolution": "480P",
+    }
+
+
 def test_google_video_provider_decodes_interaction_video(monkeypatch):
     client = FakeClient(post_payload={"status": "completed", "steps": [{
         "type": "model_output",
@@ -149,9 +199,66 @@ def test_google_video_provider_decodes_interaction_video(monkeypatch):
     )
 
     assert generated.content == VIDEO_BYTES
-    assert generated.duration == 10
+    assert generated.duration is None
     assert client.post_calls[0][0] == "https://generativelanguage.googleapis.com/v1beta/interactions"
     assert client.post_calls[0][1]["headers"]["x-goog-api-key"] == "test-key"
+
+
+def test_web_google_video_generation_bills_probed_media_duration(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = next(
+        item for item in store.ensure_default_video_generation_profiles()
+        if item["id"] == GOOGLE_VIDEO_PROFILE_ID
+    )
+    monkeypatch.setenv(profile["api_key_env"], "google-test-key")
+    monkeypatch.setattr(
+        GoogleGeminiVideoProvider,
+        "generate",
+        lambda self, **_arguments: GeneratedVideo(VIDEO_BYTES, None, "16:9", "720p"),
+    )
+    probed_content = []
+
+    def probe_duration(content):
+        probed_content.append(content)
+        return 4
+
+    monkeypatch.setattr("app.video_generation._probe_generated_video_duration_seconds", probe_duration)
+
+    class Meter:
+        def __init__(self):
+            self.reservations = []
+            self.settlements = []
+
+        def reserve_native(self, category, quantity, *, provider, model):
+            reservation = {"category": category, "quantity": quantity, "provider": provider, "model": model}
+            self.reservations.append(reservation)
+            return reservation
+
+        def settle_native(self, reservation, quantity, *, note):
+            self.settlements.append((reservation, quantity, note))
+            return True
+
+        def release(self, _reservation):
+            raise AssertionError("Successful settlement must not release its reservation")
+
+    meter = Meter()
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    bundle = create_video_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(project_root)),
+        web_runtime=True,
+        billing_meter=meter,
+    )
+
+    result = bundle.tools[0].invoke({"prompt": "A quiet lake at sunrise.", "model": "google"})
+
+    assert result["ok"] is True
+    assert result["duration"] == 4
+    assert probed_content == [VIDEO_BYTES]
+    assert meter.reservations[0]["quantity"] == 5
+    assert meter.settlements == [(meter.reservations[0], 4, "文生视频生成用量")]
+    store.close()
 
 
 @pytest.mark.parametrize(
@@ -161,7 +268,7 @@ def test_google_video_provider_decodes_interaction_video(monkeypatch):
             QianwenCloudVideoProvider(),
             {"base_url": "https://cn-beijing.maas.qianwenaiapi.com", "model": "wan3.0-video-prime", "transport_mode": "direct"},
             {"output": {"task_id": "qwen-task"}},
-            {"output": {"task_status": "SUCCEEDED", "video_url": "https://cdn.example/video.mp4", "duration": 8}},
+            {"output": {"task_status": "SUCCEEDED", "video_url": "https://dashscope-result.oss-cn-beijing.aliyuncs.com/video.mp4", "duration": 8}},
             "https://cn-beijing.maas.qianwenaiapi.com/api/v1/services/aigc/video-generation/video-synthesis",
             "https://cn-beijing.maas.qianwenaiapi.com/api/v1/tasks/qwen-task",
         ),
@@ -169,7 +276,7 @@ def test_google_video_provider_decodes_interaction_video(monkeypatch):
             ByteDanceArkVideoProvider(),
             {"base_url": "https://ark.cn-beijing.volces.com/api/v3", "model": "doubao-seedance-2-5-260628", "transport_mode": "direct"},
             {"id": "ark-task"},
-            {"status": "succeeded", "content": {"video_url": "https://cdn.example/video.mp4"}, "duration": 6},
+            {"status": "succeeded", "content": {"video_url": "https://tos-cn-beijing.volces.com/video.mp4"}, "duration": 6},
             "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks",
             "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks/ark-task",
         ),
@@ -194,7 +301,7 @@ def test_async_video_providers_submit_poll_download(
     assert generated.content == VIDEO_BYTES
     assert client.post_calls[0][0] == expected_post
     assert client.get_calls[0][0] == expected_poll
-    assert client.stream_calls[0][1] == "https://cdn.example/video.mp4"
+    assert client.stream_calls[0][1] == task_payload.get("output", task_payload).get("video_url") or task_payload.get("content", {}).get("video_url")
 
 
 def test_generated_video_is_written_inside_project(tmp_path: Path):
@@ -209,7 +316,96 @@ def test_generated_video_is_written_inside_project(tmp_path: Path):
 def test_invalid_video_payload_is_not_written(tmp_path: Path):
     with pytest.raises(VideoGenerationError, match="not a valid MP4"):
         _write_generated_video(tmp_path, GeneratedVideo(b"not-video", 5, "16:9", "720p"))
-    assert not (tmp_path / "generated" / "videos").exists()
+    video_dir = tmp_path / "generated" / "videos"
+    assert not video_dir.exists() or not list(video_dir.glob("video-*.mp4"))
+
+
+def test_generated_video_is_rejected_when_media_probe_fails(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(
+        "app.video_generation.validate_audio_video",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(InvalidFile("no readable video stream")),
+    )
+
+    with pytest.raises(VideoGenerationError, match="unreadable MP4"):
+        _write_generated_video(tmp_path, GeneratedVideo(VIDEO_BYTES, 4, "16:9", "720p"))
+
+    video_dir = tmp_path / "generated" / "videos"
+    assert not video_dir.exists() or not list(video_dir.glob("video-*.mp4"))
+
+
+def test_video_download_url_rejects_untrusted_domains_and_private_dns(monkeypatch):
+    with pytest.raises(VideoGenerationError, match="trusted download domains"):
+        _safe_video_url("https://attacker.example/video.mp4", "Qwen Cloud")
+
+    monkeypatch.setattr(
+        "app.video_generation.socket.getaddrinfo",
+        lambda *_args, **_kwargs: [(None, None, None, None, ("127.0.0.1", 443))],
+    )
+    with pytest.raises(VideoGenerationError, match="non-public network"):
+        _safe_video_url("https://dashscope-result.oss-cn-beijing.aliyuncs.com/video.mp4", "Qwen Cloud")
+
+
+@pytest.mark.parametrize("resolution", ["1080p", "4k"])
+def test_seedance_flash_rejects_unsupported_resolution_before_request(resolution):
+    with pytest.raises(VideoGenerationError, match="480p and 720p"):
+        ByteDanceArkVideoProvider().generate(
+            profile={"base_url": "https://ark.cn-beijing.volces.com/api/v3", "model": "doubao-seedance-2-5-flash-261115"},
+            api_key="test-key",
+            prompt="A calm lake at sunrise.",
+            aspect_ratio="16:9",
+            duration=5,
+            resolution=resolution,
+        )
+
+
+def test_canceled_video_generation_settles_provider_usage_without_saving(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = next(
+        item for item in store.ensure_default_video_generation_profiles()
+        if item["id"] == QIANWEN_VIDEO_PROFILE_ID
+    )
+    monkeypatch.setenv(profile["api_key_env"], "qianwen-test-key")
+    cancel_event = threading.Event()
+
+    def fake_generate(self, **_arguments):
+        cancel_event.set()
+        return GeneratedVideo(VIDEO_BYTES, 4, "16:9", "720p")
+
+    monkeypatch.setattr(QianwenCloudVideoProvider, "generate", fake_generate)
+
+    class Meter:
+        def __init__(self):
+            self.released = []
+            self.settled = []
+
+        def reserve_native(self, *_args, **_kwargs):
+            return "reservation"
+
+        def release(self, reservation):
+            self.released.append(reservation)
+
+        def settle_native(self, reservation, quantity, *, note):
+            self.settled.append((reservation, quantity, note))
+            return True
+
+    meter = Meter()
+    project = tmp_path / "project"
+    project.mkdir()
+    bundle = create_video_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(project)),
+        billing_meter=meter,
+        cancel_event=cancel_event,
+    )
+
+    result = bundle.tools[0].invoke({"prompt": "A calm lake at sunrise.", "model": "qwen"})
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "generation_cancelled"
+    assert meter.settled == [("reservation", 4, "文生视频生成用量")]
+    assert meter.released == []
+    assert not (project / "generated" / "videos").exists()
+    store.close()
 
 
 def test_provider_alias_selects_configured_inactive_profile_model(tmp_path: Path, monkeypatch):

@@ -403,21 +403,21 @@ describe("PreviewRail", () => {
     anchor.remove();
   });
 
-  it("requires confirmation before opening a suffix match for a missing path with directories", async () => {
+  it("opens the only workspace file matching a filename directly", async () => {
     vi.spyOn(api, "tree").mockImplementation(async (_projectId, path = "") => path
       ? { path, items: [{ kind: "file", name: "target.md", path: "elsewhere/src/target.md" }] }
       : { path: "", items: [{ kind: "directory", name: "elsewhere", path: "elsewhere" }] });
     vi.spyOn(api, "resourceMetadata").mockRejectedValue(new ApiError("Resource not found", null, 404));
     vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "elsewhere/src/target.md", name: "target.md", media_type: "text/markdown", content: "# Target", revision: "1" });
 
-    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "src/target.md", requestId: "suffix-match" }} />);
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "target.md", requestId: "single-filename-match" }} />);
 
-    expect(await screen.findByRole("dialog", { name: "Choose a workspace file" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "elsewhere/src/target.md" })).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "target.md" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: "target.md" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("heading", { name: "Target" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Choose a workspace file" })).not.toBeInTheDocument();
   });
 
-  it("keeps searching other directories when one listing fails", async () => {
+  it("opens the only match found when another directory listing fails", async () => {
     vi.spyOn(api, "tree").mockImplementation(async (_projectId, path = "") => {
       if (path === "unavailable") throw new Error("Directory listing failed");
       if (path === "available") return { path, items: [{ kind: "file", name: "notes.md", path: "available/notes.md" }] };
@@ -427,12 +427,13 @@ describe("PreviewRail", () => {
       ] };
     });
     vi.spyOn(api, "resourceMetadata").mockRejectedValue(new ApiError("Resource not found", null, 404));
+    vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "available/notes.md", name: "notes.md", media_type: "text/markdown", content: "# Available", revision: "1" });
 
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "notes.md", requestId: "partial-directory-failure" }} />);
 
-    expect(await screen.findByRole("dialog", { name: "Choose a workspace file" })).toBeInTheDocument();
-    expect(screen.getByText("The search for “notes.md” is incomplete. These are the matches found so far.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "available/notes.md" })).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: "notes.md" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("heading", { name: "Available" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Choose a workspace file" })).not.toBeInTheDocument();
   });
 
   it("does not let a slower earlier path request replace the latest request", async () => {

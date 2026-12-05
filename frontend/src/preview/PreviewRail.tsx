@@ -174,20 +174,14 @@ function getWorkspacePathSearchIndex(projectId: string, workspace: ProjectPrevie
 
 function matchingWorkspacePathCandidates(path: string, index: WorkspacePathSearchIndex) {
   const normalized = path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/^\/+|\/+$/g, "").toLocaleLowerCase();
-  if (!normalized) return { items: [], exact: false };
+  if (!normalized) return [];
   const pathMatches = index.files.filter((item) => item.path.replaceAll("\\", "/").toLocaleLowerCase() === normalized);
-  if (pathMatches.length) return { items: pathMatches.sort((left, right) => left.path.localeCompare(right.path)), exact: true };
+  if (pathMatches.length) return pathMatches.sort((left, right) => left.path.localeCompare(right.path));
   if (/[\\/]/.test(path.trim()) || isAbsoluteChatPath(path.trim())) {
-    return {
-      items: index.files.filter((item) => item.path.replaceAll("\\", "/").toLocaleLowerCase().endsWith(`/${normalized}`)).sort((left, right) => left.path.localeCompare(right.path)),
-      exact: false,
-    };
+    return index.files.filter((item) => item.path.replaceAll("\\", "/").toLocaleLowerCase().endsWith(`/${normalized}`)).sort((left, right) => left.path.localeCompare(right.path));
   }
   const basename = normalized.split("/").at(-1);
-  return {
-    items: index.files.filter((item) => item.name.toLocaleLowerCase() === basename).sort((left, right) => left.path.localeCompare(right.path)),
-    exact: false,
-  };
+  return index.files.filter((item) => item.name.toLocaleLowerCase() === basename).sort((left, right) => left.path.localeCompare(right.path));
 }
 
 function invalidateWorkspacePathSearchIndex(projectId: string | null) {
@@ -732,9 +726,9 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
 
     const index = await getWorkspacePathSearchIndex(project.id, workspacesRef.current[activeWorkspaceKey || ""] || workspace);
     if (!isCurrentRequest()) return;
-    const { items: matches, exact } = matchingWorkspacePathCandidates(path, index);
+    const matches = matchingWorkspacePathCandidates(path, index);
     const anchor = previewOpenRequest?.kind === "path" && previewOpenRequest.path === path ? previewOpenRequest.anchor : undefined;
-    if (matches.length > 1 || (matches.length === 1 && !exact)) {
+    if (matches.length > 1) {
       setPathCandidates({ requestedPath: path, items: matches, anchor, incomplete: !index.complete });
       return;
     }

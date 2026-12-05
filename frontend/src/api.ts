@@ -245,10 +245,11 @@ export type OcrProfile = VideoUnderstandingProfile;
 export type OcrProfileInput = VideoUnderstandingProfileInput;
 export type ImageGenerationSettings = {
   id: string;
-  provider: "google";
+  provider: "google" | "qianwen_cloud" | "bytedance";
   name: string;
   base_url: string;
   model: string;
+  model_ids: string[];
   api_key_env: string;
   transport_mode: TransportMode;
   proxy_url: string;
@@ -260,10 +261,11 @@ export type ImageGenerationSettings = {
 };
 export type ImageGenerationSettingsInput = {
   id: string;
-  provider: "google";
+  provider: "google" | "qianwen_cloud" | "bytedance";
   name: string;
   base_url: string;
   model: string;
+  model_ids: string[];
   transport_mode: TransportMode;
   proxy_url: string;
   api_key?: string;
@@ -1707,14 +1709,20 @@ export const api = {
     : request<{ ok: boolean }>(`/ocr-profiles/${encodeURIComponent(id)}`, { method: "DELETE" }),
   ocrProfileApiKey: (id: string) => IS_WEB_MODE ? webCatalogRequest<{ api_key: string }>(`/admin/settings/ocr-profiles/${encodeURIComponent(id)}/api-key`, { cache: "no-store" }) : request<{ api_key: string }>(`/ocr-profiles/${encodeURIComponent(id)}/api-key`, undefined, false, true),
   imageGenerationSettings: () => IS_WEB_MODE
-    ? webCatalogRequest<ImageGenerationSettings>("/admin/settings/image-generation")
-    : request<ImageGenerationSettings>("/image-generation-settings"),
+    ? webCatalogRequest<ImageGenerationSettings[]>("/admin/settings/image-generation")
+    : request<ImageGenerationSettings[]>("/image-generation-settings"),
   saveImageGenerationSettings: (settings: ImageGenerationSettingsInput) => IS_WEB_MODE
     ? webCatalogRequest<ImageGenerationSettings>("/admin/settings/image-generation", { method: "PUT", body: JSON.stringify(settings) })
     : request<ImageGenerationSettings>("/image-generation-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
-  imageGenerationApiKey: () => IS_WEB_MODE
-    ? webCatalogRequest<{ api_key: string }>("/admin/settings/image-generation/api-key", { cache: "no-store" })
-    : request<{ api_key: string }>("/image-generation-settings/api-key", undefined, false, true),
+  activateImageGenerationProfile: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<ImageGenerationSettings>(`/admin/settings/image-generation/${encodeURIComponent(id)}/activate`, { method: "POST" })
+    : request<ImageGenerationSettings>(`/image-generation-settings/${encodeURIComponent(id)}/activate`, { method: "POST" }),
+  deleteImageGenerationProfile: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ ok: boolean }>(`/admin/settings/image-generation/${encodeURIComponent(id)}`, { method: "DELETE" })
+    : request<{ ok: boolean }>(`/image-generation-settings/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  imageGenerationApiKey: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ api_key: string }>(`/admin/settings/image-generation/${encodeURIComponent(id)}/api-key`, { cache: "no-store" })
+    : request<{ api_key: string }>(`/image-generation-settings/${encodeURIComponent(id)}/api-key`, undefined, false, true),
   waitForRuntime,
   projects: async (state: ProjectListState = "active") => IS_WEB_MODE
     ? (await webCatalogRequest<{ items: WebProjectSummary[] }>(`/projects?state=${state}`)).items.map(webProjectAsDesktopProject)

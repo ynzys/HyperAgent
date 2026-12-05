@@ -72,7 +72,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 39
+SCHEMA_VERSION = 44
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 _UNCHANGED = object()
 
@@ -437,6 +437,7 @@ class Store:
               api_key_env TEXT NOT NULL,
               transport_mode TEXT NOT NULL DEFAULT 'system' CHECK (transport_mode IN ('system', 'direct', 'proxy')),
               proxy_url TEXT NOT NULL DEFAULT '',
+              model_ids_json TEXT NOT NULL DEFAULT '[]',
               is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL
@@ -649,6 +650,16 @@ class Store:
             self._ensure_video_understanding_profiles_table()
         self._ensure_ocr_profiles_table()
         self._ensure_image_generation_profiles_table()
+        if version < 40:
+            self._migrate_image_generation_profile_defaults()
+        if version < 41:
+            self._migrate_qianwen_image_endpoint()
+        if version < 42:
+            self._migrate_bytedance_seedream_model_defaults()
+        if version < 43:
+            self._migrate_google_and_qianwen_image_model_defaults()
+        if version < 44:
+            self._migrate_bytedance_seedream_versioned_model_ids()
         self._ensure_realtime_speech_profile_columns()
         if version < 30:
             self._migrate_conversation_permission_policies()
@@ -1355,17 +1366,262 @@ class Store:
         )
 
     def _ensure_image_generation_profiles_table(self) -> None:
-        self.conn.execute(
-            """CREATE TABLE IF NOT EXISTS image_generation_profiles (
+        create_table = """CREATE TABLE IF NOT EXISTS image_generation_profiles (
               id TEXT PRIMARY KEY, provider TEXT NOT NULL CHECK (provider IN ('google', 'qianwen_cloud', 'bytedance')),
               name TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,
               api_key_env TEXT NOT NULL, transport_mode TEXT NOT NULL DEFAULT 'system'
                 CHECK (transport_mode IN ('system', 'direct', 'proxy')),
-              proxy_url TEXT NOT NULL DEFAULT '',
+              proxy_url TEXT NOT NULL DEFAULT '', model_ids_json TEXT NOT NULL DEFAULT '[]',
               is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
               created_at TEXT NOT NULL, updated_at TEXT NOT NULL
             )"""
+        self.conn.execute(create_table)
+        schema = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'image_generation_profiles'"
+        ).fetchone()
+        if schema and "qianwen_cloud" not in str(schema["sql"]):
+            with self.transaction() as conn:
+                conn.execute("ALTER TABLE image_generation_profiles RENAME TO image_generation_profiles_legacy")
+                conn.execute(create_table)
+                conn.execute(
+                    """INSERT INTO image_generation_profiles
+                       (id, provider, name, base_url, model, api_key_env, transport_mode, proxy_url, model_ids_json, is_active, created_at, updated_at)
+                       SELECT id, provider, name, base_url, model, api_key_env, transport_mode, proxy_url, '[]', is_active, created_at, updated_at
+                       FROM image_generation_profiles_legacy"""
+                )
+                conn.execute("DROP TABLE image_generation_profiles_legacy")
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(image_generation_profiles)")}
+        if "model_ids_json" not in columns:
+            self.conn.execute(
+                "ALTER TABLE image_generation_profiles ADD COLUMN model_ids_json TEXT NOT NULL DEFAULT '[]'"
+            )
+
+    def _migrate_image_generation_profile_defaults(self) -> None:
+        from .image_generation import (
+            BYTEDANCE_IMAGE_DEFAULT_MODELS,
+            GOOGLE_IMAGE_DEFAULT_MODEL,
+            GOOGLE_IMAGE_DEFAULT_MODELS,
+            GOOGLE_IMAGE_LEGACY_DEFAULT_MODEL,
+            QIANWEN_IMAGE_DEFAULT_MODELS,
         )
+
+        defaults_by_provider = {
+            "google": GOOGLE_IMAGE_DEFAULT_MODELS,
+            "qianwen_cloud": QIANWEN_IMAGE_DEFAULT_MODELS,
+            "bytedance": BYTEDANCE_IMAGE_DEFAULT_MODELS,
+        }
+        rows = self.conn.execute(
+            "SELECT id, provider, model, model_ids_json, transport_mode FROM image_generation_profiles"
+        ).fetchall()
+        if not rows:
+            return
+        timestamp = now()
+        with self.transaction() as conn:
+            for row in rows:
+                try:
+                    model_ids = json.loads(row["model_ids_json"] or "[]")
+                except (TypeError, json.JSONDecodeError):
+                    model_ids = []
+                if not isinstance(model_ids, list) or not model_ids:
+                    model_ids = list(defaults_by_provider.get(row["provider"], ()))
+                selected_model = GOOGLE_IMAGE_DEFAULT_MODEL if (
+                    row["id"] == "image-google" and row["model"] == GOOGLE_IMAGE_LEGACY_DEFAULT_MODEL
+                ) else str(row["model"])
+                if selected_model and selected_model not in model_ids:
+                    model_ids.insert(0, selected_model)
+                transport_mode = row["transport_mode"]
+                if row["id"] in {"image-qianwen-cloud", "image-bytedance"} and transport_mode == "system":
+                    transport_mode = "direct"
+                conn.execute(
+                    """UPDATE image_generation_profiles
+                       SET model = ?, model_ids_json = ?, transport_mode = ?, updated_at = ?
+                       WHERE id = ?""",
+                    (selected_model, json.dumps(model_ids, ensure_ascii=False), transport_mode, timestamp, row["id"]),
+                )
+
+    def _migrate_bytedance_seedream_model_defaults(self) -> None:
+        from .image_generation import BYTEDANCE_IMAGE_DEFAULT_MODELS
+
+        legacy_models = (
+            "doubao-seedream-5-5-261028",
+            "doubao-seedream-5-0-pro-260628",
+            "doubao-seedream-5-0-flash-260915",
+        )
+        current_model_ids = {
+            legacy_models[0]: BYTEDANCE_IMAGE_DEFAULT_MODELS[0],
+            legacy_models[1]: BYTEDANCE_IMAGE_DEFAULT_MODELS[1],
+            legacy_models[2]: BYTEDANCE_IMAGE_DEFAULT_MODELS[3],
+        }
+        rows = self.conn.execute(
+            "SELECT id, model, model_ids_json FROM image_generation_profiles WHERE provider = 'bytedance'"
+        ).fetchall()
+        timestamp = now()
+        for row in rows:
+            try:
+                model_ids = json.loads(row["model_ids_json"] or "[]")
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if model_ids != list(legacy_models):
+                continue
+            selected_model = current_model_ids.get(row["model"], row["model"])
+            self.conn.execute(
+                """UPDATE image_generation_profiles
+                   SET model = ?, model_ids_json = ?, updated_at = ?
+                   WHERE id = ?""",
+                (selected_model, json.dumps(BYTEDANCE_IMAGE_DEFAULT_MODELS, ensure_ascii=False), timestamp, row["id"]),
+            )
+
+    def _migrate_bytedance_seedream_versioned_model_ids(self) -> None:
+        from .image_generation import BYTEDANCE_IMAGE_DEFAULT_MODEL, BYTEDANCE_IMAGE_DEFAULT_MODELS
+
+        legacy_names = {
+            "Doubao-Seedream-5.5": BYTEDANCE_IMAGE_DEFAULT_MODELS[0],
+            "Doubao-Seedream-5.0-pro": BYTEDANCE_IMAGE_DEFAULT_MODELS[1],
+            "Doubao-Seedream-5.0-flash": BYTEDANCE_IMAGE_DEFAULT_MODELS[3],
+        }
+        previous_model_ids = {
+            *legacy_names,
+            "doubao-seedream-5-0-pro-260628",
+            "doubao-seedream-5-0-flash-260915",
+        }
+        rows = self.conn.execute(
+            "SELECT id, model, model_ids_json FROM image_generation_profiles WHERE provider = 'bytedance'"
+        ).fetchall()
+        timestamp = now()
+        for row in rows:
+            try:
+                stored_model_ids = json.loads(row["model_ids_json"] or "[]")
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if not isinstance(stored_model_ids, list) or not previous_model_ids.intersection(stored_model_ids):
+                continue
+            custom_model_ids = [
+                model_id for model_id in stored_model_ids
+                if isinstance(model_id, str) and model_id not in previous_model_ids
+            ]
+            model_ids = list(dict.fromkeys([*BYTEDANCE_IMAGE_DEFAULT_MODELS, *custom_model_ids]))
+            selected_model = str(row["model"] or "")
+            selected_model = legacy_names.get(selected_model, selected_model)
+            if selected_model in previous_model_ids and selected_model not in model_ids:
+                selected_model = BYTEDANCE_IMAGE_DEFAULT_MODEL
+            if selected_model and selected_model not in model_ids:
+                model_ids.append(selected_model)
+            self.conn.execute(
+                """UPDATE image_generation_profiles
+                   SET model = ?, model_ids_json = ?, updated_at = ?
+                   WHERE id = ?""",
+                (selected_model, json.dumps(model_ids, ensure_ascii=False), timestamp, row["id"]),
+            )
+
+    def _migrate_google_and_qianwen_image_model_defaults(self) -> None:
+        from .image_generation import (
+            GOOGLE_IMAGE_DEFAULT_MODEL,
+            GOOGLE_IMAGE_DEFAULT_MODELS,
+            QIANWEN_IMAGE_DEFAULT_MODEL,
+            QIANWEN_IMAGE_DEFAULT_MODELS,
+        )
+
+        legacy_models_by_provider = {
+            "google": {
+                "gemini-3-pro-image",
+                "gemini-3.1-flash-image",
+                "gemini-3.1-flash-lite-image",
+                "gemini-nano-banana-2.1",
+            },
+            "qianwen_cloud": {
+                "qwen-image-3.0-pro",
+                "qwen-image-3.0",
+                "qwen-image-2.1-pro",
+                "qwen-image-2.1-turbo",
+                "qwen-image-2.0-pro",
+                "qwen-image-2.0",
+                "qwen-image-2.0-fast",
+            },
+        }
+        defaults_by_provider = {
+            "google": GOOGLE_IMAGE_DEFAULT_MODELS,
+            "qianwen_cloud": QIANWEN_IMAGE_DEFAULT_MODELS,
+        }
+        default_model_by_provider = {
+            "google": GOOGLE_IMAGE_DEFAULT_MODEL,
+            "qianwen_cloud": QIANWEN_IMAGE_DEFAULT_MODEL,
+        }
+        rows = self.conn.execute(
+            "SELECT id, provider, model, model_ids_json FROM image_generation_profiles "
+            "WHERE provider IN ('google', 'qianwen_cloud')"
+        ).fetchall()
+        timestamp = now()
+        for row in rows:
+            try:
+                stored_model_ids = json.loads(row["model_ids_json"] or "[]")
+            except (TypeError, json.JSONDecodeError):
+                stored_model_ids = []
+            if not isinstance(stored_model_ids, list):
+                stored_model_ids = []
+            provider = row["provider"]
+            legacy_models = legacy_models_by_provider[provider]
+            if not legacy_models.intersection(stored_model_ids):
+                continue
+            custom_model_ids = [
+                model_id for model_id in stored_model_ids
+                if isinstance(model_id, str) and model_id not in legacy_models
+            ]
+            model_ids = list(dict.fromkeys([*defaults_by_provider[provider], *custom_model_ids]))
+            selected_model = str(row["model"] or "")
+            if selected_model in legacy_models and selected_model not in model_ids:
+                selected_model = default_model_by_provider[provider]
+            if selected_model and selected_model not in model_ids:
+                model_ids.append(selected_model)
+            self.conn.execute(
+                """UPDATE image_generation_profiles
+                   SET model = ?, model_ids_json = ?, updated_at = ?
+                   WHERE id = ?""",
+                (selected_model, json.dumps(model_ids, ensure_ascii=False), timestamp, row["id"]),
+            )
+
+    def _migrate_qianwen_image_endpoint(self) -> None:
+        from .image_generation import (
+            QIANWEN_IMAGE_DEFAULT_BASE_URL,
+            QIANWEN_IMAGE_DEFAULT_MODEL,
+            QIANWEN_IMAGE_DEFAULT_MODELS,
+            QIANWEN_IMAGE_LEGACY_BASE_URL,
+            QIANWEN_IMAGE_LEGACY_DEFAULT_MODEL,
+        )
+
+        row = self.conn.execute(
+            "SELECT base_url, model, model_ids_json, transport_mode FROM image_generation_profiles WHERE id = 'image-qianwen-cloud'"
+        ).fetchone()
+        if not row:
+            return
+        try:
+            stored_ids = json.loads(row["model_ids_json"] or "[]")
+        except (TypeError, json.JSONDecodeError):
+            stored_ids = []
+        if not isinstance(stored_ids, list):
+            stored_ids = []
+        model_ids = list(dict.fromkeys(
+            [*QIANWEN_IMAGE_DEFAULT_MODELS]
+            + [
+                model_id for model_id in stored_ids
+                if isinstance(model_id, str) and model_id.strip() != "qwen-image-2.0-fast"
+            ]
+        ))
+        selected_model = str(row["model"] or "")
+        if selected_model == QIANWEN_IMAGE_LEGACY_DEFAULT_MODEL:
+            selected_model = QIANWEN_IMAGE_DEFAULT_MODEL
+        if selected_model and selected_model not in model_ids:
+            model_ids.insert(0, selected_model)
+        base_url = row["base_url"]
+        if base_url.rstrip("/") == QIANWEN_IMAGE_LEGACY_BASE_URL:
+            base_url = QIANWEN_IMAGE_DEFAULT_BASE_URL
+        transport_mode = "direct" if row["transport_mode"] == "system" else row["transport_mode"]
+        with self.transaction() as conn:
+            conn.execute(
+                """UPDATE image_generation_profiles
+                   SET base_url = ?, model = ?, model_ids_json = ?, transport_mode = ?, updated_at = ?
+                   WHERE id = 'image-qianwen-cloud'""",
+                (base_url, selected_model, json.dumps(model_ids, ensure_ascii=False), transport_mode, now()),
+            )
 
     def _migrate_conversation_permission_policies(self) -> None:
         columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(conversations)")}
@@ -2712,51 +2968,137 @@ class Store:
 
     def ensure_default_image_generation_profile(self) -> dict[str, Any]:
         from .image_generation import (
+            BYTEDANCE_IMAGE_DEFAULT_BASE_URL,
+            BYTEDANCE_IMAGE_DEFAULT_MODEL,
+            BYTEDANCE_IMAGE_DEFAULT_MODELS,
             GOOGLE_IMAGE_API_KEY_ENV,
             GOOGLE_IMAGE_DEFAULT_BASE_URL,
             GOOGLE_IMAGE_DEFAULT_MODEL,
+            GOOGLE_IMAGE_DEFAULT_MODELS,
+            GOOGLE_IMAGE_LEGACY_DEFAULT_MODEL,
             GOOGLE_IMAGE_PROFILE_ID,
+            QIANWEN_IMAGE_DEFAULT_BASE_URL,
+            QIANWEN_IMAGE_DEFAULT_MODEL,
+            QIANWEN_IMAGE_DEFAULT_MODELS,
         )
+        defaults = (
+            (GOOGLE_IMAGE_PROFILE_ID, "google", "Google Gemini Image", GOOGLE_IMAGE_DEFAULT_BASE_URL, GOOGLE_IMAGE_DEFAULT_MODEL, GOOGLE_IMAGE_DEFAULT_MODELS, GOOGLE_IMAGE_API_KEY_ENV, "system"),
+            ("image-qianwen-cloud", "qianwen_cloud", "千问云图像生成", QIANWEN_IMAGE_DEFAULT_BASE_URL, QIANWEN_IMAGE_DEFAULT_MODEL, QIANWEN_IMAGE_DEFAULT_MODELS, None, "direct"),
+            ("image-bytedance", "bytedance", "字节 Seedream", BYTEDANCE_IMAGE_DEFAULT_BASE_URL, BYTEDANCE_IMAGE_DEFAULT_MODEL, BYTEDANCE_IMAGE_DEFAULT_MODELS, None, "direct"),
+        )
+        for profile_id, provider, name, base_url, model, model_ids, api_key_env, transport_mode in defaults:
+            try:
+                profile = self.image_generation_profile(profile_id)
+            except KeyError:
+                self.save_image_generation_profile({
+                    "id": profile_id,
+                    "provider": provider,
+                    "name": name,
+                    "base_url": base_url,
+                    "model": model,
+                    "model_ids": list(model_ids),
+                    "api_key_env": api_key_env,
+                    "transport_mode": transport_mode,
+                    "proxy_url": "",
+                    "is_active": False,
+                })
+                continue
+            stored_model_ids = self.conn.execute(
+                "SELECT model_ids_json FROM image_generation_profiles WHERE id = ?", (profile_id,)
+            ).fetchone()["model_ids_json"]
+            try:
+                has_model_list = bool(json.loads(stored_model_ids or "[]"))
+            except (TypeError, json.JSONDecodeError):
+                has_model_list = False
+            if not has_model_list:
+                selected_model = profile["model"]
+                if profile_id == GOOGLE_IMAGE_PROFILE_ID and selected_model == GOOGLE_IMAGE_LEGACY_DEFAULT_MODEL:
+                    selected_model = GOOGLE_IMAGE_DEFAULT_MODEL
+                initial_model_ids = list(model_ids)
+                if selected_model not in initial_model_ids:
+                    initial_model_ids.insert(0, selected_model)
+                initial_transport_mode = profile["transport_mode"]
+                if profile_id in {"image-qianwen-cloud", "image-bytedance"} and initial_transport_mode == "system":
+                    initial_transport_mode = "direct"
+                self.save_image_generation_profile({
+                    **profile,
+                    "model": selected_model,
+                    "model_ids": initial_model_ids,
+                    "transport_mode": initial_transport_mode,
+                })
+        return self.image_generation_profile(GOOGLE_IMAGE_PROFILE_ID)
 
-        profile_id = GOOGLE_IMAGE_PROFILE_ID
+    @staticmethod
+    def _image_generation_profile_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        profile = dict(row)
         try:
-            return self.image_generation_profile(profile_id)
-        except KeyError:
-            self.save_image_generation_profile({
-                "id": profile_id,
-                "provider": "google",
-                "name": "Google Gemini Image",
-                "base_url": GOOGLE_IMAGE_DEFAULT_BASE_URL,
-                "model": GOOGLE_IMAGE_DEFAULT_MODEL,
-                "api_key_env": GOOGLE_IMAGE_API_KEY_ENV,
-                "transport_mode": "system",
-                "proxy_url": "",
-                "is_active": False,
-            })
-            return self.image_generation_profile(profile_id)
+            model_ids = json.loads(profile.pop("model_ids_json", "[]") or "[]")
+        except (TypeError, json.JSONDecodeError):
+            model_ids = []
+        if not isinstance(model_ids, list):
+            model_ids = []
+        selected_model = str(profile.get("model") or "").strip()
+        profile["model_ids"] = list(dict.fromkeys(
+            [str(model_id).strip() for model_id in model_ids if isinstance(model_id, str) and model_id.strip()]
+            + ([selected_model] if selected_model else [])
+        ))
+        return profile
 
     def image_generation_profile(self, profile_id: str) -> dict[str, Any]:
         row = self.conn.execute("SELECT * FROM image_generation_profiles WHERE id = ?", (profile_id,)).fetchone()
         if not row:
             raise KeyError("Image-generation profile not found")
-        return dict(row)
+        return self._image_generation_profile_from_row(row)
+
+    def image_generation_profiles(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM image_generation_profiles ORDER BY is_active DESC, name, id"
+        ).fetchall()
+        return [self._image_generation_profile_from_row(row) for row in rows]
 
     def active_image_generation_profile(self) -> dict[str, Any] | None:
         row = self.conn.execute(
             "SELECT * FROM image_generation_profiles WHERE is_active = 1 ORDER BY updated_at DESC LIMIT 1"
         ).fetchone()
-        return dict(row) if row else None
+        return self._image_generation_profile_from_row(row) if row else None
+
+    def activate_image_generation_profile(self, profile_id: str) -> dict[str, Any]:
+        self.image_generation_profile(profile_id)
+        timestamp = now()
+        with self.transaction() as conn:
+            conn.execute("UPDATE image_generation_profiles SET is_active = 0, updated_at = ?", (timestamp,))
+            conn.execute("UPDATE image_generation_profiles SET is_active = 1, updated_at = ? WHERE id = ?", (timestamp, profile_id))
+        return self.image_generation_profile(profile_id)
+
+    def delete_image_generation_profile(self, profile_id: str) -> dict[str, Any]:
+        profile = self.image_generation_profile(profile_id)
+        if profile_id == "image-google":
+            raise ValueError("The original Google image profile cannot be deleted")
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM image_generation_profiles WHERE id = ?", (profile_id,))
+            if profile["is_active"]:
+                replacement = conn.execute("SELECT id FROM image_generation_profiles ORDER BY updated_at DESC, id LIMIT 1").fetchone()
+                if replacement:
+                    conn.execute("UPDATE image_generation_profiles SET is_active = 1 WHERE id = ?", (replacement["id"],))
+        return profile
 
     def save_image_generation_profile(self, data: dict[str, Any]) -> dict[str, Any]:
         from urllib.parse import urlsplit
 
-        from .image_generation import GOOGLE_IMAGE_API_KEY_ENV, GOOGLE_IMAGE_PROFILE_ID
+        from .image_generation import (
+            BYTEDANCE_IMAGE_DEFAULT_MODELS,
+            GOOGLE_IMAGE_API_KEY_ENV,
+            GOOGLE_IMAGE_DEFAULT_MODELS,
+            GOOGLE_IMAGE_PROFILE_ID,
+            QIANWEN_IMAGE_DEFAULT_MODELS,
+        )
         from .models import normalize_transport_settings
 
         profile_id = str(data.get("id") or GOOGLE_IMAGE_PROFILE_ID).strip()
         provider = str(data.get("provider") or "google").strip().lower()
         name, base_url, model = (str(data.get(key, "")).strip() for key in ("name", "base_url", "model"))
-        api_key_env = str(data.get("api_key_env") or GOOGLE_IMAGE_API_KEY_ENV).strip()
+        default_key_env = GOOGLE_IMAGE_API_KEY_ENV if profile_id == GOOGLE_IMAGE_PROFILE_ID else self._profile_key_env("IMAGE", profile_id)
+        api_key_env = str(data.get("api_key_env") or default_key_env).strip()
         try:
             transport_mode, proxy_url = normalize_transport_settings(
                 data.get("transport_mode", "system"), data.get("proxy_url", "")
@@ -2764,10 +3106,13 @@ class Store:
         except ValueError as exc:
             raise ValueError(str(exc)) from exc
         parsed_base_url = urlsplit(base_url)
-        if provider != "google":
-            raise ValueError("Only Google image-generation profiles are supported in this release")
-        if profile_id != GOOGLE_IMAGE_PROFILE_ID:
-            raise ValueError("The Google image-generation profile ID is fixed")
+        expected_provider = {
+            "image-google": "google",
+            "image-qianwen-cloud": "qianwen_cloud",
+            "image-bytedance": "bytedance",
+        }.get(profile_id)
+        if expected_provider is None or provider != expected_provider:
+            raise ValueError("Image-generation profile must match one of the three built-in providers")
         if (
             not name
             or not model
@@ -2781,6 +3126,29 @@ class Store:
             raise ValueError("Image-generation profile requires a name, model, and absolute HTTP(S) endpoint")
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", api_key_env):
             raise ValueError("API key environment variable must be an environment-variable name")
+        default_models = {
+            "google": GOOGLE_IMAGE_DEFAULT_MODELS,
+            "qianwen_cloud": QIANWEN_IMAGE_DEFAULT_MODELS,
+            "bytedance": BYTEDANCE_IMAGE_DEFAULT_MODELS,
+        }[provider]
+        supplied_model_ids = data.get("model_ids")
+        if supplied_model_ids is None:
+            try:
+                existing_ids = json.loads(self.conn.execute(
+                    "SELECT model_ids_json FROM image_generation_profiles WHERE id = ?", (profile_id,)
+                ).fetchone()["model_ids_json"] or "[]")
+            except (TypeError, json.JSONDecodeError):
+                existing_ids = []
+            model_ids = existing_ids if isinstance(existing_ids, list) and existing_ids else list(default_models)
+        else:
+            if not isinstance(supplied_model_ids, list) or len(supplied_model_ids) > 100:
+                raise ValueError("Image-generation model list must contain at most 100 model IDs")
+            model_ids = [str(model_id).strip() for model_id in supplied_model_ids if isinstance(model_id, str) and model_id.strip()]
+        model_ids = list(dict.fromkeys(model_ids))
+        if any(len(model_id) > 512 for model_id in model_ids):
+            raise ValueError("Image-generation model IDs must be 512 characters or fewer")
+        if model not in model_ids:
+            model_ids.insert(0, model)
         timestamp = now()
         is_active = bool(data.get("is_active"))
         with self.transaction() as conn:
@@ -2789,15 +3157,17 @@ class Store:
             existing = conn.execute("SELECT created_at FROM image_generation_profiles WHERE id = ?", (profile_id,)).fetchone()
             conn.execute(
                 """INSERT INTO image_generation_profiles
-                   (id, provider, name, base_url, model, api_key_env, transport_mode, proxy_url,
+                   (id, provider, name, base_url, model, api_key_env, transport_mode, proxy_url, model_ids_json,
                     is_active, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(id) DO UPDATE SET provider=excluded.provider, name=excluded.name,
                    base_url=excluded.base_url, model=excluded.model, api_key_env=excluded.api_key_env,
                    transport_mode=excluded.transport_mode, proxy_url=excluded.proxy_url,
+                   model_ids_json=excluded.model_ids_json,
                    is_active=excluded.is_active, updated_at=excluded.updated_at""",
                 (profile_id, provider, name, base_url.rstrip("/"), model, api_key_env,
-                 transport_mode.value, proxy_url, int(is_active), existing["created_at"] if existing else timestamp, timestamp),
+                 transport_mode.value, proxy_url, json.dumps(model_ids, ensure_ascii=False), int(is_active),
+                 existing["created_at"] if existing else timestamp, timestamp),
             )
         return self.image_generation_profile(profile_id)
 

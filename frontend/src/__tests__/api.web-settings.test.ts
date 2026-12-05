@@ -34,7 +34,7 @@ const routes: RouteCase[] = [
   ["GET", "/admin/settings/audio-profiles/p%2F1/api-key", a => a.audioTranscriptionProfileApiKey("p/1")],
   ["GET", "/admin/settings/video-profiles/p%2F1/api-key", a => a.videoUnderstandingProfileApiKey("p/1")],
   ["GET", "/admin/settings/ocr-profiles/p%2F1/api-key", a => a.ocrProfileApiKey("p/1")],
-  ["GET", "/admin/settings/image-generation/api-key", a => a.imageGenerationApiKey()],
+  ["GET", "/admin/settings/image-generation/image-google/api-key", a => a.imageGenerationApiKey("image-google")],
   ["GET", "/admin/accounts/u%2F1/projects", a => a.webAuth.accountProjects("u/1")],
   ["PUT", "/admin/projects/p%2F1/owner", a => a.webAuth.transferProjectOwner("p/1", "user")],
   ["PUT", "/auth/admin/accounts/u%2F1/status", a => a.webAuth.setAccountStatus("u/1", "disabled")],
@@ -82,7 +82,8 @@ const routes: RouteCase[] = [
   ["GET", "/admin/settings/image-generation", a => a.imageGenerationSettings()],
   ["PUT", "/admin/settings/image-generation", a => a.saveImageGenerationSettings({
     id: "image-google", provider: "google", name: "Google image",
-    base_url: "https://generativelanguage.googleapis.com", model: "gemini-3-pro-image-preview",
+    base_url: "https://generativelanguage.googleapis.com", model: "gemini-3-pro-image",
+    model_ids: ["gemini-3-pro-image", "gemini-3.1-flash-image"],
     transport_mode: "system", proxy_url: "", is_active: false,
   })],
   ["POST", "/admin/settings/ocr-profiles/profile%2F1/activate", a => a.activateOcrProfile("profile/1")],

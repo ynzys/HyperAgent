@@ -1,77 +1,45 @@
 # Image generation design
 
-## Goal
+## Goal and scope
 
-Add image generation as a first-party Agent capability. The first shipped provider is Google Gemini image generation. The provider boundary is designed for Google, Qwen Cloud, and ByteDance without coupling the Agent tool schema to any vendor's request format.
+Image generation is a first-party Agent capability exposed as the `builtin:image-generation` capability and `generate_image` tool. The built-in `image-creator` Agent declares this capability. The tool uses provider adapters behind one stable input and result contract.
 
-## Scope
+The settings page has three fixed provider profiles: Google Gemini, Qwen Cloud, and ByteDance Volcengine. Each profile stores its API endpoint, credential reference, transport mode, model-ID list, and selected model. Model IDs are maintained manually because these image endpoints do not provide a consistent model discovery interface. The selected profile can be activated as the default, or an Agent can pass a profile name/ID or a model ID to `generate_image`.
 
-The first release includes:
+## Provider configuration
 
-- An administrator-managed Google image-generation profile with model ID, API endpoint, API key, and transport settings.
-- A `builtin:image-generation` capability that exposes one `generate_image` tool to Agents whose manifests allow it.
-- A built-in `image-creator` Agent that makes the capability available through the normal Agent picker.
-- A provider adapter that converts common tool arguments into Google's native image-generation request and parses the generated image.
-- Saving generated images under the active project's `generated/images/` directory and returning the project-relative path and dimensions.
-- System proxy, direct connection, and explicit HTTP(S) proxy modes. System mode inherits the Runtime's standard proxy environment. Explicit proxy mode is scoped to this image-generation request.
+| Provider | Default endpoint | Default transport | Image API |
+| --- | --- | --- | --- |
+| Google | `https://generativelanguage.googleapis.com` | System proxy | Gemini `generateContent` with image response modality |
+| Qwen Cloud | `https://cn-beijing.maas.qianwenaiapi.com` | Direct | Native Qwen Cloud multimodal-generation endpoint |
+| ByteDance Volcengine | `https://ark.cn-beijing.volces.com/api/v3` | Direct | Ark OpenAI-compatible `images/generations` endpoint |
 
-Qwen Cloud and ByteDance adapters are planned for follow-up work. The Qwen provider must use Qwen Cloud endpoints, never Alibaba Cloud Bailian endpoints. The project's current Qwen Cloud host is `maas.qianwenaiapi.com`. Provider model IDs remain editable configuration, so vendor model releases do not require code changes.
+The defaults include current model IDs, while users can add or remove model IDs and select a default independently per provider. The Qwen Cloud profile uses Qwen Cloud's `maas.qianwenaiapi.com` service and its regional API. It must not be redirected to Alibaba Cloud Bailian/DashScope.
 
-## Configuration
+API keys remain in Runtime-managed credential storage, outside SQLite and ordinary profile responses. Settings reads expose only whether a key is configured and its length. Copy and reveal actions use the protected per-profile key endpoint.
 
-Image-generation profiles are separate from chat-model profiles. The first UI exposes one Google profile with:
-
-| Field | Purpose |
-| --- | --- |
-| Provider | Fixed to Google for the first release; the profile contract includes a provider discriminator for later adapters. |
-| API endpoint | Defaults to Google's Generative Language API root and can be replaced by a compatible gateway. |
-| Model ID | Defaults to the current Google image-generation model preset and remains editable. |
-| API key | Stored in the Runtime-owned credential store, never in SQLite or API responses. |
-| Transport mode | `system`, `direct`, or `proxy`, following the existing model-profile transport contract. |
-| Proxy URL | Required only for `proxy` mode and kept with this profile. |
-| Active | Only the active profile is used by `generate_image`. |
-
-Desktop settings use the local Runtime profile. Web settings use the Web Runtime profile and remain administrator-only. API-key reads retain the existing private, no-store and Runtime-write-token protections.
-
-The model field is not treated as a discovery catalog. Administrators can enter a newer supported Google model ID as soon as Google releases it. The implementation currently presets `gemini-3-pro-image-preview`. Check that preset against Google's live model documentation before release because the provider model catalog changes independently of HyperAgent releases. Qwen Cloud and ByteDance presets must likewise use their latest image-generation model at the time those adapters are implemented.
-
-## Agent tool contract
-
-The initial tool accepts:
+## Tool contract
 
 ```text
-generate_image(prompt, aspect_ratio?)
+generate_image(prompt, aspect_ratio?, model?)
 ```
 
-`prompt` is required and bounded. `aspect_ratio` is optional and uses a small common set supported by the active provider adapter. The initial release generates one image per call. Vendor-only options stay in administrator configuration and are not passed through as arbitrary model-controlled JSON.
+`prompt` is required and bounded. `aspect_ratio` is optional and accepts the common ratios defined in the tool schema. `model` is optional and can select a configured provider profile by ID/name or a model ID in a provider's model list. Without it, the active profile and selected model are used.
 
-The tool resolves the active profile at invocation time, routes through the adapter selected by its provider discriminator, and returns a stable object containing `ok`, `provider`, `model`, `path`, `media_type`, `width`, and `height`. Provider errors return a bounded code and actionable message without exposing credentials or raw response bodies.
+Provider-specific request and response shapes stay inside adapters. Google returns inline image data. Qwen Cloud accepts a user message in `input.messages`, generates with its native `parameters`, returns an image URL in `output.choices[].message.content[].image`, and requires downloading the result URL. ByteDance returns base64 image data or a temporary URL through the OpenAI-compatible response format. Adapters normalize and validate bytes before writing to the active project's `generated/images/` directory. The result contains `ok`, `provider`, `profile_id`, `model`, `path`, `media_type`, `width`, and `height`.
 
-The capability is opt-in through Agent manifests. The built-in `image-creator` Agent declares it, so users can invoke the capability from the normal Agent picker. Generation has an external cost and writes a project file, so its tool binding requests approval under the existing tool-permission flow.
+Provider errors return a bounded code and the provider's actionable message without exposing credentials. A failed provider request creates no output file. The tool binding requests approval under the existing tool-permission flow.
 
-## Provider adapter boundary
+## Migration and compatibility
 
-Each adapter receives the common request and an immutable profile snapshot. It owns endpoint construction, authentication, parameter mapping, HTTP transport, provider-specific asynchronous polling when required, response validation, and error normalization. The Agent tool and generated-file writer do not branch on vendor request schemas.
+The profile table migration preserves existing Google rows and API-key environment references, adds model-list storage, and seeds the three fixed provider profiles. The next data migration updates a Qwen Cloud legacy base URL to the regional native endpoint, initializes current model lists while retaining custom IDs, selects the current default model if the old Qwen default was selected, and changes the Qwen Cloud/ByteDance transport default to direct. Google keeps its system-proxy default.
 
-When a common option is unsupported by the selected provider or model, the adapter returns a clear unsupported-option error. It must not silently discard a requested option. Provider-specific configuration can be added to the typed profile schema after a provider requires it, without exposing free-form API payloads to the model.
+## Tests
 
-## Output and failure behavior
+Provider tests cover endpoint construction, request mapping, response extraction, image download, image validation, and normalized provider errors. Store/API tests cover profile seeding, migration, per-profile credentials, model-list persistence, default activation, and model selection. Frontend tests cover the fixed provider list, model selection, model-list add/remove, and credential reveal/copy controls.
 
-Generated bytes are validated as an image before writing. Files receive a collision-resistant name under `generated/images/` and are written atomically. The tool returns a project-relative path suitable for the existing project resource browser. Failed provider calls leave no partial output file.
+## Provider references
 
-The adapter uses the profile's transport mode. `system` trusts the Runtime's normal proxy environment, `direct` disables inherited proxy configuration, and `proxy` uses only the configured proxy URL. The API key is sent only to the configured provider endpoint.
-
-## Later provider additions
-
-Qwen Cloud and ByteDance add adapters and provider-specific configuration controls as required by their current APIs. Their latest model IDs and official endpoint formats must be rechecked at implementation time. Qwen Cloud defaults must use the Qwen Cloud host configured for this product, not DashScope/Bailian. All providers continue to implement the same `generate_image` contract and store outputs through the same project-file path.
-
-## Acceptance checks
-
-- An administrator can save, activate, and replace the Google API key without exposing it in profile responses.
-- System, direct, and explicit proxy modes construct the expected HTTPX client.
-- The Google adapter maps the common prompt and aspect ratio to the native request and extracts image bytes from a successful response.
-- Malformed responses, provider HTTP errors, timeouts, and unsupported options return normalized errors and create no file.
-- A successful tool call writes a valid image in the active project's generated-image folder and returns its relative path.
-- Only Agents that allow `builtin:image-generation` receive the tool, and its permission flow requests approval.
-- The built-in `image-creator` Agent is discoverable and declares `builtin:image-generation`.
-- Settings styles work in light and dark themes, including hover, focus-visible, and disabled states.
+- Qwen Cloud text-to-image API documents the native regional endpoint and current Qwen Image model IDs. https://platform.qianwenai.com/docs/developer-guides/image-generation/text-to-image
+- Volcengine image-generation docs list Seedream model IDs and the Ark image-generation API. https://www.volcengine.com/docs/82379/1541523
+- Google Gemini image-generation docs list current image models and the Gemini API response format. https://ai.google.dev/gemini-api/docs/image-generation

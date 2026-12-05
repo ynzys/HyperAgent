@@ -703,6 +703,8 @@ class BillingPriceRequest(BaseModel):
     audio_price_fen_per_minute: int | None = Field(default=None, ge=0, le=MAX_TOKEN_PRICE_FEN_PER_MILLION)
     video_price_fen_per_100_frames: int | None = Field(default=None, ge=0, le=MAX_TOKEN_PRICE_FEN_PER_MILLION)
     ocr_price_fen_per_page: int | None = Field(default=None, ge=0, le=MAX_TOKEN_PRICE_FEN_PER_MILLION)
+    image_generation_price_fen_per_image: int | None = Field(default=None, ge=0, le=MAX_TOKEN_PRICE_FEN_PER_MILLION)
+    video_generation_price_fen_per_second: int | None = Field(default=None, ge=0, le=MAX_TOKEN_PRICE_FEN_PER_MILLION)
 
 
 class AdminBalanceAdjustmentRequest(BaseModel):
@@ -5236,6 +5238,8 @@ def create_web_auth_router(
                 audio_price_fen_per_minute=(body.audio_price_fen_per_minute if body.audio_price_fen_per_minute is not None else current["audio_price_fen_per_minute"]),
                 video_price_fen_per_100_frames=(body.video_price_fen_per_100_frames if body.video_price_fen_per_100_frames is not None else current["video_price_fen_per_100_frames"]),
                 ocr_price_fen_per_page=(body.ocr_price_fen_per_page if body.ocr_price_fen_per_page is not None else current["ocr_price_fen_per_page"]),
+                image_generation_price_fen_per_image=(body.image_generation_price_fen_per_image if body.image_generation_price_fen_per_image is not None else current["image_generation_price_fen_per_image"]),
+                video_generation_price_fen_per_second=(body.video_generation_price_fen_per_second if body.video_generation_price_fen_per_second is not None else current["video_generation_price_fen_per_second"]),
                 actor_account_id=actor.id,
             )
         except IdentityError as exc:

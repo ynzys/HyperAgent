@@ -220,7 +220,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 28
+    SCHEMA_VERSION = 29
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -1001,6 +1001,24 @@ class WebIdentityStore:
                     );
                     INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
                         VALUES(28,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+
+            version_row = self._conn.execute("SELECT MAX(version) FROM web_schema_migrations").fetchone()
+            version = int(version_row[0] or 0)
+            if version < 29:
+                settings_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_billing_settings)")}
+                alters = []
+                for name in ("image_generation_price_fen_per_image", "video_generation_price_fen_per_second"):
+                    if name not in settings_columns:
+                        alters.append(f"ALTER TABLE web_billing_settings ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0 CHECK({name} >= 0);")
+                self._conn.executescript(
+                    f"""
+                    BEGIN IMMEDIATE;
+                    {''.join(alters)}
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(29,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
                     COMMIT;
                     """
                 )
@@ -2346,6 +2364,7 @@ class WebIdentityStore:
             "web_search_price_fen_per_1000_calls", "web_fetch_price_fen_per_1000_calls",
             "web_research_price_fen_per_call", "audio_price_fen_per_minute",
             "video_price_fen_per_100_frames", "ocr_price_fen_per_page",
+            "image_generation_price_fen_per_image", "video_generation_price_fen_per_second",
         )
         with self._lock:
             row = self._conn.execute("SELECT " + ",".join(columns) + " FROM web_billing_settings WHERE id=1").fetchone()
@@ -2369,6 +2388,8 @@ class WebIdentityStore:
             audio_price_fen_per_minute=current["audio_price_fen_per_minute"],
             video_price_fen_per_100_frames=current["video_price_fen_per_100_frames"],
             ocr_price_fen_per_page=current["ocr_price_fen_per_page"],
+            image_generation_price_fen_per_image=current["image_generation_price_fen_per_image"],
+            video_generation_price_fen_per_second=current["video_generation_price_fen_per_second"],
             actor_account_id=actor_account_id,
         )
         return input_price, output_price
@@ -2381,8 +2402,11 @@ class WebIdentityStore:
         audio_price_fen_per_minute: int,
         video_price_fen_per_100_frames: int,
         ocr_price_fen_per_page: int,
+        image_generation_price_fen_per_image: int | None = None,
+        video_generation_price_fen_per_second: int | None = None,
         actor_account_id: str,
     ) -> dict[str, int]:
+        current = self.billing_price_config()
         prices = {
             "web_search_price_fen_per_1000_calls": web_search_price_fen_per_1000_calls,
             "web_fetch_price_fen_per_1000_calls": web_fetch_price_fen_per_1000_calls,
@@ -2390,6 +2414,16 @@ class WebIdentityStore:
             "audio_price_fen_per_minute": audio_price_fen_per_minute,
             "video_price_fen_per_100_frames": video_price_fen_per_100_frames,
             "ocr_price_fen_per_page": ocr_price_fen_per_page,
+            "image_generation_price_fen_per_image": (
+                current["image_generation_price_fen_per_image"]
+                if image_generation_price_fen_per_image is None
+                else image_generation_price_fen_per_image
+            ),
+            "video_generation_price_fen_per_second": (
+                current["video_generation_price_fen_per_second"]
+                if video_generation_price_fen_per_second is None
+                else video_generation_price_fen_per_second
+            ),
         }
         if not 1 <= input_price <= MAX_TOKEN_PRICE_FEN_PER_MILLION or not 1 <= output_price <= MAX_TOKEN_PRICE_FEN_PER_MILLION:
             raise IdentityError("Input and output Token prices must be greater than zero and within the supported range")
@@ -2400,7 +2434,8 @@ class WebIdentityStore:
             self._conn.execute(
                 "UPDATE web_billing_settings SET token_price_fen_per_million=?,input_price_fen_per_million=?,output_price_fen_per_million=?,"
                 "web_search_price_fen_per_1000_calls=?,web_fetch_price_fen_per_1000_calls=?,web_research_price_fen_per_call=?,audio_price_fen_per_minute=?,"
-                "video_price_fen_per_100_frames=?,ocr_price_fen_per_page=?,updated_at=? WHERE id=1",
+                "video_price_fen_per_100_frames=?,ocr_price_fen_per_page=?,image_generation_price_fen_per_image=?,"
+                "video_generation_price_fen_per_second=?,updated_at=? WHERE id=1",
                 (input_price, input_price, output_price, *prices.values(), now),
             )
             self._conn.execute(

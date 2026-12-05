@@ -526,6 +526,79 @@ def test_service_usage_reserves_and_settles_native_units_idempotently(tmp_path):
         store.close()
 
 
+def test_media_generation_billing_reserves_requested_units_and_settles_actual_units(tmp_path):
+    store = WebIdentityStore(tmp_path / "media-generation-billing.sqlite3")
+    try:
+        account, token = store.create_pending_account(
+            login="media-meter-user", email="media-meter@example.com", display_name="Media Meter User",
+            password="media-meter-user-password-123",
+        )
+        account = store.verify_email(token)
+        store.adjust_account_balance(account.id, 1_000, actor_account_id=account.id, note="test credit")
+        current = store.billing_price_config()
+        store.set_billing_prices(
+            current["input_price_fen_per_million"], current["output_price_fen_per_million"],
+            web_search_price_fen_per_1000_calls=current["web_search_price_fen_per_1000_calls"],
+            web_fetch_price_fen_per_1000_calls=current["web_fetch_price_fen_per_1000_calls"],
+            web_research_price_fen_per_call=current["web_research_price_fen_per_call"],
+            audio_price_fen_per_minute=current["audio_price_fen_per_minute"],
+            video_price_fen_per_100_frames=current["video_price_fen_per_100_frames"],
+            ocr_price_fen_per_page=current["ocr_price_fen_per_page"],
+            image_generation_price_fen_per_image=12,
+            video_generation_price_fen_per_second=25,
+            actor_account_id=account.id,
+        )
+        meter = WebBillingMeter(store, account.id, parent_run_id="media-run", conversation_id="media-chat")
+        image_reservation = meter.reserve_native(
+            "image_generation", 3, provider="bytedance", model="doubao-seedream-5-5-261028",
+        )
+        assert meter.settle_native(image_reservation, 2, note="文生图生成用量") is True
+
+        video_reservation = meter.reserve_native(
+            "video_generation", 5, provider="qianwen_cloud", model="wan3.0-video-prime",
+        )
+        assert meter.settle_native(video_reservation, 4, note="文生视频生成用量") is True
+
+        media_transactions = [
+            item for item in store.billing_account(account.id)["transactions"]
+            if item["service_category"] in {"image_generation", "video_generation"}
+        ]
+        by_category = {item["service_category"]: item for item in media_transactions}
+        assert by_category["image_generation"]["meter_quantity"] == 2
+        assert by_category["image_generation"]["meter_unit"] == "image"
+        assert by_category["image_generation"]["native_rate_fen"] == 12
+        assert by_category["image_generation"]["native_amount_units"] == 24_000_000
+        assert by_category["image_generation"]["parent_run_id"] == "media-run"
+        assert by_category["video_generation"]["meter_quantity"] == 4
+        assert by_category["video_generation"]["meter_unit"] == "second"
+        assert by_category["video_generation"]["native_rate_fen"] == 25
+        assert by_category["video_generation"]["native_amount_units"] == 100_000_000
+        assert store.billing_account(account.id)["balance_units"] == 876_000_000
+    finally:
+        store.close()
+
+
+def test_media_generation_is_blocked_until_its_rate_is_configured(tmp_path):
+    store = WebIdentityStore(tmp_path / "media-generation-unpriced.sqlite3")
+    try:
+        account, token = store.create_pending_account(
+            login="unpriced-media-user", email="unpriced-media@example.com", display_name="Unpriced Media User",
+            password="unpriced-media-user-password-123",
+        )
+        account = store.verify_email(token)
+        meter = WebBillingMeter(store, account.id)
+        with pytest.raises(IdentityError, match="尚未配置价格"):
+            meter.reserve_native("image_generation", 1, provider="google", model="gemini-nano-banana-2.1")
+        with pytest.raises(IdentityError, match="尚未配置价格"):
+            meter.reserve_native("video_generation", 5, provider="bytedance", model="doubao-seedance-2-5-260628")
+        reservations = store._conn.execute(
+            "SELECT COUNT(*) FROM web_run_quota_reservations WHERE reservation_type='service' AND status='reserved'"
+        ).fetchone()[0]
+        assert reservations == 0
+    finally:
+        store.close()
+
+
 def test_service_token_usage_settles_with_token_snapshot_and_no_native_charge(tmp_path):
     store = WebIdentityStore(tmp_path / "service-token-billing.sqlite3")
     try:
@@ -680,6 +753,8 @@ def test_native_billing_defaults_fill_zero_rates_and_preserve_custom_prices(tmp_
         "video_price_fen_per_100_frames": 10,
         "ocr_price_fen_per_page": 5,
         "web_research_price_fen_per_call": 100,
+        "image_generation_price_fen_per_image": 0,
+        "video_generation_price_fen_per_second": 0,
     }
     store._conn.execute(
         "UPDATE web_billing_settings SET web_search_price_fen_per_1000_calls=123,ocr_price_fen_per_page=0 WHERE id=1"
@@ -687,7 +762,7 @@ def test_native_billing_defaults_fill_zero_rates_and_preserve_custom_prices(tmp_
     store._conn.execute(
         "INSERT INTO web_audit_events(id,actor_account_id,action,result,created_at) VALUES('price-configured','account','billing.price.update','success','2026-11-16T00:00:00Z')"
     )
-    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26,27,28)")
+    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26,27,28,29)")
     store._conn.commit()
     store.close()
 
@@ -714,7 +789,7 @@ def test_native_billing_defaults_repair_legacy_all_zero_prices_after_audit(tmp_p
         "INSERT INTO web_audit_events(id,actor_account_id,action,result,created_at) "
         "VALUES('legacy-price-configured','account','billing.price.update','success','2026-11-16T00:00:00Z')"
     )
-    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26,27,28)")
+    store._conn.execute("DELETE FROM web_schema_migrations WHERE version IN (25,26,27,28,29)")
     store._conn.commit()
     store.close()
 

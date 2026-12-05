@@ -17,6 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .model_catalog import model_http_client
 from .models import TransportMode
 from .tooling import BUILTIN_TOOL_SOURCE, ToolBundle
+from .attachments.audio_video_validation import media_duration_milliseconds
+from .attachments.file_validation import InvalidFile
 
 
 VIDEO_GENERATION_CAPABILITY = "builtin:video-generation"
@@ -473,7 +475,32 @@ def _write_generated_video(project_root: Path, generated: GeneratedVideo) -> str
     return (Path("generated") / "videos" / file_name).as_posix()
 
 
-def create_video_generation_tool_bundle(*, store, project: Any = None, **_kwargs: Any) -> ToolBundle:
+def _probe_generated_video_duration_seconds(content: bytes) -> int | None:
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", suffix=".mp4", delete=False) as temp_file:
+            temporary_path = Path(temp_file.name)
+            temp_file.write(content)
+        duration_ms = media_duration_milliseconds(temporary_path)
+        return max((duration_ms + 999) // 1000, 1)
+    except (InvalidFile, OSError, ValueError):
+        return None
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def create_video_generation_tool_bundle(
+    *,
+    store,
+    project: Any = None,
+    web_runtime: bool = False,
+    billing_meter: Any = None,
+    **_kwargs: Any,
+) -> ToolBundle:
     if project is None:
         return ToolBundle.from_tools((), source=BUILTIN_TOOL_SOURCE, requires_approval=True)
 
@@ -490,6 +517,14 @@ def create_video_generation_tool_bundle(*, store, project: Any = None, **_kwargs
         duration: int | None = None,
         resolution: str | None = None,
     ) -> dict[str, Any]:
+        if web_runtime and billing_meter is None:
+            return {
+                "ok": False,
+                "error": {
+                    "code": "billing_context_missing",
+                    "message": "Web video generation requires an account billing context.",
+                },
+            }
         try:
             profiles = store.video_generation_profiles()
         except KeyError:
@@ -532,6 +567,20 @@ def create_video_generation_tool_bundle(*, store, project: Any = None, **_kwargs
         api_key = os.environ.get(api_key_env, "").strip()
         if not api_key:
             return {"ok": False, "error": {"code": "api_key_required", "message": "Configure this video profile's API key in Settings."}}
+        effective_duration = duration
+        if (web_runtime or billing_meter is not None) and effective_duration is None:
+            effective_duration = 5
+        reservation = None
+        if billing_meter is not None:
+            try:
+                reservation = billing_meter.reserve_native(
+                    "video_generation",
+                    effective_duration or 0,
+                    provider=profile["provider"],
+                    model=profile["model"],
+                )
+            except Exception as exc:
+                return {"ok": False, "error": {"code": "billing_preflight_failed", "message": str(exc)}}
         try:
             provider = providers[profile["provider"]]
             arguments = {
@@ -539,13 +588,59 @@ def create_video_generation_tool_bundle(*, store, project: Any = None, **_kwargs
                 "api_key": api_key,
                 "prompt": prompt,
                 "aspect_ratio": aspect_ratio,
-                "duration": duration,
+                "duration": effective_duration,
                 "resolution": resolution,
             }
             generated = provider.generate(**arguments)
+            settled_duration = (
+                generated.duration
+                or _probe_generated_video_duration_seconds(generated.content)
+                or effective_duration
+            )
             path = _write_generated_video(Path(project.canonical_path), generated)
+            if billing_meter is not None and reservation is not None:
+                settlement_error = None
+                try:
+                    settled = billing_meter.settle_native(
+                        reservation,
+                        settled_duration or 0,
+                        note="文生视频生成用量",
+                    )
+                except Exception as exc:
+                    settled = False
+                    settlement_error = str(exc)
+                if not settled:
+                    try:
+                        billing_meter.release(reservation)
+                    except Exception:
+                        pass
+                    try:
+                        (Path(project.canonical_path).resolve() / path).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    reservation = None
+                    return {
+                        "ok": False,
+                        "error": {
+                            "code": "billing_settlement_failed",
+                            "message": settlement_error or "The video usage reservation was no longer available for settlement.",
+                        },
+                    }
+                reservation = None
         except VideoGenerationError as exc:
+            if reservation is not None:
+                try:
+                    billing_meter.release(reservation)
+                except Exception:
+                    pass
             return {"ok": False, "error": {"code": exc.code, "message": str(exc)}}
+        except Exception as exc:
+            if reservation is not None:
+                try:
+                    billing_meter.release(reservation)
+                except Exception:
+                    pass
+            return {"ok": False, "error": {"code": "generation_failed", "message": str(exc)}}
         return {
             "ok": True,
             "provider": profile["provider"],
@@ -553,7 +648,7 @@ def create_video_generation_tool_bundle(*, store, project: Any = None, **_kwargs
             "model": profile["model"],
             "path": path,
             "media_type": "video/mp4",
-            "duration": generated.duration,
+            "duration": settled_duration,
             "aspect_ratio": generated.aspect_ratio,
             "resolution": generated.resolution,
         }
@@ -562,7 +657,7 @@ def create_video_generation_tool_bundle(*, store, project: Any = None, **_kwargs
         func=generate_video,
         name=VIDEO_GENERATION_TOOL_NAME,
         args_schema=VideoGenerationInput,
-        description="Generate one video from a text prompt and save it in the current project. Uses the active video profile by default. A configured model ID selects that exact model, while a provider alias such as Qwen selects that profile's configured model even when it is inactive.",
+        description="Generate one video from a text prompt and save it in the current project. Uses the active video profile by default. A configured model ID selects that exact model, while a provider alias such as Qwen selects that profile's configured model even when it is inactive. Web generation defaults to 5 seconds when the user does not specify a duration so usage can be reserved and billed by the second.",
     )
     return ToolBundle.from_tools([tool], source=BUILTIN_TOOL_SOURCE, requires_approval=True)
 

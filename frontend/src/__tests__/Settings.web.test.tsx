@@ -159,6 +159,7 @@ describe("Web Settings", () => {
       web_search_price_fen_per_1000_calls: 6000, web_fetch_price_fen_per_1000_calls: 1000,
       web_research_price_fen_per_call: 100, audio_price_fen_per_minute: 2,
       video_price_fen_per_100_frames: 10, ocr_price_fen_per_page: 5,
+      image_generation_price_fen_per_image: 30, video_generation_price_fen_per_second: 40,
       currency: "CNY", unit: "per_million_tokens",
     });
     const savePrice = vi.spyOn(api.webAuth, "saveAdminBillingPrice").mockResolvedValue({
@@ -166,6 +167,7 @@ describe("Web Settings", () => {
       web_search_price_fen_per_1000_calls: 6000, web_fetch_price_fen_per_1000_calls: 1000,
       web_research_price_fen_per_call: 100, audio_price_fen_per_minute: 2,
       video_price_fen_per_100_frames: 10, ocr_price_fen_per_page: 5,
+      image_generation_price_fen_per_image: 30, video_generation_price_fen_per_second: 40,
       currency: "CNY", unit: "per_million_tokens", message: "saved",
     });
     const getPayHydroSettings = vi.spyOn(api.webAuth, "adminPayHydroSettings").mockResolvedValue({ api_key: "configured-key", api_key_configured: true, base_url: "https://pay.hydrocoder.com/api/v1", managed_settings_available: true });
@@ -202,6 +204,8 @@ describe("Web Settings", () => {
     expect(screen.getByLabelText("Speech recognition / minute")).toHaveValue(0.02);
     expect(screen.getByLabelText("Video understanding / 100 frames")).toHaveValue(0.1);
     expect(screen.getByLabelText("PDF OCR / page")).toHaveValue(0.05);
+    expect(screen.getByLabelText("Text-to-image / image")).toHaveValue(0.3);
+    expect(screen.getByLabelText("Text-to-video / second")).toHaveValue(0.4);
     expect(await screen.findByLabelText("PayHydro payment service HTTPS address")).toHaveValue("https://pay.hydrocoder.com/api/v1");
     expect(screen.getByDisplayValue("configured-key")).toHaveAttribute("type", "password");
     fireEvent.click(screen.getByRole("button", { name: "Show key" }));
@@ -227,6 +231,7 @@ describe("Web Settings", () => {
       web_search_price_fen_per_1000_calls: 6000, web_fetch_price_fen_per_1000_calls: 1000,
       web_research_price_fen_per_call: 100,
       audio_price_fen_per_minute: 2, video_price_fen_per_100_frames: 10, ocr_price_fen_per_page: 5,
+      image_generation_price_fen_per_image: 30, video_generation_price_fen_per_second: 40,
     }));
     expect(await screen.findByText("Professional model prices were saved.")).toBeInTheDocument();
     expect(await screen.findByText(/Current plan: Standard/)).toBeInTheDocument();

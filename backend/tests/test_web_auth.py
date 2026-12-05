@@ -2413,6 +2413,8 @@ def test_admin_can_configure_unified_token_price_and_adjust_account_balance(tmp_
                 "web_research_price_fen_per_call": 7,
                 "audio_price_fen_per_minute": 60, "video_price_fen_per_100_frames": 10,
                 "ocr_price_fen_per_page": 5,
+                "image_generation_price_fen_per_image": 12,
+                "video_generation_price_fen_per_second": 25,
             },
         )
         assert saved.status_code == 200
@@ -2424,6 +2426,8 @@ def test_admin_can_configure_unified_token_price_and_adjust_account_balance(tmp_
         assert saved.json()["audio_price_fen_per_minute"] == 60
         assert saved.json()["video_price_fen_per_100_frames"] == 10
         assert saved.json()["ocr_price_fen_per_page"] == 5
+        assert saved.json()["image_generation_price_fen_per_image"] == 12
+        assert saved.json()["video_generation_price_fen_per_second"] == 25
 
         adjusted = client.post(
             f"/api/web/v1/auth/admin/accounts/{admin_id}/billing/adjust", headers=admin_headers,
@@ -2442,6 +2446,8 @@ def test_admin_can_configure_unified_token_price_and_adjust_account_balance(tmp_
         assert mine.json()["audio_price_fen_per_minute"] == 60
         assert mine.json()["video_price_fen_per_100_frames"] == 10
         assert mine.json()["ocr_price_fen_per_page"] == 5
+        assert mine.json()["image_generation_price_fen_per_image"] == 12
+        assert mine.json()["video_generation_price_fen_per_second"] == 25
         assert mine.json()["transactions"][0]["kind"] == "adjustment"
     finally:
         client.close()

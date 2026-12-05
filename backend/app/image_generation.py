@@ -868,6 +868,7 @@ def create_image_generation_tool_bundle(
     attachments: Sequence[Any] = (),
     attachment_service: Any = None,
     web_runtime: bool = False,
+    billing_meter: Any = None,
     **_kwargs: Any,
 ) -> ToolBundle:
     if project is None:
@@ -887,6 +888,14 @@ def create_image_generation_tool_bundle(
         decompose_layers: bool = False,
         max_layer_images: int = 17,
     ) -> dict[str, Any]:
+        if web_runtime and billing_meter is None:
+            return {
+                "ok": False,
+                "error": {
+                    "code": "billing_context_missing",
+                    "message": "Web image generation requires an account billing context.",
+                },
+            }
         try:
             profiles = store.image_generation_profiles()
         except KeyError:
@@ -941,6 +950,7 @@ def create_image_generation_tool_bundle(
                     "message": "Configure this image profile's API key in Settings.",
                 },
             }
+        reservation = None
         try:
             selected_provider = providers[profile["provider"]]
             resolved_reference_images = _resolve_reference_images(
@@ -957,6 +967,20 @@ def create_image_generation_tool_bundle(
                 decompose_layers=decompose_layers,
                 max_layer_images=max_layer_images,
             )
+            if billing_meter is not None:
+                estimated_images = max_layer_images if decompose_layers else image_count
+                try:
+                    reservation = billing_meter.reserve_native(
+                        "image_generation",
+                        estimated_images,
+                        provider=profile["provider"],
+                        model=profile["model"],
+                    )
+                except Exception as exc:
+                    return {
+                        "ok": False,
+                        "error": {"code": "billing_preflight_failed", "message": str(exc)},
+                    }
             batch_errors: list[dict[str, Any]] = []
             separate_image_requests = (
                 profile["provider"] == "bytedance"
@@ -1012,19 +1036,77 @@ def create_image_generation_tool_bundle(
                 raise ImageGenerationError("invalid_response", "The image provider returned an unsupported output shape.")
             output_limit = max_layer_images if decompose_layers else image_count
             generated = list(generated[:output_limit])
+            if not generated:
+                raise ImageGenerationError("no_image", "The image provider returned no output images.")
             paths, metadata_manifest_path = _write_generated_images(Path(project.canonical_path), generated)
+            if reservation is not None:
+                settlement_error = None
+                try:
+                    settled = billing_meter.settle_native(
+                        reservation,
+                        len(generated),
+                        note="文生图生成用量",
+                    )
+                except Exception as exc:
+                    settled = False
+                    settlement_error = str(exc)
+                if not settled:
+                    try:
+                        billing_meter.release(reservation)
+                    except Exception:
+                        pass
+                    root = Path(project.canonical_path).resolve()
+                    for path in paths:
+                        try:
+                            (root / path).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                    if metadata_manifest_path:
+                        try:
+                            (root / metadata_manifest_path).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                    reservation = None
+                    return {
+                        "ok": False,
+                        "error": {
+                            "code": "billing_settlement_failed",
+                            "message": settlement_error or "The image usage reservation was no longer available for settlement.",
+                        },
+                    }
+                reservation = None
         except ImageGenerationError as exc:
+            if reservation is not None:
+                try:
+                    billing_meter.release(reservation)
+                except Exception:
+                    pass
             return {
                 "ok": False,
                 "error": {"code": exc.code, "message": str(exc)},
             }
         except (ValueError, httpx.InvalidURL) as exc:
+            if reservation is not None:
+                try:
+                    billing_meter.release(reservation)
+                except Exception:
+                    pass
             return {
                 "ok": False,
                 "error": {
                     "code": "invalid_configuration",
                     "message": "The configured image-generation endpoint is invalid.",
                 },
+            }
+        except Exception as exc:
+            if reservation is not None:
+                try:
+                    billing_meter.release(reservation)
+                except Exception:
+                    pass
+            return {
+                "ok": False,
+                "error": {"code": "generation_failed", "message": str(exc)},
             }
         image_results = [
             {

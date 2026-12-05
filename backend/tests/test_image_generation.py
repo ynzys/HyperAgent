@@ -18,6 +18,7 @@ from app.env_store import LocalEnvStore
 from app.image_generation import (
     BYTEDANCE_IMAGE_DEFAULT_MODELS,
     GOOGLE_IMAGE_API_KEY_ENV,
+    GOOGLE_IMAGE_DEFAULT_BASE_URL,
     GOOGLE_IMAGE_DEFAULT_MODEL,
     GOOGLE_IMAGE_DEFAULT_MODELS,
     GOOGLE_IMAGE_PROFILE_ID,
@@ -657,6 +658,184 @@ def test_image_generation_tool_writes_image_under_project(tmp_path: Path, monkey
     store.close()
 
 
+def test_web_image_generation_reserves_requested_count_and_settles_returned_images(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "foundation.sqlite3")
+    store.save_image_generation_profile({
+        "id": GOOGLE_IMAGE_PROFILE_ID,
+        "provider": "google",
+        "name": "Google image",
+        "base_url": GOOGLE_IMAGE_DEFAULT_BASE_URL,
+        "model": GOOGLE_IMAGE_DEFAULT_MODEL,
+        "api_key_env": GOOGLE_IMAGE_API_KEY_ENV,
+        "transport_mode": "system",
+        "proxy_url": "",
+        "is_active": True,
+    })
+    monkeypatch.setenv(GOOGLE_IMAGE_API_KEY_ENV, "test-key")
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    from app.attachments.image_validation import normalize_image
+
+    normalized = normalize_image(png_bytes())
+    image = GeneratedImage(normalized.content, normalized.media_type, normalized.width, normalized.height)
+    provider_calls = []
+
+    class Provider:
+        def generate(self, **kwargs):
+            provider_calls.append(kwargs)
+            return [image, image]
+
+    class Meter:
+        def __init__(self):
+            self.reservations = []
+            self.settlements = []
+            self.releases = []
+
+        def reserve_native(self, category, quantity, *, provider, model):
+            reservation = {"category": category, "quantity": quantity, "provider": provider, "model": model}
+            self.reservations.append(reservation)
+            return reservation
+
+        def settle_native(self, reservation, quantity, *, note):
+            self.settlements.append((reservation, quantity, note))
+            return True
+
+        def release(self, reservation):
+            self.releases.append(reservation)
+
+    meter = Meter()
+    bundle = create_image_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(project_root)),
+        provider=Provider(),
+        web_runtime=True,
+        billing_meter=meter,
+    )
+
+    result = bundle.tools[0].invoke({"prompt": "a paper crane", "image_count": 3})
+
+    assert result["ok"] is True
+    assert meter.reservations[0]["category"] == "image_generation"
+    assert meter.reservations[0]["quantity"] == 3
+    assert meter.settlements == [(meter.reservations[0], 2, "文生图生成用量")]
+    assert meter.releases == []
+    assert len(provider_calls) == 1
+
+    no_meter = create_image_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(project_root)),
+        provider=Provider(),
+        web_runtime=True,
+    )
+    blocked = no_meter.tools[0].invoke({"prompt": "a paper crane"})
+    assert blocked["ok"] is False
+    assert blocked["error"]["code"] == "billing_context_missing"
+    assert len(provider_calls) == 1
+    store.close()
+
+
+def test_web_image_generation_does_not_call_provider_when_price_or_balance_preflight_fails(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "foundation.sqlite3")
+    store.save_image_generation_profile({
+        "id": GOOGLE_IMAGE_PROFILE_ID,
+        "provider": "google",
+        "name": "Google image",
+        "base_url": GOOGLE_IMAGE_DEFAULT_BASE_URL,
+        "model": GOOGLE_IMAGE_DEFAULT_MODEL,
+        "api_key_env": GOOGLE_IMAGE_API_KEY_ENV,
+        "is_active": True,
+    })
+    monkeypatch.setenv(GOOGLE_IMAGE_API_KEY_ENV, "test-key")
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    provider_calls = []
+
+    class Provider:
+        def generate(self, **kwargs):
+            provider_calls.append(kwargs)
+            return []
+
+    class UnpricedMeter:
+        def reserve_native(self, *_args, **_kwargs):
+            raise RuntimeError("该专业服务尚未配置价格，当前无法调用")
+
+    bundle = create_image_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(project_root)),
+        provider=Provider(),
+        web_runtime=True,
+        billing_meter=UnpricedMeter(),
+    )
+    result = bundle.tools[0].invoke({"prompt": "a paper crane"})
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "billing_preflight_failed"
+    assert provider_calls == []
+    store.close()
+
+
+def test_web_image_generation_releases_reservation_when_output_cannot_be_saved(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "foundation.sqlite3")
+    store.save_image_generation_profile({
+        "id": GOOGLE_IMAGE_PROFILE_ID,
+        "provider": "google",
+        "name": "Google image",
+        "base_url": GOOGLE_IMAGE_DEFAULT_BASE_URL,
+        "model": GOOGLE_IMAGE_DEFAULT_MODEL,
+        "api_key_env": GOOGLE_IMAGE_API_KEY_ENV,
+        "transport_mode": "system",
+        "proxy_url": "",
+        "is_active": True,
+    })
+    monkeypatch.setenv(GOOGLE_IMAGE_API_KEY_ENV, "test-key")
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    from app.attachments.image_validation import normalize_image
+
+    normalized = normalize_image(png_bytes())
+    image = GeneratedImage(normalized.content, normalized.media_type, normalized.width, normalized.height)
+
+    class Provider:
+        def generate(self, **_kwargs):
+            return [image]
+
+    class Meter:
+        def __init__(self):
+            self.settlements = []
+            self.releases = []
+
+        def reserve_native(self, *_args, **_kwargs):
+            return object()
+
+        def settle_native(self, *args, **kwargs):
+            self.settlements.append((args, kwargs))
+            return True
+
+        def release(self, reservation):
+            self.releases.append(reservation)
+
+    def fail_write(*_args, **_kwargs):
+        raise ImageGenerationError("file_write_failed", "disk full")
+
+    monkeypatch.setattr("app.image_generation._write_generated_images", fail_write)
+    meter = Meter()
+    bundle = create_image_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(project_root)),
+        provider=Provider(),
+        web_runtime=True,
+        billing_meter=meter,
+    )
+
+    result = bundle.tools[0].invoke({"prompt": "a paper crane"})
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "file_write_failed"
+    assert meter.settlements == []
+    assert len(meter.releases) == 1
+    store.close()
+
+
 def test_image_tool_resolves_reference_attachments_and_saves_multiple_outputs(tmp_path: Path, monkeypatch):
     store = Store(tmp_path / "foundation.sqlite3")
     store.save_image_generation_profile({
@@ -730,11 +909,22 @@ def test_image_tool_resolves_reference_attachments_and_saves_multiple_outputs(tm
     assert absolute_path_result["ok"] is True
     assert calls["reference_images"][0].media_type == "image/png"
 
+    class Meter:
+        def reserve_native(self, *_args, **_kwargs):
+            return object()
+
+        def settle_native(self, *_args, **_kwargs):
+            return True
+
+        def release(self, *_args, **_kwargs):
+            return None
+
     web_bundle = create_image_generation_tool_bundle(
         store=store,
         project=SimpleNamespace(canonical_path=str(project_root)),
         provider=Provider(),
         web_runtime=True,
+        billing_meter=Meter(),
     )
     web_rejected = web_bundle.tools[0].invoke({
         "prompt": "try to read outside the web project",

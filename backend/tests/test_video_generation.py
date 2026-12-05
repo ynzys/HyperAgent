@@ -241,6 +241,166 @@ def test_provider_alias_selects_configured_inactive_profile_model(tmp_path: Path
     store.close()
 
 
+def test_web_video_generation_defaults_reserves_duration_and_settles_actual_duration(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = next(
+        item for item in store.ensure_default_video_generation_profiles()
+        if item["id"] == QIANWEN_VIDEO_PROFILE_ID
+    )
+    monkeypatch.setenv(profile["api_key_env"], "qianwen-test-key")
+    provider_calls = []
+
+    def fake_generate(self, **arguments):
+        provider_calls.append(arguments)
+        return GeneratedVideo(VIDEO_BYTES, 4, "16:9", "720p")
+
+    monkeypatch.setattr(QianwenCloudVideoProvider, "generate", fake_generate)
+
+    class Meter:
+        def __init__(self):
+            self.reservations = []
+            self.settlements = []
+            self.releases = []
+
+        def reserve_native(self, category, quantity, *, provider, model):
+            reservation = {"category": category, "quantity": quantity, "provider": provider, "model": model}
+            self.reservations.append(reservation)
+            return reservation
+
+        def settle_native(self, reservation, quantity, *, note):
+            self.settlements.append((reservation, quantity, note))
+            return True
+
+        def release(self, reservation):
+            self.releases.append(reservation)
+
+    meter = Meter()
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    bundle = create_video_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(project_root)),
+        web_runtime=True,
+        billing_meter=meter,
+    )
+
+    result = bundle.tools[0].invoke({"prompt": "A snow-covered village at dawn.", "model": "qwen"})
+
+    assert result["ok"] is True
+    assert result["duration"] == 4
+    assert provider_calls[0]["duration"] == 5
+    assert meter.reservations == [{
+        "category": "video_generation",
+        "quantity": 5,
+        "provider": "qianwen_cloud",
+        "model": QIANWEN_VIDEO_DEFAULT_MODELS[0],
+    }]
+    assert meter.settlements == [(meter.reservations[0], 4, "文生视频生成用量")]
+    assert meter.releases == []
+    store.close()
+
+
+def test_web_video_generation_does_not_call_provider_when_billing_preflight_fails(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = next(
+        item for item in store.ensure_default_video_generation_profiles()
+        if item["id"] == QIANWEN_VIDEO_PROFILE_ID
+    )
+    monkeypatch.setenv(profile["api_key_env"], "qianwen-test-key")
+    provider_calls = []
+
+    def fake_generate(self, **arguments):
+        provider_calls.append(arguments)
+        return GeneratedVideo(VIDEO_BYTES, 5, "16:9", "720p")
+
+    monkeypatch.setattr(QianwenCloudVideoProvider, "generate", fake_generate)
+
+    class UnpricedMeter:
+        def reserve_native(self, *_args, **_kwargs):
+            raise RuntimeError("该专业服务尚未配置价格，当前无法调用")
+
+    bundle = create_video_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(tmp_path)),
+        web_runtime=True,
+        billing_meter=UnpricedMeter(),
+    )
+    result = bundle.tools[0].invoke({"prompt": "A snow-covered village.", "model": "qwen"})
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "billing_preflight_failed"
+    assert provider_calls == []
+    store.close()
+
+
+def test_web_video_generation_releases_reservation_when_output_cannot_be_saved(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = next(
+        item for item in store.ensure_default_video_generation_profiles()
+        if item["id"] == QIANWEN_VIDEO_PROFILE_ID
+    )
+    monkeypatch.setenv(profile["api_key_env"], "qianwen-test-key")
+
+    def fake_generate(self, **_arguments):
+        return GeneratedVideo(VIDEO_BYTES, 5, "16:9", "720p")
+
+    monkeypatch.setattr(QianwenCloudVideoProvider, "generate", fake_generate)
+    def fail_write(*_args, **_kwargs):
+        raise VideoGenerationError("file_write_failed", "disk full")
+
+    monkeypatch.setattr("app.video_generation._write_generated_video", fail_write)
+
+    class Meter:
+        def __init__(self):
+            self.settlements = []
+            self.releases = []
+
+        def reserve_native(self, *_args, **_kwargs):
+            return object()
+
+        def settle_native(self, *args, **kwargs):
+            self.settlements.append((args, kwargs))
+            return True
+
+        def release(self, reservation):
+            self.releases.append(reservation)
+
+    meter = Meter()
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    bundle = create_video_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(project_root)),
+        web_runtime=True,
+        billing_meter=meter,
+    )
+
+    result = bundle.tools[0].invoke({"prompt": "A snow-covered village.", "model": "qwen"})
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "file_write_failed"
+    assert meter.settlements == []
+    assert len(meter.releases) == 1
+    store.close()
+
+
+def test_video_duration_probe_rounds_actual_duration_up_to_billable_seconds(tmp_path: Path, monkeypatch):
+    from app.video_generation import _probe_generated_video_duration_seconds
+
+    probed_files = []
+
+    def fake_probe(path):
+        probed_files.append(path)
+        assert path.suffix == ".mp4"
+        assert path.read_bytes() == VIDEO_BYTES
+        return 4_250
+
+    monkeypatch.setattr("app.video_generation.media_duration_milliseconds", fake_probe)
+    assert _probe_generated_video_duration_seconds(VIDEO_BYTES) == 5
+    assert len(probed_files) == 1
+    assert not probed_files[0].exists()
+
+
 def test_video_generation_settings_keep_api_keys_out_of_profiles(tmp_path: Path, monkeypatch):
     monkeypatch.delenv(GOOGLE_VIDEO_API_KEY_ENV, raising=False)
     store = Store(tmp_path / "foundation.sqlite3")

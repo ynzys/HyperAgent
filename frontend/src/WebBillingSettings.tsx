@@ -54,6 +54,8 @@ function BillingSummary({ billing, t, showPrices = true, balanceControls }: { bi
     [t("settings.billingAudioPriceLabel"), billing.audio_price_fen_per_minute],
     [t("settings.billingVideoPriceLabel"), billing.video_price_fen_per_100_frames],
     [t("settings.billingOcrPriceLabel"), billing.ocr_price_fen_per_page],
+    [t("settings.billingImageGenerationPriceLabel"), billing.image_generation_price_fen_per_image],
+    [t("settings.billingVideoGenerationPriceLabel"), billing.video_generation_price_fen_per_second],
   ];
   return <div className="web-billing-summary-groups">
     {showPrices && <section className="web-billing-summary-group" aria-label={t("settings.billingPriceGroup")}>
@@ -201,7 +203,7 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
   const { t } = useI18n();
   const [inputPrice, setInputPrice] = useState("");
   const [outputPrice, setOutputPrice] = useState("");
-  const [nativePrices, setNativePrices] = useState({ web_search: "", web_fetch: "", web_research: "", audio: "", video: "", ocr: "" });
+  const [nativePrices, setNativePrices] = useState({ web_search: "", web_fetch: "", web_research: "", audio: "", video: "", ocr: "", image_generation: "", video_generation: "" });
   const [payHydroApiKey, setPayHydroApiKey] = useState("");
   const [payHydroKeyConfigured, setPayHydroKeyConfigured] = useState(false);
   const [payHydroKeyVisible, setPayHydroKeyVisible] = useState(false);
@@ -270,6 +272,8 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
             audio: ((price.audio_price_fen_per_minute ?? 0) / 100).toFixed(2),
             video: ((price.video_price_fen_per_100_frames ?? 0) / 100).toFixed(2),
             ocr: ((price.ocr_price_fen_per_page ?? 0) / 100).toFixed(2),
+            image_generation: ((price.image_generation_price_fen_per_image ?? 0) / 100).toFixed(2),
+            video_generation: ((price.video_generation_price_fen_per_second ?? 0) / 100).toFixed(2),
           });
         }
       }));
@@ -489,6 +493,8 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
         audio_price_fen_per_minute: Math.round(nativeValues[3] * 100),
         video_price_fen_per_100_frames: Math.round(nativeValues[4] * 100),
         ocr_price_fen_per_page: Math.round(nativeValues[5] * 100),
+        image_generation_price_fen_per_image: Math.round(nativeValues[6] * 100),
+        video_generation_price_fen_per_second: Math.round(nativeValues[7] * 100),
       });
       setInputPrice((result.input_price_fen_per_million / 100).toFixed(2));
       setOutputPrice((result.output_price_fen_per_million / 100).toFixed(2));
@@ -499,6 +505,8 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
         audio: ((result.audio_price_fen_per_minute ?? 0) / 100).toFixed(2),
         video: ((result.video_price_fen_per_100_frames ?? 0) / 100).toFixed(2),
         ocr: ((result.ocr_price_fen_per_page ?? 0) / 100).toFixed(2),
+        image_generation: ((result.image_generation_price_fen_per_image ?? 0) / 100).toFixed(2),
+        video_generation: ((result.video_generation_price_fen_per_second ?? 0) / 100).toFixed(2),
       });
       setFeedback({ kind: "success", text: t("settings.billingPriceSaved") });
     } catch (error) {
@@ -576,6 +584,8 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
         <label>{t("settings.billingAudioPriceLabel")}<input aria-label={t("settings.billingAudioPriceLabel")} type="number" min="0" step="0.01" value={nativePrices.audio} onChange={(event) => setNativePrices((prices) => ({ ...prices, audio: event.target.value }))} disabled={loading || busy} /></label>
         <label>{t("settings.billingVideoPriceLabel")}<input aria-label={t("settings.billingVideoPriceLabel")} type="number" min="0" step="0.01" value={nativePrices.video} onChange={(event) => setNativePrices((prices) => ({ ...prices, video: event.target.value }))} disabled={loading || busy} /></label>
         <label>{t("settings.billingOcrPriceLabel")}<input aria-label={t("settings.billingOcrPriceLabel")} type="number" min="0" step="0.01" value={nativePrices.ocr} onChange={(event) => setNativePrices((prices) => ({ ...prices, ocr: event.target.value }))} disabled={loading || busy} /></label>
+        <label>{t("settings.billingImageGenerationPriceLabel")}<input aria-label={t("settings.billingImageGenerationPriceLabel")} type="number" min="0" step="0.01" value={nativePrices.image_generation} onChange={(event) => setNativePrices((prices) => ({ ...prices, image_generation: event.target.value }))} disabled={loading || busy} /></label>
+        <label>{t("settings.billingVideoGenerationPriceLabel")}<input aria-label={t("settings.billingVideoGenerationPriceLabel")} type="number" min="0" step="0.01" value={nativePrices.video_generation} onChange={(event) => setNativePrices((prices) => ({ ...prices, video_generation: event.target.value }))} disabled={loading || busy} /></label>
         <button className="primary" type="button" onClick={() => void savePrices()} disabled={loading || busy}>{t("settings.billingSavePrice")}</button>
       </div>
     </section>}

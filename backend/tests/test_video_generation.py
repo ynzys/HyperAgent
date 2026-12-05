@@ -24,6 +24,7 @@ from app.video_generation import (
     QianwenCloudVideoProvider,
     VideoGenerationError,
     GOOGLE_VIDEO_API_KEY_ENV,
+    create_video_generation_tool_bundle,
     _write_generated_video,
     bytedance_video_endpoint,
     google_video_endpoint,
@@ -209,6 +210,35 @@ def test_invalid_video_payload_is_not_written(tmp_path: Path):
     with pytest.raises(VideoGenerationError, match="not a valid MP4"):
         _write_generated_video(tmp_path, GeneratedVideo(b"not-video", 5, "16:9", "720p"))
     assert not (tmp_path / "generated" / "videos").exists()
+
+
+def test_provider_alias_selects_configured_inactive_profile_model(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "foundation.sqlite3")
+    qianwen_profile = next(
+        profile for profile in store.ensure_default_video_generation_profiles()
+        if profile["id"] == QIANWEN_VIDEO_PROFILE_ID
+    )
+    assert not qianwen_profile["is_active"]
+    monkeypatch.setenv(qianwen_profile["api_key_env"], "qianwen-test-key")
+    selected = {}
+
+    def fake_generate(self, **arguments):
+        selected.update(arguments)
+        return GeneratedVideo(VIDEO_BYTES, 4, "16:9", "720p")
+
+    monkeypatch.setattr(QianwenCloudVideoProvider, "generate", fake_generate)
+    bundle = create_video_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(tmp_path)),
+    )
+
+    result = bundle.tools[0].invoke({"prompt": "A cat stretching in warm sunlight.", "model": "qwen"})
+
+    assert result["ok"] is True
+    assert result["model"] == QIANWEN_VIDEO_DEFAULT_MODELS[0]
+    assert selected["profile"]["id"] == QIANWEN_VIDEO_PROFILE_ID
+    assert selected["profile"]["model"] == QIANWEN_VIDEO_DEFAULT_MODELS[0]
+    store.close()
 
 
 def test_video_generation_settings_keep_api_keys_out_of_profiles(tmp_path: Path, monkeypatch):

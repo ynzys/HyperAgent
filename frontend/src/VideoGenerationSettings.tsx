@@ -8,7 +8,7 @@ type VideoProvider = VideoGenerationSettingsInput["provider"];
 const BUILTIN_PROFILE_IDS = ["video-google", "video-qianwen-cloud", "video-bytedance"] as const;
 const PROVIDER_SIGNUP_URLS: Record<VideoProvider, string> = {
   google: "https://aistudio.google.com/apikey",
-  qianwen_cloud: "https://platform.qianwen.ai/home/api-keys",
+  qianwen_cloud: "https://platform.qianwenai.com/home/api-keys",
   bytedance: "https://console.volcengine.com/ark/region:cn-beijing/openManagement",
 };
 
@@ -169,13 +169,13 @@ export function VideoGenerationSettings() {
           onClick={() => applyProfile(profile)}
         >
           <span className="profile-item-name">{profile.name}</span>
-          <span className="profile-item-meta">{profile.model} / {profile.api_key_configured ? t("settings.keySaved") : t("settings.keyNeeded")}{profile.is_active ? ` / ${t("settings.active")}` : ""}</span>
+          <span className="profile-item-meta">{profile.model} / {profile.api_key_configured ? t("settings.keySaved") : t("settings.keyNeeded")}{profile.is_active ? ` / ${t("settings.defaultProfile")}` : ""}</span>
         </button>)}
       </aside>
       {draft ? <form className="profile-form" onSubmit={(event) => void save(event)}>
         <div className="form-heading">
           <div><span className="eyebrow">{providerName(draft.provider, t).toUpperCase()}</span><h2>{t("settings.videoGenerationProfile")}</h2></div>
-          <div className="profile-actions">{selectedId && profiles.some((item) => item.id === selectedId) && <button type="button" onClick={() => void activate()} disabled={saving || loading || draft.is_active || !keyConfigured}>{t("settings.activate")}</button>}</div>
+          <div className="profile-actions">{selectedId && profiles.some((item) => item.id === selectedId) && <button type="button" onClick={() => void activate()} disabled={saving || loading || draft.is_active || !keyConfigured}>{t("settings.setAsDefault")}</button>}</div>
         </div>
         <label>{t("settings.videoGenerationProvider")}<input value={providerName(draft.provider, t)} readOnly /></label>
         <label>{t("settings.videoGenerationName")}<input required maxLength={120} value={draft.name} onChange={(event) => updateDraft("name", event.target.value)} disabled={loading || saving} /></label>
@@ -197,7 +197,8 @@ export function VideoGenerationSettings() {
             <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={loading || saving || (!apiKey && !keyConfigured)}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button>
             <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} disabled={loading || saving || (!apiKey && !keyConfigured)}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button>
           </div>
-          <div className="video-generation-key-actions"><small>{t("settings.videoGenerationApiKeyHint")}</small><button type="button" className="settings-inline-link" onClick={() => void openProviderConsole()} aria-label={t("settings.videoGenerationOpenProvider")} disabled={loading || saving}>{t("settings.videoGenerationOpenProvider")}<ExternalLink size={14} aria-hidden="true" /></button></div>
+          <div className="video-generation-key-actions"><small>{t("settings.videoGenerationApiKeyHint")}</small><button type="button" className="settings-inline-link" onClick={() => void openProviderConsole()} aria-label={t(draft.provider === "bytedance" ? "settings.imageGenerationByteDanceActivation" : "settings.applyApiKey")} disabled={loading || saving}>{t(draft.provider === "bytedance" ? "settings.imageGenerationByteDanceActivation" : "settings.applyApiKey")}<ExternalLink size={14} aria-hidden="true" /></button></div>
+          {draft.provider === "bytedance" && <small>{t("settings.videoGenerationByteDanceBillingHint")}</small>}
         </label>
         <label>{t("settings.videoGenerationTransport")}<select className="settings-select" value={draft.transport_mode} onChange={(event) => updateDraft("transport_mode", event.target.value as TransportMode)} disabled={loading || saving}>
           <option value="system">{t("settings.imageGenerationTransportSystem")}</option>

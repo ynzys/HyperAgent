@@ -54,7 +54,7 @@ class VideoGenerationInput(BaseModel):
     model: str | None = Field(
         default=None,
         max_length=512,
-        description="Optional configured video model ID. Leave empty to use the active video profile and model.",
+        description="Optional configured video model ID or provider alias such as Google, Qwen, or Seedance. Provider aliases use that profile's selected model, even when it is not active. Leave empty to use the active profile.",
     )
     aspect_ratio: VideoAspectRatio | None = Field(default=None)
     duration: int | None = Field(default=None, ge=2, le=30, description="Requested video duration in seconds.")
@@ -504,13 +504,26 @@ def create_video_generation_tool_bundle(*, store, project: Any = None, **_kwargs
                     *(str(model_id).casefold() for model_id in item.get("model_ids", [])),
                 }
             ]
+            if not matched:
+                provider_aliases = {
+                    "google": {"google", "gemini"},
+                    "qianwen_cloud": {"qwen", "qianwen", "千问", "千问云", "wan"},
+                    "bytedance": {"bytedance", "volcengine", "seedance", "火山", "火山引擎"},
+                }
+                matched = [
+                    item for item in profiles
+                    if selector in provider_aliases.get(str(item.get("provider", "")), set())
+                ]
             profile = matched[0] if len(matched) == 1 else None
             if len(matched) > 1:
-                return {"ok": False, "error": {"code": "ambiguous_model", "message": "More than one video profile matches this selector. Use a profile ID."}}
-            if profile and selector not in {str(profile.get("id", "")).casefold(), str(profile.get("name", "")).casefold()}:
-                profile = {**profile, "model": next(
-                    value for value in profile.get("model_ids", []) if str(value).casefold() == selector
-                )}
+                return {"ok": False, "error": {"code": "ambiguous_model", "message": "More than one video profile matches this selector. Use a profile ID or model ID."}}
+            if profile:
+                selected_model = next(
+                    (value for value in profile.get("model_ids", []) if str(value).casefold() == selector),
+                    None,
+                )
+                if selected_model is not None:
+                    profile = {**profile, "model": selected_model}
         else:
             profile = next((item for item in profiles if item.get("is_active")), None)
         if profile is None:
@@ -549,7 +562,7 @@ def create_video_generation_tool_bundle(*, store, project: Any = None, **_kwargs
         func=generate_video,
         name=VIDEO_GENERATION_TOOL_NAME,
         args_schema=VideoGenerationInput,
-        description="Generate one video from a text prompt and save it in the current project. Uses the active video profile and its selected model unless a model ID is provided.",
+        description="Generate one video from a text prompt and save it in the current project. Uses the active video profile by default. A configured model ID selects that exact model, while a provider alias such as Qwen selects that profile's configured model even when it is inactive.",
     )
     return ToolBundle.from_tools([tool], source=BUILTIN_TOOL_SOURCE, requires_approval=True)
 

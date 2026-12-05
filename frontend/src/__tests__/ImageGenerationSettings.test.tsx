@@ -63,6 +63,19 @@ describe("ImageGenerationSettings", () => {
     expect(save.mock.calls[0][0].api_key).toBeUndefined();
   });
 
+  it("describes the selected provider as the default rather than active", async () => {
+    vi.spyOn(api, "imageGenerationSettings").mockResolvedValue([settings]);
+    vi.spyOn(api, "activateImageGenerationProfile").mockResolvedValue({ ...settings, is_active: true });
+
+    render(<ImageGenerationSettings />);
+    await screen.findByDisplayValue("gemini-nano-banana-2.1");
+
+    const setDefault = screen.getByRole("button", { name: "Set as default" });
+    fireEvent.click(setDefault);
+    expect(await screen.findByText(/Default/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Set as default" })).toBeDisabled();
+  });
+
   it("copies and reveals a previously saved API key only when requested", async () => {
     vi.spyOn(api, "imageGenerationSettings").mockResolvedValue([settings]);
     const readKey = vi.spyOn(api, "imageGenerationApiKey").mockResolvedValue({ api_key: "google-secret" });

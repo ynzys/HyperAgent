@@ -74,6 +74,29 @@ describe("VideoGenerationSettings", () => {
     expect(screen.getByRole("option", { name: "wan3.0-video" })).toBeInTheDocument();
   });
 
+  it("uses default terminology and the API-key application links", async () => {
+    vi.spyOn(api, "videoGenerationSettings").mockResolvedValue(profiles);
+    const activate = vi.spyOn(api, "activateVideoGenerationProfile").mockResolvedValue({ ...profiles[0], is_active: true });
+    const openExternalUrl = vi.spyOn(api, "openExternalUrl").mockResolvedValue({ ok: true });
+
+    render(<VideoGenerationSettings />);
+    await screen.findByDisplayValue("gemini-omni-1.2-flash");
+
+    fireEvent.click(screen.getByRole("button", { name: "Set as default" }));
+    await waitFor(() => expect(activate).toHaveBeenCalledWith("video-google"));
+    expect(await screen.findByText(/Default/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Set as default" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Apply for API key" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /千问云 Wan/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply for API key" }));
+    await waitFor(() => expect(openExternalUrl).toHaveBeenLastCalledWith("https://platform.qianwenai.com/home/api-keys"));
+
+    fireEvent.click(screen.getByRole("button", { name: /火山引擎 Seedance/ }));
+    expect(screen.getByRole("button", { name: "Get an API key and enable model service" })).toBeInTheDocument();
+    expect(screen.getByText("Enable the service and add sufficient funds according to Volcengine requirements before use.")).toBeInTheDocument();
+  });
+
   it("saves a profile without resending its masked key", async () => {
     vi.spyOn(api, "videoGenerationSettings").mockResolvedValue([profiles[0]]);
     const save = vi.spyOn(api, "saveVideoGenerationSettings").mockResolvedValue(profiles[0]);

@@ -333,6 +333,9 @@
 .image-generation-key-actions .settings-inline-link:disabled {
   color: var(--text-muted);
 }
+.video-generation-key-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; }
+.video-generation-key-actions .settings-inline-link { flex: 0 0 auto; color: var(--text-link); font-size: var(--font-size-help); }
+.video-generation-key-actions .settings-inline-link:disabled { color: var(--text-muted); }
 .profile-form {
   padding: 22px;
   display: grid;

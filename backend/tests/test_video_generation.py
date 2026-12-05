@@ -1,0 +1,274 @@
+from __future__ import annotations
+
+import base64
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.env_store import LocalEnvStore
+from app.agents import AgentManager
+from app.service import RuntimeService
+from app.store import Store
+from app.video_generation import (
+    BYTEDANCE_VIDEO_DEFAULT_MODELS,
+    BYTEDANCE_VIDEO_PROFILE_ID,
+    GOOGLE_VIDEO_DEFAULT_MODEL,
+    GOOGLE_VIDEO_PROFILE_ID,
+    QIANWEN_VIDEO_DEFAULT_MODELS,
+    QIANWEN_VIDEO_PROFILE_ID,
+    ByteDanceArkVideoProvider,
+    GoogleGeminiVideoProvider,
+    QianwenCloudVideoProvider,
+    VideoGenerationError,
+    GOOGLE_VIDEO_API_KEY_ENV,
+    _write_generated_video,
+    bytedance_video_endpoint,
+    google_video_endpoint,
+    google_video_request,
+    qianwen_video_endpoint,
+    GeneratedVideo,
+    VIDEO_GENERATION_CAPABILITY,
+)
+from app.video_generation_settings import register_local_video_generation_routes
+
+
+VIDEO_BYTES = b"\x00\x00\x00\x18ftypmp42isom"
+
+
+class FakeResponse:
+    def __init__(self, payload=None, *, content=None, status_code=200):
+        self.payload = payload
+        self.content = content
+        self.status_code = status_code
+        self.is_error = status_code >= 400
+
+    def json(self):
+        return self.payload
+
+    def iter_bytes(self, chunk_size=65536):
+        if self.content is not None:
+            yield self.content
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return None
+
+
+class FakeClient:
+    def __init__(self, *, post_payload=None, task_payload=None, video_url=None, video_bytes=VIDEO_BYTES):
+        self.post_payload = post_payload
+        self.task_payload = task_payload
+        self.video_url = video_url
+        self.video_bytes = video_bytes
+        self.post_calls = []
+        self.get_calls = []
+        self.stream_calls = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return None
+
+    def post(self, url, **kwargs):
+        self.post_calls.append((url, kwargs))
+        return FakeResponse(self.post_payload)
+
+    def get(self, url, **kwargs):
+        self.get_calls.append((url, kwargs))
+        return FakeResponse(self.task_payload)
+
+    def stream(self, method, url, **kwargs):
+        self.stream_calls.append((method, url, kwargs))
+        return FakeResponse(content=self.video_bytes)
+
+
+def test_video_profile_defaults_are_isolated_and_keep_user_model_lists(tmp_path: Path):
+    store = Store(tmp_path / "state.sqlite3")
+    profiles = store.ensure_default_video_generation_profiles()
+    by_id = {profile["id"]: profile for profile in profiles}
+
+    assert set(by_id) == {GOOGLE_VIDEO_PROFILE_ID, QIANWEN_VIDEO_PROFILE_ID, BYTEDANCE_VIDEO_PROFILE_ID}
+    assert by_id[GOOGLE_VIDEO_PROFILE_ID]["model"] == GOOGLE_VIDEO_DEFAULT_MODEL
+    assert by_id[QIANWEN_VIDEO_PROFILE_ID]["model_ids"] == list(QIANWEN_VIDEO_DEFAULT_MODELS)
+    assert by_id[BYTEDANCE_VIDEO_PROFILE_ID]["model_ids"] == list(BYTEDANCE_VIDEO_DEFAULT_MODELS)
+    assert all(not profile["is_active"] for profile in profiles)
+
+    bytedance = by_id[BYTEDANCE_VIDEO_PROFILE_ID]
+    bytedance["model_ids"] = ["custom-seedance"]
+    bytedance["model"] = "custom-seedance"
+    store.save_video_generation_profile(bytedance)
+    store.ensure_default_video_generation_profiles()
+
+    assert store.video_generation_profile(BYTEDANCE_VIDEO_PROFILE_ID)["model_ids"] == ["custom-seedance"]
+
+
+def test_video_endpoints_and_google_request_defaults():
+    assert google_video_endpoint("https://generativelanguage.googleapis.com") == "https://generativelanguage.googleapis.com/v1beta/interactions"
+    assert qianwen_video_endpoint("https://cn-beijing.maas.qianwenaiapi.com") == "https://cn-beijing.maas.qianwenaiapi.com/api/v1/services/aigc/video-generation/video-synthesis"
+    assert bytedance_video_endpoint("https://ark.cn-beijing.volces.com/api/v3") == "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks"
+
+    request = google_video_request(
+        model="gemini-omni-1.2-flash",
+        prompt="A small boat on a calm lake at sunrise.",
+        aspect_ratio="16:9",
+        duration=10,
+        resolution="720p",
+    )
+    assert request["response_format"] == {
+        "type": "video",
+        "aspect_ratio": "16:9",
+        "duration": "10s",
+        "resolution": "720p",
+    }
+    assert request["background"] is False
+    assert request["store"] is False
+    assert request["stream"] is False
+
+
+def test_google_video_provider_decodes_interaction_video(monkeypatch):
+    client = FakeClient(post_payload={"status": "completed", "steps": [{
+        "type": "model_output",
+        "content": [{"type": "video", "data": base64.b64encode(VIDEO_BYTES).decode("ascii")}],
+    }]})
+    monkeypatch.setattr("app.video_generation.model_http_client", lambda *_args, **_kwargs: client)
+
+    generated = GoogleGeminiVideoProvider().generate(
+        profile={"base_url": "https://generativelanguage.googleapis.com", "model": "gemini-omni-1.2-flash"},
+        api_key="test-key",
+        prompt="A calm lake at sunrise.",
+        aspect_ratio="16:9",
+        duration=10,
+        resolution="720p",
+    )
+
+    assert generated.content == VIDEO_BYTES
+    assert generated.duration == 10
+    assert client.post_calls[0][0] == "https://generativelanguage.googleapis.com/v1beta/interactions"
+    assert client.post_calls[0][1]["headers"]["x-goog-api-key"] == "test-key"
+
+
+@pytest.mark.parametrize(
+    ("provider", "profile", "post_payload", "task_payload", "expected_post", "expected_poll"),
+    [
+        (
+            QianwenCloudVideoProvider(),
+            {"base_url": "https://cn-beijing.maas.qianwenaiapi.com", "model": "wan3.0-video-prime", "transport_mode": "direct"},
+            {"output": {"task_id": "qwen-task"}},
+            {"output": {"task_status": "SUCCEEDED", "video_url": "https://cdn.example/video.mp4", "duration": 8}},
+            "https://cn-beijing.maas.qianwenaiapi.com/api/v1/services/aigc/video-generation/video-synthesis",
+            "https://cn-beijing.maas.qianwenaiapi.com/api/v1/tasks/qwen-task",
+        ),
+        (
+            ByteDanceArkVideoProvider(),
+            {"base_url": "https://ark.cn-beijing.volces.com/api/v3", "model": "doubao-seedance-2-5-260628", "transport_mode": "direct"},
+            {"id": "ark-task"},
+            {"status": "succeeded", "content": {"video_url": "https://cdn.example/video.mp4"}, "duration": 6},
+            "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks",
+            "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks/ark-task",
+        ),
+    ],
+)
+def test_async_video_providers_submit_poll_download(
+    monkeypatch, provider, profile, post_payload, task_payload, expected_post, expected_poll,
+):
+    client = FakeClient(post_payload=post_payload, task_payload=task_payload)
+    monkeypatch.setattr("app.video_generation.model_http_client", lambda *_args, **_kwargs: client)
+    monkeypatch.setattr("app.video_generation.time.sleep", lambda _seconds: None)
+
+    generated = provider.generate(
+        profile=profile,
+        api_key="test-key",
+        prompt="A calm lake at sunrise.",
+        aspect_ratio="16:9",
+        duration=6,
+        resolution="720p",
+    )
+
+    assert generated.content == VIDEO_BYTES
+    assert client.post_calls[0][0] == expected_post
+    assert client.get_calls[0][0] == expected_poll
+    assert client.stream_calls[0][1] == "https://cdn.example/video.mp4"
+
+
+def test_generated_video_is_written_inside_project(tmp_path: Path):
+    relative = _write_generated_video(tmp_path, GeneratedVideo(VIDEO_BYTES, 5, "16:9", "720p"))
+    output = tmp_path / relative
+
+    assert relative.startswith("generated/videos/video-")
+    assert output.suffix == ".mp4"
+    assert output.read_bytes() == VIDEO_BYTES
+
+
+def test_invalid_video_payload_is_not_written(tmp_path: Path):
+    with pytest.raises(VideoGenerationError, match="not a valid MP4"):
+        _write_generated_video(tmp_path, GeneratedVideo(b"not-video", 5, "16:9", "720p"))
+    assert not (tmp_path / "generated" / "videos").exists()
+
+
+def test_video_generation_settings_keep_api_keys_out_of_profiles(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv(GOOGLE_VIDEO_API_KEY_ENV, raising=False)
+    store = Store(tmp_path / "foundation.sqlite3")
+    env_store = LocalEnvStore(tmp_path / ".env")
+    app = FastAPI()
+    register_local_video_generation_routes(
+        app,
+        store=store,
+        env_store=env_store,
+        runtime_write_token="runtime-token",
+        runtime_write_token_header="X-Runtime-Token",
+    )
+    client = TestClient(app)
+
+    profiles = client.get("/video-generation-settings").json()
+    by_id = {profile["id"]: profile for profile in profiles}
+    assert set(by_id) == {GOOGLE_VIDEO_PROFILE_ID, QIANWEN_VIDEO_PROFILE_ID, BYTEDANCE_VIDEO_PROFILE_ID}
+    assert by_id[BYTEDANCE_VIDEO_PROFILE_ID]["model_ids"] == list(BYTEDANCE_VIDEO_DEFAULT_MODELS)
+    assert by_id[QIANWEN_VIDEO_PROFILE_ID]["model_ids"] == list(QIANWEN_VIDEO_DEFAULT_MODELS)
+
+    payload = {
+        "id": GOOGLE_VIDEO_PROFILE_ID,
+        "provider": "google",
+        "name": "Gemini Omni",
+        "base_url": "https://generativelanguage.googleapis.com",
+        "model": GOOGLE_VIDEO_DEFAULT_MODEL,
+        "model_ids": [GOOGLE_VIDEO_DEFAULT_MODEL],
+        "transport_mode": "system",
+        "proxy_url": "",
+        "api_key": "video-secret",
+        "is_active": True,
+    }
+    response = client.put("/video-generation-settings", headers={"X-Runtime-Token": "runtime-token"}, json=payload)
+    assert response.status_code == 200
+    assert "video-secret" not in response.text
+    assert response.json()["api_key_configured"] is True
+    assert env_store.value(GOOGLE_VIDEO_API_KEY_ENV) == "video-secret"
+    assert "video-secret" not in str(store.video_generation_profile(GOOGLE_VIDEO_PROFILE_ID))
+    assert client.get(f"/video-generation-settings/{GOOGLE_VIDEO_PROFILE_ID}/api-key").status_code == 403
+    key_response = client.get(
+        f"/video-generation-settings/{GOOGLE_VIDEO_PROFILE_ID}/api-key",
+        headers={"X-Runtime-Token": "runtime-token"},
+    )
+    assert key_response.status_code == 200
+    assert key_response.json() == {"api_key": "video-secret"}
+    assert key_response.headers["cache-control"] == "private, no-store"
+
+    store.close()
+
+
+def test_video_creator_agent_and_runtime_capability_are_registered(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    service = RuntimeService(store)
+    distribution_root = Path(__file__).parents[1] / "app" / "agents"
+    agent = AgentManager(tmp_path / "data", distribution_root).resolve("video-creator")
+
+    assert VIDEO_GENERATION_CAPABILITY in service.builtin_tool_catalog.capabilities
+    assert agent.builtin_capability_refs == (VIDEO_GENERATION_CAPABILITY,)
+    assert "generate_video" in agent.instructions
+
+    store.close()

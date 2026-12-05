@@ -16,6 +16,7 @@ import { AudioTranscriptionSettings } from "./AudioTranscriptionSettings";
 import { VideoUnderstandingSettings } from "./VideoUnderstandingSettings";
 import { OcrSettings } from "./OcrSettings";
 import { ImageGenerationSettings } from "./ImageGenerationSettings";
+import { VideoGenerationSettings as VideoGenerationAdminSettings } from "./VideoGenerationSettings";
 import { WebAuthGate } from "./WebAuthGate";
 import { WebAccountManagement } from "./WebAccountManagement";
 import { WebInvitationManagement } from "./WebInvitationManagement";
@@ -127,7 +128,7 @@ function catalogWithProfileDefault(profile: Profile | undefined, catalog: ModelC
   };
 }
 
-export type SettingsSection = "models" | "context" | "web" | "im" | "audio" | "video" | "ocr" | "imageGeneration" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "account" | "accessKeys" | "password" | "users" | "invitations" | "configManagement" | "billing" | "myBilling";
+export type SettingsSection = "models" | "context" | "web" | "im" | "audio" | "video" | "ocr" | "imageGeneration" | "videoGeneration" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "account" | "accessKeys" | "password" | "users" | "invitations" | "configManagement" | "billing" | "myBilling";
 
 type SettingsProps = {
   profiles: Profile[];
@@ -166,7 +167,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [expandedAdminNavGroups, setExpandedAdminNavGroups] = useState(() => ({
     account: ["account", "myBilling", "accessKeys"].includes(initialSettingsSection),
     administration: ["users", "invitations", "billing", "configManagement"].includes(initialSettingsSection),
-    service: ["models", "context", "permissions", "web", "im", "audio", "video", "ocr", "imageGeneration", "environment"].includes(initialSettingsSection),
+    service: ["models", "context", "permissions", "web", "im", "audio", "video", "ocr", "imageGeneration", "videoGeneration", "environment"].includes(initialSettingsSection),
     extensions: ["skills", "agents", "mcp", "schedules", "appearance", "updates"].includes(initialSettingsSection),
   }));
   const [managedAccountId, setManagedAccountId] = useState("");
@@ -1422,6 +1423,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
                 <button type="button" className={section === "video" ? "selected" : ""} onClick={() => setSection("video")} aria-current={section === "video" ? "page" : undefined}><Video size={16} /><span>{t("settings.videoUnderstanding")}</span></button>
                 <button type="button" className={section === "ocr" ? "selected" : ""} onClick={() => setSection("ocr")} aria-current={section === "ocr" ? "page" : undefined}><ScanText size={16} /><span>{t("settings.ocr")}</span></button>
                 <button type="button" className={section === "imageGeneration" ? "selected" : ""} onClick={() => setSection("imageGeneration")} aria-current={section === "imageGeneration" ? "page" : undefined}><Image size={16} /><span>{t("settings.imageGeneration")}</span></button>
+                <button type="button" className={section === "videoGeneration" ? "selected" : ""} onClick={() => setSection("videoGeneration")} aria-current={section === "videoGeneration" ? "page" : undefined}><Video size={16} /><span>{t("settings.videoGeneration")}</span></button>
                 {!IS_WEB_MODE && <button type="button" className={section === "environment" ? "selected" : ""} onClick={() => setSection("environment")} aria-current={section === "environment" ? "page" : undefined}><KeyRound size={16} /><span>{t("settings.environment")}</span></button>}
               </div>
             </div>
@@ -1449,6 +1451,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             {canManageServiceSettings && <button type="button" className={section === "video" ? "selected" : ""} onClick={() => setSection("video")} aria-current={section === "video" ? "page" : undefined}><Video size={16} /><span>{t("settings.videoUnderstanding")}</span></button>}
             {canManageServiceSettings && <button type="button" className={section === "ocr" ? "selected" : ""} onClick={() => setSection("ocr")} aria-current={section === "ocr" ? "page" : undefined}><ScanText size={16} /><span>{t("settings.ocr")}</span></button>}
             {canManageServiceSettings && <button type="button" className={section === "imageGeneration" ? "selected" : ""} onClick={() => setSection("imageGeneration")} aria-current={section === "imageGeneration" ? "page" : undefined}><Image size={16} /><span>{t("settings.imageGeneration")}</span></button>}
+            {canManageServiceSettings && <button type="button" className={section === "videoGeneration" ? "selected" : ""} onClick={() => setSection("videoGeneration")} aria-current={section === "videoGeneration" ? "page" : undefined}><Video size={16} /><span>{t("settings.videoGeneration")}</span></button>}
             {canManageServiceSettings && !IS_WEB_MODE && <button type="button" className={section === "environment" ? "selected" : ""} onClick={() => setSection("environment")} aria-current={section === "environment" ? "page" : undefined}><KeyRound size={16} /><span>{t("settings.environment")}</span></button>}
             <button type="button" className={section === "skills" ? "selected" : ""} onClick={() => setSection("skills")} aria-current={section === "skills" ? "page" : undefined}><Zap size={16} /><span>{t("settings.skills")}</span></button>
             <button type="button" className={section === "agents" ? "selected" : ""} onClick={() => setSection("agents")} aria-current={section === "agents" ? "page" : undefined}><Bot size={16} /><span>{t("settings.agents")}</span></button>
@@ -1613,7 +1616,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             {selected && <><label>{t("settings.connectionName")}<input value={selected.name} readOnly /></label><label>{t("settings.modelList")}<select className="settings-select" value={model} disabled={!catalogModelIds.length} onChange={(event) => setModel(event.target.value)}>{catalogModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select></label></>}
           </section>}
         </div>
-      </section> : section === "skills" ? <SkillSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "agents" ? <AgentSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "schedules" ? <ScheduleSettings project={project} onOpenConversation={onOpenConversation} /> : section === "mcp" ? <McpSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "updates" ? (IS_WEB_MODE ? <WebVersionSettings admin={isWebAdmin} /> : <UpdateSettings initialUpdate={startupUpdate} />) : section === "audio" ? <AudioTranscriptionSettings /> : section === "video" ? <VideoUnderstandingSettings /> : section === "ocr" ? <OcrSettings /> : section === "imageGeneration" ? <ImageGenerationSettings /> : section === "context" ? <section className="settings-page context-settings-page">
+      </section> : section === "skills" ? <SkillSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "agents" ? <AgentSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "schedules" ? <ScheduleSettings project={project} onOpenConversation={onOpenConversation} /> : section === "mcp" ? <McpSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "updates" ? (IS_WEB_MODE ? <WebVersionSettings admin={isWebAdmin} /> : <UpdateSettings initialUpdate={startupUpdate} />) : section === "audio" ? <AudioTranscriptionSettings /> : section === "video" ? <VideoUnderstandingSettings /> : section === "ocr" ? <OcrSettings /> : section === "imageGeneration" ? <ImageGenerationSettings /> : section === "videoGeneration" ? <VideoGenerationAdminSettings /> : section === "context" ? <section className="settings-page context-settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.context")}</h1><p>{t("settings.contextDescription")}</p></div></header>
         <form className="context-settings-form" onSubmit={saveContextSettings}>
           <label>{t("settings.autoCompactThreshold")}<input type="number" min="1" max="99" step="1" inputMode="numeric" value={autoCompactThreshold} onChange={(event) => setAutoCompactThreshold(event.target.value)} disabled={contextSettingsLoading} /><small>{t("settings.compactThresholdHint")}</small></label>

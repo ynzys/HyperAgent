@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 
 from .web_access import DEEPSEEK_API_KEY_ENV, TAVILY_API_KEY_ENV
 from .image_generation_settings import register_web_image_generation_routes
+from .video_generation_settings import register_web_video_generation_routes
 
 
 def agent_use_catalog(
@@ -46,6 +47,12 @@ def register_web_settings_extensions(
     require_account: Callable, require_admin: Callable, require_project: Callable,
 ) -> None:
     register_web_image_generation_routes(
+        router,
+        runtime_store=runtime,
+        env_store=env,
+        require_admin=require_admin,
+    )
+    register_web_video_generation_routes(
         router,
         runtime_store=runtime,
         env_store=env,

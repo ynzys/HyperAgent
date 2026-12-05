@@ -272,6 +272,35 @@ export type ImageGenerationSettingsInput = {
   clear_api_key?: boolean;
   is_active: boolean;
 };
+export type VideoGenerationSettings = {
+  id: string;
+  provider: "google" | "qianwen_cloud" | "bytedance";
+  name: string;
+  base_url: string;
+  model: string;
+  model_ids: string[];
+  api_key_env: string;
+  transport_mode: TransportMode;
+  proxy_url: string;
+  is_active: boolean;
+  api_key_configured: boolean;
+  api_key_length: number;
+  created_at: string;
+  updated_at: string;
+};
+export type VideoGenerationSettingsInput = {
+  id: string;
+  provider: "google" | "qianwen_cloud" | "bytedance";
+  name: string;
+  base_url: string;
+  model: string;
+  model_ids: string[];
+  transport_mode: TransportMode;
+  proxy_url: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+  is_active: boolean;
+};
 export type ImMessageSource = {
   provider: ImProvider;
   subject_type: "direct" | "group";
@@ -1161,7 +1190,7 @@ function adminActionFeedbackKind(path: string, method: string, surface: "desktop
     ? route.startsWith("/admin/") || route.startsWith("/auth/admin/")
     : surface === "web-catalog"
       ? route.startsWith("/admin/") || route === "/models" || (/^\/models\/[^/]+(?:\/default|\/parameters|\/capabilities(?:\/auto)?)?$/.test(route) && !/^\/models\/(?:preview|detect-protocol)$/.test(route)) || route === "/context-settings" || route === "/schedules" || /^\/schedules\/[^/]+$/.test(route) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route)
-      : (/^\/(?:model-profiles|context-settings|application-settings|web-settings|publication-settings|environment-settings|audio-transcription-profiles|video-understanding-profiles|ocr-profiles|image-generation-settings|schedules|im\/channels|skills|agents|mcp)(?:\/|$)/.test(route) && !/^\/(?:model-profiles\/models\/(?:preview|detect-protocol)|skills\/choose-directory|agents\/choose-directory|mcp\/choose-file)$/.test(route)) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route);
+      : (/^\/(?:model-profiles|context-settings|application-settings|web-settings|publication-settings|environment-settings|audio-transcription-profiles|video-understanding-profiles|video-generation-settings|ocr-profiles|image-generation-settings|schedules|im\/channels|skills|agents|mcp)(?:\/|$)/.test(route) && !/^\/(?:model-profiles\/models\/(?:preview|detect-protocol)|skills\/choose-directory|agents\/choose-directory|mcp\/choose-file)$/.test(route)) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route);
   if (!adminRoute) return null;
   if (method === "PUT" || method === "PATCH") return "saved";
   if (method === "DELETE") return "deleted";
@@ -1173,7 +1202,7 @@ function isConfigurationCreateRoute(route: string, surface: "desktop" | "web-cat
   if (surface === "web-auth") return false;
   return route === "/models"
     || route === "/schedules"
-    || /^\/(?:model-profiles|audio-transcription-profiles|video-understanding-profiles|ocr-profiles|im\/channels\/feishu)$/.test(route)
+    || /^\/(?:model-profiles|audio-transcription-profiles|video-understanding-profiles|video-generation-settings|ocr-profiles|im\/channels\/feishu)$/.test(route)
     || /^\/(?:models|model-profiles)\/[^/]+\/default$/.test(route)
     || (surface === "web-catalog" && /^\/admin\/(?:settings\/(?:audio|video|ocr)-profiles|settings\/im\/channels\/feishu|catalog\/mcp\/servers)$/.test(route))
     || (surface === "desktop" && route === "/mcp/servers");
@@ -1723,6 +1752,21 @@ export const api = {
   imageGenerationApiKey: (id: string) => IS_WEB_MODE
     ? webCatalogRequest<{ api_key: string }>(`/admin/settings/image-generation/${encodeURIComponent(id)}/api-key`, { cache: "no-store" })
     : request<{ api_key: string }>(`/image-generation-settings/${encodeURIComponent(id)}/api-key`, undefined, false, true),
+  videoGenerationSettings: () => IS_WEB_MODE
+    ? webCatalogRequest<VideoGenerationSettings[]>("/admin/settings/video-generation")
+    : request<VideoGenerationSettings[]>("/video-generation-settings"),
+  saveVideoGenerationSettings: (settings: VideoGenerationSettingsInput) => IS_WEB_MODE
+    ? webCatalogRequest<VideoGenerationSettings>("/admin/settings/video-generation", { method: "PUT", body: JSON.stringify(settings) })
+    : request<VideoGenerationSettings>("/video-generation-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
+  activateVideoGenerationProfile: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<VideoGenerationSettings>(`/admin/settings/video-generation/${encodeURIComponent(id)}/activate`, { method: "POST" })
+    : request<VideoGenerationSettings>(`/video-generation-settings/${encodeURIComponent(id)}/activate`, { method: "POST" }),
+  deleteVideoGenerationProfile: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ ok: boolean }>(`/admin/settings/video-generation/${encodeURIComponent(id)}`, { method: "DELETE" })
+    : request<{ ok: boolean }>(`/video-generation-settings/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  videoGenerationApiKey: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ api_key: string }>(`/admin/settings/video-generation/${encodeURIComponent(id)}/api-key`, { cache: "no-store" })
+    : request<{ api_key: string }>(`/video-generation-settings/${encodeURIComponent(id)}/api-key`, undefined, false, true),
   waitForRuntime,
   projects: async (state: ProjectListState = "active") => IS_WEB_MODE
     ? (await webCatalogRequest<{ items: WebProjectSummary[] }>(`/projects?state=${state}`)).items.map(webProjectAsDesktopProject)

@@ -650,6 +650,7 @@ class Store:
             self._ensure_video_understanding_profiles_table()
         self._ensure_ocr_profiles_table()
         self._ensure_image_generation_profiles_table()
+        self._ensure_video_generation_profiles_table()
         if version < 40:
             self._migrate_image_generation_profile_defaults()
         if version < 41:
@@ -1395,6 +1396,24 @@ class Store:
             self.conn.execute(
                 "ALTER TABLE image_generation_profiles ADD COLUMN model_ids_json TEXT NOT NULL DEFAULT '[]'"
             )
+
+    def _ensure_video_generation_profiles_table(self) -> None:
+        self.conn.execute(
+            """CREATE TABLE IF NOT EXISTS video_generation_profiles (
+              id TEXT PRIMARY KEY,
+              provider TEXT NOT NULL CHECK (provider IN ('google', 'qianwen_cloud', 'bytedance')),
+              name TEXT NOT NULL,
+              base_url TEXT NOT NULL,
+              model TEXT NOT NULL,
+              api_key_env TEXT NOT NULL,
+              transport_mode TEXT NOT NULL DEFAULT 'system' CHECK (transport_mode IN ('system', 'direct', 'proxy')),
+              proxy_url TEXT NOT NULL DEFAULT '',
+              model_ids_json TEXT NOT NULL DEFAULT '[]',
+              is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            )"""
+        )
 
     def _migrate_image_generation_profile_defaults(self) -> None:
         from .image_generation import (
@@ -3170,6 +3189,208 @@ class Store:
                  existing["created_at"] if existing else timestamp, timestamp),
             )
         return self.image_generation_profile(profile_id)
+
+    def ensure_default_video_generation_profiles(self) -> list[dict[str, Any]]:
+        from .video_generation import (
+            BYTEDANCE_VIDEO_DEFAULT_BASE_URL,
+            BYTEDANCE_VIDEO_DEFAULT_MODEL,
+            BYTEDANCE_VIDEO_DEFAULT_MODELS,
+            BYTEDANCE_VIDEO_PROFILE_ID,
+            GOOGLE_VIDEO_API_KEY_ENV,
+            GOOGLE_VIDEO_DEFAULT_BASE_URL,
+            GOOGLE_VIDEO_DEFAULT_MODEL,
+            GOOGLE_VIDEO_DEFAULT_MODELS,
+            GOOGLE_VIDEO_PROFILE_ID,
+            QIANWEN_VIDEO_DEFAULT_BASE_URL,
+            QIANWEN_VIDEO_DEFAULT_MODEL,
+            QIANWEN_VIDEO_DEFAULT_MODELS,
+            QIANWEN_VIDEO_PROFILE_ID,
+        )
+
+        defaults = (
+            (GOOGLE_VIDEO_PROFILE_ID, "google", "Google Gemini Omni Flash", GOOGLE_VIDEO_DEFAULT_BASE_URL, GOOGLE_VIDEO_DEFAULT_MODEL, GOOGLE_VIDEO_DEFAULT_MODELS, GOOGLE_VIDEO_API_KEY_ENV, "system"),
+            (QIANWEN_VIDEO_PROFILE_ID, "qianwen_cloud", "千问云 Wan 视频生成", QIANWEN_VIDEO_DEFAULT_BASE_URL, QIANWEN_VIDEO_DEFAULT_MODEL, QIANWEN_VIDEO_DEFAULT_MODELS, None, "direct"),
+            (BYTEDANCE_VIDEO_PROFILE_ID, "bytedance", "火山引擎 Seedance", BYTEDANCE_VIDEO_DEFAULT_BASE_URL, BYTEDANCE_VIDEO_DEFAULT_MODEL, BYTEDANCE_VIDEO_DEFAULT_MODELS, None, "direct"),
+        )
+        for profile_id, provider, name, base_url, model, model_ids, api_key_env, transport_mode in defaults:
+            try:
+                profile = self.video_generation_profile(profile_id)
+            except KeyError:
+                self.save_video_generation_profile({
+                    "id": profile_id,
+                    "provider": provider,
+                    "name": name,
+                    "base_url": base_url,
+                    "model": model,
+                    "model_ids": list(model_ids),
+                    "api_key_env": api_key_env,
+                    "transport_mode": transport_mode,
+                    "proxy_url": "",
+                    "is_active": False,
+                })
+                continue
+            saved_model_ids = profile.get("model_ids", [])
+            if not isinstance(saved_model_ids, list) or not saved_model_ids:
+                next_model = profile["model"] if profile["model"] in model_ids else model
+                next_model_ids = list(model_ids)
+                if next_model not in next_model_ids:
+                    next_model_ids.insert(0, next_model)
+                self.save_video_generation_profile({**profile, "model": next_model, "model_ids": next_model_ids})
+        return self.video_generation_profiles()
+
+    @staticmethod
+    def _video_generation_profile_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        profile = dict(row)
+        try:
+            model_ids = json.loads(profile.pop("model_ids_json", "[]") or "[]")
+        except (TypeError, json.JSONDecodeError):
+            model_ids = []
+        if not isinstance(model_ids, list):
+            model_ids = []
+        selected_model = str(profile.get("model") or "").strip()
+        profile["model_ids"] = list(dict.fromkeys(
+            [str(value).strip() for value in model_ids if isinstance(value, str) and value.strip()]
+            + ([selected_model] if selected_model else [])
+        ))
+        return profile
+
+    def video_generation_profile(self, profile_id: str) -> dict[str, Any]:
+        row = self.conn.execute("SELECT * FROM video_generation_profiles WHERE id = ?", (profile_id,)).fetchone()
+        if not row:
+            raise KeyError("Video-generation profile not found")
+        return self._video_generation_profile_from_row(row)
+
+    def video_generation_profiles(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM video_generation_profiles ORDER BY is_active DESC, name, id"
+        ).fetchall()
+        return [self._video_generation_profile_from_row(row) for row in rows]
+
+    def active_video_generation_profile(self) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT * FROM video_generation_profiles WHERE is_active = 1 ORDER BY updated_at DESC LIMIT 1"
+        ).fetchone()
+        return self._video_generation_profile_from_row(row) if row else None
+
+    def activate_video_generation_profile(self, profile_id: str) -> dict[str, Any]:
+        self.video_generation_profile(profile_id)
+        timestamp = now()
+        with self.transaction() as conn:
+            conn.execute("UPDATE video_generation_profiles SET is_active = 0, updated_at = ?", (timestamp,))
+            conn.execute("UPDATE video_generation_profiles SET is_active = 1, updated_at = ? WHERE id = ?", (timestamp, profile_id))
+        return self.video_generation_profile(profile_id)
+
+    def delete_video_generation_profile(self, profile_id: str) -> dict[str, Any]:
+        profile = self.video_generation_profile(profile_id)
+        if profile_id == "video-google":
+            raise ValueError("The original Google video profile cannot be deleted")
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM video_generation_profiles WHERE id = ?", (profile_id,))
+            if profile["is_active"]:
+                replacement = conn.execute(
+                    "SELECT id FROM video_generation_profiles ORDER BY updated_at DESC, id LIMIT 1"
+                ).fetchone()
+                if replacement:
+                    conn.execute("UPDATE video_generation_profiles SET is_active = 1 WHERE id = ?", (replacement["id"],))
+        return profile
+
+    def save_video_generation_profile(self, data: dict[str, Any]) -> dict[str, Any]:
+        from urllib.parse import urlsplit
+
+        from .models import normalize_transport_settings
+        from .video_generation import (
+            BYTEDANCE_VIDEO_DEFAULT_MODELS,
+            BYTEDANCE_VIDEO_PROFILE_ID,
+            GOOGLE_VIDEO_API_KEY_ENV,
+            GOOGLE_VIDEO_DEFAULT_MODELS,
+            GOOGLE_VIDEO_PROFILE_ID,
+            QIANWEN_VIDEO_DEFAULT_MODELS,
+            QIANWEN_VIDEO_PROFILE_ID,
+        )
+
+        profile_id = str(data.get("id") or GOOGLE_VIDEO_PROFILE_ID).strip()
+        provider = str(data.get("provider") or "google").strip().lower()
+        name = str(data.get("name") or "").strip()
+        base_url = str(data.get("base_url") or "").strip()
+        model = str(data.get("model") or "").strip()
+        api_key_env = str(data.get("api_key_env") or (
+            GOOGLE_VIDEO_API_KEY_ENV if profile_id == GOOGLE_VIDEO_PROFILE_ID
+            else self._profile_key_env("VIDEO", profile_id)
+        )).strip()
+        try:
+            transport_mode, proxy_url = normalize_transport_settings(
+                data.get("transport_mode", "system"), data.get("proxy_url", "")
+            )
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
+        expected_provider = {
+            GOOGLE_VIDEO_PROFILE_ID: "google",
+            QIANWEN_VIDEO_PROFILE_ID: "qianwen_cloud",
+            BYTEDANCE_VIDEO_PROFILE_ID: "bytedance",
+        }.get(profile_id)
+        parsed_base_url = urlsplit(base_url)
+        if expected_provider is None or provider != expected_provider:
+            raise ValueError("Video-generation profile must match one of the three built-in providers")
+        if (
+            not name
+            or not model
+            or not parsed_base_url.netloc
+            or parsed_base_url.scheme not in {"http", "https"}
+            or parsed_base_url.username is not None
+            or parsed_base_url.password is not None
+            or parsed_base_url.query
+            or parsed_base_url.fragment
+        ):
+            raise ValueError("Video-generation profile fields are invalid")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", api_key_env):
+            raise ValueError("API key environment variable must be an environment-variable name")
+        default_models = {
+            "google": GOOGLE_VIDEO_DEFAULT_MODELS,
+            "qianwen_cloud": QIANWEN_VIDEO_DEFAULT_MODELS,
+            "bytedance": BYTEDANCE_VIDEO_DEFAULT_MODELS,
+        }[provider]
+        supplied_model_ids = data.get("model_ids")
+        if supplied_model_ids is None:
+            row = self.conn.execute(
+                "SELECT model_ids_json FROM video_generation_profiles WHERE id = ?", (profile_id,)
+            ).fetchone()
+            try:
+                existing_ids = json.loads(row["model_ids_json"] or "[]") if row else []
+            except (TypeError, json.JSONDecodeError):
+                existing_ids = []
+            model_ids = existing_ids if isinstance(existing_ids, list) and existing_ids else list(default_models)
+        else:
+            if not isinstance(supplied_model_ids, list) or len(supplied_model_ids) > 100:
+                raise ValueError("Video-generation model list must contain at most 100 model IDs")
+            model_ids = [str(value).strip() for value in supplied_model_ids if isinstance(value, str) and value.strip()]
+        model_ids = list(dict.fromkeys(model_ids))
+        if any(len(value) > 512 for value in model_ids):
+            raise ValueError("Video-generation model IDs must be 512 characters or fewer")
+        if model not in model_ids:
+            model_ids.insert(0, model)
+        timestamp = now()
+        is_active = bool(data.get("is_active"))
+        with self.transaction() as conn:
+            if is_active:
+                conn.execute("UPDATE video_generation_profiles SET is_active = 0, updated_at = ?", (timestamp,))
+            existing = conn.execute(
+                "SELECT created_at FROM video_generation_profiles WHERE id = ?", (profile_id,)
+            ).fetchone()
+            conn.execute(
+                """INSERT INTO video_generation_profiles
+                   (id, provider, name, base_url, model, api_key_env, transport_mode, proxy_url, model_ids_json,
+                    is_active, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET provider=excluded.provider, name=excluded.name,
+                   base_url=excluded.base_url, model=excluded.model, api_key_env=excluded.api_key_env,
+                   transport_mode=excluded.transport_mode, proxy_url=excluded.proxy_url,
+                   model_ids_json=excluded.model_ids_json,
+                   is_active=excluded.is_active, updated_at=excluded.updated_at""",
+                (profile_id, provider, name, base_url.rstrip("/"), model, api_key_env,
+                 transport_mode.value, proxy_url, json.dumps(model_ids, ensure_ascii=False), int(is_active),
+                 existing["created_at"] if existing else timestamp, timestamp),
+            )
+        return self.video_generation_profile(profile_id)
 
     def attachment_extraction_storage_keys_for_conversation(self, conversation_id: str) -> list[str]:
         return [

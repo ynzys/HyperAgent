@@ -38,6 +38,7 @@ from .resource_limits import join_thread
 from .message_exports import read_message_export_body, write_message_export
 from .env_store import LocalEnvStore
 from .image_generation_settings import register_local_image_generation_routes
+from .video_generation_settings import register_local_video_generation_routes
 from .product import (
     LOGGER_NAME,
     PRODUCT,
@@ -848,6 +849,13 @@ app = FastAPI(title=f"{PRODUCT_NAME} Runtime", lifespan=lifespan)
 
 if not WEB_MODE:
     register_local_image_generation_routes(
+        app,
+        store=store,
+        env_store=local_env,
+        runtime_write_token=RUNTIME_WRITE_TOKEN,
+        runtime_write_token_header=RUNTIME_WRITE_TOKEN_HEADER,
+    )
+    register_local_video_generation_routes(
         app,
         store=store,
         env_store=local_env,

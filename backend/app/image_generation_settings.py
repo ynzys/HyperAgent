@@ -99,14 +99,31 @@ def save_image_generation_settings(body: ImageGenerationSettingsRequest, *, stor
     if body.is_active and body.clear_api_key:
         raise HTTPException(400, "Configure an API key before activating this profile")
 
-    profile = store.save_image_generation_profile({
-        **body.model_dump(exclude={"api_key", "clear_api_key"}),
-        "api_key_env": api_key_env,
-    })
-    if body.clear_api_key:
-        env_store.remove(api_key_env)
-    elif body.api_key:
-        env_store.set(api_key_env, body.api_key)
+    previous_stored_key = env_store.value(api_key_env)
+    previous_process_key = os.environ.get(api_key_env)
+    credential_changed = False
+    try:
+        if body.clear_api_key:
+            env_store.remove(api_key_env)
+            credential_changed = True
+        elif body.api_key:
+            env_store.set(api_key_env, body.api_key)
+            credential_changed = True
+        profile = store.save_image_generation_profile({
+            **body.model_dump(exclude={"api_key", "clear_api_key"}),
+            "api_key_env": api_key_env,
+        })
+    except Exception:
+        if credential_changed:
+            if previous_stored_key:
+                env_store.set(api_key_env, previous_stored_key)
+            else:
+                env_store.remove(api_key_env)
+            if previous_process_key is None:
+                os.environ.pop(api_key_env, None)
+            else:
+                os.environ[api_key_env] = previous_process_key
+        raise
     return image_generation_settings_payload(profile, env_store)
 
 

@@ -3124,7 +3124,14 @@ class Store:
             )
         except ValueError as exc:
             raise ValueError(str(exc)) from exc
-        parsed_base_url = urlsplit(base_url)
+        try:
+            parsed_base_url = urlsplit(base_url)
+            parsed_port = parsed_base_url.port
+            parsed_base_url.hostname
+        except ValueError as exc:
+            raise ValueError("Image-generation endpoint must be a valid absolute HTTP(S) URL") from exc
+        if parsed_port == 0:
+            raise ValueError("Image-generation endpoint port must be between 1 and 65535")
         expected_provider = {
             "image-google": "google",
             "image-qianwen-cloud": "qianwen_cloud",
@@ -3135,7 +3142,7 @@ class Store:
         if (
             not name
             or not model
-            or not parsed_base_url.netloc
+            or not parsed_base_url.hostname
             or parsed_base_url.scheme not in {"http", "https"}
             or parsed_base_url.username is not None
             or parsed_base_url.password is not None

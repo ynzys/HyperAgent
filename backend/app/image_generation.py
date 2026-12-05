@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import base64
+import ipaddress
+import json
 import os
+import socket
 import tempfile
 import uuid
 from collections.abc import Sequence
@@ -59,7 +62,7 @@ class ImageGenerationInput(BaseModel):
         default=None,
         description="Optional standard ratio, supported values include 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, 2:3, and 21:9.",
     )
-    model: str | None = Field(default=None, max_length=512, description="Optional image selector. Use a configured profile ID or name, or a model ID in that profile's model list. Leave empty to use the active profile and its selected default model.")
+    model: str | None = Field(default=None, max_length=512, description="Optional image selector. Use a configured profile ID or name, a model ID in its list, or a provider alias such as Google, Qwen, or Seedream. Provider aliases use that profile's selected model even when it is inactive. Leave empty to use the active profile.")
     reference_images: list[str] = Field(
         default_factory=list,
         max_length=14,
@@ -116,6 +119,7 @@ class GeneratedImage:
     media_type: str
     width: int
     height: int
+    metadata: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -126,16 +130,16 @@ class ReferenceImage:
 
 def google_image_endpoint(base_url: str, model: str) -> str:
     normalized = base_url.strip().rstrip("/")
-    parsed = urlsplit(normalized)
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not parsed.netloc
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-    ):
+    try:
+        parsed = urlsplit(normalized)
+        port = parsed.port
+        hostname = parsed.hostname
+    except ValueError as exc:
+        raise ValueError("Google image endpoint must be a valid absolute HTTP(S) URL") from exc
+    if parsed.scheme not in {"http", "https"} or not hostname or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment:
         raise ValueError("Google image endpoint must be an absolute HTTP(S) URL")
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError("Google image endpoint has an invalid port")
     path = parsed.path.rstrip("/")
     if not path.endswith("/v1beta"):
         path += "/v1beta"
@@ -297,20 +301,34 @@ def image_api_key_env(profile_id: str) -> str:
 
 def _openai_image_endpoint(base_url: str) -> str:
     normalized = base_url.strip().rstrip("/")
-    parsed = urlsplit(normalized)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment:
+    try:
+        parsed = urlsplit(normalized)
+        port = parsed.port
+        hostname = parsed.hostname
+    except ValueError as exc:
+        raise ValueError("Image endpoint must be a valid absolute HTTP(S) URL") from exc
+    if parsed.scheme not in {"http", "https"} or not hostname or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment:
         raise ValueError("Image endpoint must be an absolute HTTP(S) URL")
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError("Image endpoint has an invalid port")
     return normalized if parsed.path.endswith("/images/generations") else f"{normalized}/images/generations"
 
 
-def extract_openai_images(payload: Any, *, max_images: int | None = None) -> list[tuple[bytes | str, str]]:
+def _extract_openai_images_with_metadata(
+    payload: Any,
+    *,
+    max_images: int | None,
+    provider: str,
+) -> list[tuple[bytes | str, str, dict[str, Any] | None]]:
     items = payload.get("data") if isinstance(payload, dict) else None
-    images: list[tuple[bytes | str, str]] = []
+    images: list[tuple[bytes | str, str, dict[str, Any] | None]] = []
     total_bytes = 0
     if isinstance(items, list):
         for item in items:
             if not isinstance(item, dict):
                 continue
+            metadata_keys = ("z_index", "name", "description", "bounding_box", "text_recognition", "error")
+            metadata = {key: item[key] for key in metadata_keys if key in item} or None
             encoded = item.get("b64_json")
             if isinstance(encoded, str):
                 try:
@@ -322,11 +340,11 @@ def extract_openai_images(payload: Any, *, max_images: int | None = None) -> lis
                 if len(image_bytes) + total_bytes > MAX_GENERATED_IMAGE_BATCH_BYTES:
                     raise ImageGenerationError("invalid_image", "The generated image batch exceeds 100 MiB.")
                 total_bytes += len(image_bytes)
-                images.append((image_bytes, "image/png"))
+                images.append((image_bytes, "image/png", metadata))
             else:
                 url = item.get("url")
                 if isinstance(url, str) and url.strip():
-                    images.append((_validated_provider_image_url(url.strip()), "image/png"))
+                    images.append((_validated_provider_image_url(url.strip(), provider=provider), "image/png", metadata))
             if max_images is not None and len(images) >= max_images:
                 break
     if images:
@@ -334,14 +352,57 @@ def extract_openai_images(payload: Any, *, max_images: int | None = None) -> lis
     raise ImageGenerationError("no_image", "Provider completed the request without returning an image.")
 
 
+def extract_openai_images(
+    payload: Any,
+    *,
+    max_images: int | None = None,
+    provider: str = "bytedance",
+) -> list[tuple[bytes | str, str]]:
+    return [
+        (image_data, media_type)
+        for image_data, media_type, _metadata in _extract_openai_images_with_metadata(
+            payload,
+            max_images=max_images,
+            provider=provider,
+        )
+    ]
+
+
 def extract_openai_image(payload: Any) -> tuple[bytes | str, str]:
     return extract_openai_images(payload, max_images=1)[0]
 
 
-def _validated_provider_image_url(value: str) -> str:
-    parsed = urlsplit(value)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:
+def _validated_provider_image_url(value: str, *, provider: str) -> str:
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError as exc:
+        raise ImageGenerationError("invalid_response", "Provider returned an invalid image URL.") from exc
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.fragment
+        or port not in {None, 443}
+    ):
         raise ImageGenerationError("invalid_response", "Provider returned an unsafe image URL.")
+    hostname = parsed.hostname.rstrip(".").lower()
+    allowed_suffixes = {
+        "qianwen_cloud": ("aliyuncs.com",),
+        "bytedance": ("volces.com", "byteimg.com"),
+    }.get(provider, ())
+    if not any(hostname == suffix or hostname.endswith(f".{suffix}") for suffix in allowed_suffixes):
+        raise ImageGenerationError("invalid_response", "Provider returned an image URL outside its trusted download domains.")
+    try:
+        addresses = {
+            ipaddress.ip_address(result[4][0])
+            for result in socket.getaddrinfo(hostname, parsed.port or 443, type=socket.SOCK_STREAM)
+        }
+    except (OSError, ValueError) as exc:
+        raise ImageGenerationError("invalid_response", "Provider image URL could not be resolved safely.") from exc
+    if not addresses or any(not address.is_global for address in addresses):
+        raise ImageGenerationError("invalid_response", "Provider image URL resolves to a non-public network address.")
     return value
 
 
@@ -369,7 +430,7 @@ def _extract_qianwen_image_urls(payload: dict[str, Any]) -> list[str]:
         for part in parts if isinstance(parts, list) else ():
             url = part.get("image") if isinstance(part, dict) else None
             if isinstance(url, str) and url.strip():
-                urls.append(_validated_provider_image_url(url.strip()))
+                urls.append(_validated_provider_image_url(url.strip(), provider="qianwen_cloud"))
     if urls:
         return urls
     raise ImageGenerationError("no_image", "Qwen Cloud completed the request without returning an image.")
@@ -555,10 +616,14 @@ class OpenAICompatibleImageGenerationProvider:
                     raise ImageGenerationError("invalid_response", "Provider returned an invalid JSON response.") from exc
                 images: list[GeneratedImage] = []
                 total_image_bytes = 0
-                for image_data, media_type in extract_openai_images(payload, max_images=requested_images):
+                for image_data, media_type, metadata in _extract_openai_images_with_metadata(
+                    payload,
+                    max_images=requested_images,
+                    provider="bytedance",
+                ):
                     if isinstance(image_data, str):
                         image_bytes = bytearray()
-                        with client.stream("GET", _validated_provider_image_url(image_data), follow_redirects=False) as image_response:
+                        with client.stream("GET", image_data, follow_redirects=False) as image_response:
                             if not image_response.is_success:
                                 raise ImageGenerationError("image_download_failed", "Provider image URL could not be downloaded.")
                             for chunk in image_response.iter_bytes(chunk_size=65536):
@@ -576,7 +641,7 @@ class OpenAICompatibleImageGenerationProvider:
                     total_image_bytes += len(normalized.content)
                     if total_image_bytes > MAX_GENERATED_IMAGE_BATCH_BYTES:
                         raise ImageGenerationError("invalid_image", "The generated image batch exceeds 100 MiB.")
-                    images.append(GeneratedImage(normalized.content, normalized.media_type, normalized.width, normalized.height))
+                    images.append(GeneratedImage(normalized.content, normalized.media_type, normalized.width, normalized.height, metadata))
         except ImageGenerationError:
             raise
         except httpx.TimeoutException as exc:
@@ -618,13 +683,37 @@ def _write_generated_image(project_root: Path, image: GeneratedImage) -> str:
     return (relative_dir / file_name).as_posix()
 
 
-def _write_generated_images(project_root: Path, images: Sequence[GeneratedImage]) -> list[str]:
+def _write_generated_images(project_root: Path, images: Sequence[GeneratedImage]) -> tuple[list[str], str | None]:
     if not images:
         raise ImageGenerationError("no_image", "The image provider returned no output images.")
     paths: list[str] = []
+    manifest_path: str | None = None
     try:
         for image in images:
             paths.append(_write_generated_image(project_root, image))
+        if any(image.metadata for image in images):
+            root = project_root.resolve()
+            output_dir = root / "generated" / "images"
+            manifest_name = f"image-set-{uuid.uuid4().hex}.json"
+            manifest = {
+                "images": [
+                    {"path": path, "metadata": image.metadata}
+                    for path, image in zip(paths, images)
+                    if image.metadata
+                ]
+            }
+            temporary_path: Path | None = None
+            try:
+                with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=output_dir, delete=False) as temp_file:
+                    temporary_path = Path(temp_file.name)
+                    json.dump(manifest, temp_file, ensure_ascii=False, indent=2)
+                    temp_file.write("\n")
+                temporary_path.replace(output_dir / manifest_name)
+            except OSError as exc:
+                if temporary_path is not None:
+                    temporary_path.unlink(missing_ok=True)
+                raise ImageGenerationError("file_write_failed", "The image layer metadata manifest could not be saved in the project.") from exc
+            manifest_path = (Path("generated") / "images" / manifest_name).as_posix()
     except ImageGenerationError:
         root = project_root.resolve()
         for path in paths:
@@ -632,8 +721,13 @@ def _write_generated_images(project_root: Path, images: Sequence[GeneratedImage]
                 (root / path).unlink(missing_ok=True)
             except OSError:
                 pass
+        if manifest_path:
+            try:
+                (root / manifest_path).unlink(missing_ok=True)
+            except OSError:
+                pass
         raise
-    return paths
+    return paths, manifest_path
 
 
 def _resolve_reference_images(
@@ -642,6 +736,7 @@ def _resolve_reference_images(
     project_root: Path,
     attachments: Sequence[Any],
     attachment_service: Any,
+    allow_external_absolute_paths: bool = True,
 ) -> tuple[ReferenceImage, ...]:
     indexed_attachments = {
         str(getattr(attachment, "id", "")): attachment
@@ -668,13 +763,24 @@ def _resolve_reference_images(
             candidate = Path(reference)
             try:
                 image_path = candidate.resolve(strict=True) if candidate.is_absolute() else (root / candidate).resolve(strict=True)
-                if not candidate.is_absolute():
+                if not candidate.is_absolute() or not allow_external_absolute_paths:
                     image_path.relative_to(root)
                 if not image_path.is_file():
                     raise OSError("Reference image is not a file")
-                content = image_path.read_bytes()
+                with image_path.open("rb") as image_file:
+                    content = image_file.read(MAX_IMAGE_BYTES + 1)
+                if len(content) > MAX_IMAGE_BYTES:
+                    raise ImageGenerationError("invalid_reference_image", "Images must be 20 MiB or smaller.")
+            except ImageGenerationError:
+                raise
             except (OSError, ValueError) as exc:
-                raise ImageGenerationError("reference_image_not_found", "A reference image was not found inside the current project.") from exc
+                code = "reference_path_outside_project" if candidate.is_absolute() and not allow_external_absolute_paths else "reference_image_not_found"
+                message = (
+                    "Web image generation can only read absolute reference paths inside the current project."
+                    if code == "reference_path_outside_project"
+                    else "A reference image was not found inside the current project."
+                )
+                raise ImageGenerationError(code, message) from exc
         try:
             normalized = normalize_image(content)
         except InvalidImage as exc:
@@ -761,6 +867,7 @@ def create_image_generation_tool_bundle(
     provider: Any = None,
     attachments: Sequence[Any] = (),
     attachment_service: Any = None,
+    web_runtime: bool = False,
     **_kwargs: Any,
 ) -> ToolBundle:
     if project is None:
@@ -795,16 +902,26 @@ def create_image_generation_tool_bundle(
                     *(str(model_id).casefold() for model_id in item.get("model_ids", [])),
                 }
             ]
+            if not matched:
+                provider_aliases = {
+                    "google": {"google", "gemini"},
+                    "qianwen_cloud": {"qwen", "qianwen", "千问", "千问云", "wan"},
+                    "bytedance": {"bytedance", "volcengine", "seedream", "火山", "火山引擎"},
+                }
+                matched = [
+                    item for item in profiles
+                    if selector in provider_aliases.get(str(item.get("provider", "")), set())
+                ]
             if len(matched) == 1:
                 profile = matched[0]
-                if selector not in {str(profile.get("id", "")).casefold(), str(profile.get("name", "")).casefold()}:
-                    selected_model = next(
-                        model_id for model_id in profile.get("model_ids", [])
-                        if str(model_id).casefold() == selector
-                    )
+                selected_model = next(
+                    (model_id for model_id in profile.get("model_ids", []) if str(model_id).casefold() == selector),
+                    None,
+                )
+                if selected_model is not None:
                     profile = {**profile, "model": selected_model}
             elif len(matched) > 1:
-                return {"ok": False, "error": {"code": "ambiguous_model", "message": "More than one image profile matches this selector. Use the profile ID."}}
+                return {"ok": False, "error": {"code": "ambiguous_model", "message": "More than one image profile matches this selector. Use the profile ID or model ID."}}
         else:
             profile = next((item for item in profiles if item.get("is_active")), None)
         if profile is None:
@@ -831,6 +948,7 @@ def create_image_generation_tool_bundle(
                 project_root=Path(project.canonical_path),
                 attachments=attachments,
                 attachment_service=attachment_service,
+                allow_external_absolute_paths=not web_runtime,
             )
             _validate_image_generation_options(
                 profile=profile,
@@ -894,11 +1012,19 @@ def create_image_generation_tool_bundle(
                 raise ImageGenerationError("invalid_response", "The image provider returned an unsupported output shape.")
             output_limit = max_layer_images if decompose_layers else image_count
             generated = list(generated[:output_limit])
-            paths = _write_generated_images(Path(project.canonical_path), generated)
+            paths, metadata_manifest_path = _write_generated_images(Path(project.canonical_path), generated)
         except ImageGenerationError as exc:
             return {
                 "ok": False,
                 "error": {"code": exc.code, "message": str(exc)},
+            }
+        except (ValueError, httpx.InvalidURL) as exc:
+            return {
+                "ok": False,
+                "error": {
+                    "code": "invalid_configuration",
+                    "message": "The configured image-generation endpoint is invalid.",
+                },
             }
         image_results = [
             {
@@ -906,6 +1032,7 @@ def create_image_generation_tool_bundle(
                 "media_type": image.media_type,
                 "width": image.width,
                 "height": image.height,
+                **({"metadata": image.metadata} if image.metadata else {}),
             }
             for path, image in zip(paths, generated)
         ]
@@ -918,6 +1045,8 @@ def create_image_generation_tool_bundle(
             "paths": paths,
             "images": image_results,
         }
+        if metadata_manifest_path:
+            result["metadata_manifest_path"] = metadata_manifest_path
         if batch_errors:
             result["requested_image_count"] = image_count
             result["errors"] = batch_errors
@@ -937,7 +1066,7 @@ def create_image_generation_tool_bundle(
             "Generate or edit images and save every result in the current project. Uses the active image profile and its selected model by default. "
             "Use reference_images with attachment IDs from list_attachments, project-relative paths, or user-provided absolute image paths to edit or fuse images. "
             "Set image_count for output variations where supported. Set decompose_layers only when the user wants separately editable layers from one reference image. "
-            "Provider/model limits differ and are reported by the tool. Set model to a profile ID or name, or to a model ID listed for one provider."
+            "Provider/model limits differ and are reported by the tool. Set model to a provider alias such as Qwen, a profile ID or name, or a model ID in that profile's list. Provider aliases use that profile's selected model even when it is inactive."
         ),
     )
     return ToolBundle.from_tools(

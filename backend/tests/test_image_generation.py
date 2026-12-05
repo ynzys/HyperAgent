@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import base64
+import json
+import os
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
@@ -171,6 +173,18 @@ def test_bytedance_supports_seedream4_group_output_and_layer_decomposition(monke
     class Client:
         def post(self, _url, *, headers, json):
             calls.append(json)
+            if json.get("layer_decomposition"):
+                return httpx.Response(200, json={"data": [
+                    {"b64_json": encoded, "z_index": 0, "name": "background"},
+                    {
+                        "b64_json": encoded,
+                        "z_index": 1,
+                        "name": "subject",
+                        "description": "A red bicycle",
+                        "bounding_box": {"absolute": [10, 20, 400, 500]},
+                        "text_recognition": {"text": "SALE", "lines": []},
+                    },
+                ]})
             return httpx.Response(200, json={"data": [{"b64_json": encoded}, {"b64_json": encoded}]})
 
     @contextmanager
@@ -201,6 +215,14 @@ def test_bytedance_supports_seedream4_group_output_and_layer_decomposition(monke
         max_layer_images=17,
     )
     assert len(layers) == 2
+    assert layers[0].metadata == {"z_index": 0, "name": "background"}
+    assert layers[1].metadata == {
+        "z_index": 1,
+        "name": "subject",
+        "description": "A red bicycle",
+        "bounding_box": {"absolute": [10, 20, 400, 500]},
+        "text_recognition": {"text": "SALE", "lines": []},
+    }
     assert calls[-1]["layer_decomposition"] is True
     assert calls[-1]["layer_decomposition_options"] == {"max_images": 17}
     with pytest.raises(ImageGenerationError, match="generates one image per request"):
@@ -215,8 +237,8 @@ def test_qianwen_provider_uses_native_cloud_endpoint_and_response(monkeypatch):
             calls.update(url=url, headers=headers, json=json)
             return httpx.Response(200, json={
                 "output": {"choices": [{"message": {"content": [
-                    {"image": "https://images.example.test/result-1.png?signature=temporary"},
-                    {"image": "https://images.example.test/result-2.png?signature=temporary"},
+                    {"image": "https://dashscope-result-sz.oss-cn-shenzhen.aliyuncs.com/result-1.png?signature=temporary"},
+                    {"image": "https://dashscope-result-sz.oss-cn-shenzhen.aliyuncs.com/result-2.png?signature=temporary"},
                 ]}}]},
             })
 
@@ -232,6 +254,10 @@ def test_qianwen_provider_uses_native_cloud_endpoint_and_response(monkeypatch):
         yield Client()
 
     monkeypatch.setattr("app.image_generation.model_http_client", fake_client)
+    monkeypatch.setattr(
+        "app.image_generation.socket.getaddrinfo",
+        lambda *_args, **_kwargs: [(None, None, None, None, ("8.8.8.8", 443))],
+    )
     profile = {
         "base_url": "https://cn-beijing.maas.qianwenaiapi.com",
         "model": "qwen-image-3.0-pro",
@@ -273,11 +299,57 @@ def test_qianwen_provider_uses_native_cloud_endpoint_and_response(monkeypatch):
     assert (result[0].width, result[0].height) == (8, 6)
 
 
-def test_provider_image_download_rejects_non_https_urls():
-    with pytest.raises(ImageGenerationError, match="unsafe image URL"):
-        from app.image_generation import _validated_provider_image_url
+def test_provider_image_download_rejects_untrusted_urls(monkeypatch):
+    from app.image_generation import _validated_provider_image_url
 
-        _validated_provider_image_url("http://127.0.0.1/private")
+    with pytest.raises(ImageGenerationError, match="unsafe image URL"):
+        _validated_provider_image_url("http://127.0.0.1/private", provider="qianwen_cloud")
+    with pytest.raises(ImageGenerationError, match="trusted download domains"):
+        _validated_provider_image_url("https://attacker.example/image.png", provider="qianwen_cloud")
+
+    monkeypatch.setattr(
+        "app.image_generation.socket.getaddrinfo",
+        lambda *_args, **_kwargs: [(None, None, None, None, ("127.0.0.1", 443))],
+    )
+    with pytest.raises(ImageGenerationError, match="non-public network"):
+        _validated_provider_image_url(
+            "https://dashscope-result-sz.oss-cn-shenzhen.aliyuncs.com/result.png",
+            provider="qianwen_cloud",
+        )
+
+
+def test_provider_image_download_accepts_vendor_urls_only_when_dns_is_public(monkeypatch):
+    from app.image_generation import _validated_provider_image_url
+
+    monkeypatch.setattr(
+        "app.image_generation.socket.getaddrinfo",
+        lambda *_args, **_kwargs: [(None, None, None, None, ("8.8.8.8", 443))],
+    )
+    assert _validated_provider_image_url(
+        "https://dashscope-result-sz.oss-cn-shenzhen.aliyuncs.com/result.png?signature=temp",
+        provider="qianwen_cloud",
+    ).startswith("https://dashscope-result-sz.oss-cn-shenzhen.aliyuncs.com/")
+
+
+def test_image_generation_endpoint_rejects_invalid_ports(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    with pytest.raises(ValueError, match="valid absolute HTTP"):
+        store.save_image_generation_profile({
+            "id": GOOGLE_IMAGE_PROFILE_ID,
+            "provider": "google",
+            "name": "Google image",
+            "base_url": "https://generativelanguage.googleapis.com:invalid",
+            "model": GOOGLE_IMAGE_DEFAULT_MODEL,
+        })
+    with pytest.raises(ValueError, match="port must be"):
+        store.save_image_generation_profile({
+            "id": GOOGLE_IMAGE_PROFILE_ID,
+            "provider": "google",
+            "name": "Google image",
+            "base_url": "https://generativelanguage.googleapis.com:0",
+            "model": GOOGLE_IMAGE_DEFAULT_MODEL,
+        })
+    store.close()
 
 
 def test_image_generation_settings_keep_key_out_of_database_and_activate(tmp_path: Path):
@@ -324,6 +396,37 @@ def test_image_generation_settings_keep_key_out_of_database_and_activate(tmp_pat
     assert key_response.json() == {"api_key": "secret-key"}
     assert key_response.headers["cache-control"] == "private, no-store"
 
+    store.close()
+
+
+def test_image_settings_restore_credentials_when_profile_save_fails(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "foundation.sqlite3")
+    env_store = LocalEnvStore(tmp_path / ".env")
+    env_store.set(GOOGLE_IMAGE_API_KEY_ENV, "old-key")
+    monkeypatch.setenv(GOOGLE_IMAGE_API_KEY_ENV, "external-override")
+    app = FastAPI()
+    register_local_image_generation_routes(
+        app,
+        store=store,
+        env_store=env_store,
+        runtime_write_token="runtime-token",
+        runtime_write_token_header="X-Runtime-Token",
+    )
+    client = TestClient(app)
+    response = client.put("/image-generation-settings", headers={"X-Runtime-Token": "runtime-token"}, json={
+        "id": GOOGLE_IMAGE_PROFILE_ID,
+        "provider": "google",
+        "name": "Google image",
+        "base_url": "https://generativelanguage.googleapis.com:invalid",
+        "model": GOOGLE_IMAGE_DEFAULT_MODEL,
+        "api_key": "new-key",
+        "transport_mode": "system",
+        "proxy_url": "",
+        "is_active": False,
+    })
+    assert response.status_code == 400
+    assert env_store.value(GOOGLE_IMAGE_API_KEY_ENV) == "old-key"
+    assert os.environ[GOOGLE_IMAGE_API_KEY_ENV] == "external-override"
     store.close()
 
 
@@ -525,6 +628,7 @@ def test_image_generation_tool_writes_image_under_project(tmp_path: Path, monkey
                 media_type=normalized.media_type,
                 width=normalized.width,
                 height=normalized.height,
+                metadata={"z_index": 1, "name": "subject", "bounding_box": {"absolute": [1, 2, 3, 4]}},
             )]
 
     bundle = create_image_generation_tool_bundle(
@@ -540,6 +644,11 @@ def test_image_generation_tool_writes_image_under_project(tmp_path: Path, monkey
     assert IMAGE_GENERATION_CAPABILITY == "builtin:image-generation"
     assert result["ok"] is True
     assert result["path"].startswith("generated/images/image-")
+    assert result["images"][0]["metadata"]["z_index"] == 1
+    manifest_path = project_root / result["metadata_manifest_path"]
+    assert manifest_path.is_file()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["images"] == [{"path": result["path"], "metadata": result["images"][0]["metadata"]}]
     output_path = project_root / result["path"]
     assert output_path.is_file()
     with Image.open(output_path) as image:
@@ -620,6 +729,24 @@ def test_image_tool_resolves_reference_attachments_and_saves_multiple_outputs(tm
     })
     assert absolute_path_result["ok"] is True
     assert calls["reference_images"][0].media_type == "image/png"
+
+    web_bundle = create_image_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(project_root)),
+        provider=Provider(),
+        web_runtime=True,
+    )
+    web_rejected = web_bundle.tools[0].invoke({
+        "prompt": "try to read outside the web project",
+        "reference_images": [str(outside_path.resolve())],
+    })
+    assert web_rejected["ok"] is False
+    assert web_rejected["error"]["code"] == "reference_path_outside_project"
+    web_project_image = web_bundle.tools[0].invoke({
+        "prompt": "use an absolute path inside the web project",
+        "reference_images": [str((project_root / result["paths"][0]).resolve())],
+    })
+    assert web_project_image["ok"] is True
     store.close()
 
 
@@ -698,6 +825,36 @@ def test_image_tool_can_select_a_non_active_configured_model(tmp_path: Path, mon
     result = bundle.tools[0].invoke({"prompt": "a lighthouse", "model": "qwen-image-3.0"})
 
     assert result["ok"] is True
+    assert result["provider"] == "qianwen_cloud"
+    assert result["profile_id"] == "image-qianwen-cloud"
+    store.close()
+
+
+def test_image_tool_provider_alias_selects_inactive_qianwen_profile_model(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "foundation.sqlite3")
+    store.save_image_generation_profile({
+        "id": "image-qianwen-cloud", "provider": "qianwen_cloud", "name": "Qwen Cloud",
+        "base_url": QIANWEN_IMAGE_DEFAULT_BASE_URL, "model": QIANWEN_IMAGE_DEFAULT_MODEL,
+        "model_ids": list(QIANWEN_IMAGE_DEFAULT_MODELS),
+        "api_key_env": "HYPERAGENT_IMAGE_PROFILE_IMAGE_QIANWEN_CLOUD_API_KEY", "is_active": False,
+    })
+    monkeypatch.setenv("HYPERAGENT_IMAGE_PROFILE_IMAGE_QIANWEN_CLOUD_API_KEY", "qwen-key")
+
+    def fake_generate(self, *, profile, **_kwargs):
+        assert profile["id"] == "image-qianwen-cloud"
+        assert profile["model"] == QIANWEN_IMAGE_DEFAULT_MODEL
+        from app.attachments.image_validation import normalize_image
+        image = normalize_image(png_bytes())
+        return [GeneratedImage(image.content, image.media_type, image.width, image.height)]
+
+    monkeypatch.setattr("app.image_generation.QianwenImageGenerationProvider.generate", fake_generate)
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    bundle = create_image_generation_tool_bundle(store=store, project=SimpleNamespace(canonical_path=str(project_root)))
+    result = bundle.tools[0].invoke({"prompt": "a lighthouse", "model": "qwen"})
+
+    assert result["ok"] is True
+    assert result["model"] == QIANWEN_IMAGE_DEFAULT_MODEL
     assert result["provider"] == "qianwen_cloud"
     assert result["profile_id"] == "image-qianwen-cloud"
     store.close()

@@ -23,6 +23,7 @@ from app.video_generation import (
     ByteDanceArkVideoProvider,
     GoogleGeminiVideoProvider,
     QianwenCloudVideoProvider,
+    ReferenceImage,
     VideoGenerationError,
     VideoGenerationInput,
     GOOGLE_VIDEO_API_KEY_ENV,
@@ -204,6 +205,118 @@ def test_google_video_provider_decodes_interaction_video(monkeypatch):
     assert client.post_calls[0][1]["headers"]["x-goog-api-key"] == "test-key"
 
 
+def test_google_video_provider_sends_inline_reference_image(monkeypatch):
+    client = FakeClient(post_payload={"status": "completed", "steps": [{
+        "type": "model_output",
+        "content": [{"type": "video", "data": base64.b64encode(VIDEO_BYTES).decode("ascii")}],
+    }]})
+    monkeypatch.setattr("app.video_generation.model_http_client", lambda *_args, **_kwargs: client)
+    image = ReferenceImage(b"image-bytes", "image/png")
+
+    GoogleGeminiVideoProvider().generate(
+        profile={"base_url": "https://generativelanguage.googleapis.com", "model": "gemini-omni-1.2-flash"},
+        api_key="test-key",
+        prompt="Animate the subject gently.",
+        aspect_ratio="16:9",
+        duration=5,
+        resolution="720p",
+        reference_images=(image,),
+    )
+
+    image_part = client.post_calls[0][1]["json"]["input"][1]
+    assert image_part == {
+        "type": "image",
+        "data": base64.b64encode(b"image-bytes").decode("ascii"),
+        "mime_type": "image/png",
+    }
+
+
+def test_qianwen_video_provider_sends_reference_image_as_img_url(monkeypatch):
+    client = FakeClient(
+        post_payload={"output": {"task_id": "qwen-image-video"}},
+        task_payload={"output": {
+            "task_status": "SUCCEEDED",
+            "video_url": "https://dashscope-result.oss-cn-beijing.aliyuncs.com/video.mp4",
+            "duration": 5,
+        }},
+    )
+    monkeypatch.setattr("app.video_generation.model_http_client", lambda *_args, **_kwargs: client)
+    monkeypatch.setattr("app.video_generation.time.sleep", lambda _seconds: None)
+
+    QianwenCloudVideoProvider().generate(
+        profile={"base_url": "https://cn-beijing.maas.qianwenaiapi.com", "model": "wan3.0-video", "transport_mode": "direct"},
+        api_key="test-key",
+        prompt="Animate the subject gently.",
+        aspect_ratio="adaptive",
+        duration=5,
+        resolution="480p",
+        reference_images=(ReferenceImage(b"image-bytes", "image/png"),),
+    )
+
+    assert client.post_calls[0][1]["json"]["input"]["img_url"] == "data:image/png;base64,aW1hZ2UtYnl0ZXM="
+
+
+def test_bytedance_video_provider_sends_reference_image_url_content(monkeypatch):
+    client = FakeClient(
+        post_payload={"id": "ark-image-video"},
+        task_payload={"status": "succeeded", "content": {"video_url": "https://tos-cn-beijing.volces.com/video.mp4"}, "duration": 5},
+    )
+    monkeypatch.setattr("app.video_generation.model_http_client", lambda *_args, **_kwargs: client)
+    monkeypatch.setattr("app.video_generation.time.sleep", lambda _seconds: None)
+
+    ByteDanceArkVideoProvider().generate(
+        profile={"base_url": "https://ark.cn-beijing.volces.com/api/v3", "model": "doubao-seedance-2-5-260628", "transport_mode": "direct"},
+        api_key="test-key",
+        prompt="Animate the subject gently.",
+        aspect_ratio="16:9",
+        duration=5,
+        resolution="720p",
+        reference_images=(ReferenceImage(b"image-bytes", "image/png"),),
+    )
+
+    image_part = client.post_calls[0][1]["json"]["content"][1]
+    assert image_part == {
+        "type": "image_url",
+        "image_url": {"url": "data:image/png;base64,aW1hZ2UtYnl0ZXM="},
+    }
+
+
+def test_video_tool_resolves_project_image_reference(tmp_path: Path, monkeypatch):
+    from PIL import Image
+
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = next(
+        item for item in store.ensure_default_video_generation_profiles()
+        if item["id"] == GOOGLE_VIDEO_PROFILE_ID
+    )
+    monkeypatch.setenv(profile["api_key_env"], "google-test-key")
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    Image.new("RGB", (2, 2), "red").save(project_root / "frame.png")
+    observed = {}
+
+    def fake_generate(self, **arguments):
+        observed.update(arguments)
+        return GeneratedVideo(VIDEO_BYTES, 5, "16:9", "720p")
+
+    monkeypatch.setattr(GoogleGeminiVideoProvider, "generate", fake_generate)
+    bundle = create_video_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(project_root)),
+    )
+
+    result = bundle.tools[0].invoke({
+        "prompt": "Animate this frame.",
+        "model": "google",
+        "reference_images": ["frame.png"],
+    })
+
+    assert result["ok"] is True
+    assert len(observed["reference_images"]) == 1
+    assert observed["reference_images"][0].media_type == "image/png"
+    store.close()
+
+
 def test_web_google_video_generation_bills_probed_media_duration(tmp_path: Path, monkeypatch):
     store = Store(tmp_path / "foundation.sqlite3")
     profile = next(
@@ -257,7 +370,7 @@ def test_web_google_video_generation_bills_probed_media_duration(tmp_path: Path,
     assert result["duration"] == 4
     assert probed_content == [VIDEO_BYTES]
     assert meter.reservations[0]["quantity"] == 5
-    assert meter.settlements == [(meter.reservations[0], 4, "文生视频生成用量")]
+    assert meter.settlements == [(meter.reservations[0], 4, "视频生成用量")]
     store.close()
 
 
@@ -402,7 +515,7 @@ def test_canceled_video_generation_settles_provider_usage_without_saving(tmp_pat
 
     assert result["ok"] is False
     assert result["error"]["code"] == "generation_cancelled"
-    assert meter.settled == [("reservation", 4, "文生视频生成用量")]
+    assert meter.settled == [("reservation", 4, "视频生成用量")]
     assert meter.released == []
     assert not (project / "generated" / "videos").exists()
     store.close()
@@ -491,7 +604,7 @@ def test_web_video_generation_defaults_reserves_duration_and_settles_actual_dura
         "provider": "qianwen_cloud",
         "model": QIANWEN_VIDEO_DEFAULT_MODELS[0],
     }]
-    assert meter.settlements == [(meter.reservations[0], 4, "文生视频生成用量")]
+    assert meter.settlements == [(meter.reservations[0], 4, "视频生成用量")]
     assert meter.releases == []
     store.close()
 

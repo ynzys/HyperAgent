@@ -16,6 +16,7 @@ import httpx
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .image_generation import ImageGenerationError, ReferenceImage, _resolve_reference_images
 from .model_catalog import model_http_client
 from .models import TransportMode
 from .tooling import BUILTIN_TOOL_SOURCE, ToolBundle
@@ -63,6 +64,14 @@ class VideoGenerationInput(BaseModel):
     aspect_ratio: VideoAspectRatio | None = Field(default=None)
     duration: int | None = Field(default=None, ge=2, le=30, description="Requested video duration in seconds.")
     resolution: VideoResolution | None = Field(default=None)
+    reference_images: list[str] = Field(
+        default_factory=list,
+        max_length=30,
+        description=(
+            "Optional first-frame or visual-reference images. Use attachment IDs returned by list_attachments, "
+            "project-relative image paths, or an absolute local image path explicitly provided by the user."
+        ),
+    )
 
     @field_validator("prompt")
     @classmethod
@@ -70,6 +79,16 @@ class VideoGenerationInput(BaseModel):
         normalized = value.strip()
         if not normalized:
             raise ValueError("A non-empty video prompt is required")
+        return normalized
+
+    @field_validator("reference_images")
+    @classmethod
+    def normalize_reference_images(cls, values: list[str]) -> list[str]:
+        normalized = [value.strip() for value in values]
+        if any(not value for value in normalized):
+            raise ValueError("Reference image values must be non-empty")
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("Reference images must not contain duplicates")
         return normalized
 
 
@@ -117,6 +136,7 @@ def google_video_request(
     aspect_ratio: str | None,
     duration: int | None,
     resolution: str | None,
+    reference_images: tuple[ReferenceImage, ...] = (),
 ) -> dict[str, Any]:
     response_format: dict[str, Any] = {"type": "video"}
     if aspect_ratio:
@@ -129,12 +149,23 @@ def google_video_request(
         response_format["duration"] = f"{duration}s"
     if resolution:
         response_format["resolution"] = resolution
+    input_value: str | list[dict[str, str]] = prompt
+    if reference_images:
+        input_value = [{"type": "text", "text": prompt}]
+        input_value.extend(
+            {
+                "type": "image",
+                "data": base64.b64encode(image.content).decode("ascii"),
+                "mime_type": image.media_type,
+            }
+            for image in reference_images
+        )
     return {
         "model": model,
         "background": False,
         "store": False,
         "stream": False,
-        "input": prompt,
+        "input": input_value,
         "response_format": response_format,
     }
 
@@ -341,7 +372,7 @@ def _video_url(output: Any, provider: str) -> str:
 
 
 class GoogleGeminiVideoProvider:
-    def generate(self, *, profile: dict[str, Any], api_key: str, prompt: str, aspect_ratio: str | None, duration: int | None, resolution: str | None, cancel_event: Any = None) -> GeneratedVideo:
+    def generate(self, *, profile: dict[str, Any], api_key: str, prompt: str, aspect_ratio: str | None, duration: int | None, resolution: str | None, reference_images: tuple[ReferenceImage, ...] = (), cancel_event: Any = None) -> GeneratedVideo:
         _raise_if_cancelled(cancel_event)
         endpoint = google_video_endpoint(profile["base_url"])
         request_body = google_video_request(
@@ -350,6 +381,7 @@ class GoogleGeminiVideoProvider:
             aspect_ratio=aspect_ratio,
             duration=duration,
             resolution=resolution,
+            reference_images=reference_images,
         )
         try:
             with model_http_client(
@@ -377,7 +409,7 @@ class GoogleGeminiVideoProvider:
 
 
 class QianwenCloudVideoProvider(_VideoProvider):
-    def generate(self, *, profile: dict[str, Any], api_key: str, prompt: str, aspect_ratio: str | None, duration: int | None, resolution: str | None, cancel_event: Any = None) -> GeneratedVideo:
+    def generate(self, *, profile: dict[str, Any], api_key: str, prompt: str, aspect_ratio: str | None, duration: int | None, resolution: str | None, reference_images: tuple[ReferenceImage, ...] = (), cancel_event: Any = None) -> GeneratedVideo:
         _raise_if_cancelled(cancel_event)
         endpoint = qianwen_video_endpoint(profile["base_url"])
         parameters: dict[str, Any] = {}
@@ -387,7 +419,13 @@ class QianwenCloudVideoProvider(_VideoProvider):
             parameters["duration"] = duration
         if resolution:
             parameters["resolution"] = resolution.upper()
-        request_body: dict[str, Any] = {"model": profile["model"], "input": {"prompt": prompt}}
+        request_input: dict[str, Any] = {"prompt": prompt}
+        if reference_images:
+            if len(reference_images) > 1:
+                raise VideoGenerationError("unsupported_parameter", "Qwen Cloud Wan video accepts one reference image per request.")
+            image = reference_images[0]
+            request_input["img_url"] = f"data:{image.media_type};base64,{base64.b64encode(image.content).decode('ascii')}"
+        request_body: dict[str, Any] = {"model": profile["model"], "input": request_input}
         if parameters:
             request_body["parameters"] = parameters
         provider = "Qwen Cloud"
@@ -432,7 +470,7 @@ class QianwenCloudVideoProvider(_VideoProvider):
 
 
 class ByteDanceArkVideoProvider(_VideoProvider):
-    def generate(self, *, profile: dict[str, Any], api_key: str, prompt: str, aspect_ratio: str | None, duration: int | None, resolution: str | None, cancel_event: Any = None) -> GeneratedVideo:
+    def generate(self, *, profile: dict[str, Any], api_key: str, prompt: str, aspect_ratio: str | None, duration: int | None, resolution: str | None, reference_images: tuple[ReferenceImage, ...] = (), cancel_event: Any = None) -> GeneratedVideo:
         _raise_if_cancelled(cancel_event)
         if duration is not None and not 4 <= duration <= 30:
             raise VideoGenerationError("unsupported_parameter", "Seedance video duration must be between 4 and 30 seconds.")
@@ -442,9 +480,19 @@ class ByteDanceArkVideoProvider(_VideoProvider):
             raise VideoGenerationError("unsupported_parameter", "Seedance 2.5 Flash supports 480p and 720p resolution only.")
         endpoint = bytedance_video_endpoint(profile["base_url"])
         text = prompt
+        content = [{"type": "text", "text": text}]
+        content.extend(
+            {
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:{image.media_type};base64,{base64.b64encode(image.content).decode('ascii')}"
+                },
+            }
+            for image in reference_images
+        )
         request_body: dict[str, Any] = {
             "model": profile["model"],
-            "content": [{"type": "text", "text": text}],
+            "content": content,
             "output_format": "mp4",
             "watermark": False,
         }
@@ -552,6 +600,8 @@ def create_video_generation_tool_bundle(
     web_runtime: bool = False,
     billing_meter: Any = None,
     cancel_event: Any = None,
+    attachments: Any = (),
+    attachment_service: Any = None,
     **_kwargs: Any,
 ) -> ToolBundle:
     if project is None:
@@ -569,6 +619,7 @@ def create_video_generation_tool_bundle(
         aspect_ratio: str | None = None,
         duration: int | None = None,
         resolution: str | None = None,
+        reference_images: list[str] | None = None,
     ) -> dict[str, Any]:
         _raise_if_cancelled(cancel_event)
         if web_runtime and billing_meter is None:
@@ -637,6 +688,21 @@ def create_video_generation_tool_bundle(
                 return {"ok": False, "error": {"code": "billing_preflight_failed", "message": str(exc)}}
         try:
             provider = providers[profile["provider"]]
+            resolved_reference_images = _resolve_reference_images(
+                reference_images or [],
+                project_root=Path(project.canonical_path),
+                attachments=attachments or (),
+                attachment_service=attachment_service,
+                allow_external_absolute_paths=not web_runtime,
+            )
+            image_limit = 14 if profile["provider"] == "google" else 1
+            if profile["provider"] == "bytedance":
+                image_limit = 10 if "flash" in str(profile.get("model", "")).casefold() else 30
+            if len(resolved_reference_images) > image_limit:
+                raise VideoGenerationError(
+                    "unsupported_parameter",
+                    f"This {profile['provider']} video model accepts up to {image_limit} reference image(s).",
+                )
             arguments = {
                 "profile": profile,
                 "api_key": api_key,
@@ -644,6 +710,7 @@ def create_video_generation_tool_bundle(
                 "aspect_ratio": aspect_ratio,
                 "duration": effective_duration,
                 "resolution": resolution,
+                "reference_images": resolved_reference_images,
                 "cancel_event": cancel_event,
             }
             generated = provider.generate(**arguments)
@@ -660,7 +727,7 @@ def create_video_generation_tool_bundle(
                     settled = billing_meter.settle_native(
                         reservation,
                         settled_duration or 0,
-                        note="文生视频生成用量",
+                        note="视频生成用量",
                     )
                 except Exception as exc:
                     settled = False
@@ -697,6 +764,13 @@ def create_video_generation_tool_bundle(
                         "message": "The provider task completed after cancellation. The output was discarded.",
                     },
                 }
+        except ImageGenerationError as exc:
+            if reservation is not None:
+                try:
+                    billing_meter.release(reservation)
+                except Exception:
+                    pass
+            return {"ok": False, "error": {"code": exc.code, "message": str(exc)}}
         except VideoGenerationError as exc:
             if reservation is not None:
                 try:
@@ -727,7 +801,7 @@ def create_video_generation_tool_bundle(
         func=generate_video,
         name=VIDEO_GENERATION_TOOL_NAME,
         args_schema=VideoGenerationInput,
-        description="Generate one video from a text prompt and save it in the current project. Uses the active video profile by default. A configured model ID selects that exact model, while a provider alias such as Qwen selects that profile's configured model even when it is inactive. Web generation defaults to 5 seconds when the user does not specify a duration so usage can be reserved and billed by the second.",
+        description="Generate one video from a text prompt and optional reference images, then save it in the current project. Uses the active video profile by default. A configured model ID selects that exact model, while a provider alias such as Qwen selects that profile's configured model even when it is inactive. Web generation defaults to 5 seconds when the user does not specify a duration so usage can be reserved and billed by the second.",
     )
     return ToolBundle.from_tools([tool], source=BUILTIN_TOOL_SOURCE, requires_approval=True)
 

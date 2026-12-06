@@ -1,7 +1,7 @@
 import { WebPasswordRecovery } from "./WebPasswordRecovery";
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { api, type AgentMode, type ApprovalDecision, type Conversation, type Detail, type ImBinding, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type ProjectPermissionPreset, type ReasoningLevelOption, type ReasoningProtocol, type Schedule, type VisionInputState, type WebAccount } from "./api";
+import { api, type AgentMode, type ApprovalDecision, type Conversation, type Detail, type ImBinding, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type ProjectPermissionPreset, type ReasoningLevelOption, type ReasoningProtocol, type RuntimeRunEvent, type Schedule, type VisionInputState, type WebAccount } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import { CreateProjectDialog } from "./CreateProjectDialog";
 import type { PendingDeletion } from "./DeleteDialog";
@@ -42,6 +42,7 @@ const DEFAULT_SIDEBAR_WIDTH = 280;
 const DEFAULT_PREVIEW_WIDTH = 420;
 const PANE_RESIZER_WIDTH = 8;
 const DESKTOP_LAYOUT_FALLBACK_WIDTH = 1440;
+const MAX_RECENT_LOCAL_DRAFT_CONVERSATIONS = 64;
 const EMPTY_COMPOSER_SESSION_STATE: ComposerSessionState = { draft: "", selectedMcpRefs: [] };
 const LAST_CONVERSATION_STORAGE_KEY = "hyperagent.lastConversation.v1";
 const INLINE_ATTACHMENT_TYPES = new Set(["application/pdf", "text/plain", "text/markdown", "text/csv", "application/json"]);
@@ -215,6 +216,9 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const watchedRunIdsRef = useRef(new Set<string>());
   const [activeProjectDragId, setActiveProjectDragId] = useReducer((_: string | null, value: string | null) => value, null);
   const [activeConversationDrag, setActiveConversationDrag] = useReducer((_: { projectId: string; conversationId: string } | null, value: { projectId: string; conversationId: string } | null) => value, null);
+  const pendingDraftConversationEventsRef = useRef<{ projectId: string; events: RuntimeRunEvent[] } | null>(null);
+  // The backend's created event can arrive after sendComposerMessage clears its in-flight flag.
+  const localDraftConversationIdsRef = useRef(new Set<string>());
   const projectListStateRef = useRef(state.projectListState);
   const projectListRequestIdRef = useRef(0);
   const catalogRequestVersionRef = useRef(0);
@@ -431,9 +435,9 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   function transferDraftComposerState(projectId: string, conversationId: string) {
     setComposerSessionStates((current) => {
       const draftKey = `draft:${projectId}`;
-      const next = { ...current, [conversationId]: current[draftKey] || defaultComposerSessionState };
-      delete next[draftKey];
-      return next;
+      const draftState = current[draftKey] || defaultComposerSessionState;
+      const conversationState = { ...draftState, permissionPreset: undefined };
+      return { ...current, [conversationId]: conversationState };
     });
   }
 
@@ -900,21 +904,12 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   async function createConversationRecord(projectId: string, firstMessage: string, permissionPreset?: ProjectPermissionPreset) {
     const { profile, model, hasDraftSelection } = conversationModelSelection(projectId);
     const title = conversationTitleFromFirstMessage(firstMessage, t("workspace.defaultChatTitle"));
-    const created = IS_WEB_MODE && !hasDraftSelection
-      ? await api.createConversation(projectId, { title })
-      : await api.createConversation(projectId, {
-        title,
-        ...(profile ? { model_profile_id: profile.id, model_id: model } : {}),
-      });
-    if (permissionPreset) {
-      try {
-        await api.saveConversationPermissionPreset(created.id, permissionPreset);
-      } catch (error) {
-        await api.deleteConversation(created.id).catch(() => undefined);
-        throw error;
-      }
-    }
-    return created;
+    const options = {
+      title,
+      ...(IS_WEB_MODE && !hasDraftSelection ? {} : profile ? { model_profile_id: profile.id, model_id: model } : {}),
+      ...(permissionPreset ? { permission_preset: permissionPreset } : {}),
+    };
+    return api.createConversation(projectId, options);
   }
 
   async function refreshSelectedConversation(conversationId: string) {
@@ -1150,16 +1145,29 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     if (!project || !isProjectDraft) throw new Error(t("chat.welcome"));
 
     let created: Conversation | null = null;
+    let conversationNavigation: Promise<void> | null = null;
+    const pendingWorkspaceEvents = { projectId: project.id, events: [] as RuntimeRunEvent[] };
+    pendingDraftConversationEventsRef.current = pendingWorkspaceEvents;
     try {
       created = await createConversationRecord(project.id, content, permissionPreset);
+      const createdConversation = created;
+      localDraftConversationIdsRef.current.add(created.id);
+      if (localDraftConversationIdsRef.current.size > MAX_RECENT_LOCAL_DRAFT_CONVERSATIONS) {
+        const oldestId = localDraftConversationIdsRef.current.values().next().value;
+        if (oldestId) localDraftConversationIdsRef.current.delete(oldestId);
+      }
+      releasePendingDraftConversationEvents(pendingWorkspaceEvents, createdConversation.id);
+      transferDraftComposerState(project.id, createdConversation.id);
+      workspace.updateConversationListState("active");
+      conversationNavigation = selectConversation(createdConversation.id, project, true);
       const uploadedFiles = await Promise.all(draftFiles.map((file) => (
         file.type.startsWith("image/") || /\.(?:png|jpe?g|webp|heic|heif)$/i.test(file.name)
-          ? api.uploadImageAttachment(created!.id, file)
-          : api.uploadFileAttachment(created!.id, file)
+          ? api.uploadImageAttachment(createdConversation.id, file)
+          : api.uploadFileAttachment(createdConversation.id, file)
       )));
       shouldFollowTranscriptRef.current = true;
       await api.send(
-        created.id,
+        createdConversation.id,
         content.trim(),
         capabilityRefs,
         [...attachments, ...uploadedFiles].map((attachment) => attachment.id),
@@ -1168,21 +1176,40 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         reasoningLevel,
         useModelDefault,
       );
+      void workspace.refreshConversationList(project.id, "active").then((conversations) => {
+        workspace.pinConversationToTop(createdConversation, conversations);
+      }).catch((error) => {
+        dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+      });
+      await conversationNavigation;
+      if (selectedConversationIdRef.current === createdConversation.id) {
+        setComposerSessionStates((current) => {
+          const next = { ...current };
+          delete next[`draft:${project.id}`];
+          return next;
+        });
+      }
     } catch (error) {
-      if (created) await api.deleteConversation(created.id).catch(() => undefined);
+      if (conversationNavigation) await conversationNavigation;
+      if (created) {
+        const createdId = created.id;
+        await api.deleteConversation(createdId).catch(() => undefined);
+        if (selectedConversationIdRef.current === createdId) {
+          selectedConversationIdRef.current = null;
+          dispatch({ type: "CLEAR_SELECTED_CONVERSATION", conversationId: createdId });
+        }
+        setComposerSessionStates((current) => {
+          const next = { ...current };
+          delete next[createdId];
+          return next;
+        });
+        setDraftConversationProjectId(project.id);
+      }
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
       throw error;
+    } finally {
+      releasePendingDraftConversationEvents(pendingWorkspaceEvents, created?.id);
     }
-
-    transferDraftComposerState(project.id, created.id);
-    workspace.updateConversationListState("active");
-    try {
-      const conversations = await workspace.refreshConversationList(project.id, "active");
-      workspace.pinConversationToTop(created, conversations);
-    } catch (error) {
-      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
-    }
-    await selectConversation(created.id, project, true);
   }
 
   const { compactConversation, isCompacting } = useManualCompaction({
@@ -1194,17 +1221,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     archived: Boolean(isArchivedConversation),
   });
 
-  // A scheduled task starts its Run inside the backend, so the app-level push stream
-  // covers other processes and the selected scheduled chat has a polling fallback.
-  const refreshSelectedConversationRef = useRef(refreshSelectedConversation);
-  refreshSelectedConversationRef.current = refreshSelectedConversation;
-  useEffect(() => subscribeRuntimeEvents((event) => {
-    const isWorkspaceEvent = event.kind === "workspace.project.created" || event.kind === "workspace.conversation.created";
-    if (!isWorkspaceEvent) {
-      const selected = selectedConversationIdRef.current;
-      if (selected && event.conversation_id === selected) void refreshSelectedConversationRef.current(selected);
-      return;
-    }
+  function enqueueWorkspaceEvent(event: RuntimeRunEvent) {
     if (!event.project_id) return;
     workspaceEventQueueRef.current = workspaceEventQueueRef.current.then(async () => {
       const navigation = workspaceRef.current;
@@ -1224,6 +1241,39 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     }).catch(() => {
       // A transient workspace refresh failure is retried by the next event or navigation.
     });
+  }
+
+  function releasePendingDraftConversationEvents(
+    pending: { projectId: string; events: RuntimeRunEvent[] },
+    localConversationId?: string,
+  ) {
+    if (pendingDraftConversationEventsRef.current !== pending) return;
+    pendingDraftConversationEventsRef.current = null;
+    for (const event of pending.events) {
+      if (event.conversation_id !== localConversationId) enqueueWorkspaceEvent(event);
+    }
+  }
+
+  // A scheduled task starts its Run inside the backend, so the app-level push stream
+  // covers other processes and the selected scheduled chat has a polling fallback.
+  const refreshSelectedConversationRef = useRef(refreshSelectedConversation);
+  refreshSelectedConversationRef.current = refreshSelectedConversation;
+  useEffect(() => subscribeRuntimeEvents((event) => {
+    const isWorkspaceEvent = event.kind === "workspace.project.created" || event.kind === "workspace.conversation.created";
+    if (event.kind === "workspace.conversation.created" && event.conversation_id) {
+      if (localDraftConversationIdsRef.current.has(event.conversation_id)) return;
+      const pending = pendingDraftConversationEventsRef.current;
+      if (pending && event.project_id === pending.projectId) {
+        pending.events.push(event);
+        return;
+      }
+    }
+    if (!isWorkspaceEvent) {
+      const selected = selectedConversationIdRef.current;
+      if (selected && event.conversation_id === selected) void refreshSelectedConversationRef.current(selected);
+      return;
+    }
+    enqueueWorkspaceEvent(event);
   }), []);
 
   useEffect(() => {

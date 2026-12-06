@@ -256,27 +256,45 @@ describe("App transcript scrolling", () => {
   });
 
   it("opens a project draft without creating a conversation until its first send", async () => {
-    const createConversation = vi.spyOn(api, "createConversation").mockResolvedValue(conversation);
+    const createdConversation: Conversation = { ...conversation, id: "conversation-draft", title: "Build a demo" };
+    const createdDetail: Detail = { ...detail, conversation: createdConversation };
+    const createConversation = vi.spyOn(api, "createConversation").mockResolvedValue(createdConversation);
     const controlledPolicy = {
       execution_backend: "local_shell" as const,
       filesystem_read: "interrupt" as const,
       filesystem_write: "interrupt" as const,
       execute: "interrupt" as const,
     };
-    const savePermission = vi.spyOn(api, "saveConversationPermissionPreset").mockResolvedValue(controlledPolicy);
+    const fullAccessPolicy = {
+      execution_backend: "local_shell" as const,
+      filesystem_read: "allow" as const,
+      filesystem_write: "allow" as const,
+      execute: "allow" as const,
+    };
     vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue(controlledPolicy);
-    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
-    const sendMessage = vi.spyOn(api, "send").mockResolvedValue({
-      message: { id: "first-message", run_id: "first-run", role: "user", content: "Build a demo. Add a status panel.", state: "complete", created_at: "2026-12-01T00:00:00Z" },
-      run: { id: "first-run", trigger_message_id: "first-message", status: "queued", sequence: 1, capability_summary: null, side_effect_event_count: 0 },
-      queued: false,
-    } satisfies SendResult);
-    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    const projectPermissionPolicy = vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(fullAccessPolicy);
+    const saveConversationPermissionPreset = vi.spyOn(api, "saveConversationPermissionPreset");
+    let resolveSend!: (value: SendResult) => void;
+    const sendRequest = new Promise<SendResult>((resolve) => { resolveSend = resolve; });
+    const sendMessage = vi.spyOn(api, "send").mockReturnValue(sendRequest);
+    const projectsList = vi.spyOn(api, "projects").mockResolvedValue([project]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);
-    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    let resolveConversationsRefresh!: (value: Conversation[]) => void;
+    const conversationsRefresh = new Promise<Conversation[]>((resolve) => { resolveConversationsRefresh = resolve; });
+    let delayNextConversationRefresh = false;
+    let delayedConversationRefreshStarted = false;
+    vi.spyOn(api, "conversations").mockImplementation(async () => {
+      if (delayNextConversationRefresh) {
+        delayNextConversationRefresh = false;
+        delayedConversationRefreshStarted = true;
+        return conversationsRefresh;
+      }
+      return [];
+    });
+    const projectRead = vi.spyOn(api, "project").mockResolvedValue({ project, conversations: [] });
     let resolveConversation!: (value: Detail) => void;
     const conversationLoad = new Promise<Detail>((resolve) => { resolveConversation = resolve; });
-    const loadConversation = vi.spyOn(api, "conversation").mockReturnValue(conversationLoad);
+    const loadConversation = vi.spyOn(api, "conversation").mockImplementation((id) => id === createdConversation.id ? conversationLoad : Promise.resolve(detail));
 
     const view = render(<App />);
     await screen.findByRole("button", { name: "New chat in Demo" });
@@ -288,28 +306,45 @@ describe("App transcript scrolling", () => {
     expect(view.container.querySelectorAll(".project-draft-copy").length).toBe(2);
     expect(createConversation).not.toHaveBeenCalled();
 
-    const draftPermissionButton = await screen.findByRole("button", { name: "This chat's tool permission: Project default: Controlled access" });
+    const draftPermissionButton = await screen.findByRole("button", { name: "This chat's tool permission: Project default: Full access" });
     expect(draftPermissionButton).toBeEnabled();
     fireEvent.click(draftPermissionButton);
-    expect(screen.getByText("This draft and the conversation created from it use the project’s current default permission.")).toBeInTheDocument();
-    expect(screen.queryByRole("menuitemradio")).not.toBeInTheDocument();
-    fireEvent.click(draftPermissionButton);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Controlled access/ }));
 
     const composer = view.container.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    const projectReadCountBeforeSend = projectRead.mock.calls.length;
+    const projectsListCountBeforeSend = projectsList.mock.calls.length;
+    delayNextConversationRefresh = true;
     fireEvent.change(composer, { target: { value: "Build a demo. Add a status panel." } });
     fireEvent.keyDown(composer, { key: "Enter", code: "Enter", charCode: 13 });
 
     await waitFor(() => expect(createConversation).toHaveBeenCalledOnce());
-    expect(createConversation).toHaveBeenCalledWith(project.id, { title: "Build a demo" });
-    await waitFor(() => expect(savePermission).toHaveBeenCalledWith(conversation.id, "controlled"));
+    expect(createConversation).toHaveBeenCalledWith(project.id, { title: "Build a demo", permission_preset: "controlled" });
+    expect(saveConversationPermissionPreset).not.toHaveBeenCalled();
     await waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
-    expect(savePermission.mock.invocationCallOrder[0]).toBeLessThan(sendMessage.mock.invocationCallOrder[0]);
-    expect(api.send).toHaveBeenCalledWith(conversation.id, "Build a demo. Add a status panel.", expect.any(Array), [], undefined, undefined, undefined, false);
-    await waitFor(() => expect(loadConversation).toHaveBeenCalledWith(conversation.id));
+    expect(delayedConversationRefreshStarted).toBe(false);
+    expect(api.send).toHaveBeenCalledWith(createdConversation.id, "Build a demo. Add a status panel.", expect.any(Array), [], undefined, undefined, undefined, false);
+    await waitFor(() => expect(loadConversation).toHaveBeenCalledWith(createdConversation.id));
+    await act(async () => { resolveSend({
+      message: { id: "first-message", run_id: "first-run", role: "user", content: "Build a demo. Add a status panel.", state: "complete", created_at: "2026-12-01T00:00:00Z" },
+      run: { id: "first-run", trigger_message_id: "first-message", status: "queued", sequence: 1, capability_summary: null, side_effect_event_count: 0 },
+      queued: false,
+    }); });
+    await waitFor(() => expect(delayedConversationRefreshStarted).toBe(true));
+    await act(async () => { resolveConversationsRefresh([createdConversation, conversation]); });
     expect(screen.getByRole("heading", { name: "Let’s make something together in Demo." })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Start in a project." })).not.toBeInTheDocument();
-    resolveConversation(detail);
+    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 20)); });
+    expect(projectsList.mock.calls.length).toBe(projectsListCountBeforeSend);
+    expect(projectRead.mock.calls.length).toBe(projectReadCountBeforeSend);
+    expect(loadConversation.mock.calls.filter(([id]) => id === createdConversation.id)).toHaveLength(1);
+    resolveConversation(createdDetail);
     expect(await screen.findByText("Existing response")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "This chat's tool permission: Controlled access" })).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole("button", { name: /New chat in Demo/ }));
+    expect(await screen.findByRole("button", { name: "This chat's tool permission: Project default: Full access" })).toBeInTheDocument();
+    await waitFor(() => expect(projectPermissionPolicy).toHaveBeenCalledTimes(2));
   });
 
   it("opens the draft page after adding a local project", async () => {
@@ -561,6 +596,7 @@ describe("App transcript scrolling", () => {
   });
 
   it("creates a chat from a project draft and moves it to the top after sending", async () => {
+    let push: ((event: RuntimeRunEvent) => void) | null = null;
     const createdConversation: Conversation = {
       ...conversation,
       id: "conversation-new",
@@ -575,19 +611,27 @@ describe("App transcript scrolling", () => {
       execute: "interrupt" as const,
     };
     vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "runtimeEvents").mockImplementation((handler) => {
+      push = handler;
+      return { close: vi.fn() };
+    });
     vi.spyOn(api, "profiles").mockResolvedValue([]);
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(defaultPermissionPolicy);
-    vi.spyOn(api, "saveConversationPermissionPreset").mockResolvedValue(defaultPermissionPolicy);
+    vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue(defaultPermissionPolicy);
     vi.spyOn(api, "conversations")
       .mockResolvedValueOnce([conversation])
       .mockResolvedValue([conversation, createdConversation]);
-    vi.spyOn(api, "createConversation").mockResolvedValue(createdConversation);
+    vi.spyOn(api, "project").mockResolvedValue({ project, conversations: [conversation, createdConversation] });
+    vi.spyOn(api, "createConversation").mockImplementation(async () => {
+      push?.({ kind: "workspace.conversation.created", project_id: project.id, conversation_id: createdConversation.id, source: "local" });
+      return createdConversation;
+    });
     vi.spyOn(api, "send").mockResolvedValue({
       message: { id: "first-message", run_id: "first-run", role: "user", content: "Start work", state: "complete", created_at: "2026-12-01T00:00:00Z" },
       run: { id: "first-run", trigger_message_id: "first-message", status: "queued", sequence: 1, capability_summary: null, side_effect_event_count: 0 },
       queued: false,
     } satisfies SendResult);
-    vi.spyOn(api, "conversation").mockResolvedValue(createdDetail);
+    const conversationSpy = vi.spyOn(api, "conversation").mockResolvedValue(createdDetail);
     const reorder = vi.spyOn(api, "reorderConversations").mockResolvedValue([createdConversation, conversation]);
 
     render(<App />);
@@ -600,10 +644,105 @@ describe("App transcript scrolling", () => {
     fireEvent.change(document.querySelector<HTMLTextAreaElement>(".composer textarea")!, { target: { value: "Start work" } });
     fireEvent.keyDown(document.querySelector<HTMLTextAreaElement>(".composer textarea")!, { key: "Enter", code: "Enter", charCode: 13 });
 
-    await waitFor(() => expect(api.createConversation).toHaveBeenCalledWith(project.id, { title: "Start work" }));
-    expect(api.createConversation).toHaveBeenCalledWith(project.id, { title: "Start work" });
+    await waitFor(() => expect(api.createConversation).toHaveBeenCalledWith(project.id, { title: "Start work", permission_preset: "controlled" }));
+    expect(api.createConversation).toHaveBeenCalledWith(project.id, { title: "Start work", permission_preset: "controlled" });
     await waitFor(() => expect(reorder).toHaveBeenCalledWith(project.id, "active", [createdConversation.id, conversation.id]));
     expect(await screen.findAllByText("Newest chat")).toHaveLength(2);
+    await waitFor(() => expect(conversationSpy.mock.calls.filter(([id]) => id === createdConversation.id)).toHaveLength(1));
+    expect(conversationSpy).toHaveBeenCalledWith(createdConversation.id);
+  });
+
+  it("does not leave a failed first-send draft in the conversation list", async () => {
+    const failedConversation: Conversation = { ...conversation, id: "conversation-failed", title: "Failed draft" };
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({
+      execution_backend: "local_shell",
+      filesystem_read: "interrupt",
+      filesystem_write: "interrupt",
+      execute: "interrupt",
+    });
+    vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue({
+      execution_backend: "local_shell",
+      filesystem_read: "interrupt",
+      filesystem_write: "interrupt",
+      execute: "interrupt",
+    });
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "project").mockResolvedValue({ project, conversations: [conversation] });
+    vi.spyOn(api, "createConversation").mockResolvedValue(failedConversation);
+    vi.spyOn(api, "conversation").mockResolvedValue({ ...detail, conversation: failedConversation, messages: [] });
+    vi.spyOn(api, "send").mockRejectedValue(new Error("Send failed"));
+    const deleteConversation = vi.spyOn(api, "deleteConversation").mockResolvedValue({ ok: true });
+    const reorderConversations = vi.spyOn(api, "reorderConversations").mockResolvedValue([conversation]);
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click(await screen.findByRole("button", { name: /New chat in Demo/ }));
+    const composer = document.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    fireEvent.change(composer, { target: { value: "Try this" } });
+    fireEvent.keyDown(composer, { key: "Enter", code: "Enter", charCode: 13 });
+
+    await waitFor(() => expect(deleteConversation).toHaveBeenCalledWith(failedConversation.id));
+    expect(reorderConversations).not.toHaveBeenCalled();
+    expect(screen.queryByText("Failed draft")).not.toBeInTheDocument();
+  });
+
+  it("handles another source's conversation event while a draft message is sending", async () => {
+    let push: ((event: RuntimeRunEvent) => void) | null = null;
+    const localConversation: Conversation = { ...conversation, id: "conversation-local", title: "Local draft" };
+    const imConversation: Conversation = { ...conversation, id: "conversation-im", title: "IM chat" };
+    let resolveSend!: (result: SendResult) => void;
+    const sendRequest = new Promise<SendResult>((resolve) => { resolveSend = resolve; });
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "runtimeEvents").mockImplementation((handler) => {
+      push = handler;
+      return { close: vi.fn() };
+    });
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({
+      execution_backend: "local_shell",
+      filesystem_read: "interrupt",
+      filesystem_write: "interrupt",
+      execute: "interrupt",
+    });
+    vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue({
+      execution_backend: "local_shell",
+      filesystem_read: "interrupt",
+      filesystem_write: "interrupt",
+      execute: "interrupt",
+    });
+    vi.spyOn(api, "conversations").mockResolvedValue([imConversation, localConversation, conversation]);
+    vi.spyOn(api, "project").mockResolvedValue({ project, conversations: [imConversation, localConversation, conversation] });
+    vi.spyOn(api, "createConversation").mockImplementation(async () => {
+      push?.({ kind: "workspace.conversation.created", project_id: project.id, conversation_id: localConversation.id, source: "local" });
+      return localConversation;
+    });
+    vi.spyOn(api, "send").mockReturnValue(sendRequest);
+    const conversationSpy = vi.spyOn(api, "conversation").mockImplementation(async (id) => ({
+      ...detail,
+      conversation: id === imConversation.id ? imConversation : localConversation,
+      messages: [{ ...detail.messages[0], content: id === imConversation.id ? "Opened from IM" : "Local draft" }],
+    }));
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /New chat in Demo/ }));
+    const composer = document.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    fireEvent.change(composer, { target: { value: "Start local work" } });
+    fireEvent.keyDown(composer, { key: "Enter", code: "Enter", charCode: 13 });
+    await waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+
+    await act(async () => {
+      push?.({ kind: "workspace.conversation.created", project_id: project.id, conversation_id: imConversation.id, source: "im" });
+    });
+    await waitFor(() => expect(conversationSpy).toHaveBeenCalledWith(imConversation.id));
+    expect(await screen.findByText("Opened from IM")).toBeInTheDocument();
+    resolveSend({
+      message: { id: "local-message", run_id: "local-run", role: "user", content: "Start local work", state: "complete", created_at: "2026-12-01T00:00:00Z" },
+      run: { id: "local-run", trigger_message_id: "local-message", status: "queued", sequence: 1, capability_summary: null, side_effect_event_count: 0 },
+      queued: false,
+    });
   });
 
   it("opens a chat link to the project root in the file manager, not the preview rail", async () => {

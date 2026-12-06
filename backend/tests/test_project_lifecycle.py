@@ -134,6 +134,25 @@ def test_project_permission_policy_can_be_read_and_updated(tmp_path: Path, monke
     ).status_code == 422
 
 
+def test_conversation_creation_uses_the_draft_permission_preset_atomically(tmp_path: Path, monkeypatch):
+    client = runtime_client(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    project = client.post("/projects/open", json={"path": str(workspace)}).json()["project"]
+    client.put(f"/projects/{project['id']}/permission-policy", json={"preset": "full_access"})
+
+    response = client.post(
+        f"/projects/{project['id']}/conversations",
+        json={"title": "Draft-selected chat", "permission_preset": "controlled"},
+    )
+
+    assert response.status_code == 200
+    policy = client.get(f"/conversations/{response.json()['id']}/permission-policy")
+    assert policy.status_code == 200
+    assert policy.json()["filesystem_read"] == "interrupt"
+    assert client.get(f"/projects/{project['id']}/permission-policy").json()["filesystem_read"] == "allow"
+
+
 def test_project_removal_is_separate_from_archiving_and_deletion_keeps_workspace(tmp_path: Path, monkeypatch):
     client = runtime_client(tmp_path, monkeypatch)
     workspace = tmp_path / "workspace"

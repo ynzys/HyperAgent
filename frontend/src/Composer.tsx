@@ -218,7 +218,7 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
     if (activeSessionState.webResearchEnabled) refs.push("builtin:web-research");
     const attachments = pendingImageAttachments;
     const draftFiles = pendingDraftFiles;
-    const permissionPreset = activeSessionState.permissionPreset;
+    const permissionPreset = conversationId ? undefined : activeSessionState.permissionPreset;
     const explicitAgent = explicitDelegateFor(content, selectedAgents, agentMode);
     setSubmissionId((current) => current + 1);
     try {

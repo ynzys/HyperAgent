@@ -2044,6 +2044,7 @@ class CreateConversationRequest(BaseModel):
     model_profile_id: str | None = None
     model_id: str | None = None
     title: str = Field(default="New chat", min_length=1, max_length=120)
+    permission_preset: ProjectPermissionPreset | None = None
 
 
 class ConversationModelProfileRequest(BaseModel):
@@ -4081,6 +4082,7 @@ def create_conversation(project_id: str, body: CreateConversationRequest | None 
             body.model_profile_id if body else None,
             body.model_id if body else None,
             body.title if body else "New chat",
+            body.permission_preset if body else None,
         )
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc

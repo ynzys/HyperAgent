@@ -304,7 +304,7 @@ class _ProjectCatalog:
     def conversations(self, project_id, state="active"):
         return [_CatalogItem(id="chat-a", project_id=project_id)]
 
-    def create_conversation(self, project_id, model_profile_id=None, model_id=None):
+    def create_conversation(self, project_id, model_profile_id=None, model_id=None, title="New chat", permission_preset=None):
         return _CatalogItem(id="chat-new", project_id=project_id)
 
     def default_profile(self):
@@ -565,7 +565,8 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
         runtime.close()
 
 
-def test_default_model_controls_new_chats_and_new_schedule_chats_but_attached_task_keeps_chat_model(tmp_path):
+def test_default_model_controls_new_chats_and_new_schedule_chats_but_attached_task_keeps_chat_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_MODE", "web")
     identity = WebIdentityStore(tmp_path / "web-security.sqlite3")
     runtime = Store(tmp_path / "runtime.sqlite3")
     profile_a = runtime.save_profile({
@@ -611,6 +612,19 @@ def test_default_model_controls_new_chats_and_new_schedule_chats_but_attached_ta
         assert new_chat.status_code == 200, new_chat.text
         assert (new_chat.json()["conversation"]["model_profile_id"], new_chat.json()["conversation"]["model_id"]) == (profile_a.id, "model-a2")
         assert new_chat.json()["conversation"]["title"] == "新对话"
+
+        runtime.save_project_permission_preset(project.id, "full_access")
+        draft_permission_chat = client.post(
+            f"/api/web/v1/projects/{project.id}/conversations",
+            headers=_csrf(client),
+            json={"title": "受控访问草稿", "permission_preset": "controlled"},
+        )
+        assert draft_permission_chat.status_code == 200, draft_permission_chat.text
+        draft_permission_id = draft_permission_chat.json()["conversation"]["id"]
+        draft_permission = client.get(f"/api/web/v1/conversations/{draft_permission_id}/permission-policy")
+        assert draft_permission.status_code == 200
+        assert draft_permission.json()["filesystem_read"] == "interrupt"
+        assert runtime.project_permission_policy(project.id).filesystem_read.value == "allow"
 
         chat_with_override = client.post(
             f"/api/web/v1/projects/{project.id}/conversations", headers=_csrf(client),

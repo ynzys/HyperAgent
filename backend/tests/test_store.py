@@ -420,6 +420,23 @@ def test_conversation_permission_defaults_are_copied_and_isolated(tmp_path: Path
     assert store.conversation_permission_policy(later.id) == permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
 
 
+def test_new_conversation_can_atomically_use_a_draft_permission_preset(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    store.save_project_permission_preset(project.id, ProjectPermissionPreset.FULL_ACCESS)
+
+    conversation = store.create_conversation(
+        project.id,
+        title="Draft-selected chat",
+        permission_preset=ProjectPermissionPreset.CONTROLLED,
+    )
+
+    assert store.conversation_permission_policy(conversation.id) == permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
+    assert store.project_permission_policy(project.id) == permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
+
+
 def test_schema_29_conversations_inherit_project_policy_during_migration(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

@@ -27,7 +27,7 @@ const installedSkills: SkillCatalog = {
 describe("Composer conversation tool permissions", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("uses the project default permission in a draft without offering a choice", async () => {
+  it("keeps a draft permission choice independent from the project default", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({
       execution_backend: "local_shell",
@@ -40,8 +40,76 @@ describe("Composer conversation tool permissions", () => {
 
     function DraftComposer() {
       const [sessionState, setSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [] });
+      const [policyVersion, setPolicyVersion] = useState(0);
+      return <>
+        <button type="button" onClick={() => setPolicyVersion((current) => current + 1)}>Change project default</button>
+        <Composer
+          conversationId=""
+          project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+          queueCount={0}
+          archived={false}
+          runActive={false}
+          compacting={false}
+          cancelling={false}
+          canStop={false}
+          profiles={[]}
+          modelIdsByProfile={{}}
+          selectedProfileId=""
+          selectedModelId=""
+          contextCapabilityKey=""
+          modelSelectionDisabled={false}
+          conversationRevision="0"
+          projectPolicyVersion={policyVersion}
+          sessionState={sessionState}
+          onSessionStateChange={(update) => setSessionState(update)}
+          onSend={onSend}
+          onCompact={vi.fn().mockResolvedValue(undefined)}
+          onCancel={vi.fn()}
+          onModelSelect={vi.fn().mockResolvedValue(undefined)}
+        />
+      </>;
+    }
+
+    render(<DraftComposer />);
+
+    expect(screen.getByRole("button", { name: "Start live voice input" })).toBeEnabled();
+    const permissionButton = await screen.findByRole("button", { name: "This chat's tool permission: Project default: Controlled access" });
+    expect(permissionButton).toBeEnabled();
+    fireEvent.click(permissionButton);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Full access/ }));
+    expect(savePermission).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "This chat's tool permission: Full access" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Change project default" }));
+    expect(api.projectPermissionPolicy).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "This chat's tool permission: Full access" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use the draft settings" } });
+    expect(screen.getByRole("button", { name: "This chat's tool permission: Full access" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith(
+      "Use the draft settings", undefined, undefined, undefined, undefined, undefined, undefined, [], "full_access",
+    ));
+  });
+
+  it("uses the persisted conversation policy after a draft becomes a conversation", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    const selectedConversationPolicy: PermissionPolicy = {
+      execution_backend: "local_shell",
+      filesystem_read: "interrupt",
+      filesystem_write: "interrupt",
+      execute: "interrupt",
+    };
+    vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue(selectedConversationPolicy);
+
+    function CreatedConversationComposer() {
+      const [sessionState, setSessionState] = useState<ComposerSessionState>({
+        draft: "",
+        selectedMcpRefs: [],
+        permissionPreset: "full_access",
+      });
       return <Composer
-        conversationId=""
+        conversationId="conversation-new"
         project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
         queueCount={0}
         archived={false}
@@ -59,29 +127,16 @@ describe("Composer conversation tool permissions", () => {
         projectPolicyVersion={0}
         sessionState={sessionState}
         onSessionStateChange={(update) => setSessionState(update)}
-        onSend={onSend}
+        onSend={vi.fn().mockResolvedValue(undefined)}
         onCompact={vi.fn().mockResolvedValue(undefined)}
         onCancel={vi.fn()}
         onModelSelect={vi.fn().mockResolvedValue(undefined)}
       />;
     }
 
-    render(<DraftComposer />);
+    render(<CreatedConversationComposer />);
 
-    expect(screen.getByRole("button", { name: "Start live voice input" })).toBeEnabled();
-    const permissionButton = await screen.findByRole("button", { name: "This chat's tool permission: Project default: Controlled access" });
-    expect(permissionButton).toBeEnabled();
-    fireEvent.click(permissionButton);
-    expect(screen.getByText("This draft and the conversation created from it use the project’s current default permission.")).toBeInTheDocument();
-    expect(screen.queryByRole("menuitemradio")).not.toBeInTheDocument();
-    expect(savePermission).not.toHaveBeenCalled();
-
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use the draft settings" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith(
-      "Use the draft settings", undefined, undefined, undefined, undefined, undefined, undefined, [], "controlled",
-    ));
+    expect(await screen.findByRole("button", { name: "This chat's tool permission: Controlled access" })).toBeInTheDocument();
   });
 
   it("persists complete conversation permission presets from the composer menu", async () => {
@@ -1152,13 +1207,13 @@ describe("Composer MCP selection", () => {
 
     expect(mcpSelector).toHaveClass("selected");
     expect(document.querySelector(".composer-mcp-count")).toHaveTextContent("(1)");
-    fireEvent.change(screen.getByPlaceholderText("Ask about this project..."), { target: { value: "First request" } });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "First request" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     expect(onSend).toHaveBeenLastCalledWith("First request", ["mcp:global:HydroOntology"]);
 
     expect(mcpSelector).toHaveClass("selected");
     expect(document.querySelector(".composer-mcp-count")).toHaveTextContent("(1)");
-    fireEvent.change(screen.getByPlaceholderText("Ask about this project..."), { target: { value: "Second request" } });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Second request" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     expect(onSend).toHaveBeenLastCalledWith("Second request", ["mcp:global:HydroOntology"]);
 

@@ -2109,6 +2109,7 @@ class Store:
         model_profile_id: str | None = None,
         model_id: str | None = None,
         title: str = "New chat",
+        permission_preset: ProjectPermissionPreset | str | None = None,
     ) -> ConversationSummary:
         project = self.project(project_id)
         if project.archived:
@@ -2125,7 +2126,12 @@ class Store:
         if len(normalized_title) > 120:
             raise ValueError("Conversation title must be at most 120 characters")
         timestamp, conversation_id = now(), uid()
-        permission_policy = self.project_permission_policy(project_id)
+        if permission_preset is None:
+            permission_policy = self.project_permission_policy(project_id)
+        elif os.environ.get("HYPERAGENT_MODE", "desktop").strip().lower() == "web":
+            permission_policy = web_permission_policy_for_preset(permission_preset)
+        else:
+            permission_policy = permission_policy_for_preset(permission_preset)
         with self.transaction() as conn:
             conn.execute(
                 """INSERT INTO conversations

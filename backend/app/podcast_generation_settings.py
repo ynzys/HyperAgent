@@ -22,14 +22,16 @@ from .podcast_generation import (
 class PodcastGenerationSettingsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    provider: str = "bytedance"
     id: str = PODCAST_GENERATION_PROFILE_ID
-    provider: str = "qianwen_cloud"
-    name: str = Field(default="千问云播客生成", min_length=1, max_length=120)
+    name: str = Field(default="Seed-Audio 播客生成", min_length=1, max_length=120)
     base_url: str = Field(default=PODCAST_GENERATION_DEFAULT_BASE_URL, min_length=1, max_length=2_000)
     model: str = Field(default=PODCAST_GENERATION_DEFAULT_MODEL, min_length=1, max_length=512)
     model_ids: list[str] | None = Field(default=None, max_length=100)
     transport_mode: str = "direct"
     proxy_url: str = Field(default="", max_length=2_000)
+    tos_bucket: str = Field(default="", max_length=63)
+    tos_prefix: str = Field(default="hyperagent/podcasts/", max_length=512)
     api_key: str | None = Field(default=None, min_length=1, max_length=10_000, exclude=True)
     clear_api_key: bool = False
     is_active: bool = False
@@ -39,15 +41,15 @@ class PodcastGenerationSettingsRequest(BaseModel):
     def validate_profile_id(cls, value: str) -> str:
         normalized = value.strip()
         if normalized != PODCAST_GENERATION_PROFILE_ID:
-            raise ValueError("Choose the built-in Qwen Cloud podcast profile")
+            raise ValueError("Choose the built-in Seed-Audio podcast profile")
         return normalized
 
     @field_validator("provider")
     @classmethod
     def validate_provider(cls, value: str) -> str:
-        if value.strip() != "qianwen_cloud":
-            raise ValueError("Podcast generation currently supports Qwen Cloud")
-        return "qianwen_cloud"
+        if value.strip() != "bytedance":
+            raise ValueError("Podcast generation uses Volcengine Seed-Audio")
+        return "bytedance"
 
     @field_validator("name", "base_url", "model")
     @classmethod
@@ -114,9 +116,9 @@ def save_podcast_generation_settings(body: PodcastGenerationSettingsRequest, *, 
     api_key_env = PODCAST_GENERATION_API_KEY_ENV
     existing_key = env_store.configured(api_key_env)
     if body.is_active and not body.api_key and not existing_key:
-        raise HTTPException(400, "Configure the Qwen Cloud API key before setting this profile as default")
+        raise HTTPException(400, "Configure the Volcengine Ark API key before setting this profile as default")
     if body.is_active and body.clear_api_key:
-        raise HTTPException(400, "Configure the Qwen Cloud API key before setting this profile as default")
+        raise HTTPException(400, "Configure the Volcengine Ark API key before setting this profile as default")
     previous_key = env_store.value(api_key_env)
     previous_process_key = os.environ.get(api_key_env)
     credential_changed = False
@@ -171,7 +173,7 @@ def _register_routes(router, *, store, env_store, authenticate, token_validator=
         try:
             profile = store.podcast_generation_profile(profile_id)
             if not env_store.configured(profile["api_key_env"]):
-                raise HTTPException(400, "Configure the Qwen Cloud API key before setting this profile as default")
+                raise HTTPException(400, "Configure the Volcengine Ark API key before setting this profile as default")
             profile = await asyncio.to_thread(store.activate_podcast_generation_profile, profile_id)
         except KeyError as exc:
             raise HTTPException(404, "Podcast-generation profile not found") from exc

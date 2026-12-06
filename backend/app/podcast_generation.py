@@ -1,22 +1,26 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import ipaddress
+import logging
 import math
 import os
+import re
 import socket
 import subprocess
 import tempfile
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 from langchain_core.tools import StructuredTool
 from PIL import Image, ImageDraw, ImageFont
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .attachments.audio_video_validation import media_duration_milliseconds, media_kind_for_name, validate_audio_video
 from .attachments.file_validation import InvalidFile, MAX_FILE_BYTES, MAX_VIDEO_FILE_BYTES
@@ -28,51 +32,115 @@ from .tooling import BUILTIN_TOOL_SOURCE, ToolBundle
 
 PODCAST_GENERATION_CAPABILITY = "builtin:podcast-generation"
 PODCAST_GENERATION_TOOL_NAME = "generate_podcast"
-PODCAST_GENERATION_PROFILE_ID = "podcast-qianwen-cloud"
-PODCAST_GENERATION_API_KEY_ENV = "HYPERAGENT_QWEN_PODCAST_API_KEY"
-PODCAST_GENERATION_DEFAULT_BASE_URL = "https://cn-beijing.maas.qianwenaiapi.com"
-PODCAST_GENERATION_ENDPOINT_PATH = "/api/v1/services/audio/tts/SpeechSynthesizer"
-PODCAST_GENERATION_DEFAULT_MODEL = "qwen-audio-3.1-tts-next"
+PODCAST_GENERATION_PROFILE_ID = "podcast-volcengine"
+PODCAST_GENERATION_API_KEY_ENV = "HYPERAGENT_VOLCENGINE_PODCAST_API_KEY"
+PODCAST_GENERATION_DEFAULT_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
+PODCAST_GENERATION_DEFAULT_MODEL = "doubao-seed-audio-1-5-261128"
 PODCAST_GENERATION_DEFAULT_MODELS = (PODCAST_GENERATION_DEFAULT_MODEL,)
-PODCAST_GENERATION_MAX_PROMPT_CHARS = 3_000
-PODCAST_GENERATION_MAX_DURATION_SECONDS = 240
+VOLCENGINE_PODCAST_PROFILE_ID = "podcast-volcengine"
+VOLCENGINE_PODCAST_API_KEY_ENV = PODCAST_GENERATION_API_KEY_ENV
+VOLCENGINE_PODCAST_DEFAULT_BASE_URL = PODCAST_GENERATION_DEFAULT_BASE_URL
+VOLCENGINE_PODCAST_ENDPOINT_PATH = "/api/v3/contents/generations"
+VOLCENGINE_PODCAST_DEFAULT_MODEL = PODCAST_GENERATION_DEFAULT_MODEL
+VOLCENGINE_PODCAST_DEFAULT_MODELS = PODCAST_GENERATION_DEFAULT_MODELS
+PODCAST_GENERATION_MAX_PROMPT_CHARS = 10_000
+PODCAST_GENERATION_MAX_DURATION_SECONDS = 360
+PODCAST_GENERATION_MAX_SEPARATION_TOTAL_SECONDS = 2_160
 PODCAST_GENERATION_DEFAULT_DURATION_SECONDS = 60
-PODCAST_GENERATION_MAX_REFERENCE_AUDIO_BYTES = 10 * 1024 * 1024
+PODCAST_GENERATION_MAX_REFERENCE_AUDIO_BYTES = 15 * 1024 * 1024
 PODCAST_GENERATION_MAX_AUDIO_BYTES = MAX_FILE_BYTES
 PODCAST_GENERATION_MAX_VIDEO_BYTES = MAX_VIDEO_FILE_BYTES
-PODCAST_GENERATION_TIMEOUT_SECONDS = 300.0
+PODCAST_GENERATION_TIMEOUT_SECONDS = 1_200.0
 PODCAST_GENERATION_FONT_PATH = Path(__file__).resolve().parent / "data" / "fonts" / "NotoSansSC[wght].ttf"
-PodcastOutput = Literal["audio", "video", "both"]
+PodcastMode = Literal["text_to_audio", "reference_to_audio", "audio_separation", "video_dubbing"]
+PodcastLocalVideo = Literal["none", "cover_waveform"]
 PodcastAspectRatio = Literal["9:16", "16:9"]
+PodcastAudioFormat = Literal["mp3", "wav", "pcm", "ogg_opus"]
+PodcastSampleRate = Literal[8_000, 16_000, 24_000, 32_000, 44_100, 48_000]
+
+logger = logging.getLogger(__name__)
+
+
+def _audio_format_extension(output_format: PodcastAudioFormat) -> str:
+    return {"mp3": ".mp3", "wav": ".wav", "pcm": ".pcm", "ogg_opus": ".ogg"}[output_format]
 
 
 class PodcastGenerationInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    prompt: str = Field(min_length=1, max_length=PODCAST_GENERATION_MAX_PROMPT_CHARS)
-    output: PodcastOutput = Field(default="audio")
+    mode: PodcastMode = "text_to_audio"
+    prompt: str | None = Field(default=None, max_length=PODCAST_GENERATION_MAX_PROMPT_CHARS)
     title: str | None = Field(default=None, max_length=120)
     target_duration_seconds: int | None = Field(
         default=None,
         ge=5,
         le=PODCAST_GENERATION_MAX_DURATION_SECONDS,
-        description="Target podcast duration. Defaults to 60 seconds. Each provider request is limited to 240 seconds.",
+        description="Target generated audio duration, up to 360 seconds.",
     )
     aspect_ratio: PodcastAspectRatio = Field(default="9:16")
-    reference_audios: list[str] = Field(default_factory=list, max_length=3)
+    reference_audios: list[str] = Field(
+        default_factory=list,
+        max_length=6,
+        description="Audio attachment IDs, project-relative paths, HTTP(S) URLs, speaker:// IDs, file:// IDs, or absolute local paths in Desktop Runtime.",
+    )
+    reference_image: str | None = Field(
+        default=None,
+        max_length=2_000,
+        description="Image attachment ID, project-relative path, or absolute local path in Desktop Runtime.",
+    )
+    reference_video_url: str | None = Field(
+        default=None,
+        max_length=4_000,
+        description="HTTP(S) URL or TOS URI for a Seed-Audio reference video.",
+    )
+    reference_video: str | None = Field(
+        default=None,
+        max_length=2_000,
+        description="Video attachment ID, project-relative path, or absolute local path in Desktop Runtime.",
+    )
+    source_audio: str | None = Field(
+        default=None,
+        max_length=2_000,
+        description="Audio attachment ID, project-relative path, HTTP(S) audio URL, or absolute local path in Desktop Runtime.",
+    )
+    source_video_url: str | None = Field(
+        default=None,
+        max_length=4_000,
+        description="HTTP(S) URL or TOS URI for a video to dub.",
+    )
+    source_video: str | None = Field(
+        default=None,
+        max_length=2_000,
+        description="Video attachment ID, project-relative path, or absolute local path in Desktop Runtime.",
+    )
+    target_language: str | None = Field(default=None, max_length=32)
+    custom_subtitle_url: str | None = Field(default=None, max_length=4_000)
+    dialogue_enhancement: Literal["off", "low", "medium", "high"] = "off"
+    include_subtitles: bool = True
+    include_video: bool | None = None
+    local_video: PodcastLocalVideo = "none"
     cover_image: str | None = Field(
         default=None,
         max_length=2_000,
-        description="Optional attachment ID, project-relative image path, or explicitly provided local image path for video output.",
+        description="Optional cover image attachment ID or local path for the separate cover-waveform MP4 output. Desktop Runtime accepts absolute paths.",
+    )
+    speech_rate: int = Field(default=0, ge=-50, le=100)
+    loudness_rate: int = Field(default=0, ge=-50, le=100)
+    pitch_rate: int = Field(default=0, ge=-12, le=12)
+    output_format: PodcastAudioFormat = Field(
+        default="mp3",
+        description="Audio output format. MP3 is the default. PCM is raw audio data.",
+    )
+    sample_rate: PodcastSampleRate | None = Field(
+        default=None,
+        description="Audio sample rate. Defaults to 44100 Hz, or 48000 Hz for OGG Opus.",
     )
 
     @field_validator("prompt")
     @classmethod
-    def normalize_prompt(cls, value: str) -> str:
-        normalized = value.strip()
-        if not normalized:
-            raise ValueError("A non-empty podcast prompt is required")
-        return normalized
+    def normalize_prompt(cls, value: str | None) -> str | None:
+        normalized = value.strip() if value else None
+        return normalized or None
 
     @field_validator("title")
     @classmethod
@@ -90,11 +158,73 @@ class PodcastGenerationInput(BaseModel):
             raise ValueError("Reference audios must not contain duplicates")
         return normalized
 
+    @field_validator("reference_image", "reference_video_url", "reference_video", "source_audio", "source_video_url", "source_video", "target_language", "custom_subtitle_url")
+    @classmethod
+    def normalize_optional_text(cls, value: str | None) -> str | None:
+        normalized = value.strip() if value else None
+        return normalized or None
+
     @field_validator("cover_image")
     @classmethod
     def normalize_cover_image(cls, value: str | None) -> str | None:
         normalized = value.strip() if value else None
         return normalized or None
+
+    @model_validator(mode="after")
+    def validate_mode_inputs(self) -> "PodcastGenerationInput":
+        if self.reference_video and self.reference_video_url:
+            raise ValueError("Use either reference_video or reference_video_url, not both")
+        if self.source_video and self.source_video_url:
+            raise ValueError("Use either source_video or source_video_url, not both")
+        has_reference_video = bool(self.reference_video or self.reference_video_url)
+        has_references = bool(self.reference_audios or self.reference_image or has_reference_video)
+        if self.mode in {"text_to_audio", "reference_to_audio", "audio_separation"} and not self.prompt:
+            raise ValueError("This audio-generation mode requires a prompt with the spoken dialogue")
+        if self.mode == "text_to_audio" and has_references:
+            raise ValueError("Text-to-audio does not accept reference media. Choose reference_to_audio")
+        if self.mode == "reference_to_audio":
+            if not has_references:
+                raise ValueError("Reference-to-audio requires at least one reference image, video, or audio")
+            if self.reference_image and (has_reference_video or self.reference_audios):
+                raise ValueError("A reference image cannot be combined with reference audio or video")
+        if self.mode == "audio_separation" and (has_references or not self.source_audio):
+            raise ValueError("Audio separation requires source_audio and does not accept reference media")
+        if self.mode == "video_dubbing":
+            if not (self.source_video or self.source_video_url) or not self.target_language:
+                raise ValueError("Video dubbing requires source_video or source_video_url and target_language")
+            if self.prompt or has_references or self.source_audio:
+                raise ValueError("Video dubbing uses the source video and dubbing settings, not a generation prompt or reference media")
+        elif self.source_video or self.source_video_url or self.target_language or self.custom_subtitle_url:
+            raise ValueError("Source video, target language, and custom subtitles are only valid for video dubbing")
+        if self.mode != "reference_to_audio" and has_references:
+            raise ValueError("Reference media is only valid in reference_to_audio mode")
+        if self.mode != "audio_separation" and self.source_audio:
+            raise ValueError("source_audio is only valid in audio_separation mode")
+        if self.local_video == "cover_waveform" and self.mode not in {"text_to_audio", "reference_to_audio"}:
+            raise ValueError("Cover-waveform video is only available for generated podcast audio")
+        if self.cover_image and self.local_video != "cover_waveform":
+            raise ValueError("cover_image is only used with local_video=cover_waveform")
+        if self.custom_subtitle_url and self.mode != "video_dubbing":
+            raise ValueError("Custom subtitles are only valid for video dubbing")
+        if self.mode in {"audio_separation", "video_dubbing"} and any(
+            (self.speech_rate, self.loudness_rate, self.pitch_rate)
+        ):
+            raise ValueError("Speech rate, loudness, and pitch controls are only valid for audio-generation modes")
+        if self.output_format == "ogg_opus" and self.sample_rate not in {None, 48_000}:
+            raise ValueError("OGG Opus output requires a 48000 Hz sample rate")
+        if self.local_video == "cover_waveform" and self.output_format == "pcm":
+            raise ValueError("Cover-waveform video requires a playable audio format, not raw PCM")
+        for label, value in (
+            ("reference video", self.reference_video_url),
+            ("source video", self.source_video_url),
+            ("custom subtitle", self.custom_subtitle_url),
+        ):
+            if value:
+                parsed = urlsplit(value)
+                allowed_schemes = {"http", "https", "tos"} if "video" in label or label == "custom subtitle" else {"http", "https"}
+                if parsed.scheme not in allowed_schemes or not parsed.netloc or parsed.username or parsed.password:
+                    raise ValueError(f"{label.capitalize()} must be an HTTP(S) URL or TOS URI")
+        return self
 
 
 class PodcastGenerationError(RuntimeError):
@@ -105,13 +235,50 @@ class PodcastGenerationError(RuntimeError):
 
 @dataclass(frozen=True)
 class ReferenceAudio:
+    content: bytes | None
+    media_type: str | None
+    source_url: str | None = None
+
+
+@dataclass(frozen=True)
+class LocalVideo:
+    content: bytes | None
+    filename: str
+    media_type: str = "video/mp4"
+    path: Path | None = None
+
+    @property
+    def size(self) -> int:
+        if self.content is not None:
+            return len(self.content)
+        return self.path.stat().st_size if self.path is not None else 0
+
+
+@dataclass(frozen=True)
+class GeneratedArtifact:
+    kind: Literal["audio", "video", "subtitle"]
     content: bytes
+    filename: str
     media_type: str
+    duration_ms: int | None = None
+    track_type: str | None = None
+    description: str | None = None
+
+
+@dataclass(frozen=True)
+class ProviderArtifact:
+    kind: Literal["audio", "video", "subtitle"]
+    filename: str
+    url: str | None = None
+    content: bytes | None = None
+    track_type: str | None = None
+    description: str | None = None
+    duration_ms: int | None = None
 
 
 @dataclass(frozen=True)
 class GeneratedPodcast:
-    content: bytes
+    artifacts: tuple[GeneratedArtifact, ...]
     duration_ms: int
     request_id: str | None
 
@@ -122,7 +289,7 @@ def validate_podcast_generation_base_url(base_url: str) -> str:
         parsed = urlsplit(base)
         port = parsed.port
     except ValueError as exc:
-        raise ValueError("The Qwen Cloud podcast endpoint must be a valid absolute HTTP(S) URL.") from exc
+        raise ValueError("The podcast endpoint must be a valid absolute HTTP(S) URL.") from exc
     if (
         parsed.scheme not in {"http", "https"}
         or not parsed.hostname
@@ -131,7 +298,7 @@ def validate_podcast_generation_base_url(base_url: str) -> str:
         or parsed.query
         or parsed.fragment
     ):
-        raise ValueError("The Qwen Cloud podcast endpoint must be a valid absolute HTTP(S) URL.")
+        raise ValueError("The podcast endpoint must be a valid absolute HTTP(S) URL.")
     hostname = parsed.hostname.rstrip(".").casefold()
     loopback = hostname == "localhost"
     try:
@@ -139,9 +306,9 @@ def validate_podcast_generation_base_url(base_url: str) -> str:
     except ValueError:
         pass
     if parsed.scheme != "https" and not (parsed.scheme == "http" and loopback):
-        raise ValueError("The Qwen Cloud podcast API endpoint must use HTTPS. HTTP is allowed only for localhost development endpoints.")
+        raise ValueError("The podcast API endpoint must use HTTPS. HTTP is allowed only for localhost development endpoints.")
     if port is not None and not 1 <= port <= 65535:
-        raise ValueError("The Qwen Cloud podcast endpoint has an invalid port.")
+        raise ValueError("The podcast endpoint has an invalid port.")
     return base
 
 
@@ -150,37 +317,118 @@ def podcast_generation_endpoint(base_url: str) -> str:
         base = validate_podcast_generation_base_url(base_url)
     except ValueError as exc:
         raise PodcastGenerationError("invalid_configuration", str(exc)) from exc
-    if base.endswith(PODCAST_GENERATION_ENDPOINT_PATH):
+    endpoint_path = VOLCENGINE_PODCAST_ENDPOINT_PATH
+    if base.endswith(endpoint_path):
         return base
-    return base + PODCAST_GENERATION_ENDPOINT_PATH
+    if base.endswith("/api/v3"):
+        return base + "/contents/generations"
+    return base + endpoint_path
+
+
+def podcast_files_endpoint(base_url: str) -> str:
+    generation_endpoint = podcast_generation_endpoint(base_url)
+    return generation_endpoint.removesuffix("/contents/generations") + "/files"
 
 
 def podcast_generation_request(
     *,
     model: str,
-    prompt: str,
+    request: PodcastGenerationInput,
     reference_audios: tuple[ReferenceAudio, ...] = (),
+    reference_image: ReferenceImage | None = None,
+    source_audio: ReferenceAudio | None = None,
 ) -> dict[str, Any]:
-    references = [
-        {
-            "audio_data": f"data:{audio.media_type};base64,{base64.b64encode(audio.content).decode('ascii')}"
+    content: list[dict[str, Any]] = []
+    if request.mode == "video_dubbing":
+        if request.source_video:
+            raise PodcastGenerationError("local_video_not_uploaded", "The local dubbing video must be uploaded to TOS before building the provider request.")
+        assert request.source_video_url is not None
+        content.append({
+            "type": "video_url",
+            "video_url": {"url": request.source_video_url},
+            "role": "dubbing_video",
+        })
+    else:
+        assert request.prompt is not None
+        content.append({"type": "text", "text": request.prompt})
+        if request.mode == "audio_separation":
+            if source_audio is None:
+                raise PodcastGenerationError("invalid_reference_audio", "The source audio could not be read.")
+            content.append(_reference_audio_content(source_audio, role="separate_audio"))
+        elif request.mode == "reference_to_audio":
+            if request.reference_video:
+                raise PodcastGenerationError("local_video_not_uploaded", "The local reference video must be uploaded to TOS before building the provider request.")
+            if reference_image is not None:
+                content.append({
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{reference_image.media_type};base64,{base64.b64encode(reference_image.content).decode('ascii')}"},
+                    "role": "reference_image",
+                })
+            if request.reference_video_url:
+                content.append({
+                    "type": "video_url",
+                    "video_url": {"url": request.reference_video_url},
+                    "role": "reference_video",
+                })
+            content.extend(_reference_audio_content(audio) for audio in reference_audios)
+
+    body: dict[str, Any] = {
+        "model": model,
+        "content": content,
+        "output_format": request.output_format,
+        "audio_config": {
+            "sample_rate": request.sample_rate or (48_000 if request.output_format == "ogg_opus" else 44_100),
+        },
+        "watermark": True,
+    }
+    if request.mode in {"text_to_audio", "reference_to_audio"}:
+        body["audio_config"].update({
+            "speech_rate": request.speech_rate,
+            "loudness_rate": request.loudness_rate,
+            "pitch_rate": request.pitch_rate,
+        })
+    include: list[str] = []
+    if request.mode in {"text_to_audio", "reference_to_audio"} and request.include_subtitles:
+        include.extend(("subtitles.srt", "subtitles.jsonl"))
+    if request.mode == "video_dubbing":
+        if request.include_video is not False:
+            include.append("video_url")
+        if request.include_subtitles:
+            include.extend(("subtitles.srt", "subtitles.jsonl", "subtitles_source.srt", "subtitles_source.jsonl"))
+        body["dubbing_config"] = {
+            "target_language": request.target_language,
+            "dialogue_enhancement": request.dialogue_enhancement,
         }
-        for audio in reference_audios
-    ]
-    request_input: dict[str, Any] = {"text_prompt": prompt, "format": "mp3"}
-    if references:
-        request_input["references"] = references
-    return {"model": model, "input": request_input}
+        if request.custom_subtitle_url:
+            body["dubbing_config"]["custom_subtitle"] = {
+                "format": "srt",
+                "url": request.custom_subtitle_url,
+            }
+    if request.mode == "reference_to_audio" and request.reference_video_url and request.include_video:
+        include.append("video_url")
+    if include:
+        body["include"] = list(dict.fromkeys(include))
+    return body
+
+
+def _reference_audio_content(audio: ReferenceAudio, *, role: str = "reference_audio") -> dict[str, Any]:
+    if audio.source_url:
+        url = audio.source_url
+    elif audio.content is not None and audio.media_type:
+        url = f"data:{audio.media_type};base64,{base64.b64encode(audio.content).decode('ascii')}"
+    else:
+        raise PodcastGenerationError("invalid_reference_audio", "A reference audio source could not be read.")
+    return {"type": "audio_url", "audio_url": {"url": url}, "role": role}
 
 
 def _safe_podcast_audio_url(value: Any) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise PodcastGenerationError("invalid_response", "Qwen Cloud returned no podcast audio URL.")
+        raise PodcastGenerationError("invalid_response", "The provider returned no podcast audio URL.")
     parsed = urlsplit(value.strip())
     try:
         port = parsed.port
     except ValueError as exc:
-        raise PodcastGenerationError("invalid_response", "Qwen Cloud returned an invalid audio URL.") from exc
+        raise PodcastGenerationError("invalid_response", "The provider returned an invalid audio URL.") from exc
     if (
         parsed.scheme not in {"http", "https"}
         or not parsed.hostname
@@ -188,82 +436,202 @@ def _safe_podcast_audio_url(value: Any) -> str:
         or parsed.password is not None
         or parsed.fragment
     ):
-        raise PodcastGenerationError("invalid_response", "Qwen Cloud returned an unsafe audio URL.")
+        raise PodcastGenerationError("invalid_response", "The provider returned an unsafe audio URL.")
     hostname = parsed.hostname.rstrip(".").casefold()
-    trusted_suffixes = ("alcasset.com", "aliyuncs.com")
+    trusted_suffixes = ("volcengine.com", "volces.com", "byteimg.com", "bytedance.net")
     if not any(hostname == suffix or hostname.endswith(f".{suffix}") for suffix in trusted_suffixes):
-        raise PodcastGenerationError("invalid_response", "Qwen Cloud returned an audio URL outside its trusted download domains.")
+        raise PodcastGenerationError("invalid_response", "The provider returned an audio URL outside its trusted download domains.")
     expected_port = 443 if parsed.scheme == "https" else 80
     if port not in {None, expected_port}:
-        raise PodcastGenerationError("invalid_response", "Qwen Cloud returned an audio URL with an unsafe port.")
-    # Qwen Cloud may return signed HTTP media URLs. The URL is restricted to
-    # provider-owned storage domains, has no redirects, and carries no API key.
+        raise PodcastGenerationError("invalid_response", "The provider returned an audio URL with an unsafe port.")
+    # Signed media URLs stay on provider-owned storage domains and carry no API key.
     try:
         addresses = {
             ipaddress.ip_address(info[4][0])
             for info in socket.getaddrinfo(hostname, port or expected_port, type=socket.SOCK_STREAM)
         }
     except (OSError, ValueError) as exc:
-        raise PodcastGenerationError("invalid_response", "Qwen Cloud audio URL could not be resolved safely.") from exc
+        raise PodcastGenerationError("invalid_response", "The provider audio URL could not be resolved safely.") from exc
     if not addresses or any(not address.is_global for address in addresses):
-        raise PodcastGenerationError("invalid_response", "Qwen Cloud audio URL resolves to a non-public network address.")
+        raise PodcastGenerationError("invalid_response", "The provider audio URL resolves to a non-public network address.")
     return value.strip()
 
 
-def _read_audio_result(payload: Any) -> tuple[str, int, str | None]:
+def _volcengine_response_field_summary(payload: dict[str, Any]) -> str:
+    summary = [f"top-level={','.join(sorted(str(key) for key in payload)[:12]) or '(empty)'}"]
+    for key in ("data", "content", "output", "result", "choices"):
+        value = payload.get(key)
+        if isinstance(value, list):
+            item_types = [str(item.get("type") or "object") for item in value if isinstance(item, dict)]
+            summary.append(f"{key}=[{','.join(item_types[:5]) or 'items'}]")
+        elif isinstance(value, dict):
+            summary.append(f"{key}={','.join(sorted(str(item) for item in value)[:10]) or '(empty)'}")
+    return "; ".join(summary)
+
+
+def _provider_artifact_from_value(
+    value: Any,
+    *,
+    kind: Literal["audio", "video", "subtitle"],
+    filename: str,
+    track_type: str | None = None,
+    description: str | None = None,
+) -> ProviderArtifact | None:
+    if isinstance(value, str):
+        if value.startswith(("https://", "http://")):
+            return ProviderArtifact(kind, filename, url=value, track_type=track_type, description=description)
+        if kind == "subtitle":
+            return ProviderArtifact(kind, filename, content=value.encode("utf-8"), description=description)
+        return None
+    if not isinstance(value, dict):
+        return None
+    url = value.get("url") or value.get("audio_url") or value.get("video_url") or value.get("download_url")
+    if isinstance(url, str) and url:
+        actual_name = value.get("filename") or value.get("name") or Path(urlsplit(url).path).name or filename
+        actual_type = value.get("type") or track_type
+        duration_ms = value.get("duration_ms")
+        if not isinstance(duration_ms, (int, float)) or isinstance(duration_ms, bool) or duration_ms <= 0:
+            duration_seconds = value.get("duration")
+            duration_ms = math.ceil(float(duration_seconds) * 1000) if isinstance(duration_seconds, (int, float)) and not isinstance(duration_seconds, bool) and duration_seconds > 0 else None
+        return ProviderArtifact(
+            kind,
+            Path(str(actual_name)).name,
+            url=url,
+            track_type=str(actual_type) if actual_type else None,
+            description=str(value.get("description") or description) if value.get("description") or description else None,
+            duration_ms=int(duration_ms) if duration_ms is not None else None,
+        )
+    encoded = value.get("data") or value.get("b64_json") or value.get("audio_data")
+    if isinstance(encoded, str):
+        if encoded.startswith("data:") and "," in encoded:
+            encoded = encoded.split(",", 1)[1]
+        try:
+            content = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise PodcastGenerationError("invalid_response", "Volcengine returned invalid encoded artifact data.") from exc
+        return ProviderArtifact(kind, filename, content=content, track_type=track_type, description=description)
+    text = value.get("text")
+    if kind == "subtitle" and isinstance(text, str):
+        return ProviderArtifact(kind, filename, content=text.encode("utf-8"), description=description)
+    return None
+
+
+def _read_volcengine_audio_result(
+    payload: Any,
+    *,
+    output_format: PodcastAudioFormat = "mp3",
+) -> tuple[tuple[ProviderArtifact, ...], int | None, str | None]:
     if not isinstance(payload, dict):
-        raise PodcastGenerationError("invalid_response", "Qwen Cloud returned an invalid podcast response.")
+        raise PodcastGenerationError("invalid_response", "Volcengine returned an invalid podcast response.")
     error = payload.get("error")
     if isinstance(error, dict):
         message = error.get("message") or error.get("code")
-        raise PodcastGenerationError("provider_error", str(message or "Qwen Cloud podcast generation failed.")[:500])
-    output = payload.get("output")
-    audio = output.get("audio") if isinstance(output, dict) else None
-    url = audio.get("url") if isinstance(audio, dict) else None
-    if not isinstance(url, str) or not url:
-        message = payload.get("message") or payload.get("code")
-        if isinstance(message, str) and message.strip():
-            raise PodcastGenerationError("provider_error", message.strip()[:500])
-        raise PodcastGenerationError("invalid_response", "Qwen Cloud returned no podcast audio URL.")
-    duration = audio.get("duration") if isinstance(audio, dict) else None
-    if not isinstance(duration, (int, float)) or isinstance(duration, bool) or not math.isfinite(duration) or duration <= 0:
-        usage = payload.get("usage")
-        duration = usage.get("duration") if isinstance(usage, dict) else None
-    if not isinstance(duration, (int, float)) or isinstance(duration, bool) or not math.isfinite(duration) or duration <= 0:
-        raise PodcastGenerationError("invalid_response", "Qwen Cloud returned no valid podcast duration.")
-    request_id = payload.get("request_id")
-    return url, math.ceil(float(duration) * 1000), request_id if isinstance(request_id, str) else None
+        raise PodcastGenerationError("provider_error", str(message or "Volcengine podcast generation failed.")[:500])
+
+    content = payload.get("content")
+    if not isinstance(content, dict):
+        raise PodcastGenerationError(
+            "invalid_response",
+            "Volcengine returned no content object. Response fields: " + _volcengine_response_field_summary(payload),
+        )
+    artifacts: list[ProviderArtifact] = []
+    audios = content.get("audios")
+    audio_items = audios if isinstance(audios, list) else [audios] if audios is not None else []
+    for index, item in enumerate(audio_items, start=1):
+        if isinstance(item, dict) and "audio" in item and isinstance(item["audio"], dict):
+            item = {**item["audio"], **{key: value for key, value in item.items() if key != "audio"}}
+        kind = "audio"
+        track_type = item.get("type") if isinstance(item, dict) else None
+        audio_suffix = _audio_format_extension(output_format)
+        filename = f"audio-{index}{audio_suffix}" if len(audio_items) > 1 else f"audio{audio_suffix}"
+        artifact = _provider_artifact_from_value(item, kind=kind, filename=filename, track_type=str(track_type) if track_type else None, description=item.get("description") if isinstance(item, dict) else None)
+        if artifact:
+            artifacts.append(artifact)
+    if sum(artifact.kind == "audio" for artifact in artifacts) > 6:
+        raise PodcastGenerationError("invalid_response", "Volcengine returned more than six audio tracks.")
+
+    video = content.get("video_url") or content.get("video")
+    video_artifact = _provider_artifact_from_value(video, kind="video", filename="video.mp4")
+    if video_artifact:
+        artifacts.append(video_artifact)
+
+    subtitles = content.get("subtitles")
+    if isinstance(subtitles, dict):
+        for key, filename in (
+            ("srt", "subtitles.srt"),
+            ("jsonl", "subtitles.jsonl"),
+            ("subtitles.srt", "subtitles.srt"),
+            ("subtitles.jsonl", "subtitles.jsonl"),
+            ("subtitles_source.srt", "subtitles_source.srt"),
+            ("subtitles_source.jsonl", "subtitles_source.jsonl"),
+        ):
+            artifact = _provider_artifact_from_value(subtitles.get(key), kind="subtitle", filename=filename)
+            if artifact:
+                artifacts.append(artifact)
+    for key, filename in (("subtitles.srt", "subtitles.srt"), ("subtitles.jsonl", "subtitles.jsonl"), ("subtitles_source.srt", "subtitles_source.srt"), ("subtitles_source.jsonl", "subtitles_source.jsonl")):
+        artifact = _provider_artifact_from_value(content.get(key), kind="subtitle", filename=filename)
+        if artifact:
+            artifacts.append(artifact)
+
+    if not artifacts:
+        raise PodcastGenerationError(
+            "invalid_response",
+            "Volcengine returned no audio, video, or subtitle artifacts. Response fields: "
+            + _volcengine_response_field_summary(payload),
+        )
+    usage = payload.get("usage")
+    duration = usage.get("duration_ms") if isinstance(usage, dict) else None
+    if not isinstance(duration, (int, float)) or isinstance(duration, bool) or duration <= 0:
+        duration = content.get("duration_ms")
+    if not isinstance(duration, (int, float)) or isinstance(duration, bool) or duration <= 0:
+        duration = None
+    request_id = payload.get("id") or payload.get("request_id")
+    return (
+        tuple(artifacts),
+        int(duration) if duration is not None else None,
+        request_id if isinstance(request_id, str) else None,
+    )
 
 
-def _download_podcast_audio(client: httpx.Client, url: str) -> bytes:
+def _download_provider_artifact(client: httpx.Client, url: str) -> bytes:
     safe_url = _safe_podcast_audio_url(url)
     content = bytearray()
     try:
         with client.stream("GET", safe_url, follow_redirects=False) as response:
             if response.is_error:
-                raise PodcastGenerationError("audio_download_failed", "Qwen Cloud podcast audio could not be downloaded.")
+                raise PodcastGenerationError("artifact_download_failed", "Volcengine returned an artifact URL that could not be downloaded.")
             for chunk in response.iter_bytes(chunk_size=1024 * 1024):
-                if len(content) + len(chunk) > PODCAST_GENERATION_MAX_AUDIO_BYTES:
-                    raise PodcastGenerationError("audio_too_large", "The generated podcast audio exceeds the 100 MiB project file limit.")
+                if len(content) + len(chunk) > PODCAST_GENERATION_MAX_VIDEO_BYTES:
+                    raise PodcastGenerationError("artifact_too_large", "A generated artifact exceeds the 500 MiB project file limit.")
                 content.extend(chunk)
     except httpx.TimeoutException as exc:
-        raise PodcastGenerationError("provider_timeout", "Downloading the Qwen Cloud podcast audio timed out.") from exc
+        raise PodcastGenerationError("provider_timeout", "Downloading a Volcengine generation artifact timed out.") from exc
     except httpx.HTTPError as exc:
-        raise PodcastGenerationError("provider_unavailable", "Could not download the Qwen Cloud podcast audio.") from exc
+        raise PodcastGenerationError("provider_unavailable", "Could not download a Volcengine generation artifact.") from exc
     return bytes(content)
 
 
-def _validate_podcast_audio(content: bytes, duration_ms: int) -> None:
-    if duration_ms > PODCAST_GENERATION_MAX_DURATION_SECONDS * 1000:
-        raise PodcastGenerationError("unsupported_duration", "Qwen Cloud podcast audio exceeded the 240-second limit.")
+def _validate_podcast_audio(
+    content: bytes,
+    duration_ms: int | None,
+    *,
+    suffix: str = ".mp3",
+    provider_name: str = "Volcengine",
+) -> None:
+    if duration_ms is not None and duration_ms > PODCAST_GENERATION_MAX_DURATION_SECONDS * 1000:
+        raise PodcastGenerationError("unsupported_duration", f"{provider_name} audio exceeded the 360-second per-track limit.")
+    if suffix == ".pcm":
+        if not content or len(content) % 2:
+            raise PodcastGenerationError("invalid_audio", f"{provider_name} returned invalid raw PCM audio data.")
+        return
     temporary_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile("wb", suffix=".mp3", delete=False) as temp_file:
+        with tempfile.NamedTemporaryFile("wb", suffix=suffix, delete=False) as temp_file:
             temporary_path = Path(temp_file.name)
             temp_file.write(content)
-        validate_audio_video(temporary_path, "podcast.mp3")
+        validate_audio_video(temporary_path, f"podcast{suffix}")
     except InvalidFile as exc:
-        raise PodcastGenerationError("invalid_audio", f"Qwen Cloud returned unreadable podcast audio: {exc}") from exc
+        raise PodcastGenerationError("invalid_audio", f"{provider_name} returned unreadable podcast audio: {exc}") from exc
     finally:
         if temporary_path is not None:
             try:
@@ -272,51 +640,154 @@ def _validate_podcast_audio(content: bytes, duration_ms: int) -> None:
                 pass
 
 
-class QwenCloudPodcastProvider:
+class VolcenginePodcastProvider:
     def generate(
         self,
         *,
         profile: dict[str, Any],
         api_key: str,
-        prompt: str,
+        request: PodcastGenerationInput,
         reference_audios: tuple[ReferenceAudio, ...] = (),
+        reference_image: ReferenceImage | None = None,
+        source_audio: ReferenceAudio | None = None,
+        local_video: LocalVideo | None = None,
         cancel_event: Any = None,
     ) -> GeneratedPodcast:
         if cancel_event is not None and cancel_event.is_set():
             raise PodcastGenerationError("generation_cancelled", "Podcast generation was canceled.")
         endpoint = podcast_generation_endpoint(profile["base_url"])
-        request_body = podcast_generation_request(
-            model=profile["model"], prompt=prompt, reference_audios=reference_audios,
-        )
         try:
             with model_http_client(
                 profile.get("transport_mode", TransportMode.DIRECT.value),
                 profile.get("proxy_url", ""),
                 timeout=httpx.Timeout(PODCAST_GENERATION_TIMEOUT_SECONDS, connect=20.0),
             ) as client:
-                response = client.post(
-                    endpoint,
-                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                    json=request_body,
-                )
-                if response.is_error:
-                    raise PodcastGenerationError("provider_error", _podcast_provider_error(response))
+                uploaded_file_id: str | None = None
+                effective_request = request
+                if local_video is not None:
+                    video_uri, uploaded_file_id = _upload_video_to_tos(
+                        client,
+                        base_url=profile["base_url"],
+                        api_key=api_key,
+                        profile=profile,
+                        video=local_video,
+                        cancel_event=cancel_event,
+                    )
+                    if request.mode == "reference_to_audio":
+                        effective_request = request.model_copy(update={"reference_video_url": video_uri, "reference_video": None})
+                    else:
+                        effective_request = request.model_copy(update={"source_video_url": video_uri, "source_video": None})
                 try:
-                    result_url, duration_ms, request_id = _read_audio_result(response.json())
-                except ValueError as exc:
-                    raise PodcastGenerationError("invalid_response", "Qwen Cloud returned an invalid podcast response.") from exc
-                audio_content = _download_podcast_audio(client, result_url)
+                    request_body = podcast_generation_request(
+                        model=profile["model"],
+                        request=effective_request,
+                        reference_audios=reference_audios,
+                        reference_image=reference_image,
+                        source_audio=source_audio,
+                    )
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise PodcastGenerationError("generation_cancelled", "Podcast generation was canceled.")
+                    response = client.post(
+                        endpoint,
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                        json=request_body,
+                    )
+                finally:
+                    if uploaded_file_id:
+                        _delete_uploaded_video(client, base_url=profile["base_url"], api_key=api_key, file_id=uploaded_file_id)
+                if response.is_error:
+                    raise PodcastGenerationError("provider_error", _podcast_provider_error(response, provider="Volcengine"))
+                content_type = str(getattr(response, "headers", {}).get("content-type", "")).lower()
+                response_content = getattr(response, "content", b"") or b""
+                if content_type.startswith("audio/") or _is_wav_audio(response_content):
+                    audio_format = "wav" if _is_wav_audio(response_content) else _audio_format_from_content_type(content_type, request.output_format)
+                    audio_suffix = _audio_format_extension(audio_format)
+                    artifacts = [ProviderArtifact("audio", f"audio{audio_suffix}", content=response_content)]
+                    duration_ms = None
+                    request_id = None
+                else:
+                    try:
+                        artifacts, duration_ms, request_id = _read_volcengine_audio_result(
+                            response.json(),
+                            output_format=request.output_format,
+                        )
+                    except ValueError as exc:
+                        raise PodcastGenerationError("invalid_response", "Volcengine returned an invalid podcast response.") from exc
+                downloaded: list[GeneratedArtifact] = []
+                audio_durations: list[int] = []
+                for artifact in artifacts:
+                    content = artifact.content
+                    if content is None and artifact.url:
+                        content = _download_provider_artifact(client, artifact.url)
+                    if content is None:
+                        raise PodcastGenerationError("invalid_response", f"Volcengine returned an empty {artifact.kind} artifact.")
+                    suffix = Path(artifact.filename).suffix.casefold()
+                    if artifact.kind == "audio":
+                        suffix = suffix if suffix in {".wav", ".mp3", ".pcm", ".ogg", ".oga", ".opus"} else _audio_format_extension(request.output_format)
+                        if len(content) > PODCAST_GENERATION_MAX_AUDIO_BYTES:
+                            raise PodcastGenerationError("audio_too_large", "Generated audio exceeds the 100 MiB project file limit.")
+                        audio_artifact_count = sum(item.kind == "audio" for item in artifacts)
+                        duration = artifact.duration_ms or (duration_ms if audio_artifact_count == 1 else None)
+                        if duration is None and suffix != ".pcm":
+                            duration = _probe_podcast_audio_duration(content, suffix)
+                        _validate_podcast_audio(content, duration, suffix=suffix)
+                        if duration is not None:
+                            audio_durations.append(duration)
+                        media_type = {
+                            ".wav": "audio/wav", ".mp3": "audio/mpeg", ".pcm": "audio/pcm",
+                            ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/opus",
+                        }[suffix]
+                    elif artifact.kind == "video":
+                        suffix = suffix if suffix in {".mp4", ".mov"} else ".mp4"
+                        if len(content) > PODCAST_GENERATION_MAX_VIDEO_BYTES:
+                            raise PodcastGenerationError("video_too_large", "Generated video exceeds the 500 MiB project file limit.")
+                        temporary_video: Path | None = None
+                        try:
+                            with tempfile.NamedTemporaryFile("wb", suffix=suffix, delete=False) as temp_file:
+                                temporary_video = Path(temp_file.name)
+                                temp_file.write(content)
+                            validate_audio_video(temporary_video, artifact.filename)
+                        except InvalidFile as exc:
+                            raise PodcastGenerationError("invalid_video", f"Volcengine returned an unreadable video: {exc}") from exc
+                        finally:
+                            if temporary_video is not None:
+                                temporary_video.unlink(missing_ok=True)
+                        media_type = "video/mp4" if suffix == ".mp4" else "video/quicktime"
+                    else:
+                        suffix = suffix if suffix in {".srt", ".jsonl"} else ".txt"
+                        if len(content) > 10 * 1024 * 1024:
+                            raise PodcastGenerationError("subtitle_too_large", "A subtitle artifact exceeds the 10 MiB limit.")
+                        media_type = "application/x-subrip" if suffix == ".srt" else "application/jsonl" if suffix == ".jsonl" else "text/plain"
+                    downloaded.append(GeneratedArtifact(
+                        kind=artifact.kind,
+                        content=content,
+                        filename=Path(artifact.filename).stem + suffix,
+                        media_type=media_type,
+                        duration_ms=duration if artifact.kind == "audio" else None,
+                        track_type=artifact.track_type,
+                        description=artifact.description,
+                    ))
+                if not duration_ms and audio_durations:
+                    duration_ms = sum(audio_durations)
         except PodcastGenerationError:
             raise
         except httpx.TimeoutException as exc:
-            raise PodcastGenerationError("provider_timeout", "Qwen Cloud podcast generation timed out.") from exc
+            raise PodcastGenerationError("provider_timeout", "Volcengine podcast generation timed out.") from exc
         except httpx.HTTPError as exc:
-            raise PodcastGenerationError("provider_unavailable", "Could not connect to Qwen Cloud podcast generation.") from exc
-        _validate_podcast_audio(audio_content, duration_ms)
-        return GeneratedPodcast(audio_content, duration_ms, request_id)
+            raise PodcastGenerationError("provider_unavailable", "Could not connect to Volcengine podcast generation.") from exc
+        if duration_ms is None or duration_ms <= 0:
+            raise PodcastGenerationError("invalid_response", "Volcengine returned no measurable audio duration.")
+        max_total_duration_ms = (
+            PODCAST_GENERATION_MAX_SEPARATION_TOTAL_SECONDS * 1000
+            if request.mode == "audio_separation"
+            else PODCAST_GENERATION_MAX_DURATION_SECONDS * 1000
+        )
+        if duration_ms > max_total_duration_ms:
+            raise PodcastGenerationError("unsupported_duration", "Generated audio exceeds the supported total duration.")
+        return GeneratedPodcast(tuple(downloaded), duration_ms, request_id)
 
 
-def _podcast_provider_error(response: httpx.Response) -> str:
+def _podcast_provider_error(response: httpx.Response, *, provider: str = "Volcengine") -> str:
     try:
         payload = response.json()
     except ValueError:
@@ -324,7 +795,259 @@ def _podcast_provider_error(response: httpx.Response) -> str:
     message = payload.get("message") if isinstance(payload, dict) else None
     if not isinstance(message, str) and isinstance(payload, dict):
         message = payload.get("code")
-    return message.strip()[:500] if isinstance(message, str) and message.strip() else f"Qwen Cloud podcast generation failed with HTTP {response.status_code}."
+    return message.strip()[:500] if isinstance(message, str) and message.strip() else f"{provider} podcast generation failed with HTTP {response.status_code}."
+
+
+def _probe_podcast_audio_duration(content: bytes, suffix: str) -> int:
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", suffix=suffix, delete=False) as temp_file:
+            temporary_path = Path(temp_file.name)
+            temp_file.write(content)
+        duration_ms = media_duration_milliseconds(temporary_path)
+    except (OSError, InvalidFile, ValueError) as exc:
+        raise PodcastGenerationError("invalid_audio", f"The provider returned unreadable podcast audio: {exc}") from exc
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+    if duration_ms <= 0:
+        raise PodcastGenerationError("invalid_response", "The provider returned no valid podcast duration.")
+    return duration_ms
+
+
+def _resolve_local_video(
+    reference: str,
+    *,
+    project_root: Path,
+    attachments: Any,
+    attachment_service: Any,
+    allow_external_absolute_paths: bool,
+) -> LocalVideo:
+    parsed = urlsplit(reference)
+    if parsed.scheme in {"http", "https", "tos"}:
+        raise PodcastGenerationError(
+            "invalid_local_video",
+            "Pass remote videos through reference_video_url or source_video_url.",
+        )
+    indexed = {
+        str(getattr(attachment, "id", "")): attachment
+        for attachment in attachments or ()
+        if getattr(attachment, "id", None)
+    }
+    attachment = indexed.get(reference)
+    video_path: Path | None = None
+    content: bytes | None = None
+    if attachment is not None:
+        filename = str(getattr(attachment, "original_name", "video.mp4"))
+        if not str(getattr(attachment, "media_type", "")).startswith("video/"):
+            raise PodcastGenerationError("invalid_local_video", "Only video attachments can be used as video input.")
+        if attachment_service is None:
+            raise PodcastGenerationError("video_attachment_unavailable", "The video attachment cannot be read by this tool.")
+        try:
+            storage = getattr(attachment_service, "storage", None)
+            path_for = getattr(storage, "path_for", None)
+            if callable(path_for):
+                video_path = Path(path_for(attachment.storage_key)).resolve(strict=True)
+                if not video_path.is_file():
+                    raise OSError("Video attachment is not a file")
+            else:
+                content = attachment_service.read(attachment.storage_key)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise PodcastGenerationError("video_attachment_unavailable", "The video attachment could not be read.") from exc
+    else:
+        if "://" in reference:
+            raise PodcastGenerationError("invalid_local_video", "Use a video attachment ID, local path, HTTP(S) URL, or TOS URI.")
+        candidate = Path(reference)
+        try:
+            video_path = candidate.resolve(strict=True) if candidate.is_absolute() else (project_root / candidate).resolve(strict=True)
+            if not candidate.is_absolute() or not allow_external_absolute_paths:
+                video_path.relative_to(project_root.resolve())
+            if not video_path.is_file():
+                raise OSError("Video path is not a file")
+            if video_path.stat().st_size > PODCAST_GENERATION_MAX_VIDEO_BYTES:
+                raise PodcastGenerationError("invalid_local_video", "Video inputs must be 500 MiB or smaller.")
+            filename = video_path.name
+        except PodcastGenerationError:
+            raise
+        except (OSError, ValueError) as exc:
+            code = "video_path_outside_project" if candidate.is_absolute() and not allow_external_absolute_paths else "video_file_not_found"
+            message = "Web podcast generation can only read video paths inside the current project." if code == "video_path_outside_project" else "A local video file was not found."
+            raise PodcastGenerationError(code, message) from exc
+    suffix = Path(filename).suffix.casefold()
+    if suffix not in {".mp4", ".mov"} or media_kind_for_name(filename) != "video":
+        raise PodcastGenerationError("invalid_local_video", "Seed-Audio local video input must be MP4 or MOV.")
+    if content is not None and len(content) > PODCAST_GENERATION_MAX_VIDEO_BYTES:
+        raise PodcastGenerationError("invalid_local_video", "Video inputs must be 500 MiB or smaller.")
+    if video_path is not None and video_path.stat().st_size > PODCAST_GENERATION_MAX_VIDEO_BYTES:
+        raise PodcastGenerationError("invalid_local_video", "Video inputs must be 500 MiB or smaller.")
+    temporary_path: Path | None = None
+    try:
+        if video_path is not None:
+            validation_path = video_path
+        else:
+            with tempfile.NamedTemporaryFile("wb", suffix=suffix, delete=False) as temporary_file:
+                temporary_path = Path(temporary_file.name)
+                temporary_file.write(content or b"")
+            validation_path = temporary_path
+        validate_audio_video(validation_path, filename)
+        duration_ms = media_duration_milliseconds(validation_path)
+    except (InvalidFile, OSError, ValueError) as exc:
+        raise PodcastGenerationError("invalid_local_video", f"The local video could not be validated: {exc}") from exc
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+    if duration_ms < 4_000 or duration_ms > PODCAST_GENERATION_MAX_DURATION_SECONDS * 1000:
+        raise PodcastGenerationError("invalid_local_video", "Seed-Audio video inputs must be 4 to 360 seconds long.")
+    media_type = "video/quicktime" if suffix == ".mov" else "video/mp4"
+    return LocalVideo(content=content, filename=Path(filename).name, media_type=media_type, path=video_path)
+
+
+def _upload_video_to_tos(
+    client: httpx.Client,
+    *,
+    base_url: str,
+    api_key: str,
+    profile: dict[str, Any],
+    video: LocalVideo,
+    cancel_event: Any = None,
+) -> tuple[str, str]:
+    bucket = str(profile.get("tos_bucket") or "").strip()
+    prefix = str(profile.get("tos_prefix") or "").strip()
+    if not bucket:
+        raise PodcastGenerationError("tos_bucket_required", "Configure and authorize a TOS bucket in Podcast Generation settings to upload local videos.")
+    try:
+        if video.size > PODCAST_GENERATION_MAX_VIDEO_BYTES:
+            raise PodcastGenerationError("invalid_local_video", "Video inputs must be 500 MiB or smaller.")
+    except OSError as exc:
+        raise PodcastGenerationError("video_upload_failed", "The local video file is no longer available.") from exc
+    if cancel_event is not None and cancel_event.is_set():
+        raise PodcastGenerationError("generation_cancelled", "Video upload was canceled.")
+    endpoint = podcast_files_endpoint(base_url)
+    try:
+        upload_filename = f"hyperagent-{uuid.uuid4().hex}{Path(video.filename).suffix.casefold()}"
+        upload_file = video.path.open("rb") if video.path is not None else None
+        try:
+            file_content = upload_file if upload_file is not None else video.content
+            if file_content is None:
+                raise PodcastGenerationError("video_upload_failed", "The local video file is no longer available.")
+            response = client.post(
+                endpoint,
+                headers={"Authorization": f"Bearer {api_key}"},
+                data={"purpose": "user_data", "tos[bucket]": bucket, "tos[prefix]": prefix},
+                files={"file": (upload_filename, file_content, video.media_type)},
+            )
+        finally:
+            if upload_file is not None:
+                upload_file.close()
+    except PodcastGenerationError:
+        raise
+    except OSError as exc:
+        raise PodcastGenerationError("video_upload_failed", "The local video file could not be opened for upload.") from exc
+    except httpx.TimeoutException as exc:
+        raise PodcastGenerationError("video_upload_timeout", "Uploading the local video to TOS timed out.") from exc
+    except httpx.HTTPError as exc:
+        raise PodcastGenerationError("video_upload_failed", "The local video could not be uploaded to TOS.") from exc
+    if response.is_error:
+        raise PodcastGenerationError("video_upload_failed", _podcast_provider_error(response, provider="Volcengine Files API"))
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise PodcastGenerationError("invalid_upload_response", "Volcengine Files API returned an invalid upload response.") from exc
+    if not isinstance(payload, dict):
+        raise PodcastGenerationError("invalid_upload_response", "Volcengine Files API returned an invalid upload response.")
+    file_id = payload.get("id")
+    tos_info = payload.get("tos")
+    result_bucket = tos_info.get("bucket") if isinstance(tos_info, dict) else None
+    object_key = tos_info.get("object_key") if isinstance(tos_info, dict) else None
+    status = payload.get("status")
+    if status == "failed":
+        error = payload.get("error")
+        message = error.get("message") if isinstance(error, dict) else None
+        if isinstance(file_id, str) and file_id:
+            _delete_uploaded_video(client, base_url=base_url, api_key=api_key, file_id=file_id)
+        raise PodcastGenerationError("video_upload_failed", str(message or "Volcengine could not store the video in the configured TOS bucket.")[:500])
+    if not isinstance(file_id, str) or not file_id or not isinstance(result_bucket, str) or not isinstance(object_key, str) or not object_key:
+        if isinstance(file_id, str) and file_id:
+            _delete_uploaded_video(client, base_url=base_url, api_key=api_key, file_id=file_id)
+        raise PodcastGenerationError("invalid_upload_response", "Volcengine Files API did not return the uploaded TOS object location.")
+    if status not in {"active", "processing"}:
+        _delete_uploaded_video(client, base_url=base_url, api_key=api_key, file_id=file_id)
+        raise PodcastGenerationError("invalid_upload_response", "Volcengine Files API returned an unknown video processing status.")
+    if result_bucket != bucket:
+        _delete_uploaded_video(client, base_url=base_url, api_key=api_key, file_id=file_id)
+        raise PodcastGenerationError("invalid_upload_response", "Volcengine Files API stored the video in an unexpected TOS bucket.")
+    expected_prefix = prefix.strip("/")
+    if expected_prefix and not object_key.lstrip("/").startswith(f"{expected_prefix}/"):
+        _delete_uploaded_video(client, base_url=base_url, api_key=api_key, file_id=file_id)
+        raise PodcastGenerationError("invalid_upload_response", "Volcengine Files API stored the video outside the configured TOS prefix.")
+    deadline = time.monotonic() + 180
+    while status == "processing":
+        if cancel_event is not None and cancel_event.is_set():
+            _delete_uploaded_video(client, base_url=base_url, api_key=api_key, file_id=file_id)
+            raise PodcastGenerationError("generation_cancelled", "Video upload processing was canceled.")
+        if time.monotonic() >= deadline:
+            _delete_uploaded_video(client, base_url=base_url, api_key=api_key, file_id=file_id)
+            raise PodcastGenerationError("video_upload_timeout", "Volcengine did not finish processing the uploaded video in time.")
+        time.sleep(1)
+        try:
+            status_response = client.get(
+                f"{endpoint}/{quote(file_id, safe='')}",
+                headers={"Authorization": f"Bearer {api_key}"},
+            )
+        except httpx.HTTPError as exc:
+            _delete_uploaded_video(client, base_url=base_url, api_key=api_key, file_id=file_id)
+            raise PodcastGenerationError("video_upload_failed", "Could not check the uploaded video's processing status.") from exc
+        if status_response.is_error:
+            _delete_uploaded_video(client, base_url=base_url, api_key=api_key, file_id=file_id)
+            raise PodcastGenerationError("video_upload_failed", "Could not check the uploaded video's processing status.")
+        try:
+            status_payload = status_response.json()
+        except ValueError as exc:
+            _delete_uploaded_video(client, base_url=base_url, api_key=api_key, file_id=file_id)
+            raise PodcastGenerationError("invalid_upload_response", "Volcengine Files API returned an invalid processing status.") from exc
+        status = status_payload.get("status") if isinstance(status_payload, dict) else None
+        if status == "failed":
+            error = status_payload.get("error")
+            message = error.get("message") if isinstance(error, dict) else None
+            _delete_uploaded_video(client, base_url=base_url, api_key=api_key, file_id=file_id)
+            raise PodcastGenerationError("video_upload_failed", str(message or "Volcengine could not process the uploaded video.")[:500])
+        if status not in {"active", "processing"}:
+            _delete_uploaded_video(client, base_url=base_url, api_key=api_key, file_id=file_id)
+            raise PodcastGenerationError("invalid_upload_response", "Volcengine Files API returned an unknown video processing status.")
+    tos_uri = f"tos://{result_bucket}/{object_key.lstrip('/')}"
+    return tos_uri, file_id
+
+
+def _delete_uploaded_video(client: httpx.Client, *, base_url: str, api_key: str, file_id: str) -> None:
+    try:
+        response = client.delete(
+            f"{podcast_files_endpoint(base_url)}/{quote(file_id, safe='')}",
+            headers={"Authorization": f"Bearer {api_key}"},
+        )
+        if response.is_error:
+            logger.warning("Volcengine Files API cleanup failed with HTTP %s", response.status_code)
+    except httpx.HTTPError as exc:
+        logger.warning("Volcengine Files API cleanup could not complete: %s", exc)
+
+
+def _is_wav_audio(content: bytes) -> bool:
+    return len(content) >= 12 and content[:4] in {b"RIFF", b"RF64"} and content[8:12] == b"WAVE"
+
+
+def _audio_format_from_content_type(content_type: str, fallback: PodcastAudioFormat) -> PodcastAudioFormat:
+    media_type = content_type.split(";", 1)[0].strip().casefold()
+    if media_type in {"audio/mpeg", "audio/mp3"}:
+        return "mp3"
+    if media_type in {"audio/wav", "audio/wave", "audio/x-wav"}:
+        return "wav"
+    if media_type == "audio/pcm":
+        return "pcm"
+    if media_type in {"audio/ogg", "audio/opus"}:
+        return "ogg_opus"
+    return fallback
 
 
 def _resolve_reference_audios(
@@ -334,6 +1057,10 @@ def _resolve_reference_audios(
     attachments: Any,
     attachment_service: Any,
     allow_external_absolute_paths: bool,
+    max_bytes: int = PODCAST_GENERATION_MAX_REFERENCE_AUDIO_BYTES,
+    min_duration_seconds: int = 2,
+    max_duration_seconds: int = 30,
+    max_total_duration_seconds: int = 180,
 ) -> tuple[ReferenceAudio, ...]:
     indexed = {
         str(getattr(attachment, "id", "")): attachment
@@ -341,8 +1068,22 @@ def _resolve_reference_audios(
         if getattr(attachment, "id", None)
     }
     resolved: list[ReferenceAudio] = []
+    total_duration_ms = 0
     root = project_root.resolve()
     for reference in references:
+        parsed = urlsplit(reference)
+        if parsed.scheme in {"https", "http", "speaker", "file"}:
+            if parsed.scheme in {"http", "https"}:
+                try:
+                    parsed.port
+                except ValueError as exc:
+                    raise PodcastGenerationError("invalid_reference_audio", "Reference audio URLs must use a valid port.") from exc
+                if not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
+                    raise PodcastGenerationError("invalid_reference_audio", "Reference audio URLs must have a host and cannot include credentials or fragments.")
+            elif not re.fullmatch(r"[A-Za-z0-9._-]+", parsed.netloc) or parsed.path or parsed.query or parsed.fragment:
+                raise PodcastGenerationError("invalid_reference_audio", "Reference voice IDs must use speaker://<ID> or file://<FILE_ID>.")
+            resolved.append(ReferenceAudio(None, None, reference))
+            continue
         attachment = indexed.get(reference)
         if attachment is not None:
             if not str(getattr(attachment, "media_type", "")).startswith("audio/"):
@@ -364,8 +1105,8 @@ def _resolve_reference_audios(
                     audio_path.relative_to(root)
                 if not audio_path.is_file():
                     raise OSError("Reference audio is not a file")
-                if audio_path.stat().st_size > PODCAST_GENERATION_MAX_REFERENCE_AUDIO_BYTES:
-                    raise PodcastGenerationError("invalid_reference_audio", "Reference audio must be 10 MiB or smaller.")
+                if audio_path.stat().st_size > max_bytes:
+                    raise PodcastGenerationError("invalid_reference_audio", f"Each audio file must be {max_bytes // (1024 * 1024)} MiB or smaller.")
                 content = audio_path.read_bytes()
                 filename = audio_path.name
             except PodcastGenerationError:
@@ -375,12 +1116,12 @@ def _resolve_reference_audios(
                 message = "Web podcast generation can only read audio paths inside the current project." if code == "reference_path_outside_project" else "A reference audio file was not found."
                 raise PodcastGenerationError(code, message) from exc
         extension = Path(filename).suffix.casefold()
-        audio_types = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".opus": "audio/ogg"}
+        audio_types = {".wav": "audio/wav", ".mp3": "audio/mpeg"}
         media_type = audio_types.get(extension)
         if media_type is None or media_kind_for_name(filename) != "audio":
-            raise PodcastGenerationError("invalid_reference_audio", "Reference audio must be WAV, MP3, or OGG Opus.")
-        if len(content) > PODCAST_GENERATION_MAX_REFERENCE_AUDIO_BYTES:
-            raise PodcastGenerationError("invalid_reference_audio", "Reference audio must be 10 MiB or smaller.")
+            raise PodcastGenerationError("invalid_reference_audio", "Reference audio must be WAV or MP3.")
+        if len(content) > max_bytes:
+            raise PodcastGenerationError("invalid_reference_audio", f"Each audio file must be {max_bytes // (1024 * 1024)} MiB or smaller.")
         temporary_path: Path | None = None
         try:
             with tempfile.NamedTemporaryFile("wb", suffix=extension, delete=False) as temp_file:
@@ -395,10 +1136,80 @@ def _resolve_reference_audios(
                     temporary_path.unlink(missing_ok=True)
                 except OSError:
                     pass
-        if duration_ms > 30_000:
-            raise PodcastGenerationError("invalid_reference_audio", "Reference audio must be 30 seconds or shorter.")
+        if duration_ms < min_duration_seconds * 1000 or duration_ms > max_duration_seconds * 1000:
+            raise PodcastGenerationError("invalid_reference_audio", f"Audio file duration must be between {min_duration_seconds} and {max_duration_seconds} seconds.")
+        total_duration_ms += duration_ms
         resolved.append(ReferenceAudio(content, media_type))
+    if total_duration_ms > max_total_duration_seconds * 1000:
+        raise PodcastGenerationError("invalid_reference_audio", f"Audio total duration must not exceed {max_total_duration_seconds} seconds.")
     return tuple(resolved)
+
+
+def _resolve_source_audio(
+    reference: str,
+    *,
+    project_root: Path,
+    attachments: Any,
+    attachment_service: Any,
+    allow_external_absolute_paths: bool,
+    max_bytes: int,
+    min_duration_seconds: int,
+    max_duration_seconds: int,
+) -> tuple[ReferenceAudio, int | None]:
+    parsed = urlsplit(reference)
+    if parsed.scheme in {"speaker", "file"}:
+        raise PodcastGenerationError("invalid_source_audio", "Audio separation requires an audio file URL or file, not a registered voice ID.")
+    if parsed.scheme in {"http", "https"}:
+        try:
+            parsed.port
+        except ValueError as exc:
+            raise PodcastGenerationError("invalid_source_audio", "Source audio URLs must use a valid port.") from exc
+        if not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
+            raise PodcastGenerationError("invalid_source_audio", "Source audio URLs must have a host and cannot include credentials or fragments.")
+    resolved = _resolve_reference_audios(
+        [reference],
+        project_root=project_root,
+        attachments=attachments,
+        attachment_service=attachment_service,
+        allow_external_absolute_paths=allow_external_absolute_paths,
+        max_bytes=max_bytes,
+        min_duration_seconds=min_duration_seconds,
+        max_duration_seconds=max_duration_seconds,
+        max_total_duration_seconds=max_duration_seconds,
+    )
+    audio = resolved[0]
+    if audio.content is None:
+        return audio, None
+    if len(audio.content) > max_bytes:
+        raise PodcastGenerationError("invalid_source_audio", f"Source audio exceeds the {max_bytes // (1024 * 1024)} MiB limit.")
+    temporary_path: Path | None = None
+    try:
+        extension = ".wav" if audio.media_type == "audio/wav" else ".mp3"
+        with tempfile.NamedTemporaryFile("wb", suffix=extension, delete=False) as temp_file:
+            temporary_path = Path(temp_file.name)
+            temp_file.write(audio.content)
+        duration_ms = media_duration_milliseconds(temporary_path)
+    except (OSError, InvalidFile, ValueError) as exc:
+        raise PodcastGenerationError("invalid_source_audio", "The source audio could not be validated.") from exc
+    finally:
+        if temporary_path:
+            temporary_path.unlink(missing_ok=True)
+    if duration_ms < min_duration_seconds * 1000 or duration_ms > max_duration_seconds * 1000:
+        raise PodcastGenerationError("invalid_source_audio", f"Source audio must be between {min_duration_seconds} and {max_duration_seconds} seconds.")
+    return audio, duration_ms
+
+
+def _estimated_podcast_duration_ms(request: PodcastGenerationInput, source_audio_duration_ms: int | None) -> int:
+    if request.mode == "audio_separation":
+        source_duration_ms = source_audio_duration_ms or PODCAST_GENERATION_MAX_DURATION_SECONDS * 1000
+        return min(
+            source_duration_ms * 6,
+            PODCAST_GENERATION_MAX_SEPARATION_TOTAL_SECONDS * 1000,
+        )
+    if request.mode in {"text_to_audio", "reference_to_audio"}:
+        target_duration_seconds = request.target_duration_seconds or PODCAST_GENERATION_DEFAULT_DURATION_SECONDS
+        return target_duration_seconds * 1000
+    return PODCAST_GENERATION_MAX_DURATION_SECONDS * 1000
 
 
 def _safe_filename(title: str | None) -> str:
@@ -426,6 +1237,34 @@ def _write_podcast_audio(project_root: Path, content: bytes, audio_name: str) ->
                 pass
         raise PodcastGenerationError("file_write_failed", "The generated podcast audio could not be saved in the project.") from exc
     return output_path.relative_to(project_root.resolve()).as_posix()
+
+
+def _write_podcast_artifact(project_root: Path, artifact: GeneratedArtifact, title: str | None) -> str:
+    folders = {
+        "audio": "audio",
+        "video": "video",
+        "subtitle": "subtitles",
+    }
+    folder = folders[artifact.kind]
+    output_dir = (project_root.resolve() / "generated" / "podcasts" / folder).resolve()
+    if not output_dir.is_relative_to(project_root.resolve()):
+        raise PodcastGenerationError("invalid_project", "The podcast output directory is outside the current project.")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    base = _safe_filename(title)
+    suffix = Path(artifact.filename).suffix or (".mp3" if artifact.kind == "audio" else ".mp4" if artifact.kind == "video" else ".txt")
+    file_name = f"{base}-{uuid.uuid4().hex[:10]}-{Path(artifact.filename).stem[:32]}{suffix}"
+    destination = output_dir / file_name
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", dir=output_dir, delete=False) as temp_file:
+            temporary_path = Path(temp_file.name)
+            temp_file.write(artifact.content)
+        temporary_path.replace(destination)
+    except OSError as exc:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+        raise PodcastGenerationError("file_write_failed", "A generated podcast artifact could not be saved in the project.") from exc
+    return destination.relative_to(project_root.resolve()).as_posix()
 
 
 def _resolve_font(size: int) -> ImageFont.ImageFont:
@@ -573,76 +1412,170 @@ def create_podcast_generation_tool_bundle(
     if project is None:
         return ToolBundle.from_tools((), source=BUILTIN_TOOL_SOURCE, requires_approval=True)
 
-    provider = QwenCloudPodcastProvider()
+    provider = VolcenginePodcastProvider()
 
     def generate_podcast(
-        prompt: str,
-        output: PodcastOutput = "audio",
+        mode: PodcastMode = "text_to_audio",
+        prompt: str | None = None,
         title: str | None = None,
         target_duration_seconds: int | None = None,
         aspect_ratio: PodcastAspectRatio = "9:16",
         reference_audios: list[str] | None = None,
+        reference_image: str | None = None,
+        reference_video_url: str | None = None,
+        reference_video: str | None = None,
+        source_audio: str | None = None,
+        source_video_url: str | None = None,
+        source_video: str | None = None,
+        target_language: str | None = None,
+        custom_subtitle_url: str | None = None,
+        dialogue_enhancement: Literal["off", "low", "medium", "high"] = "off",
+        include_subtitles: bool = True,
+        include_video: bool | None = None,
+        local_video: PodcastLocalVideo = "none",
         cover_image: str | None = None,
+        speech_rate: int = 0,
+        loudness_rate: int = 0,
+        pitch_rate: int = 0,
+        output_format: PodcastAudioFormat = "mp3",
+        sample_rate: PodcastSampleRate | None = None,
     ) -> dict[str, Any]:
         if cancel_event is not None and cancel_event.is_set():
-            return {"ok": False, "error": {"code": "generation_cancelled", "message": "Podcast generation was canceled."}}
+            return {"ok": False, "error": {"code": "generation_cancelled", "message": "Audio generation was canceled."}}
         if web_runtime and billing_meter is None:
-            return {"ok": False, "error": {"code": "billing_context_missing", "message": "Web podcast generation requires an account billing context."}}
+            return {"ok": False, "error": {"code": "billing_context_missing", "message": "Web audio generation requires an account billing context."}}
         try:
-            profiles = store.podcast_generation_profiles()
+            request = PodcastGenerationInput(
+                mode=mode,
+                prompt=prompt,
+                title=title,
+                target_duration_seconds=target_duration_seconds,
+                aspect_ratio=aspect_ratio,
+                reference_audios=reference_audios or [],
+                reference_image=reference_image,
+                reference_video_url=reference_video_url,
+                reference_video=reference_video,
+                source_audio=source_audio,
+                source_video_url=source_video_url,
+                source_video=source_video,
+                target_language=target_language,
+                custom_subtitle_url=custom_subtitle_url,
+                dialogue_enhancement=dialogue_enhancement,
+                include_subtitles=include_subtitles,
+                include_video=include_video,
+                local_video=local_video,
+                cover_image=cover_image,
+                speech_rate=speech_rate,
+                loudness_rate=loudness_rate,
+                pitch_rate=pitch_rate,
+                output_format=output_format,
+                sample_rate=sample_rate,
+            )
+        except Exception as exc:
+            return {"ok": False, "error": {"code": "invalid_request", "message": str(exc)}}
+        try:
+            profile = store.active_podcast_generation_profile()
         except KeyError:
-            profiles = []
-        profile = next((item for item in profiles if item.get("is_active")), None)
+            profile = None
         if profile is None:
-            return {"ok": False, "error": {"code": "configuration_required", "message": "Configure a Qwen Cloud podcast profile and set it as the default in Settings."}}
+            return {"ok": False, "error": {"code": "configuration_required", "message": "Configure the Volcengine Seed-Audio API key in Settings and set it as default."}}
         api_key = os.environ.get(str(profile.get("api_key_env") or ""), "").strip()
         if not api_key:
-            return {"ok": False, "error": {"code": "api_key_required", "message": "Configure the Qwen Cloud podcast API key in Settings."}}
-        target_duration = target_duration_seconds or PODCAST_GENERATION_DEFAULT_DURATION_SECONDS
+            return {"ok": False, "error": {"code": "api_key_required", "message": "Configure the Volcengine Ark API key in Settings."}}
+        if profile["provider"] != "bytedance":
+            return {"ok": False, "error": {"code": "unsupported_provider", "message": "The saved default profile is not a Volcengine Seed-Audio profile."}}
+
+        project_root = Path(project.canonical_path).resolve()
+        created_paths: list[str] = []
+        resolved_audios: tuple[ReferenceAudio, ...] = ()
+        resolved_image: ReferenceImage | None = None
+        resolved_source_audio: ReferenceAudio | None = None
+        resolved_local_video: LocalVideo | None = None
+        source_audio_duration_ms: int | None = None
+        try:
+            if request.reference_audios:
+                resolved_audios = _resolve_reference_audios(
+                    request.reference_audios,
+                    project_root=project_root,
+                    attachments=attachments,
+                    attachment_service=attachment_service,
+                    allow_external_absolute_paths=not web_runtime,
+                )
+            if request.reference_image:
+                images = _resolve_reference_images(
+                    [request.reference_image],
+                    project_root=project_root,
+                    attachments=attachments,
+                    attachment_service=attachment_service,
+                    allow_external_absolute_paths=not web_runtime,
+                )
+                resolved_image = images[0]
+            local_video_reference = request.reference_video or request.source_video
+            if local_video_reference:
+                resolved_local_video = _resolve_local_video(
+                    local_video_reference,
+                    project_root=project_root,
+                    attachments=attachments,
+                    attachment_service=attachment_service,
+                    allow_external_absolute_paths=not web_runtime,
+                )
+            if request.source_audio:
+                resolved_source_audio, source_audio_duration_ms = _resolve_source_audio(
+                    request.source_audio,
+                    project_root=project_root,
+                    attachments=attachments,
+                    attachment_service=attachment_service,
+                    allow_external_absolute_paths=not web_runtime,
+                    max_bytes=90 * 1024 * 1024 if mode == "audio_separation" else PODCAST_GENERATION_MAX_REFERENCE_AUDIO_BYTES,
+                    min_duration_seconds=2,
+                    max_duration_seconds=360 if mode == "audio_separation" else 30,
+                )
+            cover = None
+            if request.cover_image:
+                covers = _resolve_reference_images(
+                    [request.cover_image],
+                    project_root=project_root,
+                    attachments=attachments,
+                    attachment_service=attachment_service,
+                    allow_external_absolute_paths=not web_runtime,
+                )
+                cover = covers[0]
+        except ImageGenerationError as exc:
+            return {"ok": False, "error": {"code": exc.code, "message": str(exc)}}
+        except PodcastGenerationError as exc:
+            return {"ok": False, "error": {"code": exc.code, "message": str(exc)}}
+
+        estimated_duration_ms = _estimated_podcast_duration_ms(request, source_audio_duration_ms)
         reservation = None
         if billing_meter is not None:
             try:
                 reservation = billing_meter.reserve_native(
                     "podcast_generation",
-                    target_duration * 1000,
+                    estimated_duration_ms,
                     provider=profile["provider"],
                     model=profile["model"],
                 )
             except Exception as exc:
                 return {"ok": False, "error": {"code": "billing_preflight_failed", "message": str(exc)}}
         generated: GeneratedPodcast | None = None
-        audio_path: str | None = None
-        video_path: str | None = None
-        project_root = Path(project.canonical_path).resolve()
-        temporary_audio: Path | None = None
-        cover: ReferenceImage | None = None
-        video_warning: dict[str, str] | None = None
         try:
-            resolved_audios = _resolve_reference_audios(
-                reference_audios or [],
-                project_root=project_root,
-                attachments=attachments,
-                attachment_service=attachment_service,
-                allow_external_absolute_paths=not web_runtime,
-            )
-            if cover_image and output in {"video", "both"}:
-                images = _resolve_reference_images(
-                    [cover_image],
-                    project_root=project_root,
-                    attachments=attachments,
-                    attachment_service=attachment_service,
-                    allow_external_absolute_paths=not web_runtime,
-                )
-                cover = images[0]
-            provider_prompt = prompt
-            duration_instruction = f"\n\n整期播客目标时长约 {target_duration} 秒。"
-            if len(provider_prompt) + len(duration_instruction) <= PODCAST_GENERATION_MAX_PROMPT_CHARS:
-                provider_prompt += duration_instruction
+            if request.prompt and request.mode in {"text_to_audio", "reference_to_audio"}:
+                target_duration_seconds = request.target_duration_seconds or PODCAST_GENERATION_DEFAULT_DURATION_SECONDS
+                provider_prompt = request.prompt
+                duration_instruction = f"\n\n整段音频目标时长约 {target_duration_seconds} 秒。"
+                if len(provider_prompt) + len(duration_instruction) <= PODCAST_GENERATION_MAX_PROMPT_CHARS:
+                    request = request.model_copy(update={
+                        "prompt": provider_prompt + duration_instruction,
+                        "target_duration_seconds": target_duration_seconds,
+                    })
             generated = provider.generate(
                 profile=profile,
                 api_key=api_key,
-                prompt=provider_prompt,
+                request=request,
                 reference_audios=resolved_audios,
+                reference_image=resolved_image,
+                source_audio=resolved_source_audio,
+                local_video=resolved_local_video,
                 cancel_event=cancel_event,
             )
             if billing_meter is not None and reservation is not None:
@@ -650,7 +1583,7 @@ def create_podcast_generation_tool_bundle(
                     settled = billing_meter.settle_native(
                         reservation,
                         generated.duration_ms,
-                        note="播客生成用量",
+                        note=f"Seed-Audio {request.mode} 用量",
                     )
                 except Exception:
                     settled = False
@@ -660,47 +1593,58 @@ def create_podcast_generation_tool_bundle(
                     except Exception:
                         pass
                     reservation = None
-                    return {"ok": False, "error": {"code": "billing_settlement_failed", "message": "Podcast usage could not be settled."}}
+                    return {"ok": False, "error": {"code": "billing_settlement_failed", "message": "Audio generation usage could not be settled."}}
                 reservation = None
             if cancel_event is not None and cancel_event.is_set():
-                return {"ok": False, "error": {"code": "generation_cancelled", "message": "The podcast completed after cancellation. The output was discarded."}}
-            audio_name = f"{_safe_filename(title)}-{uuid.uuid4().hex}.mp3"
-            if output in {"audio", "both"}:
-                audio_path = _write_podcast_audio(project_root, generated.content, audio_name)
-                audio_target = project_root / audio_path
-            else:
-                audio_dir = (project_root / "generated" / "podcasts" / "audio").resolve()
-                if not audio_dir.is_relative_to(project_root):
-                    raise PodcastGenerationError("invalid_project", "The podcast audio directory is outside the current project.")
-                audio_dir.mkdir(parents=True, exist_ok=True)
-                temporary_audio = audio_dir / f".podcast-{uuid.uuid4().hex}.mp3"
-                audio_target = temporary_audio
-                audio_target.write_bytes(generated.content)
-            if output in {"video", "both"}:
-                try:
-                    video_path = _render_podcast_video(
-                        project_root=project_root,
-                        audio_path=audio_target,
-                        title=title or "播客",
-                        duration_ms=generated.duration_ms,
-                        aspect_ratio=aspect_ratio,
-                        cover=cover,
-                    )
-                except PodcastGenerationError as exc:
-                    video_warning = {"code": exc.code, "message": str(exc)}
-                    if output == "video":
-                        audio_path = _write_podcast_audio(project_root, generated.content, audio_name)
+                return {"ok": False, "error": {"code": "generation_cancelled", "message": "Audio generation completed after cancellation. The output was discarded."}}
+            artifact_results: list[dict[str, Any]] = []
+            for artifact in generated.artifacts:
+                path = _write_podcast_artifact(project_root, artifact, title)
+                created_paths.append(path)
+                artifact_results.append({
+                    "kind": artifact.kind,
+                    "path": path,
+                    "media_type": artifact.media_type,
+                    "duration_seconds": round(artifact.duration_ms / 1000, 3) if artifact.duration_ms else None,
+                    "track_type": artifact.track_type,
+                    "description": artifact.description,
+                })
+
+            local_video_path: str | None = None
+            if request.local_video == "cover_waveform":
+                audio_result = next((item for item in generated.artifacts if item.kind == "audio"), None)
+                if audio_result is None:
+                    raise PodcastGenerationError("audio_artifact_missing", "Cover-waveform video requires a generated audio track.")
+                temporary_audio = (project_root / created_paths[generated.artifacts.index(audio_result)]).resolve()
+                if not temporary_audio.is_relative_to(project_root):
+                    raise PodcastGenerationError("invalid_project", "The audio artifact is outside the current project.")
+                local_video_path = _render_podcast_video(
+                    project_root=project_root,
+                    audio_path=temporary_audio,
+                    title=title or "播客",
+                    duration_ms=generated.duration_ms,
+                    aspect_ratio=aspect_ratio,
+                    cover=cover,
+                )
+                created_paths.append(local_video_path)
+                artifact_results.append({
+                    "kind": "cover_waveform_video",
+                    "path": local_video_path,
+                    "media_type": "video/mp4",
+                    "duration_seconds": round(generated.duration_ms / 1000, 3),
+                })
             if cancel_event is not None and cancel_event.is_set():
-                for relative_path in (audio_path, video_path):
-                    if relative_path:
-                        (project_root / relative_path).unlink(missing_ok=True)
-                return {"ok": False, "error": {"code": "generation_cancelled", "message": "The podcast completed after cancellation. The output was discarded."}}
+                for relative_path in created_paths:
+                    (project_root / relative_path).unlink(missing_ok=True)
+                return {"ok": False, "error": {"code": "generation_cancelled", "message": "Audio generation completed after cancellation. The output was discarded."}}
         except ImageGenerationError as exc:
             if reservation is not None:
                 try:
                     billing_meter.release(reservation)
                 except Exception:
                     pass
+            for relative_path in created_paths:
+                (project_root / relative_path).unlink(missing_ok=True)
             return {"ok": False, "error": {"code": exc.code, "message": str(exc)}}
         except PodcastGenerationError as exc:
             if reservation is not None:
@@ -708,6 +1652,8 @@ def create_podcast_generation_tool_bundle(
                     billing_meter.release(reservation)
                 except Exception:
                     pass
+            for relative_path in created_paths:
+                (project_root / relative_path).unlink(missing_ok=True)
             return {"ok": False, "error": {"code": exc.code, "message": str(exc)}}
         except Exception as exc:
             if reservation is not None:
@@ -715,37 +1661,34 @@ def create_podcast_generation_tool_bundle(
                     billing_meter.release(reservation)
                 except Exception:
                     pass
+            for relative_path in created_paths:
+                (project_root / relative_path).unlink(missing_ok=True)
             return {"ok": False, "error": {"code": "generation_failed", "message": str(exc)}}
-        finally:
-            if temporary_audio is not None:
-                try:
-                    temporary_audio.unlink(missing_ok=True)
-                except OSError:
-                    pass
+        audio_paths = [item["path"] for item in artifact_results if item["kind"] == "audio"]
+        video_paths = [item["path"] for item in artifact_results if item["kind"] in {"video", "cover_waveform_video"}]
+        subtitle_paths = [item["path"] for item in artifact_results if item["kind"] == "subtitle"]
         return {
-            "ok": not (output == "video" and video_warning is not None),
-            **({"error": video_warning} if output == "video" and video_warning is not None else {}),
+            "ok": True,
             "provider": profile["provider"],
             "profile_id": profile["id"],
             "model": profile["model"],
-            "output": output,
-            "audio_path": audio_path,
-            "video_path": video_path,
-            "cover_image_used": cover is not None and video_path is not None,
-            "cover_image_reference": cover_image if cover is not None and video_path is not None else None,
+            "mode": request.mode,
+            "output_format": request.output_format,
+            "sample_rate": request.sample_rate or (48_000 if request.output_format == "ogg_opus" else 44_100),
+            "artifacts": artifact_results,
+            "audio_paths": audio_paths,
+            "video_paths": video_paths,
+            "subtitle_paths": subtitle_paths,
+            "local_video_path": local_video_path,
             "duration_seconds": round(generated.duration_ms / 1000, 3),
-            "media_type": "audio/mpeg" if audio_path else None,
-            "video_media_type": "video/mp4" if video_path else None,
             "request_id": generated.request_id,
-            "partial": video_warning is not None,
-            "video_error": video_warning,
         }
 
     tool = StructuredTool.from_function(
         func=generate_podcast,
         name=PODCAST_GENERATION_TOOL_NAME,
         args_schema=PodcastGenerationInput,
-        description="Create a podcast audio file, a vertical MP4 podcast video, or both from a prepared multi-speaker script. Uses the default Qwen Cloud podcast model. Each provider request supports up to 240 seconds of podcast audio. Web generation defaults to a 60-second target and is billed once by actual generated audio duration.",
+        description="Run one of four Seed-Audio 1.5 tasks: text-to-audio, multimodal reference-to-audio, audio separation, or video dubbing. Audio defaults to MP3, with WAV, PCM, and OGG Opus available through output_format. Audio and image inputs accept attachment IDs and project-relative paths. Reference audio also accepts HTTP(S) URLs and speaker:// or file:// voice IDs. Video inputs accept attachment IDs and project-relative paths. Desktop Runtime accepts absolute local paths for audio, images, and videos. Local videos are streamed through Ark Files API to the configured authorized TOS bucket. Generated videos come from Volcengine when include_video is enabled. An optional cover-waveform MP4 is a separate local rendering choice for generated podcast audio.",
     )
     return ToolBundle.from_tools([tool], source=BUILTIN_TOOL_SOURCE, requires_approval=True)
 
@@ -758,9 +1701,14 @@ __all__ = [
     "PODCAST_GENERATION_DEFAULT_BASE_URL",
     "PODCAST_GENERATION_DEFAULT_MODEL",
     "PODCAST_GENERATION_DEFAULT_MODELS",
+    "VOLCENGINE_PODCAST_PROFILE_ID",
+    "VOLCENGINE_PODCAST_API_KEY_ENV",
+    "VOLCENGINE_PODCAST_DEFAULT_BASE_URL",
+    "VOLCENGINE_PODCAST_DEFAULT_MODEL",
+    "VOLCENGINE_PODCAST_DEFAULT_MODELS",
     "PodcastGenerationInput",
     "PodcastGenerationError",
-    "QwenCloudPodcastProvider",
+    "VolcenginePodcastProvider",
     "create_podcast_generation_tool_bundle",
     "podcast_generation_endpoint",
     "validate_podcast_generation_base_url",

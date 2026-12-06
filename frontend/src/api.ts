@@ -303,7 +303,7 @@ export type VideoGenerationSettingsInput = {
 };
 export type PodcastGenerationSettings = {
   id: string;
-  provider: "qianwen_cloud";
+  provider: "bytedance";
   name: string;
   base_url: string;
   model: string;
@@ -311,6 +311,8 @@ export type PodcastGenerationSettings = {
   api_key_env: string;
   transport_mode: TransportMode;
   proxy_url: string;
+  tos_bucket: string;
+  tos_prefix: string;
   is_active: boolean;
   api_key_configured: boolean;
   api_key_length: number;
@@ -319,13 +321,15 @@ export type PodcastGenerationSettings = {
 };
 export type PodcastGenerationSettingsInput = {
   id: string;
-  provider: "qianwen_cloud";
+  provider: "bytedance";
   name: string;
   base_url: string;
   model: string;
   model_ids: string[];
   transport_mode: TransportMode;
   proxy_url: string;
+  tos_bucket: string;
+  tos_prefix: string;
   api_key?: string;
   clear_api_key?: boolean;
   is_active: boolean;

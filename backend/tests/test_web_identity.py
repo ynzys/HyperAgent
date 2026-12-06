@@ -561,9 +561,9 @@ def test_media_generation_billing_reserves_requested_units_and_settles_actual_un
         assert meter.settle_native(video_reservation, 4, note="文生视频生成用量") is True
 
         podcast_reservation = meter.reserve_native(
-            "podcast_generation", 90_000, provider="qianwen_cloud", model="qwen-audio-3.1-tts-next",
+            "podcast_generation", 90_000, provider="bytedance", model="doubao-seed-audio-1-5-261128",
         )
-        assert meter.settle_native(podcast_reservation, 63_240, note="播客生成用量") is True
+        assert meter.settle_native(podcast_reservation, 63_240, note="Seed-Audio 文生音频用量") is True
 
         media_transactions = [
             item for item in store.billing_account(account.id)["transactions"]

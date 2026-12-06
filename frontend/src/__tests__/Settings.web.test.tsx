@@ -206,6 +206,7 @@ describe("Web Settings", () => {
     expect(screen.getByLabelText("PDF OCR / page")).toHaveValue(0.05);
     expect(screen.getByLabelText("Text-to-image / image")).toHaveValue(0.3);
     expect(screen.getByLabelText("Text-to-video / second")).toHaveValue(0.4);
+    expect(screen.getByLabelText("Podcast generation / minute")).toHaveValue(0);
     expect(await screen.findByLabelText("PayHydro payment service HTTPS address")).toHaveValue("https://pay.hydrocoder.com/api/v1");
     expect(screen.getByDisplayValue("configured-key")).toHaveAttribute("type", "password");
     fireEvent.click(screen.getByRole("button", { name: "Show key" }));
@@ -232,6 +233,7 @@ describe("Web Settings", () => {
       web_research_price_fen_per_call: 100,
       audio_price_fen_per_minute: 2, video_price_fen_per_100_frames: 10, ocr_price_fen_per_page: 5,
       image_generation_price_fen_per_image: 30, video_generation_price_fen_per_second: 40,
+      podcast_generation_price_fen_per_minute: 0,
     }));
     expect(await screen.findByText("Professional model prices were saved.")).toBeInTheDocument();
     expect(await screen.findByText(/Current plan: Standard/)).toBeInTheDocument();

@@ -287,6 +287,7 @@ class WebConversationCreateBody(BaseModel):
     model_profile_id: str | None = None
     model_id: str | None = None
     title: str = Field(default="New chat", min_length=1, max_length=120)
+    permission_preset: ProjectPermissionPreset | None = None
 
 
 class WebAgentServiceSessionCreateBody(BaseModel):
@@ -4091,6 +4092,7 @@ def create_web_auth_router(
                 model_profile_id,
                 model_id,
                 body.title if body else "New chat",
+                body.permission_preset if body else None,
             )
             notify_catalog_change(account.id, project_id, item.id)
             return {"conversation": conversation_payload(item)}

@@ -31,6 +31,24 @@ describe("parseChatText", () => {
     ]);
   });
 
+  it("decodes percent-encoded project paths from Markdown links", () => {
+    expect(references("[播客测试.mp3](generated/podcasts/audio/%E6%92%AD%E5%AE%A2%E6%B5%8B%E8%AF%95.mp3)")).toEqual([
+      { kind: "path", value: "generated/podcasts/audio/播客测试.mp3" },
+    ]);
+    expect(references("[project plan.md](docs/project%20plan.md)")).toEqual([
+      { kind: "path", value: "docs/project plan.md" },
+    ]);
+  });
+
+  it("keeps malformed percent-encoded paths usable and leaves web URLs unchanged", () => {
+    expect(references("[file](docs/100%ZZ-ready.md)")).toEqual([
+      { kind: "path", value: "docs/100%ZZ-ready.md" },
+    ]);
+    expect(references("[site](https://example.com/%E6%96%87%E6%A1%A3)")).toEqual([
+      { kind: "url", value: "https://example.com/%E6%96%87%E6%A1%A3" },
+    ]);
+  });
+
   it("does not treat ordinary slash-separated text as paths", () => {
     expect(references("Use and/or with I/O and A/B; MIME is text/html, image/png, application/json.")).toEqual([]);
     expect(references("Dates 2024/09/17 and 9/17, fraction 1/2, git ref origin/main, package @scope/pkg.")).toEqual([]);

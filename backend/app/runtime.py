@@ -4741,10 +4741,11 @@ class DeepAgentsAdapter:
                 return
             details = " ".join(f"{name}={value}" for name, value in fields.items())
             logger.warning(
-                "run_timing run_id=%s stage=%s elapsed_ms=%.1f%s",
+                "run_timing run_id=%s stage=%s elapsed_ms=%.1f wall_ms=%s%s",
                 request.run_id,
                 stage,
                 (time.perf_counter() - started_at) * 1000,
+                time.time_ns() // 1_000_000,
                 f" {details}" if details else "",
             )
 
@@ -4819,6 +4820,7 @@ class DeepAgentsAdapter:
                     self._migrate_legacy_history(request.project_path, request.thread_id)
                     previous_context = self.effective_context(request.thread_id)
                     previous_fingerprint = previous_context.event_fingerprint if previous_context else None
+                    log_timing("history_context_ready")
                     tool_bundle = ToolBundle.combine(request.builtin_tool_bundle or ToolBundle())
                     agent_tool_bundle = ToolBundle.combine(request.agent_builtin_tool_bundle or ToolBundle())
                     active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
@@ -5005,6 +5007,7 @@ class DeepAgentsAdapter:
                                 routes=skill_routes,
                             )
                     backend = _conversation_history_backend(FilesystemBackend, backend, runtime_dir=self.runtime_dir)
+                    log_timing("tool_backend_ready")
 
                     if request.cancel_event and request.cancel_event.is_set():
                         active_tool_bundle.close()
@@ -5044,6 +5047,7 @@ class DeepAgentsAdapter:
                                     return
                                 model = _build_chat_model(request, api_key, http_client)
                                 model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
+                                log_timing("model_client_ready")
                                 # One acquisition/lease per Run, including HTTP sessions. Agent
                                 # views below narrow the shared discovery without sharing authority.
                                 run_mcp_refs = tuple(dict.fromkeys((
@@ -5541,6 +5545,7 @@ class DeepAgentsAdapter:
                                 threshold_token = _AUTO_COMPACT_THRESHOLD.set(request.auto_compact_threshold)
                                 try:
                                     with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
+                                        log_timing("checkpoint_ready")
                                         if delegate_agent:
                                             for index, delegated_agent_config in enumerate(delegated_agent_configs):
                                                 with _general_purpose_subagent_enabled(False):
@@ -5626,9 +5631,11 @@ class DeepAgentsAdapter:
                                             if request.cancel_event is not None
                                             else None
                                         )
+                                        log_timing("agent_invocation_ready")
                                         restore_checkpoint = False
                                         try:
                                             try:
+                                                log_timing("agent_stream_starting")
                                                 for chunk in agent.stream(
                                                     invocation,
                                                     config=config,

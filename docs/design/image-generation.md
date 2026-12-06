@@ -58,3 +58,7 @@ Provider tests cover endpoint construction, text-to-image requests, reference im
 - Qwen Cloud image model capability list and Qwen Image editing API. https://platform.qianwenai.com/docs/developer-guides/getting-started/image-models.md https://platform.qianwenai.com/docs/developer-guides/image-generation/image-editing.md
 - Volcengine Ark image-generation API and Seedream capabilities. https://www.volcengine.com/docs/82379/1541523
 - Gemini Nano Banana image generation/editing and `GenerateContent` candidate configuration. https://ai.google.dev/gemini-api/docs/image-generation https://ai.google.dev/api/generate-content
+
+## Related documentation
+
+- [Video generation and image-to-video design](video-generation.md)

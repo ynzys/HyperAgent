@@ -4,7 +4,9 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import threading
+import time
 import weakref
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -50,7 +52,7 @@ from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest, comp
 from .skills import SkillManager, SkillSources, _tree_fingerprint
 from .mcp import McpManager
 from .store import Store
-from .product import PRODUCT_NAME
+from .product import PRODUCT_NAME, env_name
 from .project_memory import project_memory_instructions
 from .tooling import BuiltinToolCatalog, ToolBundle
 from .publishing import create_publishing_bundle, get_local_publisher
@@ -793,7 +795,10 @@ class RuntimeService:
         if self._closing:
             raise RuntimeError("Runtime is shutting down")
 
+        timing_enabled = os.environ.get(env_name("TIMING_LOGS")) == "1"
+        timing_started = time.perf_counter() if timing_enabled else 0.0
         async with self._lifecycle_lock(conversation_id):
+            lock_acquired_at = time.perf_counter() if timing_enabled else 0.0
             kind, user_message, run = await asyncio.to_thread(
                 self._prepare_start,
                 conversation_id,
@@ -809,7 +814,16 @@ class RuntimeService:
                 web_catalog_admin_id=web_catalog_admin_id,
                 conversation_history_scope=conversation_history_scope,
             )
+            prepared_at = time.perf_counter() if timing_enabled else 0.0
             if kind == "queued_join":
+                if timing_enabled:
+                    logger.warning(
+                        "run_timing run_id=%s stage=message_joined queued=1 lock_wait_ms=%.1f prepare_ms=%.1f total_ms=%.1f",
+                        run.id,
+                        (lock_acquired_at - timing_started) * 1000,
+                        (prepared_at - lock_acquired_at) * 1000,
+                        (prepared_at - timing_started) * 1000,
+                    )
                 return user_message, run, True
 
             started_run = self._start_next_queued_run_locked(conversation_id)
@@ -817,6 +831,17 @@ class RuntimeService:
                 run = self.store.run(run.id)
             queued = started_run is None or started_run.id != run.id
             logger.info("Run %s %s for conversation %s", run.id, "queued" if queued else "started", conversation_id)
+            if timing_enabled:
+                completed_at = time.perf_counter()
+                logger.warning(
+                    "run_timing run_id=%s stage=message_accepted queued=%s lock_wait_ms=%.1f prepare_ms=%.1f launch_ms=%.1f total_ms=%.1f",
+                    run.id,
+                    int(queued),
+                    (lock_acquired_at - timing_started) * 1000,
+                    (prepared_at - lock_acquired_at) * 1000,
+                    (completed_at - prepared_at) * 1000,
+                    (completed_at - timing_started) * 1000,
+                )
             return user_message, run, queued
 
     def subscribe_runtime_events(self) -> asyncio.Queue[dict[str, Any]]:
@@ -1567,10 +1592,32 @@ class RuntimeService:
         cancel_event: threading.Event,
         attachments,
     ) -> None:
+        timing_enabled = os.environ.get(env_name("TIMING_LOGS")) == "1"
+        execute_started = time.perf_counter() if timing_enabled else 0.0
+        first_delta_persisted = False
+
+        def log_execute_timing(stage: str) -> None:
+            if timing_enabled:
+                logger.warning(
+                    "run_timing run_id=%s stage=%s elapsed_ms=%.1f wall_ms=%s",
+                    run_id, stage, (time.perf_counter() - execute_started) * 1000,
+                    time.time_ns() // 1_000_000,
+                )
+
+        def log_execute_duration(stage: str, started_at: float) -> None:
+            if timing_enabled:
+                logger.warning(
+                    "run_timing run_id=%s stage=%s duration_ms=%.1f elapsed_ms=%.1f",
+                    run_id, stage, (time.perf_counter() - started_at) * 1000,
+                    (time.perf_counter() - execute_started) * 1000,
+                )
+
+        log_execute_timing("execute_started")
         run = self.store.run(run_id)
         auto_compact_threshold = self._auto_compact_threshold_for_run(run)
         lock = self._locks.setdefault(run.conversation_id, asyncio.Lock())
         async with lock:
+            log_execute_timing("conversation_lock_acquired")
             assistant = None
             pending_compaction_summary: str | None = None
             compaction_detected = False
@@ -1610,6 +1657,7 @@ class RuntimeService:
                 self.store.add_event(run_id, "run.status", {
                     "version": "run_event.v1", "run_id": run_id, "status": RunStatus.RUNNING.value,
                 })
+                log_execute_timing("run_status_persisted")
                 agent_snapshot = run.capability_snapshot.get("agent")
                 agent_mode = agent_snapshot.get("mode") if isinstance(agent_snapshot, dict) else None
                 agent_profile_snapshots: tuple[dict[str, Any], ...] = ()
@@ -1736,6 +1784,7 @@ class RuntimeService:
                 history_scope = run.capability_snapshot.get("conversation_history_scope")
                 scope = ConversationHistoryScope(**history_scope) if isinstance(history_scope, dict) else None
                 thread_id, history_seed = self._checkpoint_for_run(run, binding["thread_id"], scope, resume is not None)
+                log_execute_timing("checkpoint_context_ready")
                 if scope is not None and (agent_mode != "direct" or inherits_parent):
                     conversation_history = ConversationHistory(
                         self.store, self.billing_store, scope, conversation_id=conversation.id,
@@ -1766,6 +1815,75 @@ class RuntimeService:
                 project_instructions = await asyncio.to_thread(
                     project_memory_instructions, Path(project.canonical_path), permission_policy,
                 )
+                log_execute_timing("project_instructions_ready")
+                stage_started = time.perf_counter() if timing_enabled else 0.0
+                skill_sources = self.skill_manager.sources_for_runtime(project)
+                log_execute_duration("skill_sources_built", stage_started)
+                stage_started = time.perf_counter() if timing_enabled else 0.0
+                publishing_bundle = (
+                    create_publishing_bundle(
+                        get_local_publisher(self.store.path.parent),
+                        Path(project.canonical_path), project.id,
+                    ) if agent_mode != "direct" or inherits_parent else ToolBundle()
+                )
+                log_execute_duration("publishing_bundle_built", stage_started)
+                stage_started = time.perf_counter() if timing_enabled else 0.0
+                attachment_bundle = create_attachment_tool_bundle(
+                    attachment_service=self.attachments,
+                    attachments=attachments,
+                    project=project,
+                    permission_policy=permission_policy,
+                    billing_meter=billing_meter,
+                ) if (
+                    project is not None
+                    and ATTACHMENT_CAPABILITY not in builtin_capability_refs
+                    and ATTACHMENT_CAPABILITY not in agent_builtin_capability_refs
+                ) else ToolBundle()
+                log_execute_duration("attachment_bundle_built", stage_started)
+                stage_started = time.perf_counter() if timing_enabled else 0.0
+                builtin_bundle = self.builtin_tool_catalog.resolve(
+                    builtin_capability_refs,
+                    project=project,
+                    web_runtime=self.billing_store is not None,
+                    authorize_web_global_catalog=authorize_web_global_catalog,
+                    run_id=run_id,
+                    max_search_calls_per_run=web_search_limit,
+                    search_provider=web_search_provider,
+                    max_research_calls_per_run=research_max_calls,
+                    research_model=research_model,
+                    research_timeout_seconds=research_timeout_seconds,
+                    cancel_event=cancel_event,
+                    attachment_service=self.attachments,
+                    attachments=attachments,
+                    permission_policy=permission_policy,
+                    billing_meter=billing_meter,
+                    conversation_history=conversation_history,
+                ) if builtin_capability_refs else ToolBundle()
+                log_execute_duration("builtin_bundle_built", stage_started)
+                stage_started = time.perf_counter() if timing_enabled else 0.0
+                agent_builtin_bundle = self.builtin_tool_catalog.resolve(
+                    agent_builtin_capability_refs,
+                    project=project,
+                    web_runtime=self.billing_store is not None,
+                    authorize_web_global_catalog=authorize_web_global_catalog,
+                    run_id=run_id,
+                    max_search_calls_per_run=web_search_limit,
+                    search_provider=web_search_provider,
+                    max_research_calls_per_run=research_max_calls,
+                    research_model=research_model,
+                    research_timeout_seconds=research_timeout_seconds,
+                    cancel_event=cancel_event,
+                    billing_meter=billing_meter,
+                    attachment_service=self.attachments,
+                    attachments=attachments,
+                    permission_policy=permission_policy,
+                ) if agent_mode == "delegate" and agent_builtin_capability_refs else None
+                log_execute_duration("agent_builtin_bundle_built", stage_started)
+                stage_started = time.perf_counter() if timing_enabled else 0.0
+                combined_builtin_bundle = ToolBundle.combine(
+                    publishing_bundle, attachment_bundle, builtin_bundle,
+                )
+                log_execute_duration("builtin_bundles_combined", stage_started)
                 request = RunRequest(
                     run_id=run_id,
                     thread_id=thread_id,
@@ -1780,69 +1898,13 @@ class RuntimeService:
                     auto_compact_threshold=auto_compact_threshold,
                     cancel_event=cancel_event,
                     model_usage_sink=lambda payload: self.store.add_event(run_id, "model_usage", payload),
-                    skill_sources=self.skill_manager.sources_for_runtime(project),
+                    skill_sources=skill_sources,
                     mcp_manager=self.mcp_manager,
                     mcp_capability_refs=mcp_capability_refs,
                     mcp_tool_filters=mcp_tool_filters,
                     builtin_capability_refs=builtin_capability_refs,
-                    builtin_tool_bundle=ToolBundle.combine(
-                        create_publishing_bundle(
-                            get_local_publisher(self.store.path.parent),
-                            Path(project.canonical_path), project.id,
-                        ) if agent_mode != "direct" or inherits_parent else ToolBundle(),
-                        create_attachment_tool_bundle(
-                            attachment_service=self.attachments,
-                            attachments=attachments,
-                            project=project,
-                            permission_policy=permission_policy,
-                            billing_meter=billing_meter,
-                        ) if (
-                            project is not None
-                            and ATTACHMENT_CAPABILITY not in builtin_capability_refs
-                            and ATTACHMENT_CAPABILITY not in agent_builtin_capability_refs
-                        ) else ToolBundle(),
-                        self.builtin_tool_catalog.resolve(
-                            builtin_capability_refs,
-                            project=project,
-                            web_runtime=self.billing_store is not None,
-                            authorize_web_global_catalog=authorize_web_global_catalog,
-                            run_id=run_id,
-                            max_search_calls_per_run=web_search_limit,
-                            search_provider=web_search_provider,
-                            max_research_calls_per_run=research_max_calls,
-                            research_model=research_model,
-                            research_timeout_seconds=research_timeout_seconds,
-                            cancel_event=cancel_event,
-                            attachment_service=self.attachments,
-                            attachments=attachments,
-                            permission_policy=permission_policy,
-                            billing_meter=billing_meter,
-                            conversation_history=conversation_history,
-                        )
-                        if builtin_capability_refs
-                        else ToolBundle(),
-                    ),
-                    agent_builtin_tool_bundle=(
-                        self.builtin_tool_catalog.resolve(
-                            agent_builtin_capability_refs,
-                            project=project,
-                            web_runtime=self.billing_store is not None,
-                            authorize_web_global_catalog=authorize_web_global_catalog,
-                            run_id=run_id,
-                            max_search_calls_per_run=web_search_limit,
-                            search_provider=web_search_provider,
-                            max_research_calls_per_run=research_max_calls,
-                            research_model=research_model,
-                            research_timeout_seconds=research_timeout_seconds,
-                            cancel_event=cancel_event,
-                            billing_meter=billing_meter,
-                            attachment_service=self.attachments,
-                            attachments=attachments,
-                            permission_policy=permission_policy,
-                        )
-                        if agent_mode == "delegate" and agent_builtin_capability_refs
-                        else None
-                    ),
+                    builtin_tool_bundle=combined_builtin_bundle,
+                    agent_builtin_tool_bundle=agent_builtin_bundle,
                     agent_mcp_capability_refs=agent_mcp_capability_refs if agent_mode == "delegate" else (),
                     agent_mcp_tool_filters=agent_mcp_tool_filters if agent_mode == "delegate" else {},
                     agent_skill_sources=agent_skill_sources,
@@ -1854,6 +1916,7 @@ class RuntimeService:
                     explicit_agent_name=explicit_agent if isinstance(explicit_agent, str) else None,
                     enable_general_purpose_subagent=self._general_purpose_enabled_for_run(run),
                 )
+                log_execute_timing("runtime_request_ready")
                 async for event in self.adapter.start(request):
                     if event.kind == "runtime" and event.payload.get("phase") == "agent_loaded":
                         identity = (event.payload.get("name"), event.payload.get("mode"))
@@ -1886,6 +1949,12 @@ class RuntimeService:
                         if assistant is None:
                             assistant = self.store.create_assistant_message(run_id)
                         assistant = self.store.append_message(assistant.id, text)
+                        if timing_enabled and not first_delta_persisted:
+                            first_delta_persisted = True
+                            logger.warning(
+                                "run_timing run_id=%s stage=assistant_first_delta_persisted elapsed_ms=%.1f wall_ms=%s delta_chars=%s",
+                                run_id, (time.perf_counter() - execute_started) * 1000, time.time_ns() // 1_000_000, len(text),
+                            )
                     elif event.kind == "assistant_reasoning":
                         text = str(event.payload.get("text") or "")
                         if reasoning_replay_remaining > 0:
@@ -1999,20 +2068,65 @@ class RuntimeService:
     async def events(self, run_id: str, after_sequence: int = 0) -> AsyncIterator[RuntimeEvent]:
         next_sequence = after_sequence
         empty_polls = 0
-        while True:
-            rows = self.store.events_after(run_id, next_sequence)
-            if rows:
-                empty_polls = 0
-                for sequence, kind, payload in rows:
-                    next_sequence = sequence
-                    yield RuntimeEvent(kind=kind, payload=payload, sequence=sequence)
-            else:
-                empty_polls += 1
-            if self.store.run(run_id).status not in _ACTIVE_RUN_STATUSES:
-                return
-            # Events are persisted before this loop observes them. Polling the
-            # durable log gives every SSE subscriber an independent cursor.
-            await asyncio.sleep(self._POLL_BACKOFF[min(empty_polls, len(self._POLL_BACKOFF) - 1)])
+        timing_enabled = os.environ.get(env_name("TIMING_LOGS")) == "1"
+        stream_started = time.perf_counter() if timing_enabled else 0.0
+        stream_id = id(asyncio.current_task()) if timing_enabled else 0
+        poll_count = 0
+        empty_poll_count = 0
+        max_poll_interval_ms = 0.0
+        last_poll_at = stream_started
+        last_report_at = stream_started
+        first_event_logged = False
+        first_assistant_delta_logged = False
+        if timing_enabled:
+            logger.warning("run_timing run_id=%s stage=sse_subscriber_open stream_id=%s after_sequence=%s", run_id, stream_id, after_sequence)
+        try:
+            while True:
+                poll_started = time.perf_counter() if timing_enabled else 0.0
+                rows = self.store.events_after(run_id, next_sequence)
+                poll_count += 1
+                if timing_enabled:
+                    max_poll_interval_ms = max(max_poll_interval_ms, (poll_started - last_poll_at) * 1000)
+                    last_poll_at = poll_started
+                if rows:
+                    empty_polls = 0
+                    for sequence, kind, payload in rows:
+                        next_sequence = sequence
+                        if timing_enabled and kind == "assistant_delta" and not first_assistant_delta_logged:
+                            first_assistant_delta_logged = True
+                            polled_wall_ms = time.time_ns() // 1_000_000
+                            logger.warning(
+                                "run_timing run_id=%s stage=sse_first_assistant_delta stream_id=%s elapsed_ms=%.1f wall_ms=%s sequence=%s",
+                                run_id, stream_id, (time.perf_counter() - stream_started) * 1000, polled_wall_ms, sequence,
+                            )
+                        if timing_enabled and not first_event_logged:
+                            first_event_logged = True
+                            logger.warning(
+                                "run_timing run_id=%s stage=sse_first_event stream_id=%s elapsed_ms=%.1f sequence=%s kind=%s",
+                                run_id, stream_id, (time.perf_counter() - stream_started) * 1000, sequence, kind,
+                            )
+                        yield RuntimeEvent(kind=kind, payload=payload, sequence=sequence)
+                else:
+                    empty_polls += 1
+                    empty_poll_count += 1
+                if self.store.run(run_id).status not in _ACTIVE_RUN_STATUSES:
+                    return
+                # Events are persisted before this loop observes them. Polling the
+                # durable log gives every SSE subscriber an independent cursor.
+                await asyncio.sleep(self._POLL_BACKOFF[min(empty_polls, len(self._POLL_BACKOFF) - 1)])
+                if timing_enabled and time.perf_counter() - last_report_at >= 10:
+                    now = time.perf_counter()
+                    logger.warning(
+                        "run_timing run_id=%s stage=sse_poll_summary stream_id=%s elapsed_ms=%.1f polls=%s empty_polls=%s max_poll_interval_ms=%.1f cursor=%s",
+                        run_id, stream_id, (now - stream_started) * 1000, poll_count, empty_poll_count, max_poll_interval_ms, next_sequence,
+                    )
+                    last_report_at = now
+        finally:
+            if timing_enabled:
+                logger.warning(
+                    "run_timing run_id=%s stage=sse_subscriber_closed stream_id=%s elapsed_ms=%.1f polls=%s empty_polls=%s max_poll_interval_ms=%.1f cursor=%s",
+                    run_id, stream_id, (time.perf_counter() - stream_started) * 1000, poll_count, empty_poll_count, max_poll_interval_ms, next_sequence,
+                )
 
     async def _interrupt_run_transport(self, run_id: str, task: asyncio.Task[None] | None) -> None:
         """Best-effort interrupt that must not pin the cancel HTTP request."""

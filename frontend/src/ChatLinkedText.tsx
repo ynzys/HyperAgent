@@ -59,7 +59,12 @@ function normalizeCandidate(value: string) {
 }
 
 function normalizePathReference(value: string) {
-  return value.replace(/#L\d+(?:C\d+)?$/i, "").replace(/:\d+(?::\d+)?$/, "");
+  const normalized = value.replace(/#L\d+(?:C\d+)?$/i, "").replace(/:\d+(?::\d+)?$/, "");
+  try {
+    return decodeURIComponent(normalized);
+  } catch {
+    return normalized;
+  }
 }
 
 function pathSegments(path: string) {

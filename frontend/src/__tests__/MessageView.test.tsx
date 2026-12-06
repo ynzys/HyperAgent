@@ -179,6 +179,27 @@ describe("MessageView", () => {
     expect(onOpenReference).toHaveBeenLastCalledWith({ kind: "path", value: "shots/shot.png" }, expect.any(HTMLButtonElement));
   });
 
+  it("decodes percent-encoded paths in markdown file links", () => {
+    const onOpenReference = vi.fn();
+    const message = {
+      id: "encoded-markdown-path",
+      role: "assistant" as const,
+      content: "[播客测试.mp3](generated/podcasts/audio/%E6%92%AD%E5%AE%A2%E6%B5%8B%E8%AF%95.mp3)",
+      state: "complete",
+      created_at: new Date().toISOString(),
+    };
+
+    render(<MessageView message={message} onOpenReference={onOpenReference} />);
+    const link = screen.getByRole("button", { name: "Open generated/podcasts/audio/播客测试.mp3" });
+    expect(link).toHaveTextContent("播客测试.mp3");
+    fireEvent.click(link);
+
+    expect(onOpenReference).toHaveBeenCalledWith(
+      { kind: "path", value: "generated/podcasts/audio/播客测试.mp3" },
+      expect.any(HTMLButtonElement),
+    );
+  });
+
   it("linkifies paths nested inside emphasis and strikethrough", () => {
     const onOpenReference = vi.fn();
     const message = {

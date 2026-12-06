@@ -7,7 +7,7 @@
 
 规则：
 
-- 在仓库根目录 `C:\workspace\develop\HydroAgent` 下执行，无需额外确认。
+- 在仓库根目录 `G:\Develop\HydroCoder\HyperAgent` 下执行，无需额外确认。
 - 一键启动会拉起后端与前端服务，属长时进程：以后台方式启动，然后验证服务已就绪并向用户报告访问地址。
 - 一键关闭会终止上述服务，执行后确认进程已退出。
 - 若脚本报错，输出关键错误行并定位原因，不要反复重试。
@@ -80,7 +80,7 @@ HydroAgent 的 UI 以“中正、清晰、克制、可扫描”为基准。后�
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **HyperAgent** (8862 symbols, 48011 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **HyperAgent** (9208 symbols, 48488 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > If any GitNexus tool warns the index is stale, run `npx gitnexus analyze` in terminal first.
 

@@ -6,6 +6,7 @@ import contextvars
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import CancelledError as FutureCancelledError, TimeoutError as FutureTimeoutError
 from contextlib import contextmanager
+from cProfile import Profile
 from dataclasses import dataclass, field, replace
 import json
 import hashlib
@@ -3117,6 +3118,26 @@ def _build_chat_model(request: RunRequest, api_key: str, http_client: Any | None
         raise RuntimeDependencyError(str(exc)) from exc
 
 
+def _model_build_timing_fields(profile: Profile) -> dict[str, float | int]:
+    fields: dict[str, float | int] = {}
+    for entry in profile.getstats():
+        code = entry.code
+        if isinstance(code, str):
+            continue
+        filename = code.co_filename.replace("\\", "/")
+        if code.co_name == "_init_langchain_chat_model" and filename.endswith("app/runtime.py"):
+            fields["sdk_init_ms"] = round(entry.totaltime * 1000, 1)
+        elif filename.endswith("langchain_openai/chat_models/_client_utils.py"):
+            if code.co_name == "_build_async_httpx_client":
+                fields["sdk_async_client_ms"] = round(entry.totaltime * 1000, 1)
+            elif code.co_name == "_cached_ssl_context":
+                fields["sdk_tls_load_ms"] = round(entry.totaltime * 1000, 1)
+                fields["sdk_tls_load_calls"] = entry.callcount
+    if "sdk_async_client_ms" in fields:
+        fields.setdefault("sdk_tls_load_calls", 0)
+    return fields
+
+
 def _attach_anthropic_http_client(model: Any, *, api_key: str, base_url: str, http_client: Any) -> None:
     """Make ChatAnthropic use the Runtime-owned transport client.
 
@@ -5040,12 +5061,26 @@ class DeepAgentsAdapter:
                                 "response": [response_headers_received, reasoning_tap.response_hook],
                             },
                         ) as http_client:
+                            log_timing("model_transport_ready")
                             if http_client is not None:
                                 self._register_active_client(request.run_id, http_client)
                             try:
                                 if request.cancel_event and request.cancel_event.is_set():
                                     return
-                                model = _build_chat_model(request, api_key, http_client)
+                                build_profiler = Profile() if (
+                                    timing_logs_enabled
+                                    and not preserve_filesystem
+                                    and request.profile.provider is ModelProvider.OPENAI_COMPATIBLE
+                                    and sys.getprofile() is None
+                                ) else None
+                                log_timing("chat_model_build_start")
+                                if build_profiler is None:
+                                    model = _build_chat_model(request, api_key, http_client)
+                                else:
+                                    model = build_profiler.runcall(_build_chat_model, request, api_key, http_client)
+                                log_timing("chat_model_build_ready")
+                                if build_profiler is not None:
+                                    log_timing("model_build_profile", **_model_build_timing_fields(build_profiler))
                                 model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
                                 log_timing("model_client_ready")
                                 # One acquisition/lease per Run, including HTTP sessions. Agent

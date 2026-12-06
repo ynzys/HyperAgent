@@ -21,6 +21,7 @@ import webbrowser
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import quote, urlsplit
@@ -67,6 +68,7 @@ from .im.gateway import ConversationIngress, ImGateway, ProactiveBindPendingErro
 from .model_catalog import (
     PROBE_UNSUPPORTED,
     DiscoveredModel,
+    default_model_tls_context,
     fetch_provider_model_catalog,
     normalize_base_url,
     probe_request_protocol,
@@ -759,6 +761,20 @@ def _bootstrap_web_admin() -> None:
         )
 
 
+def _prewarm_default_model_sdk() -> None:
+    # HTTPX imports its transport implementation on first client construction.
+    import_module("httpcore")
+    profile = store.default_profile()
+    if profile is None or profile.provider is not ModelProvider.OPENAI_COMPATIBLE:
+        return
+
+    import_module("langchain_openai")
+    # The SDK resolves these modules lazily when constructing ChatOpenAI or using Responses.
+    import_module("openai.resources.chat.chat")
+    if profile.request_protocol is RequestProtocol.RESPONSES:
+        import_module("openai.resources.responses.responses")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     prewarm_task = clamav_update_task = cleanup_task = maintenance_task = None
@@ -778,14 +794,22 @@ async def lifespan(_app: FastAPI):
                 raise
 
         async def prewarm_runtime_dependencies() -> None:
-            """Load the optional agent stack while the API is already starting."""
+            """Load model certificates, the optional agent stack, and SDK imports in the background."""
 
+            try:
+                await asyncio.to_thread(default_model_tls_context)
+            except Exception:
+                logger.debug("Model TLS context prewarm failed", exc_info=True)
             try:
                 await asyncio.to_thread(service.adapter._load_runtime_dependencies)
             except Exception:
                 # A missing optional dependency is still reported by the first Run;
                 # it must not make the health endpoint fail during startup.
                 logger.debug("Runtime dependency prewarm failed", exc_info=True)
+            try:
+                await asyncio.to_thread(_prewarm_default_model_sdk)
+            except Exception:
+                logger.debug("Default model SDK prewarm failed", exc_info=True)
 
         _im_channel_enabled_overrides.clear()
         await im_binding_registry.clear()

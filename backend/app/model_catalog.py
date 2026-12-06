@@ -4,11 +4,26 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import json
+import ssl
+from threading import Lock
 from urllib.parse import urlsplit, urlunsplit
 
+import certifi
 import httpx
 
 from .models import ModelProvider, RequestProtocol, TransportMode, normalize_model_provider, normalize_transport_settings
+
+_model_tls_lock = Lock()
+_model_tls_context: ssl.SSLContext | None = None
+
+
+def default_model_tls_context() -> ssl.SSLContext:
+    """Reuse HTTPX's default CA bundle for clients that ignore environment settings."""
+    global _model_tls_context
+    with _model_tls_lock:
+        if _model_tls_context is None:
+            _model_tls_context = ssl.create_default_context(cafile=certifi.where())
+        return _model_tls_context
 
 
 @dataclass(frozen=True)
@@ -59,11 +74,11 @@ def model_http_client(
         kwargs["event_hooks"] = event_hooks
     if mode is TransportMode.SYSTEM:
         kwargs["trust_env"] = True
-    elif mode is TransportMode.DIRECT:
-        kwargs["trust_env"] = False
     else:
-        kwargs["proxy"] = configured_proxy_url
         kwargs["trust_env"] = False
+        kwargs["verify"] = default_model_tls_context()
+        if mode is TransportMode.PROXY:
+            kwargs["proxy"] = configured_proxy_url
 
     with httpx.Client(**kwargs) as client:
         yield client

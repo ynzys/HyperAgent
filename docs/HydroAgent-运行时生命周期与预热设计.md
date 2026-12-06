@@ -1,6 +1,6 @@
 # HydroAgent 运行时生命周期、预热与复用设计
 
-> 状态：暂缓的设计提案。实现前基线为 `a1d8f7829746b5c98979d1e8d2c067d17f385acb`；截至 `bd2189d5b9bbe7317e52f14d48428c12cff0b370` 尚未实现 Runtime Registry 或 Agent 池化。
+> 状态：2026-12-06 已完成 Windows 桌面首个模型请求的本地启动优化，见第 2.1 节。Runtime Registry、Agent 池化和异步模型执行保持提案状态。原设计基线为 `a1d8f7829746b5c98979d1e8d2c067d17f385acb`。
 > 范围：DeepAgents/LangGraph 运行时的冷启动、资源复用、取消、并发隔离与观测。
 > 非范围：不改变 Project / Conversation / Message / Run 的持久化模型；不迁移 `canonical_path`；不新增 Foundation 数据表；不自动发起模型请求进行预热。
 
@@ -35,13 +35,40 @@ Run
 
 已提交的基线将首次依赖导入移入 worker，并在其之前发出 `runtime/building` 事件。因此 UI 不必等待 import 才能显示 Run 正在启动，但模型首个 token 的实际耗时仍可能包含后续所有初始化步骤。
 
-第二轮通常显著更快，主要是 Python 模块已经驻留在解释器内；这不表示“每轮重新创建 Agent、checkpointer 和 HTTP client”是理想结构。当前还存在三个应在复用设计中一并解决的边界：
+第二轮通常更快，Python 模块和证书上下文已经驻留在进程中。进一步复用需要考虑三个边界。
 
-1. 每轮关闭 `httpx.Client`，无法复用 HTTP keep-alive、TCP/TLS 与 SDK client 初始化成本。
+1. 每轮关闭 `httpx.Client`。直连和显式代理共享预加载的 CA 证书上下文，HTTP keep-alive 和连接池仍由每个客户端独立持有。
 2. 每轮新建 `SqliteSaver`，会重复打开 SQLite 连接与 saver setup。
 3. `asyncio.Task.cancel()` 不能强杀 `asyncio.to_thread()` 内的同步 `agent.stream()`。当前只能额外关闭该 Run 的 HTTP client 以尽力中断；旧 worker 在实际退出前仍可能持有同一 `thread_id` 的锁。
 
 第三点比性能更重要。任何资源池都不能在外层 asyncio task 被取消时立刻把它持有的 Agent/HTTP/checkpointer 放回空闲池。
+
+### 2.1 Windows 桌面首个模型请求优化记录（2026-12-06）
+
+优化目标是缩短本地从接受消息到发出首个模型请求的时间。日志用同一个 `run_id` 关联请求准备、模型传输、模型与 Agent 构造以及首个请求。`model_http_request_started` 在 HTTPX 请求钩子处记录，后续网络等待和模型服务时间另行计算。
+
+| 已落实 | 实现与边界 |
+| --- | --- |
+| Web Access 按需创建客户端 | Composer 的联网选择和工具注入按原配置执行。工具包只构造工具定义，首次执行需要 HTTP 的 `web_search` 或 `web_open` 时才创建客户端。同一工具包复用该客户端，并发首次调用由锁协调。关闭未使用的工具包时只标记关闭，迟到的调用无法再建客户端。 |
+| 模型传输复用证书上下文 | 直连和显式代理使用进程内共享的 HTTPX 默认证书上下文，由启动任务提前加载。每次操作独立创建和关闭 HTTP 客户端，保留模型代理、证书及主机名校验和 Run 的取消隔离。系统代理模式继续由 HTTPX 读取代理与证书环境配置。 |
+| 后端启动时预加载 SDK 模块 | 后台任务预加载 `httpcore`。默认模型为 OpenAI 兼容时，加载 LangChain OpenAI 适配器和 OpenAI Chat 模块。默认配置使用 Responses 时一并加载 Responses 模块。该预热只执行本地导入，模型对象和 Agent 图仍在 Run 内各自创建。 |
+
+相关实现见 [Web Access 工具](../backend/app/web_access.py)、[模型 HTTP 工厂](../backend/app/model_catalog.py)、[启动预热](../backend/app/main.py) 和 [Runtime](../backend/app/runtime.py)。
+
+**桌面实测。** 开发环境使用 DeepSeek Flash、直连、Responses。对照提示词为「请只回复『收到』，不要调用任何工具。」热重载完成后，在同一会话发两次，等首条结束后再发第二条。基线和优化后的采样来自不同进程，部分样本来自不同会话，数值代表实测样本。
+
+| 观测点 | 改动前样本 | 改动后冷态 / 同进程热态 |
+| --- | ---: | ---: |
+| 已启用联网且未调用工具时，内置工具包构造 | 1,773.8 ms（`fdda0b83`） | 0.2 ms（`cdaa5b82`，仅应用 Web 客户端延迟初始化后） |
+| 工具后端就绪到模型 HTTP 传输就绪 | 588.2 ms（`1a00bbc4`） | 0.6 / 0.4 ms（`93dd8fc1` / `f3354498`） |
+| 后端开始执行到首个模型请求发出 | 约 2.97 s（`fdda0b83`） | 约 415 / 150 ms（`93dd8fc1` / `f3354498`） |
+| Runtime 开始到首个模型请求发出 | 1,167.1 ms（`fdda0b83`） | 394.0 / 126.7 ms（`93dd8fc1` / `f3354498`） |
+| 模型对象构造 | 先前接近 298 ms 的桌面样本（`5e97c80f`）只有总耗时 | 95.8 / 1.6 ms（`93dd8fc1` / `f3354498`） |
+| SDK 内部异步客户端初始化 | 旧样本无分项 | 91.2 / 0.1 ms，首次 90.9 ms 为 SDK 加载 TLS 证书，第二次命中缓存 |
+
+**技术决策。** LangChain 的 `ChatOpenAI` 在构造时同时支持同步和异步调用。HyperAgent 的模型请求使用同步 `agent.stream()`，由 worker 运行，FastAPI 继续异步处理接口和 SSE。保留 SDK 默认构造以兼容不同模型与协议，Agent 和 HTTP 客户端继续按 Run 管理。首次 SDK 加载证书仍是可测的冷态成本。真实桌面旧样本的 298 ms 没有分项，无法回填异步客户端的占比。现阶段先结束本地首请求优化，模型对象缓存、私有 SDK 接口预热和异步执行迁移留待后续的并发或延迟数据支持。
+
+**观测口径。** 用 `HYPERAGENT_TIMING_LOGS=1` 在进程启动时启用诊断。`model_transport_ready - tool_backend_ready` 是传输准备区间，`chat_model_build_ready - chat_model_build_start` 是模型对象构造时长。桌面 OpenAI 兼容模型的 `model_build_profile` 记录 SDK 构造、异步客户端和 TLS 加载。三项是嵌套调用耗时，不能相加。采样只在诊断模式启用，日志不记录凭证与对话内容。模型响应、Web 工具执行和 SSE 事件传递各有独立的计时边界。
 
 ## 3. 正确的状态边界
 
@@ -155,7 +182,7 @@ sequenceDiagram
 
 预热的目标是准备本机资源，不是模拟用户请求。
 
-### 可自动预热
+### 后续 Lane 方案的预热候选
 
 1. `RuntimeDependencies`：DeepAgents、LangChain、LangGraph、provider adapter 的一次性 import，采用 worker 内单飞加载。
 2. 当前默认或刚保存的可用 Model Profile：创建一条 BaseChat Lane，完成 graph 编译、saver setup 和 HTTP client 构造。
@@ -170,7 +197,7 @@ sequenceDiagram
 
 ## 8. 观测与判定
 
-已经具备的 `HYDROAGENT_TIMING_LOGS=1` 应扩展为稳定的、脱敏的阶段指标：
+当前阶段日志由 `HYPERAGENT_TIMING_LOGS=1` 启用，实测口径见第 2.1 节。若继续实现 Lane，计划为观测补充以下阶段信号。
 
 ```text
 run_accepted

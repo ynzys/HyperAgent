@@ -387,17 +387,30 @@ class WebProvider:
             raise WebAccessError(f"Unsupported Web search provider '{search_provider}'") from exc
         # Temporary M4 compatibility: an OS proxy can be a loopback peer.
         self._trust_env = True
-        self._client = httpx.Client(
-            follow_redirects=False,
-            trust_env=self._trust_env,
-            headers={"User-Agent": _USER_AGENT, "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1"},
-            timeout=httpx.Timeout(
-                _WEB_TIMEOUT_SECONDS,
-                connect=_WEB_CONNECT_TIMEOUT_SECONDS,
-                write=_WEB_CONNECT_TIMEOUT_SECONDS,
-                pool=_WEB_CONNECT_TIMEOUT_SECONDS,
-            ),
-        )
+        self._client_instance: httpx.Client | None = None
+        self._client_lock = threading.Lock()
+        self._closed = False
+
+    @property
+    def _client(self) -> httpx.Client:
+        """Create the outbound client only when a Web Access tool is used."""
+
+        with self._client_lock:
+            if self._closed:
+                raise WebAccessError("Web Access is closed for this Run")
+            if self._client_instance is None:
+                self._client_instance = httpx.Client(
+                    follow_redirects=False,
+                    trust_env=self._trust_env,
+                    headers={"User-Agent": _USER_AGENT, "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1"},
+                    timeout=httpx.Timeout(
+                        _WEB_TIMEOUT_SECONDS,
+                        connect=_WEB_CONNECT_TIMEOUT_SECONDS,
+                        write=_WEB_CONNECT_TIMEOUT_SECONDS,
+                        pool=_WEB_CONNECT_TIMEOUT_SECONDS,
+                    ),
+                )
+            return self._client_instance
 
     def _reserve_search_call(self) -> bool:
         with self._search_call_lock:
@@ -417,7 +430,12 @@ class WebProvider:
         )
 
     def close(self) -> None:
-        self._client.close()
+        with self._client_lock:
+            if self._closed:
+                return
+            self._closed = True
+            if self._client_instance is not None:
+                self._client_instance.close()
 
     @staticmethod
     def _read_limited_response(response: httpx.Response) -> tuple[bytes, bool]:

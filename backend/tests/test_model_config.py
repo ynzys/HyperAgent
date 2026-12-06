@@ -2,6 +2,7 @@ import importlib
 import json
 import os
 import sqlite3
+import ssl
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -921,7 +922,12 @@ def test_openai_compatible_model_discovery_uses_scoped_proxy_and_bearer_key(monk
         proxy_url="http://proxy.example.test:3128",
     ) == ["model-a", "model-b"]
     assert received == {"endpoint": "https://api.example.test/v1/models", "authorization": "Bearer test-key"}
-    assert clients[0].kwargs == {"timeout": 15.0, "proxy": "http://proxy.example.test:3128", "trust_env": False}
+    assert clients[0].kwargs == {
+        "timeout": 15.0,
+        "proxy": "http://proxy.example.test:3128",
+        "trust_env": False,
+        "verify": model_catalog.default_model_tls_context(),
+    }
     assert clients[0].closed
 
 
@@ -997,7 +1003,7 @@ def test_anthropic_model_discovery_uses_native_models_endpoint(monkeypatch):
         DiscoveredModel(model_id="claude-sonnet-4-5"),
     ]
     assert received == {
-        "client_kwargs": {"timeout": 15.0, "trust_env": False},
+        "client_kwargs": {"timeout": 15.0, "trust_env": False, "verify": model_catalog.default_model_tls_context()},
         "endpoint": "https://api.anthropic.com/v1/models",
         "params": {"limit": 1000},
         "api_key": "test-key",
@@ -1054,7 +1060,7 @@ def test_anthropic_model_discovery_asks_for_manual_entry_when_models_endpoint_is
                 "anthropic-version": "2023-06-01",
                 "Accept": "application/json",
             },
-            "client_kwargs": {"timeout": 15.0, "trust_env": False},
+            "client_kwargs": {"timeout": 15.0, "trust_env": False, "verify": model_catalog.default_model_tls_context()},
         }
     ]
 
@@ -1116,7 +1122,12 @@ def test_google_genai_model_discovery_filters_generate_content_models(monkeypatc
         DiscoveredModel(model_id="gemini-3.6-flash"),
     ]
     assert received == {
-        "client_kwargs": {"timeout": 15.0, "proxy": "http://proxy.example.test:8080", "trust_env": False},
+        "client_kwargs": {
+            "timeout": 15.0,
+            "proxy": "http://proxy.example.test:8080",
+            "trust_env": False,
+            "verify": model_catalog.default_model_tls_context(),
+        },
         "endpoint": "https://generativelanguage.googleapis.com/v1beta/models",
         "params": {"pageSize": 1000},
         "api_key": "gemini-key",
@@ -1435,11 +1446,19 @@ def test_model_http_client_scopes_transport_without_mutating_process_environment
     monkeypatch.setattr(model_catalog.httpx, "Client", _FakeHttpClient)
     before = dict(os.environ)
 
-    with model_http_client(transport_mode, proxy_url, timeout=42.0):
-        pass
+    for _ in range(2):
+        with model_http_client(transport_mode, proxy_url, timeout=42.0):
+            pass
 
-    assert clients[0].kwargs == {"timeout": 42.0, **expected}
-    assert clients[0].closed
+    expected_kwargs = {"timeout": 42.0, **expected}
+    if transport_mode != "system":
+        tls_context = clients[0].kwargs["verify"]
+        assert tls_context is clients[1].kwargs["verify"]
+        assert tls_context.verify_mode == ssl.CERT_REQUIRED
+        assert tls_context.check_hostname
+        expected_kwargs["verify"] = tls_context
+    assert clients[0] is not clients[1]
+    assert all(client.kwargs == expected_kwargs and client.closed for client in clients)
     assert dict(os.environ) == before
 
 

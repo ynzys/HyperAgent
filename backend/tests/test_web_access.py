@@ -43,6 +43,41 @@ def test_web_access_bundle_exposes_provider_safe_tool_names():
         bundle.close()
 
 
+def test_web_provider_creates_http_client_only_when_first_requested(monkeypatch):
+    created = []
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    def create_client(**kwargs):
+        client = FakeClient(**kwargs)
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(web_access.httpx, "Client", create_client)
+    unused = WebProvider()
+    unused.close()
+    with pytest.raises(WebAccessError, match="closed for this Run"):
+        _ = unused._client
+    assert created == []
+
+    provider = WebProvider()
+    assert created == []
+    client = provider._client
+    assert created == [client]
+    assert provider._client is client
+
+    provider.close()
+    assert client.closed
+    with pytest.raises(WebAccessError, match="closed for this Run"):
+        _ = provider._client
+    assert created == [client]
+
+
 class _NetworkStream:
     def __init__(self, address):
         self.address = address

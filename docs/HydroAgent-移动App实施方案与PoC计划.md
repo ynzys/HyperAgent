@@ -183,7 +183,7 @@ PoC 结束需提交：
 ## 11. 与现有文档的关系
 
 - Web 多用户、账号、授权和统一访问 Key 的现有合同，以[Web 服务与统一访问 Key 总体设计](HydroAgent-Web服务与统一访问Key总体设计-2026-10-26.md)为准。
-- 程序客户端 Bearer Key 的使用范围，以[统一访问 Key 使用与客户端接入指南](HydroAgent-Web统一访问Key使用与客户端接入指南.md)为准；本计划不授权 App 将 Key 嵌入前端客户端。
+- 程序客户端 Bearer Key 的使用范围，以[统一访问 Key 使用与客户端接入指南](HyperAgent-Web统一访问Key使用与客户端接入指南.md)为准；本计划不授权 App 将 Key 嵌入前端客户端。
 - 桌面 Tauri 与 Web 的运行边界，以[Web 模式与多用户改造详细设计](HydroAgent-Web模式与多用户改造详细设计.md)及当前源码为准。
 
 ### 11.1 当前移动设计基线

@@ -154,8 +154,8 @@ export function McpSettings({ project, canManageGlobal = true }: { project: Proj
   const [scope, setScope] = useState<McpScope>(canManageGlobal ? "global" : "project");
   const [catalog, setCatalog] = useState<McpCatalog | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
-  const [addMode, setAddMode] = useState<AddMode>("manual");
-  const [editMode, setEditMode] = useState<EditMode>("form");
+  const [addMode, setAddMode] = useState<AddMode>("import");
+  const [editMode, setEditMode] = useState<EditMode>("json");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -243,7 +243,7 @@ export function McpSettings({ project, canManageGlobal = true }: { project: Proj
     setConnections([]);
   }
 
-  function beginAdd(mode: AddMode = "manual") {
+  function beginAdd(mode: AddMode = "import") {
     editorSnapshot.current = null;
     setSelection(null);
     setEditMode("form");
@@ -271,7 +271,7 @@ export function McpSettings({ project, canManageGlobal = true }: { project: Proj
   function selectServer(next: McpServerDescriptor) {
     editorSnapshot.current = { server: next };
     setSelection({ scope: next.scope, serverId: next.server_id });
-    setEditMode("form");
+    setEditMode("json");
     resetForm(next);
     setError(null);
     void Promise.all([loadServerValues(next, false), loadServerConfig(next, false), loadServerDiscovery(next), loadServerConnections(next)]);
@@ -380,6 +380,7 @@ export function McpSettings({ project, canManageGlobal = true }: { project: Proj
     editorSnapshot.current = { server: next };
     await load();
     setSelection({ scope: next.scope, serverId: next.server_id });
+    setEditMode("json");
     setValuesDirty(false);
     setFormDirty(false);
     setConfigDirty(false);
@@ -501,6 +502,9 @@ export function McpSettings({ project, canManageGlobal = true }: { project: Proj
         ? await api.installMcpNpmGlobal({ package_name: npmPackage.trim(), ...(command.trim() ? { command: command.trim() } : {}), server: input })
         : await api.saveMcpServer(input);
       await refreshSelectedServer(saved);
+      if (!selection && saved.status === "ready" && saved.enabled && saved.trusted) {
+        void refreshDiscovery(saved, true);
+      }
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -537,15 +541,18 @@ export function McpSettings({ project, canManageGlobal = true }: { project: Proj
     }
   }
 
-  async function refreshDiscovery() {
-    if (!selected) return;
+  async function refreshDiscovery(next: McpServerDescriptor | null = selected, automatic = false) {
+    if (!next) return;
     setTesting(true);
     setError(null);
     try {
-      const result = await api.refreshMcpServer(selected.scope, selected.server_id, selected.scope === "project" ? projectId : undefined);
-      setDiscovery({ ...result, persisted: true });
+      const result = await api.refreshMcpServer(next.scope, next.server_id, next.scope === "project" ? projectId : undefined);
+      if (editorSnapshot.current?.server.scope === next.scope && editorSnapshot.current.server.server_id === next.server_id) {
+        setDiscovery({ ...result, persisted: true });
+      }
     } catch (reason) {
-      setError((reason as Error).message);
+      const message = (reason as Error).message;
+      setError(automatic ? t("mcp.autoRefreshFailed", { error: message }) : message);
     } finally {
       setTesting(false);
     }
@@ -566,14 +573,24 @@ export function McpSettings({ project, canManageGlobal = true }: { project: Proj
     setSaving(true);
     setError(null);
     try {
-      await api.importMcpDocument({
+      const importedCatalog = await api.importMcpDocument({
         scope,
         document: document as Record<string, unknown>,
         project_id: scope === "project" ? projectId : undefined,
       });
-      setImportPath("");
-      setImportText("");
-      await load();
+      setCatalog(importedCatalog);
+      const incomingServers = (document as Record<string, unknown>).mcpServers;
+      const incomingIds = incomingServers && typeof incomingServers === "object" && !Array.isArray(incomingServers)
+        ? new Set(Object.keys(incomingServers))
+        : new Set<string>();
+      const importedServer = importedCatalog.servers.find((item) => item.scope === scope && incomingIds.has(item.server_id));
+      if (importedServer) {
+        selectServer(importedServer);
+        if (importedServer.status === "ready" && importedServer.enabled && importedServer.trusted) {
+          void refreshDiscovery(importedServer, true);
+        }
+      }
+      else beginAdd("import");
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -659,8 +676,8 @@ export function McpSettings({ project, canManageGlobal = true }: { project: Proj
               </div>
           </div>
           <div className="mcp-source-tabs" role="tablist" aria-label={t("mcp.editMode")}>
-            <button type="button" role="tab" aria-selected={editMode === "form"} className={editMode === "form" ? "selected" : ""} onClick={() => chooseEditMode("form")}>{t("mcp.basicConfiguration")}</button>
             <button type="button" role="tab" aria-selected={editMode === "json"} className={editMode === "json" ? "selected" : ""} onClick={() => chooseEditMode("json")}>{t("mcp.jsonConfiguration")}</button>
+            <button type="button" role="tab" aria-selected={editMode === "form"} className={editMode === "form" ? "selected" : ""} onClick={() => chooseEditMode("form")}>{t("mcp.basicConfiguration")}</button>
             <button type="button" role="tab" aria-selected={editMode === "catalog"} className={editMode === "catalog" ? "selected" : ""} onClick={() => chooseEditMode("catalog")}>{capabilityTabLabel}</button>
           </div>
           {selected.transport === "stdio" && <section className="mcp-connections" aria-label={t("mcp.connections")}>
@@ -733,8 +750,8 @@ export function McpSettings({ project, canManageGlobal = true }: { project: Proj
          </> : <>
           <div className="mcp-detail-heading"><div><span className="eyebrow">{t("mcp.addServerHeading")}</span><h2>{t("mcp.addServerTo", { target: addTarget(scope, project, t) })}</h2></div></div>
           <div className="mcp-source-tabs" role="tablist" aria-label={t("mcp.serverSource")}>
-            <button type="button" role="tab" aria-selected={addMode === "manual"} className={addMode === "manual" ? "selected" : ""} onClick={() => setAddMode("manual")}>{t("mcp.manualConfiguration")}</button>
             <button type="button" role="tab" aria-selected={addMode === "import"} className={addMode === "import" ? "selected" : ""} onClick={() => setAddMode("import")}>{t("mcp.importJson")}</button>
+            <button type="button" role="tab" aria-selected={addMode === "manual"} className={addMode === "manual" ? "selected" : ""} onClick={() => setAddMode("manual")}>{t("mcp.manualConfiguration")}</button>
           </div>
           {addMode === "manual" ? <form onSubmit={save}>
             <McpServerFields

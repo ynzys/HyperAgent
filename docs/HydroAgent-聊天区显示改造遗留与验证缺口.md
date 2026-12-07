@@ -81,5 +81,5 @@ Chat 里可识别的引用会渲染成按钮，绝对路径走只读本地预览
 ## 四、相关文档
 
 - `docs/RunEvent-当前合同.md`：公开事件合同（本轮补入 `assistant_reasoning` 与 `model_usage`，并写明 `detail` 的脱敏范围与自包含取舍）。
-- `docs/HydroAgent-推理输出开关设计.md`：推理开关的评估与设计（未实施）。
+- `docs/HyperAgent-推理输出开关设计.md`：推理开关的评估与设计（未实施）。
 - `docs/HydroAgent-代码审查维度计划.md`：十轮审查维度模板（供后续里程碑复用）。

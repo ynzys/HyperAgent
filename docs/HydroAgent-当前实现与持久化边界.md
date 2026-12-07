@@ -1,8 +1,8 @@
 # HydroAgent 当前实现与持久化边界
 
-> 后续能力研发的执行顺序和阶段状态见 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md)；本文只记录代码已经实现的事实和持久化边界。
+> 后续能力研发的执行顺序和阶段状态见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)；本文只记录代码已经实现的事实和持久化边界。
 
-> 状态：实现事实快照（2026-10-31）。事实优先级：当前代码 > 本文；当代码与本文冲突时以代码为准。除既有桌面能力外，当前代码已包含 Web 登录、多用户 owner 隔离、统一访问 Key、Agent Service 集成同步和管理员 MFA。Web 仍需独立 Linux/HTTPS 部署演练和安全复核后再公开部署。客户端 Key 合同见[统一访问 Key 使用与客户端接入指南](HydroAgent-Web统一访问Key使用与客户端接入指南.md)。
+> 状态：实现事实快照（2026-10-31）。事实优先级：当前代码 > 本文；当代码与本文冲突时以代码为准。除既有桌面能力外，当前代码已包含 Web 登录、多用户 owner 隔离、统一访问 Key、Agent Service 集成同步和管理员 MFA。Web 仍需独立 Linux/HTTPS 部署演练和安全复核后再公开部署。客户端 Key 合同见[统一访问 Key 使用与客户端接入指南](HyperAgent-Web统一访问Key使用与客户端接入指南.md)。
 >
 > 用途：说明当前可运行系统的边界。其他设计文档描述目标架构或后续提案；两者冲突时，以本文件和代码为准。
 >
@@ -113,7 +113,7 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 | Run 状态事件与列表推进（2026-09-20） | 已完成 | 服务层在写入 `running` 状态之后、调用 Adapter 之前持久化 `run.status`（`{"version":"run_event.v1","run_id":…,"status":"running"}`），审批恢复时再发一次；走标准 SSE sequence，支持断线回放与 event-log 查询，不进入正文、不算工具副作用。客户端据此把 `queued` / `resolving` / `resuming` 推进为 `running`，不覆盖待审批、终态或其他活动 Run；缺少该事件的服务由非空 `assistant_delta` / `assistant_reasoning` 兜底推进。 |
 | 路由后 grep 解析兜底（2026-09-20） | 已完成 | 挂载目录（`/skills/` 与 `/conversation_history/`）的 `grep` / `agrep` 若发生输出解析或解码异常，返回明确的搜索失败结果并记录异常堆栈，而不是伪装成「无匹配」或直接中止 Run；审批中断与取消等控制流异常仍原样传播。 |
 | 空正文轮次不占位（2026-09-22） | 已完成 | 一轮结束时若没有可见正文——持久化的工具负载、只有推理块的回复、没有 `output` 步骤的传输信封，以及后端在 `completed` 事件上落库的空正文（`service._execute` 在没有收到任何助手增量时建库并直接标 `complete`）——`MessageView` 整行不渲染，不再留下只有机器人图标与时间戳的空行。仍在流式的轮次保留说话人行与「思考中」提示，带附件的用户轮次继续渲染角色行。 |
-| 定时任务（2026-09-22） | 已完成 | 任务表 `schedules`（schema v16）+ 会话内调度循环（`app/schedules.py`，tick 30s，随应用 lifespan 启停）。目标时间用 IANA 时区求值、UTC 存储；漏跑只补最近一次（24 小时窗口，可按任务关闭），重叠默认跳过并记录原因，触发前用一次条件更新抢占（两个 Runtime 实例共用同一库也只发起一次），连续 3 次启动失败自动停用。任务是普通 Run，权限完全跟随项目，`capability_refs` 默认空且只接受 `builtin:web-access`/`builtin:web-research`。每个任务有专属会话（删除任务保留会话）。接口：`GET/POST /schedules`、`GET /schedules/preview`、`PATCH/DELETE /schedules/{id}`、`POST /schedules/{id}/run`。设计见 [定时任务设计说明](HydroAgent-定时任务设计说明.md)。 |
+| 定时任务（2026-09-22） | 已完成 | 任务表 `schedules`（schema v16）+ 会话内调度循环（`app/schedules.py`，tick 30s，随应用 lifespan 启停）。目标时间用 IANA 时区求值、UTC 存储；漏跑只补最近一次（24 小时窗口，可按任务关闭），重叠默认跳过并记录原因，触发前用一次条件更新抢占（两个 Runtime 实例共用同一库也只发起一次），连续 3 次启动失败自动停用。任务是普通 Run，权限完全跟随项目，`capability_refs` 默认空且只接受 `builtin:web-access`/`builtin:web-research`。每个任务有专属会话（删除任务保留会话）。接口：`GET/POST /schedules`、`GET /schedules/preview`、`PATCH/DELETE /schedules/{id}`、`POST /schedules/{id}/run`。设计见 [定时任务设计说明](HyperAgent-定时任务设计说明.md)。 |
 
 ## 5. 审查结论与后续守门
 

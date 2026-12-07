@@ -1,4 +1,4 @@
-"""HTTP contract for scheduled tasks (see docs/HydroAgent-定时任务设计说明.md)."""
+"""HTTP contract for scheduled tasks (see docs/HyperAgent-定时任务设计说明.md)."""
 
 from __future__ import annotations
 

@@ -118,13 +118,13 @@ npm run build
 ## Documentation
 
 - [Code review dimension plan](docs/HydroAgent-代码审查维度计划.md)
-- [Capability extension development guide](docs/HydroAgent-能力扩展研发指南.md)
+- [Capability extension development guide](docs/HyperAgent-能力扩展研发指南.md)
 - [Current implementation and persistence boundary](docs/HydroAgent-当前实现与持久化边界.md)
 - [Current Runtime API list](docs/HydroAgent-当前Runtime-API清单.md)
 - [后续开发计划与选项](docs/HydroAgent-后续开发计划与选项.md)
 - [Runtime Package 与实验性 Web App 实施计划](docs/HydroAgent-SDK边界与实验WebApp实施计划.md)
 - [Web Linux 部署与兼容性](docs/HydroAgent-Web-Linux部署与兼容性.md)
-- [Web 统一访问 Key 使用与客户端接入指南](docs/HydroAgent-Web统一访问Key使用与客户端接入指南.md)
+- [Web 统一访问 Key 使用与客户端接入指南](docs/HyperAgent-Web统一访问Key使用与客户端接入指南.md)
 - [Web 服务与统一访问 Key 总体设计](docs/HydroAgent-Web服务与统一访问Key总体设计-2026-10-26.md)
 - [IM integration design](docs/HydroAgent-IM接入设计.md)
 - [IM proactive send and binding design](docs/HydroAgent-IM主动发送与绑定设计.md)
@@ -132,6 +132,6 @@ npm run build
 - [Desktopization and contract-cleanup plan](docs/HydroAgent-桌面化与合同清理-优化计划.md)
 - [Foundation and HyperDesktop collaborative design](docs/HydroAgent-Foundation与HyperDesktop协同设计.md)
 - [Runtime lifecycle and reuse design (deferred proposal)](docs/HydroAgent-运行时生命周期与预热设计.md)
-- [Concepts and frequently asked questions](docs/HydroAgent-概念与常见问题.md)
+- [Concepts and frequently asked questions](docs/HyperAgent-概念与常见问题.md)
 - [Core model and first App Demo design](docs/HydroAgent-最小核心模型与首个App-Demo设计.md)
 - [Deep Agents technology and capability map](docs/DeepAgents-技术与能力图.md)

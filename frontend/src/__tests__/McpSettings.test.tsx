@@ -22,6 +22,12 @@ const server: McpServerDescriptor = {
 
 const catalog: McpCatalog = { catalog_hash: "mcp-catalog", servers: [server] };
 const discovery: McpDiscovery = { server_id: server.server_id, scope: server.scope, status: "missing", discovery: null };
+const refreshedDiscovery: McpDiscovery = {
+  ...discovery,
+  status: "ready",
+  persisted: true,
+  discovery: { tools: [], prompts: [], resources: [] },
+};
 
 const remoteServer: McpServerDescriptor = {
   ...server,
@@ -66,6 +72,60 @@ function values(env: Record<string, string>): McpServerConfigValues {
 describe("McpSettings environment variables", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it("opens the add-server panel on JSON import and keeps manual setup available", async () => {
+    vi.spyOn(api, "mcpServers").mockResolvedValue({ catalog_hash: "empty", servers: [] });
+
+    render(<McpSettings project={null} />);
+    const importTab = await screen.findByRole("tab", { name: "Import JSON" });
+    const tabLabels = Array.from(screen.getByRole("tablist", { name: "MCP server source" }).querySelectorAll("[role='tab']"), (tab) => tab.textContent);
+    expect(tabLabels).toEqual(["Import JSON", "Manual configuration"]);
+    expect(importTab).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText("MCP JSON")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Server ID")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Manual configuration" }));
+    expect(screen.getByLabelText("Server ID")).toBeInTheDocument();
+  });
+
+  it("selects the newly imported server and opens its installed JSON", async () => {
+    vi.spyOn(api, "mcpServers").mockResolvedValue({ catalog_hash: "empty", servers: [] });
+    vi.spyOn(api, "mcpServerSettings").mockResolvedValue(values({}));
+    vi.spyOn(api, "mcpServerConfig").mockResolvedValue(configDocument({}));
+    vi.spyOn(api, "mcpServerDiscovery").mockResolvedValue(discovery);
+    vi.spyOn(api, "importMcpDocument").mockResolvedValue(catalog);
+    const refreshMcpServer = vi.spyOn(api, "refreshMcpServer").mockResolvedValue(refreshedDiscovery);
+
+    render(<McpSettings project={null} />);
+    fireEvent.change(await screen.findByLabelText("MCP JSON"), {
+      target: { value: JSON.stringify({ mcpServers: { [server.server_id]: { type: "stdio", command: "npx", args: ["-y", "demo-mcp"] } } }) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save MCP servers" }));
+
+    expect(await screen.findByLabelText("Installed MCP server JSON")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "JSON configuration" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: /demo-server/ })).toBeInTheDocument();
+    await waitFor(() => expect(refreshMcpServer).toHaveBeenCalledWith("global", server.server_id, undefined));
+  });
+
+  it("does not auto-refresh an imported MCP server that is not trusted", async () => {
+    const untrustedServer = { ...server, trusted: false };
+    vi.spyOn(api, "mcpServers").mockResolvedValue({ catalog_hash: "empty", servers: [] });
+    vi.spyOn(api, "mcpServerSettings").mockResolvedValue(values({}));
+    vi.spyOn(api, "mcpServerConfig").mockResolvedValue(configDocument({}));
+    vi.spyOn(api, "mcpServerDiscovery").mockResolvedValue(discovery);
+    vi.spyOn(api, "importMcpDocument").mockResolvedValue({ catalog_hash: "untrusted", servers: [untrustedServer] });
+    const refreshMcpServer = vi.spyOn(api, "refreshMcpServer").mockResolvedValue(refreshedDiscovery);
+
+    render(<McpSettings project={null} />);
+    fireEvent.change(await screen.findByLabelText("MCP JSON"), {
+      target: { value: JSON.stringify({ mcpServers: { [server.server_id]: { type: "stdio", command: "npx", trusted: false } } }) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save MCP servers" }));
+
+    expect(await screen.findByLabelText("Installed MCP server JSON")).toBeInTheDocument();
+    expect(refreshMcpServer).not.toHaveBeenCalled();
+  });
+
   it("accepts a standard mcpServers document in the installed JSON editor", async () => {
     const config = {
       command: "C:\\Python313\\python.exe",
@@ -83,6 +143,7 @@ describe("McpSettings environment variables", () => {
 
     render(<McpSettings project={null} />);
     fireEvent.click(await screen.findByRole("button", { name: /demo-server/ }));
+    expect(screen.getByRole("tab", { name: "JSON configuration" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("tab", { name: "JSON configuration" }));
     const editor = await screen.findByLabelText("Installed MCP server JSON");
     fireEvent.change(editor, { target: { value: JSON.stringify({ mcpServers: { [server.server_id]: config } }, null, 2) } });
@@ -91,7 +152,7 @@ describe("McpSettings environment variables", () => {
     await waitFor(() => expect(saveMcpServerConfig).toHaveBeenCalledWith("global", server.server_id, config, undefined));
   });
 
-  it("shows a shareable MCP document without HydroAgent management fields", async () => {
+  it("shows a shareable MCP document without HyperAgent management fields", async () => {
     vi.spyOn(api, "mcpServers").mockResolvedValue(catalog);
     vi.spyOn(api, "mcpServerSettings").mockResolvedValue(values({ ROOT: "C:/workspace" }));
     vi.spyOn(api, "mcpServerConfig").mockResolvedValue(configDocument({ ROOT: "C:/workspace" }));
@@ -152,6 +213,7 @@ describe("McpSettings environment variables", () => {
 
     render(<McpSettings project={null} />);
     fireEvent.click(await screen.findByRole("button", { name: /demo-server/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Basic configuration" }));
     await screen.findByDisplayValue("C:/workspace");
 
     fireEvent.click(screen.getByRole("button", { name: "Add environment variable" }));
@@ -224,6 +286,7 @@ describe("McpSettings environment variables", () => {
 
     render(<McpSettings project={null} />);
     fireEvent.click(await screen.findByRole("button", { name: /remote-demo/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Basic configuration" }));
     await screen.findByDisplayValue("local-token");
 
     fireEvent.click(screen.getByRole("button", { name: "Add environment variable" }));
@@ -252,6 +315,7 @@ describe("McpSettings environment variables", () => {
 
     render(<McpSettings project={null} />);
     fireEvent.click(await screen.findByRole("button", { name: /demo-server/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Basic configuration" }));
     await screen.findByDisplayValue("npx");
 
     fireEvent.change(screen.getByLabelText("Command"), { target: { value: "draft-command" } });
@@ -301,13 +365,16 @@ describe("McpSettings environment variables", () => {
     vi.spyOn(api, "mcpServerSettings").mockResolvedValue(values({}));
     vi.spyOn(api, "mcpServerConfig").mockResolvedValue(configDocument({}));
     vi.spyOn(api, "mcpServerDiscovery").mockResolvedValue(discovery);
+    const refreshMcpServer = vi.spyOn(api, "refreshMcpServer").mockResolvedValue(refreshedDiscovery);
     const saveMcpServer = vi.spyOn(api, "saveMcpServer").mockResolvedValue({ ...server, reuse_scope: "project" });
 
     render(<McpSettings project={null} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Manual configuration" }));
     fireEvent.change(await screen.findByLabelText("Server ID"), { target: { value: "shared-server" } });
     fireEvent.change(screen.getByLabelText(/stdio process reuse scope/), { target: { value: "project" } });
     fireEvent.click(screen.getByRole("button", { name: "Save MCP server" }));
 
     await waitFor(() => expect(saveMcpServer).toHaveBeenCalledWith(expect.objectContaining({ reuse_scope: "project" })));
+    await waitFor(() => expect(refreshMcpServer).toHaveBeenCalledWith("global", server.server_id, undefined));
   });
 });

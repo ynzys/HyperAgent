@@ -1,8 +1,8 @@
-# HydroAgent 资源管理内置工具设计
+# HyperAgent 资源管理内置工具设计
 
 ## 目标
 
-Skill、MCP、Agent 的查询和注册工具仅在 Run 显式选择对应内置 capability，或由所选 Agent 的 manifest 声明时装配，不默认注入普通父会话。内置「能力构建 Agent」负责按用户指定的完成度创建资源文件、校验规范并调用现有 Manager 注册。当前不单独建设创作工作台。详细创作流程见[内置能力构建 Agent 设计](HydroAgent-内置能力构建Agent设计.md)。
+Skill、MCP、Agent 的查询和注册工具仅在 Run 显式选择对应内置 capability，或由所选 Agent 的 manifest 声明时装配，不默认注入普通父会话。内置「能力构建 Agent」负责按用户指定的完成度创建资源文件、校验规范并调用现有 Manager 注册。当前不单独建设创作工作台。详细创作流程见[内置能力构建 Agent 设计](HyperAgent-内置能力构建Agent设计.md)。
 
 ## 首版边界
 

@@ -2,7 +2,7 @@
 
 > 历史状态：本文保留了 2026-08-04 之前的长期规划，特别是自定义 `ToolRegistry`、`workspace.*` 工具和客户端 `tool_ids` 的方案。它们已经不再是当前实现方向，不能作为新功能的实现依据。
 >
-> 当前实现合同见 [HydroAgent-能力扩展研发指南](HydroAgent-能力扩展研发指南.md)：HydroAgent 直接复用 Deep Agents 的原生文件、搜索、编辑、执行和 `task` 工具；权限采用 `allow` / `interrupt` / `deny`，审批只由真实工具调用的 LangGraph interrupt 触发；消息接口只提交 `content`。
+> 当前实现合同见 [HyperAgent-能力扩展研发指南](HyperAgent-能力扩展研发指南.md)：HyperAgent 直接复用 Deep Agents 的原生文件、搜索、编辑、执行和 `task` 工具；权限采用 `allow` / `interrupt` / `deny`，审批只由真实工具调用的 LangGraph interrupt 触发；消息接口只提交 `content`。
 
 > 版本：v1.0-draft
 >
@@ -10,7 +10,7 @@
 >
 > 状态：实施前设计基线。本文定义下一阶段能力运行时、SDK/App 数据边界和增量迁移方案；不代表所有目标模块已经落盘。
 >
-> 当前可执行顺序、范围和验收标准以 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md) 为准。
+> 当前可执行顺序、范围和验收标准以 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
 >
 > 适用范围：现有 `backend/` + `frontend/` + `frontend/src-tauri/` 单体工程，以及将来从其中提取的 Foundation SDK。
 
@@ -71,7 +71,7 @@ HydroAgent 的产品目标不是复制一个只会编程的 Coding Agent，而�
 
 ### 3.2 当前差距
 
-> 本节是 2026-08-03 设计起点的差距记录，不是当前实现清单。M1 权限/审批、M2 Skill、M3 MCP、M4 Web Access 和当前 UI 基线的现状，以本文件末尾状态说明及 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md) 为准。
+> 本节是 2026-08-03 设计起点的差距记录，不是当前实现清单。M1 权限/审批、M2 Skill、M3 MCP、M4 Web Access 和当前 UI 基线的现状，以本文件末尾状态说明及 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
 
 - `Run.capability_snapshot` 目前只承载模型能力快照，没有通用 Capability 合同。
 - `events` 已持久化，但事件名称仍是 adapter 直接产生的内部风格，例如 `assistant_delta`、`completed`。
@@ -1016,7 +1016,7 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 
 ## 20. 当前下一步
 
-> 状态（`v0.2.48`）：本文仍是目标架构与迁移设计，不是全部已实现清单。当前已实现项和后续执行顺序以 [当前实现与持久化边界](HydroAgent-当前实现与持久化边界.md)、[能力扩展研发指南](HydroAgent-能力扩展研发指南.md) 和 [后续开发计划与选项](HydroAgent-后续开发计划与选项.md) 为准。
+> 状态（`v0.2.48`）：本文仍是目标架构与迁移设计，不是全部已实现清单。当前已实现项和后续执行顺序以 [当前实现与持久化边界](HydroAgent-当前实现与持久化边界.md)、[能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 和 [后续开发计划与选项](HydroAgent-后续开发计划与选项.md) 为准。
 
 M3 MCP 已完成；M4 已以独立内置 Web Access/Web Research 交付基础闭环，并保留官方 Tavily MCP 作为外部备用通道：
 

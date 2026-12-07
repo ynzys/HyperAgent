@@ -1,7 +1,7 @@
 """Scheduled tasks: cron parsing, next-run computation and the unattended Run loop.
 
-Design of record: `docs/HydroAgent-定时任务设计说明.md` (readable) and
-`docs/HydroAgent-定时任务-调研证据.md` (the evidence behind each rule). The rules this
+Design of record: `docs/HyperAgent-定时任务设计说明.md` (readable) and
+`docs/HyperAgent-定时任务-调研证据.md` (the evidence behind each rule). The rules this
 module implements, in one place:
 
 - Five cron fields `minute hour day-of-month month day-of-week`, three-letter names

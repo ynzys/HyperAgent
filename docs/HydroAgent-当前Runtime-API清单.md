@@ -10,7 +10,7 @@
 - 写令牌：所有写方法（POST/PUT/PATCH/DELETE）需要 `X-HydroAgent-Request-Token` 头，令牌来自 `GET /runtime/request-token`。Host 白名单默认 `127.0.0.1:{port}`、`localhost:{port}`，可用 `HYDROAGENT_ALLOWED_HOSTS` 追加。
 - 数据根：`HYDROAGENT_DATA_DIR`（默认 `%USERPROFILE%\.hydroagent`），业务库为该目录下的 `foundation.sqlite3`。
 - Web profile 由 `HYDROAGENT_MODE=web` 显式启用；独立路径分别为 `HYDROAGENT_WEB_DATA_DIR` 和 `HYDROAGENT_WEB_PROJECT_ROOT`，不能与桌面数据/项目目录重叠。Web 使用登录 session 或 `Authorization: Bearer ha.<key-id>.<secret>`，项目、会话、Run、附件和文件资源均按账号 owner 校验。
-- Web 管理面只接受管理员 session、角色和 CSRF；普通服务 Key 不能访问用户管理、模型/MCP/Agent/Skill 配置接口。旧 `/agent/v1/*`、`/admin/agent-service-apps*` 和 `X-HydroAgent-App-Key` 入口在 Web profile 下 fail-closed；新客户端使用 `/api/web/v1/*`，详见[统一访问 Key 使用与客户端接入指南](HydroAgent-Web统一访问Key使用与客户端接入指南.md)。
+- Web 管理面只接受管理员 session、角色和 CSRF；普通服务 Key 不能访问用户管理、模型/MCP/Agent/Skill 配置接口。旧 `/agent/v1/*`、`/admin/agent-service-apps*` 和 `X-HydroAgent-App-Key` 入口在 Web profile 下 fail-closed；新客户端使用 `/api/web/v1/*`，详见[统一访问 Key 使用与客户端接入指南](HyperAgent-Web统一访问Key使用与客户端接入指南.md)。
 
 ## 2. 运行与系统
 
@@ -110,4 +110,4 @@ SSE 事件 kind（完整语义与载荷见 [RunEvent 当前合同](RunEvent-当�
 | GET/PUT | `/api/web/v1/projects/{project_id}/agent-service/integration` | `catalog:read` / `agent-service:sync` | 查询或同步客户端 Agent Profile 与项目 MCP。 |
 | GET/POST | `/api/web/v1/projects/{project_id}/agent-service/sessions` | `sessions:read` / `sessions:create` | 查询或创建外部 Agent Service 会话。 |
 
-完整 scope、请求体和 Geotech 接入示例见[统一访问 Key 使用与客户端接入指南](HydroAgent-Web统一访问Key使用与客户端接入指南.md)。
+完整 scope、请求体和 Geotech 接入示例见[统一访问 Key 使用与客户端接入指南](HyperAgent-Web统一访问Key使用与客户端接入指南.md)。

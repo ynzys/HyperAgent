@@ -1,6 +1,6 @@
 # HydroAgent Web 多用户总体设计（历史入口）
 
-> 本草案已于 2026-10-26 被整体替换。当前实现和接入方式请以[Web 服务与统一访问 Key 总体设计](HydroAgent-Web服务与统一访问Key总体设计-2026-10-26.md)及[统一访问 Key 使用与客户端接入指南](HydroAgent-Web统一访问Key使用与客户端接入指南.md)为准。
+> 本草案已于 2026-10-26 被整体替换。当前实现和接入方式请以[Web 服务与统一访问 Key 总体设计](HydroAgent-Web服务与统一访问Key总体设计-2026-10-26.md)及[统一访问 Key 使用与客户端接入指南](HyperAgent-Web统一访问Key使用与客户端接入指南.md)为准。
 
 请阅读 [HydroAgent Web 服务与统一访问 Key 总体设计](HydroAgent-Web服务与统一访问Key总体设计-2026-10-26.md)。本文件保留用于已有链接跳转，不再维护另一套实施方案。
 

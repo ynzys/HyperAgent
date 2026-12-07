@@ -1,4 +1,4 @@
-# HydroAgent：外部 Agent 资源模型与 DeepAgents 装配设计
+# HyperAgent：外部 Agent 资源模型与 DeepAgents 装配设计
 
 > 状态：**v2 基础解析与运行时装配已实现**；`scripts.external`、`cli`、独立脚本/CLI 注册表仍未实现。
 > 日期：2026-09-07。  
@@ -22,12 +22,12 @@ Agent = 身份和委派描述 + 专属提示词 + 模型选择 + 受限资源集
 
 ```text
 Agent 私有包：bundled Skill / script / 模板 / 静态参考资料
-App 资源注册表：已安装的 MCP、HydroAgent builtin、凭据和信任状态
+App 资源注册表：已安装的 MCP、HyperAgent builtin、凭据和信任状态
 父 Agent 会话：当前模型、已挂载资源、用户任务和对话上下文
 运行时策略：权限、审批、信任、路径边界、轮数和取消
 ```
 
-Agent manifest 只能声明需求、筛选可用资源并携带自身目录内容。最终授权始终由 HydroAgent Runtime 决定。
+Agent manifest 只能声明需求、筛选可用资源并携带自身目录内容。最终授权始终由 HyperAgent Runtime 决定。
 
 资源结构按资源类型组织；来源只作为每类资源内部的第二层维度：
 
@@ -43,9 +43,9 @@ cli            -> bundled / external CLI（CLI 注册表待评估）
 ### 发行版内置 Profile
 
 当前发行版内置 Agent 目录只包含 `industry-intelligence`。岩土工程助手
-`specialized-geotech-assistant` 不再随 HydroAgent 发行，也不是标准聊天或嵌入服务的默认 Agent。
+`specialized-geotech-assistant` 不再随 HyperAgent 发行，也不是标准聊天或嵌入服务的默认 Agent。
 Geotech 等外部客户端可以通过项目级 Agent Service 集成同步自己的 Profile；同步后的 Profile
-属于对应客户端项目，不能据此推断 HydroAgent 内置了该 Agent。旧嵌入服务协议在未同步应用
+属于对应客户端项目，不能据此推断 HyperAgent 内置了该 Agent。旧嵌入服务协议在未同步应用
 Profile 且客户端未指定 Agent 名称时使用中性占位身份 `embedded-agent`，不会自动回退到发行版 Profile。
 
 当前 `AGENT.md` 已支持如下 frontmatter：
@@ -72,9 +72,9 @@ optional:
 max_turns: 24
 ```
 
-这个格式的特点是使用精确的本地资源 ID：`builtin:*`、`mcp:<scope>:<name>` 与 `global/...` Skill。它适合 HydroAgent 自带、受控发布的 Agent，但会使分享给其他安装环境的 Agent 与本地命名、作用域和安装状态强耦合。
+这个格式的特点是使用精确的本地资源 ID：`builtin:*`、`mcp:<scope>:<name>` 与 `global/...` Skill。它适合 HyperAgent 自带、受控发布的 Agent，但会使分享给其他安装环境的 Agent 与本地命名、作用域和安装状态强耦合。
 
-HydroAgent 只接受 v2 清单，`schema_version: 2` 必填。旧格式不会解析、不会自动迁移，也不会静默改变语义；未知字段必须拒绝，不得静默忽略。
+HyperAgent 只接受 v2 清单，`schema_version: 2` 必填。旧格式不会解析、不会自动迁移，也不会静默改变语义；未知字段必须拒绝，不得静默忽略。
 
 ## 3. v2 的核心概念
 
@@ -82,8 +82,8 @@ HydroAgent 只接受 v2 清单，`schema_version: 2` 必填。旧格式不会解
 
 | 对象 | 含义 | 示例 | 是否可由 Agent 包自行带来 |
 |---|---|---|---|
-| 原生工具（native） | DeepAgents / HydroAgent Runtime 提供的原子动作 | `read_file`、`glob`、`write_todos`、`task` | 否 |
-| builtin 工具 | HydroAgent 注册的产品内置工具 | `web-access` | 否 |
+| 原生工具（native） | DeepAgents / HyperAgent Runtime 提供的原子动作 | `read_file`、`glob`、`write_todos`、`task` | 否 |
+| builtin 工具 | HyperAgent 注册的产品内置工具 | `web-access` | 否 |
 | MCP 工具 | 某个已配置 MCP 服务暴露的工具 | `search-service.search` | 否 |
 | 环境 Skill | 用户已安装到 global/project 的 Skill | `global/industry-research-method` | 否；仅可引用 |
 | bundled Skill / script | Agent 包目录自带资源 | `skills/evidence-grading` | 是；但仅私有挂载 |
@@ -252,7 +252,7 @@ permissions:
 
 ## 7. 到 `create_deep_agent(...)` 的转换
 
-DeepAgents 是运行时组合 API，不提供外部 Agent 包格式或依赖安装标准。HydroAgent 负责把 manifest 解析结果转换为其参数。
+DeepAgents 是运行时组合 API，不提供外部 Agent 包格式或依赖安装标准。HyperAgent 负责把 manifest 解析结果转换为其参数。
 
 概念映射如下：
 
@@ -389,7 +389,7 @@ v2 的核心不是给 Agent 更多权限，而是把资源来源和授权责任�
 最小 Agent：身份 + 委派描述 + prompt
 可选增强：筛选已继承工具 + 请求已注册 MCP + 引用环境 Skill
 真正自带：仅限 Agent 私有 bundle
-最终决定：永远由 HydroAgent Runtime 的权限、信任和快照解析做出
+最终决定：永远由 HyperAgent Runtime 的权限、信任和快照解析做出
 ```
 
 这使外部 Agent 可以轻量分享，也使 App 对 MCP、凭据、文件访问和子 Agent 权限保持集中控制。

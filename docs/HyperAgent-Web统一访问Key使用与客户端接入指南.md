@@ -1,9 +1,9 @@
-# HydroAgent Web 统一访问 Key 使用与客户端接入指南
+# HyperAgent Web 统一访问 Key 使用与客户端接入指南
 
 > 本指南对应当前 Web 多用户实现。它描述普通用户、管理员和外部客户端实际可以使用的 Key 合同；平台管理 API、模型 Provider Key 和 MCP 服务凭据不属于统一访问 Key。
 
 发行版内置 Agent 目前只有 `industry-intelligence`。本指南中的
-`specialized-geotech-assistant` 是 Geotech 外部客户端同步到自己项目的 Profile 示例，不是 HydroAgent
+`specialized-geotech-assistant` 是 Geotech 外部客户端同步到自己项目的 Profile 示例，不是 HyperAgent
 内置 Agent，也不会因创建账号、Key 或会话而自动出现。外部客户端应先完成项目级集成同步，再使用该 Profile。
 
 ## 1. 先理解三个对象
@@ -157,7 +157,7 @@ Content-Type: application/json
   "agent_content": "完整的 AGENT.md，schema_version: 2",
   "server_id": "geotech-workbench",
   "mcp_url": "https://geotech.example.com/mcp",
-  "mcp_bearer": "仅由 HydroAgent 服务端连接 MCP 使用的凭据",
+  "mcp_bearer": "仅由 HyperAgent 服务端连接 MCP 使用的凭据",
   "model_ids": ["授权模型 ID"]
 }
 ```

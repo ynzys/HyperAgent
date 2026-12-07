@@ -3,7 +3,7 @@
 > 状态（`v0.2.48`，2026-10-02）：核心聊天、工具权限、Skill M2、MCP M3、M4 Web Access/Web Research、M5a Agent Profile/Subagent、自动升级第一阶段、飞书 IM S0–S4/S6-1–S6-3 和附件文本/PDF/Office/音频/视频基础链路均已实现。后续选项统一见 [后续开发计划与选项](HydroAgent-后续开发计划与选项.md)；通用 Capability Registry、MCP OAuth、可回放深度审计、版本化 Skill 运行时和 M5b 自定义 Tool 仍属后续架构阶段。
 > 目标：构建运行在个人电脑上的通用 Agent，并将编码作为可按需启用的核心能力，而不是将产品做成仅面向企业代码仓库的编码 Agent。
 >
-> 注：工具权限管理的实际实现路线与本文 §3 最初规划的 Skill 懒加载不同——当前采用 `Controlled access` / `Full access` PermissionPolicy 预设 + Deep Agents 原生工具直接挂载方式。Skill M2 与 MCP M3 已在此基础上落地，后续能力边界见 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md)。
+> 注：工具权限管理的实际实现路线与本文 §3 最初规划的 Skill 懒加载不同——当前采用 `Controlled access` / `Full access` PermissionPolicy 预设 + Deep Agents 原生工具直接挂载方式。Skill M2 与 MCP M3 已在此基础上落地，后续能力边界见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。
 ## 1. 产品定位与边界
 
 HydroAgent 是一个**本机优先的个人 Agent**：用户通过浏览器（后续可封装为桌面窗口）与它交互，Agent 在本机管理会话、技能、MCP 和指定工作区，并按需调用用户配置的大模型 API。
@@ -37,7 +37,7 @@ HydroAgent 是一个**本机优先的个人 Agent**：用户通过浏览器（�
 
 ## 3. 关键设计原则
 
-> 注：§3.2 的 Skill 目录发现与按需加载已由 M2 落地；§3.3 的 MCP 管理、发现和按需装配基础已由 M3 落地。工具权限管理采用 PermissionPolicy 预设 + Deep Agents 原生工具挂载，详见 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md)。
+> 注：§3.2 的 Skill 目录发现与按需加载已由 M2 落地；§3.3 的 MCP 管理、发现和按需装配基础已由 M3 落地。工具权限管理采用 PermissionPolicy 预设 + Deep Agents 原生工具挂载，详见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。
 
 ### 3.1 轻量启动上下文
 
@@ -154,7 +154,7 @@ HydroAgent/
 
 ## 6. MVP 实施顺序与验收
 
-> 注：以下阶段最初以 Skill Registry / MCP Gateway 路线规划。实际第一阶段实现了 PermissionPolicy 预设 + Deep Agents 原生工具挂载 + 审批链路，详见 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md)。后续 Skill/MCP 按需加载将在此基础上叠加。
+> 注：以下阶段最初以 Skill Registry / MCP Gateway 路线规划。实际第一阶段实现了 PermissionPolicy 预设 + Deep Agents 原生工具挂载 + 审批链路，详见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。后续 Skill/MCP 按需加载将在此基础上叠加。
 
 ### 阶段 0：模型与会话技术验证（已完成）
 

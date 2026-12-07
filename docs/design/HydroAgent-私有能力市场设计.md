@@ -453,6 +453,6 @@ WebMarketAdapter           # account/project/org/instance auth、隔离存储和
 - Web 账号、项目授权和管理员目录 API：`backend/app/web_auth.py`
 - 前端 Skill/Agent/MCP API 分流：`frontend/src/api.ts`
 - 前端现有资源管理页：`frontend/src/SkillSettings.tsx`、`frontend/src/AgentSettings.tsx`、`frontend/src/McpSettings.tsx`
-- Agent 资源与 Runtime 装配设计：`docs/HydroAgent-外部Agent资源模型与装配设计.md`
+- Agent 资源与 Runtime 装配设计：`docs/HyperAgent-外部Agent资源模型与装配设计.md`
 - Web 多用户授权基线：`docs/HydroAgent-Web服务与统一访问Key总体设计-2026-10-26.md`
 

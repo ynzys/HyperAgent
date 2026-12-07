@@ -1,10 +1,10 @@
-# HydroAgent 能力扩展研发指南
+# HyperAgent 能力扩展研发指南
 
 > 状态：`v0.2.48` 当前能力扩展计划入口（2026-10-02）；自动升级第一阶段、M5a Agent Profile/Subagent 基础闭环、飞书 IM 可靠性 S6-1–S6-3，以及附件文本/PDF/Office/音频/视频基础链路均已完成。当前后续选项统一见 [后续开发计划与选项](HydroAgent-后续开发计划与选项.md)；M5b 插件 Tool 与 `coding-workspace` 仍后置。
 
 ## 1. 目标与边界
 
-HydroAgent 是 Deep Agents 的可视化本地运行 Harness，不重建其已有的编码 Agent 工具体系。
+HyperAgent 是 Deep Agents 的可视化本地运行 Harness，不重建其已有的编码 Agent 工具体系。
 
 Deep Agents 负责：
 
@@ -13,7 +13,7 @@ Deep Agents 负责：
 - `task` 子 Agent。
 - LangGraph checkpoint、流式执行、上下文压缩与原生 HITL interrupt/resume。
 
-HydroAgent 负责：
+HyperAgent 负责：
 
 - Project、Conversation、Message、Run、Approval 的产品数据和持久化。
 - 选择 Project 根目录、为每一个新 Run 冻结权限策略。
@@ -177,7 +177,7 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 #### Run 加载、资源与权限
 
 - 新 Run 在启动时记录当时有效 Skill 的清单和内容哈希用于审计；Skill 资源不再按 Run 复制，Runtime 直接从全局和项目 Skill 目录读取。编辑、重新安装与审批恢复之间的版本固定将在独立的 Skill 版本管理机制中处理。
-- 使用 Deep Agents 原生 `SkillsMiddleware` 做渐进式发现和 `SKILL.md` 加载，不在 HydroAgent 重新实现 Skill prompt 解析器。`CompositeBackend` 将当前 Skill 根目录同时挂载为 `/skills/global/` 和 `/skills/project/`；HydroAgent 在其元数据加载层保留两个来源并加作用域名称，避免 Deep Agents 的同名去重隐藏其中一项。
+- 使用 Deep Agents 原生 `SkillsMiddleware` 做渐进式发现和 `SKILL.md` 加载，不在 HyperAgent 重新实现 Skill prompt 解析器。`CompositeBackend` 将当前 Skill 根目录同时挂载为 `/skills/global/` 和 `/skills/project/`；HyperAgent 在其元数据加载层保留两个来源并加作用域名称，避免 Deep Agents 的同名去重隐藏其中一项。
 - Controlled access Run 可读取已挂载的 Skill 资源；项目文件、命令和其他原生工具调用仍按同一 Run 的 Approval 决策执行。Skill 不建立旁路执行通道。
 - Full access 的本地 Shell Run 通过 `HYDROAGENT_SKILLS_GLOBAL_ROOT` 和 `HYDROAGENT_SKILLS_PROJECT_ROOT` 访问当前 Skill 目录中的资源程序。执行仍由既有 `execute` 工具和审批策略控制，不为 Skill 建立旁路执行通道。
 
@@ -195,18 +195,18 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 
 完整可回放 MCP 审计快照是 MCP-P1-02 后续项，不阻塞 M3 基础版：当前 Run 在入队时保存能力引用，并在启动时解析最新可信配置；`mcp_loaded` 与标注 `source=mcp` 的 `tool.*` 事件记录实际加载和调用事实。
 
-详细实现边界见 [HydroAgent M3 MCP 能力集成详细设计](HydroAgent-M3-MCP能力集成详细设计.md)。
+详细实现边界见 [HyperAgent M3 MCP 能力集成详细设计](HydroAgent-M3-MCP能力集成详细设计.md)。
 
 #### 复用 Deep Agents 能力
 
 - 不自研 MCP 协议、JSON-RPC、传输实现、工具调用循环或连接重试机制。
 - 优先复用 Deep Agents Code 已验证的 MCP loader/session/trust 设计，以及其依赖的官方 `mcp` 与 `langchain-mcp-adapters`。
-- 当前 HydroAgent 使用 `deepagents==0.6.12`，而本地 Deep Agents Code 快照面向 `0.7.0b2`；实现前必须先做依赖兼容性检查。若不能直接依赖 `deepagents-code`，只实现一个薄的 HydroAgent adapter，调用官方 MCP client/adapter，不复制 Deep Agents Code 的 TUI、命令系统或产品状态。
+- 当前 HyperAgent 使用 `deepagents==0.6.12`，而本地 Deep Agents Code 快照面向 `0.7.0b2`；实现前必须先做依赖兼容性检查。若不能直接依赖 `deepagents-code`，只实现一个薄的 HyperAgent adapter，调用官方 MCP client/adapter，不复制 Deep Agents Code 的 TUI、命令系统或产品状态。
 - 运行时仍由 `create_deep_agent()` 负责 Agent loop；MCP 工具在 Run 创建/恢复边界加载后，通过 `tools=` 传入 Deep Agents。
 
 #### MCP 配置与发现
 
-- MCP 采用 HydroAgent 独立存储，不自动共享 Claude 或 Deep Agents 的配置目录。
+- MCP 采用 HyperAgent 独立存储，不自动共享 Claude 或 Deep Agents 的配置目录。
 - 全局配置和项目配置分层管理，例如：`%USERPROFILE%\\.hydroagent\\mcp\\servers.json` 与 `<project>\\.hydroagent\\mcp\\servers.json`。
 - 支持标准 `mcpServers` JSON 结构的新增、编辑、删除、启用/禁用和导入；外部复制到受管目录的配置文件在刷新/扫描时可被识别。
 - `stdio` 启动方式提供 `npx`、`npm global` 和 `custom command` 三种入口。`npm global` 在保存时执行一次全局 npm 安装，自动解析包的 executable，并保留用户填写的 args/env；运行时继承宿主环境并优先使用 npm 全局 bin 目录。
@@ -300,7 +300,7 @@ LangGraph checkpoint (持久化事实)
 
 状态：M5a 基础闭环已落地，含 direct 单选、delegate 多选和 delegate 模式中的显式 `@agent` 指定；M5b 插件 Tool 扩展和 `coding-workspace` 仍后置。委派时 Deep Agents 默认 `general-purpose` 由 Settings → Agents 控制，默认关闭。
 
-目标：让 HydroAgent 支持可发现、可配置、可组合、可委派的 Agent Profile。用户可以按标准编写或安装 `AGENT.md`，HydroAgent 负责发现、解析和装配，DeepAgents 负责实际 agent loop。
+目标：让 HyperAgent 支持可发现、可配置、可组合、可委派的 Agent Profile。用户可以按标准编写或安装 `AGENT.md`，HyperAgent 负责发现、解析和装配，DeepAgents 负责实际 agent loop。
 
 - Agent Profile 是独立执行主体的声明：instructions、model、工具/能力依赖、Skill 依赖和运行限制。
 - 显式运行：用户单选一个 Agent Profile，整次 Run 直接以该 profile 执行。
@@ -311,8 +311,8 @@ LangGraph checkpoint (持久化事实)
 
 详细设计与实施计划见：
 
-- [HydroAgent M5 专家 Agent 详细设计](HydroAgent-M5-专家Agent详细设计.md)
-- [HydroAgent M5 专家 Agent 实施计划](HydroAgent-M5-专家Agent实施计划.md)
+- [HyperAgent M5 专家 Agent 详细设计](HydroAgent-M5-专家Agent详细设计.md)
+- [HyperAgent M5 专家 Agent 实施计划](HydroAgent-M5-专家Agent实施计划.md)
 
 ### 7.8 里程碑 M6：Foundation 提取与第二消费者检查
 

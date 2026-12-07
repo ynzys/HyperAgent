@@ -81,11 +81,11 @@ describe("ImBindingsPanel", () => {
 
   it("formats bound direct and group endpoints with the channel and bot name once", () => {
     const group = endpoint("room-1", "飞书群 · Product room");
-    const direct = endpoint("user-1", "飞书 · Alice", { subject_type: "direct", channel_name: "HydroAgent2" });
+    const direct = endpoint("user-1", "飞书 · Alice", { subject_type: "direct", channel_name: "HyperAgent2" });
     renderPanel([binding(group), binding(direct)]);
 
     expect(screen.getByText("Feishu · Product room · Group · 产品助手")).toBeInTheDocument();
-    expect(screen.getByText("Feishu · Alice · Direct · HydroAgent2")).toBeInTheDocument();
+    expect(screen.getByText("Feishu · Alice · Direct · HyperAgent2")).toBeInTheDocument();
   });
 
   it("uses enriched discovered metadata when the binding snapshot is stale", async () => {

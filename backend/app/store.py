@@ -72,7 +72,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 55
+SCHEMA_VERSION = 57
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 _UNCHANGED = object()
 
@@ -674,7 +674,11 @@ class Store:
             self._migrate_podcast_tos_prefix_brand()
         if version < 55:
             self._migrate_qianwen_native_api_endpoints()
+        if version < 56:
+            self._migrate_remove_siliconflow_audio_profile()
         self._ensure_realtime_speech_profile_columns()
+        if version < 57:
+            self._migrate_default_profile_selections()
         if version < 30:
             self._migrate_conversation_permission_policies()
         if version < 35:
@@ -1497,6 +1501,66 @@ class Store:
                         f"UPDATE {table} SET {column} = ?, updated_at = ? WHERE id = ?",
                         (normalized, timestamp, row["id"]),
                     )
+
+    def _migrate_remove_siliconflow_audio_profile(self) -> None:
+        self.conn.execute(
+            "DELETE FROM audio_transcription_profiles WHERE id = ?",
+            ("audio-siliconflow",),
+        )
+
+    def _ensure_default_profile_selection(self, table: str, preferred_ids: tuple[str, ...]) -> str | None:
+        rows = self.conn.execute(
+            f"SELECT id, is_active FROM {table} ORDER BY created_at, id"
+        ).fetchall()
+        if not rows:
+            return None
+
+        active_ids = {row["id"] for row in rows if row["is_active"]}
+        if len(active_ids) == 1:
+            return next(iter(active_ids))
+
+        candidates = active_ids or {row["id"] for row in rows}
+        selected_id = next((profile_id for profile_id in preferred_ids if profile_id in candidates), None)
+        if selected_id is None:
+            selected_id = next(row["id"] for row in rows if row["id"] in candidates)
+        update = (
+            f"UPDATE {table} SET is_active = CASE WHEN id = ? THEN 1 ELSE 0 END, updated_at = ?",
+            (selected_id, now()),
+        )
+        if self.conn.in_transaction:
+            self.conn.execute(*update)
+        else:
+            with self.transaction() as conn:
+                conn.execute(*update)
+        return selected_id
+
+    def _migrate_default_profile_selections(self) -> None:
+        profile_groups = (
+            ("audio_transcription_profiles", ("audio-qianwen",)),
+            ("video_understanding_profiles", ("video-qianwen-omni",)),
+            ("ocr_profiles", ("ocr-qwen-35",)),
+            ("image_generation_profiles", ("image-google", "image-qianwen-cloud", "image-bytedance")),
+            ("video_generation_profiles", ("video-google", "video-qianwen-cloud", "video-bytedance")),
+            ("podcast_generation_profiles", ("podcast-volcengine",)),
+        )
+        for table, preferred_ids in profile_groups:
+            self._ensure_default_profile_selection(table, preferred_ids)
+
+        self.conn.commit()
+        timestamp = now()
+        with self.transaction() as conn:
+            conn.execute(
+                """INSERT OR IGNORE INTO realtime_speech_profiles
+                   (id, provider, app_key, access_key_id, secret_env, region, audio_profile_id, model,
+                    vad_silence_duration_ms, audio_chunk_size_samples, is_active, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)""",
+                ("realtime-speech", "qianwen_cloud", "", "", "HYPERAGENT_REALTIME_ASR_API_KEY",
+                 "cn-beijing", "", "qwen3-asr-flash-realtime", 800, 4096, timestamp, timestamp),
+            )
+            conn.execute(
+                "UPDATE realtime_speech_profiles SET is_active = 1, updated_at = ? WHERE id = 'realtime-speech'",
+                (timestamp,),
+            )
 
     def _migrate_podcast_tos_prefix_brand(self) -> None:
         timestamp = now()
@@ -2803,7 +2867,7 @@ class Store:
             "SELECT id FROM audio_transcription_profiles WHERE api_key_env = ? AND id != ? LIMIT 1",
             (requested, profile_id),
         ).fetchone()
-        if existing or (requested == f"{TECHNICAL_PREFIX}_ASR_API_KEY" and profile_id not in {"audio-siliconflow", "audio-qianwen"}):
+        if existing or (requested == f"{TECHNICAL_PREFIX}_ASR_API_KEY" and profile_id != "audio-qianwen"):
             return self._unique_profile_key_env("audio_transcription_profiles", "ASR", profile_id)
         return requested
 
@@ -2818,7 +2882,7 @@ class Store:
         with self.transaction() as conn:
             for row in rows:
                 current = str(row["api_key_env"] or "").strip()
-                if not current or current in seen or (current == f"{TECHNICAL_PREFIX}_ASR_API_KEY" and row["id"] not in {"audio-siliconflow", "audio-qianwen"}):
+                if not current or current in seen or (current == f"{TECHNICAL_PREFIX}_ASR_API_KEY" and row["id"] != "audio-qianwen"):
                     replacement = self._unique_profile_key_env("audio_transcription_profiles", "ASR", row["id"])
                     conn.execute("UPDATE audio_transcription_profiles SET api_key_env = ?, updated_at = ? WHERE id = ?", (replacement, now(), row["id"]))
                     migrations.append((current, replacement))
@@ -2829,20 +2893,8 @@ class Store:
     def ensure_default_audio_transcription_profiles(self) -> None:
         """Create the built-in ASR profiles the first time the list is opened."""
 
-        if self.conn.execute("SELECT 1 FROM audio_transcription_profiles LIMIT 1").fetchone():
-            return
-        defaults = (
-            {
-                "id": "audio-siliconflow",
-                "name": "SiliconFlow",
-                "base_url": "https://api.siliconflow.cn/v1",
-                "model": "FunAudioLLM/SenseVoiceSmall",
-                "api_key_env": "HYPERAGENT_SILICONFLOW_ASR_API_KEY",
-                "language": "zh",
-                "protocol": "openai_compatible",
-                "is_active": False,
-            },
-            {
+        if not self.conn.execute("SELECT 1 FROM audio_transcription_profiles LIMIT 1").fetchone():
+            self.save_audio_transcription_profile({
                 "id": "audio-qianwen",
                 "name": "千问云",
                 "base_url": "https://cn-beijing.maas.qianwenaiapi.com/api/v1",
@@ -2851,10 +2903,8 @@ class Store:
                 "language": "zh",
                 "protocol": "qianwen_filetrans",
                 "is_active": False,
-            },
-        )
-        for profile in defaults:
-            self.save_audio_transcription_profile(profile)
+            })
+        self._ensure_default_profile_selection("audio_transcription_profiles", ("audio-qianwen",))
 
     def audio_transcription_profile(self, profile_id: str) -> dict[str, Any]:
         row = self.conn.execute(
@@ -2903,6 +2953,7 @@ class Store:
                 (profile_id, name, base_url, model, api_key_env, language, protocol,
                   int(bool(data.get("is_active"))), existing["created_at"] if existing else timestamp, timestamp),
             )
+        self._ensure_default_profile_selection("audio_transcription_profiles", ("audio-qianwen",))
         return self.audio_transcription_profile(profile_id)
 
     def realtime_speech_profile(self) -> dict[str, Any] | None:
@@ -2963,7 +3014,7 @@ class Store:
                    audio_chunk_size_samples=excluded.audio_chunk_size_samples,
                    is_active=excluded.is_active, updated_at=excluded.updated_at""",
                 (profile_id, provider, "", "", secret_env, region, "", model, silence_duration, audio_chunk_size,
-                 int(bool(data.get("is_active"))), existing["created_at"] if existing else timestamp, timestamp),
+                 1, existing["created_at"] if existing else timestamp, timestamp),
             )
         return self.realtime_speech_profile() or {}
 
@@ -3025,13 +3076,13 @@ class Store:
         return migrations
 
     def ensure_default_video_understanding_profiles(self) -> None:
-        if self.conn.execute("SELECT 1 FROM video_understanding_profiles LIMIT 1").fetchone():
-            return
-        self.save_video_understanding_profile({
-            "id": "video-qianwen-omni", "name": "千问云视频理解",
-            "base_url": "https://maas.qianwenaiapi.com/compatible-mode/v1",
-            "model": "qwen3.8-omni-flash", "api_key_env": "HYPERAGENT_QIANWEN_VIDEO_API_KEY", "is_active": False,
-        })
+        if not self.conn.execute("SELECT 1 FROM video_understanding_profiles LIMIT 1").fetchone():
+            self.save_video_understanding_profile({
+                "id": "video-qianwen-omni", "name": "千问云视频理解",
+                "base_url": "https://maas.qianwenaiapi.com/compatible-mode/v1",
+                "model": "qwen3.8-omni-flash", "api_key_env": "HYPERAGENT_QIANWEN_VIDEO_API_KEY", "is_active": False,
+            })
+        self._ensure_default_profile_selection("video_understanding_profiles", ("video-qianwen-omni",))
 
     def video_understanding_profile(self, profile_id: str) -> dict[str, Any]:
         row = self.conn.execute("SELECT * FROM video_understanding_profiles WHERE id = ?", (profile_id,)).fetchone()
@@ -3062,6 +3113,7 @@ class Store:
                    model=excluded.model, api_key_env=excluded.api_key_env, is_active=excluded.is_active, updated_at=excluded.updated_at""",
                 (profile_id, name, base_url.rstrip("/"), model, api_key_env, int(bool(data.get("is_active"))), existing["created_at"] if existing else timestamp, timestamp),
             )
+        self._ensure_default_profile_selection("video_understanding_profiles", ("video-qianwen-omni",))
         return self.video_understanding_profile(profile_id)
 
     def activate_video_understanding_profile(self, profile_id: str) -> dict[str, Any]:
@@ -3097,6 +3149,7 @@ class Store:
         except KeyError:
             if not self.conn.execute("SELECT 1 FROM ocr_profiles LIMIT 1").fetchone():
                 self.save_ocr_profile(preset)
+            self._ensure_default_profile_selection("ocr_profiles", ("ocr-qwen-35",))
             return
 
         changes: dict[str, Any] = {}
@@ -3114,6 +3167,7 @@ class Store:
                 changes["api_key_env"] = preset["api_key_env"]
         if changes:
             self.save_ocr_profile({**existing, **changes})
+        self._ensure_default_profile_selection("ocr_profiles", ("ocr-qwen-35",))
 
     def ocr_profile(self, profile_id: str) -> dict[str, Any]:
         row = self.conn.execute("SELECT * FROM ocr_profiles WHERE id = ?", (profile_id,)).fetchone()
@@ -3149,6 +3203,7 @@ class Store:
                    model=excluded.model, api_key_env=excluded.api_key_env, is_active=excluded.is_active, updated_at=excluded.updated_at""",
                 (profile_id, name, base_url.rstrip("/"), model, api_key_env, int(bool(data.get("is_active"))), existing["created_at"] if existing else timestamp, timestamp),
             )
+        self._ensure_default_profile_selection("ocr_profiles", ("ocr-qwen-35",))
         return self.ocr_profile(profile_id)
 
     def activate_ocr_profile(self, profile_id: str) -> dict[str, Any]:
@@ -3229,6 +3284,9 @@ class Store:
                     "model_ids": initial_model_ids,
                     "transport_mode": initial_transport_mode,
                 })
+        self._ensure_default_profile_selection(
+            "image_generation_profiles", (GOOGLE_IMAGE_PROFILE_ID, "image-qianwen-cloud", "image-bytedance"),
+        )
         return self.image_generation_profile(GOOGLE_IMAGE_PROFILE_ID)
 
     @staticmethod
@@ -3271,6 +3329,9 @@ class Store:
         with self.transaction() as conn:
             conn.execute("UPDATE image_generation_profiles SET is_active = 0, updated_at = ?", (timestamp,))
             conn.execute("UPDATE image_generation_profiles SET is_active = 1, updated_at = ? WHERE id = ?", (timestamp, profile_id))
+        self._ensure_default_profile_selection(
+            "image_generation_profiles", ("image-google", "image-qianwen-cloud", "image-bytedance"),
+        )
         return self.image_generation_profile(profile_id)
 
     def delete_image_generation_profile(self, profile_id: str) -> dict[str, Any]:
@@ -3431,6 +3492,9 @@ class Store:
                 if next_model not in next_model_ids:
                     next_model_ids.insert(0, next_model)
                 self.save_video_generation_profile({**profile, "model": next_model, "model_ids": next_model_ids})
+        self._ensure_default_profile_selection(
+            "video_generation_profiles", (GOOGLE_VIDEO_PROFILE_ID, QIANWEN_VIDEO_PROFILE_ID, BYTEDANCE_VIDEO_PROFILE_ID),
+        )
         return self.video_generation_profiles()
 
     def ensure_default_podcast_generation_profile(self) -> dict[str, Any]:
@@ -3464,7 +3528,8 @@ class Store:
             if profile["model"] not in model_ids:
                 model_ids.insert(0, profile["model"])
             profile = self.save_podcast_generation_profile({**profile, "model_ids": model_ids})
-        return profile
+        self._ensure_default_profile_selection("podcast_generation_profiles", (PODCAST_GENERATION_PROFILE_ID,))
+        return self.podcast_generation_profile(PODCAST_GENERATION_PROFILE_ID)
 
     @staticmethod
     def _podcast_generation_profile_from_row(row: sqlite3.Row) -> dict[str, Any]:
@@ -3598,6 +3663,7 @@ class Store:
                  json.dumps(model_ids, ensure_ascii=False), tos_bucket, tos_prefix, int(is_active),
                  existing["created_at"] if existing else timestamp, timestamp),
             )
+        self._ensure_default_profile_selection("podcast_generation_profiles", ("podcast-volcengine",))
         return self.podcast_generation_profile(profile_id)
 
     @staticmethod
@@ -3640,6 +3706,9 @@ class Store:
         with self.transaction() as conn:
             conn.execute("UPDATE video_generation_profiles SET is_active = 0, updated_at = ?", (timestamp,))
             conn.execute("UPDATE video_generation_profiles SET is_active = 1, updated_at = ? WHERE id = ?", (timestamp, profile_id))
+        self._ensure_default_profile_selection(
+            "video_generation_profiles", ("video-google", "video-qianwen-cloud", "video-bytedance"),
+        )
         return self.video_generation_profile(profile_id)
 
     def delete_video_generation_profile(self, profile_id: str) -> dict[str, Any]:

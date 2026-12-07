@@ -52,6 +52,17 @@ def test_qianwen_endpoints_are_normalized_during_store_migration(tmp_path: Path)
     database = tmp_path / "state" / "foundation.sqlite3"
     store = Store(database)
     store.ensure_default_audio_transcription_profiles()
+    assert [profile["id"] for profile in store.audio_transcription_profiles()] == ["audio-qianwen"]
+    store.save_audio_transcription_profile({
+        "id": "audio-siliconflow",
+        "name": "SiliconFlow",
+        "base_url": "https://api.siliconflow.cn/v1",
+        "model": "FunAudioLLM/SenseVoiceSmall",
+        "api_key_env": "HYPERAGENT_SILICONFLOW_ASR_API_KEY",
+        "language": "zh",
+        "protocol": "openai_compatible",
+        "is_active": True,
+    })
     store.ensure_default_image_generation_profile()
     store.ensure_default_video_generation_profiles()
     store.conn.execute(
@@ -71,8 +82,48 @@ def test_qianwen_endpoints_are_normalized_during_store_migration(tmp_path: Path)
     store.close()
 
     migrated = Store(database)
+    assert [profile["id"] for profile in migrated.audio_transcription_profiles()] == ["audio-qianwen"]
+    assert migrated.active_audio_transcription_profile()["id"] == "audio-qianwen"
     assert migrated.audio_transcription_profile("audio-qianwen")["base_url"] == "https://maas.qianwenaiapi.com/api/v1"
     assert migrated.image_generation_profile("image-qianwen-cloud")["base_url"] == "https://cn-beijing.maas.qianwenaiapi.com/api/v1"
     assert migrated.video_generation_profile("video-qianwen-cloud")["base_url"] == "https://cn-beijing.maas.qianwenaiapi.com/api/v1"
     assert migrated.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    migrated.close()
+
+
+def test_profile_selection_migration_chooses_one_default_and_enables_realtime_speech(tmp_path: Path):
+    database = tmp_path / "state" / "selection.sqlite3"
+    store = Store(database)
+    store.ensure_default_audio_transcription_profiles()
+    store.ensure_default_video_understanding_profiles()
+    store.ensure_default_ocr_profiles()
+    store.ensure_default_image_generation_profile()
+    store.ensure_default_video_generation_profiles()
+    store.ensure_default_podcast_generation_profile()
+    store.save_realtime_speech_profile({"is_active": False})
+    for table in (
+        "audio_transcription_profiles", "video_understanding_profiles", "ocr_profiles",
+        "image_generation_profiles", "video_generation_profiles", "podcast_generation_profiles",
+    ):
+        store.conn.execute(f"UPDATE {table} SET is_active = 0")
+    store.conn.execute("UPDATE image_generation_profiles SET is_active = 1 WHERE id = 'image-qianwen-cloud'")
+    store.conn.execute("UPDATE video_generation_profiles SET is_active = 1 WHERE id = 'video-bytedance'")
+    store.conn.execute("UPDATE realtime_speech_profiles SET is_active = 0")
+    store.conn.execute("PRAGMA user_version = 56")
+    store.conn.commit()
+    store.close()
+
+    migrated = Store(database)
+    expected_defaults = {
+        "audio_transcription_profiles": "audio-qianwen",
+        "video_understanding_profiles": "video-qianwen-omni",
+        "ocr_profiles": "ocr-qwen-35",
+        "image_generation_profiles": "image-qianwen-cloud",
+        "video_generation_profiles": "video-bytedance",
+        "podcast_generation_profiles": "podcast-volcengine",
+    }
+    for table, expected_id in expected_defaults.items():
+        rows = migrated.conn.execute(f"SELECT id FROM {table} WHERE is_active = 1").fetchall()
+        assert [row["id"] for row in rows] == [expected_id]
+    assert migrated.realtime_speech_profile()["is_active"] == 1
     migrated.close()

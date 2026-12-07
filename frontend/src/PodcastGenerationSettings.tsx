@@ -154,7 +154,7 @@ export function PodcastGenerationSettings() {
       {draft ? <form className="profile-form" onSubmit={(event) => void save(event)}>
         <div className="form-heading">
           <div><span className="eyebrow">{t("settings.podcastGenerationVolcengine").toUpperCase()}</span><h2>{t("settings.podcastGenerationProfile")}</h2></div>
-          <div className="profile-actions"><button type="button" onClick={() => void activate()} disabled={saving || loading || draft.is_active || !keyConfigured}>{t("settings.setAsDefault")}</button></div>
+          <div className="profile-actions">{profiles.length > 1 && <button type="button" onClick={() => void activate()} disabled={saving || loading || draft.is_active || !keyConfigured}>{t("settings.setAsDefault")}</button>}</div>
         </div>
         <label>{t("settings.podcastGenerationProvider")}<input value={t("settings.podcastGenerationVolcengine")} readOnly /></label>
         <label>{t("settings.podcastGenerationName")}<input required maxLength={120} value={draft.name} onChange={(event) => updateDraft("name", event.target.value)} disabled={loading || saving} /></label>

@@ -371,7 +371,7 @@ def test_image_generation_settings_keep_key_out_of_database_and_activate(tmp_pat
     initial = client.get("/image-generation-settings")
     assert initial.status_code == 200
     assert {profile["id"] for profile in initial.json()} == {"image-google", "image-qianwen-cloud", "image-bytedance"}
-    assert next(profile for profile in initial.json() if profile["id"] == GOOGLE_IMAGE_PROFILE_ID)["is_active"] is False
+    assert next(profile for profile in initial.json() if profile["id"] == GOOGLE_IMAGE_PROFILE_ID)["is_active"] is True
 
     saved = client.put("/image-generation-settings", headers={"X-Runtime-Token": "runtime-token"}, json={
         "id": GOOGLE_IMAGE_PROFILE_ID,

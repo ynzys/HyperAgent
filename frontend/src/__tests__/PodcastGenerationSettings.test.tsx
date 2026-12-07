@@ -17,7 +17,7 @@ const profile: PodcastProfile = {
   proxy_url: "",
   tos_bucket: "hyperagent-video-test",
   tos_prefix: "hyperagent/podcasts/",
-  is_active: false,
+  is_active: true,
   api_key_configured: true,
   api_key_length: 16,
   created_at: "2026-12-05T00:00:00Z",
@@ -40,17 +40,16 @@ describe("PodcastGenerationSettings", () => {
     expect(keyInput).toHaveValue("****************");
   });
 
-  it("reveals the saved key through the protected key endpoint and sets Seed-Audio as default", async () => {
+  it("reveals the saved key and treats the sole Seed-Audio endpoint as the default", async () => {
     vi.spyOn(api, "podcastGenerationSettings").mockResolvedValue([profile]);
     vi.spyOn(api, "podcastGenerationApiKey").mockResolvedValue({ api_key: "actual-podcast-key" });
-    const activate = vi.spyOn(api, "activatePodcastGenerationProfile").mockResolvedValue({ ...profile, is_active: true });
     render(<PodcastGenerationSettings />);
 
     await screen.findByDisplayValue("doubao-seed-audio-1-5-261128");
     fireEvent.click(screen.getByRole("button", { name: "Show API key" }));
     expect(await screen.findByDisplayValue("actual-podcast-key")).toHaveAttribute("type", "text");
-    fireEvent.click(screen.getByRole("button", { name: "Set as default" }));
-    await waitFor(() => expect(activate).toHaveBeenCalledWith(profile.id));
+    expect(screen.queryByRole("button", { name: "Set as default" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Default/)).toBeInTheDocument();
   });
 
   it("shows only the Seed-Audio profile and its Ark endpoint settings", async () => {

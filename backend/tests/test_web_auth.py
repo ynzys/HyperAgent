@@ -841,6 +841,7 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
             },
         )
         assert realtime.status_code == 200, realtime.text
+        assert realtime.json()["is_active"] is True
         assert realtime.json()["api_key_configured"] is True
         assert realtime.json()["endpoint"] == "wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime"
         assert realtime.json()["vad_silence_duration_ms"] == 1200

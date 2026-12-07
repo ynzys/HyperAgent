@@ -4981,7 +4981,7 @@ def realtime_speech_profile_response(profile: dict[str, Any] | None) -> dict[str
         profile = {
             "provider": "qianwen_cloud", "secret_env": QWEN_REALTIME_API_KEY_ENV,
             "model": "qwen3-asr-flash-realtime", "region": "cn-beijing",
-            "vad_silence_duration_ms": 800, "is_active": False,
+            "vad_silence_duration_ms": 800, "is_active": True,
             "audio_chunk_size_samples": 4096,
         }
     api_key_env = QWEN_REALTIME_API_KEY_ENV
@@ -5018,8 +5018,8 @@ def save_realtime_speech_profile(body: RealtimeSpeechProfileRequest):
 
     current_key = local_env.value(QWEN_REALTIME_API_KEY_ENV) or os.environ.get(QWEN_REALTIME_API_KEY_ENV, "")
     api_key = body.api_key or current_key
-    if body.is_active and not api_key:
-        raise HTTPException(400, "Configure the QwenCloud API Key before enabling real-time speech")
+    if not api_key:
+        raise HTTPException(400, "Configure the QwenCloud API Key before saving real-time speech settings")
     try:
         profile = store.save_realtime_speech_profile({
             "provider": body.provider,
@@ -5028,7 +5028,7 @@ def save_realtime_speech_profile(body: RealtimeSpeechProfileRequest):
             "region": body.region,
             "vad_silence_duration_ms": body.vad_silence_duration_ms,
             "audio_chunk_size_samples": body.audio_chunk_size_samples,
-            "is_active": body.is_active,
+            "is_active": True,
         })
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc

@@ -64,16 +64,13 @@ describe("ImageGenerationSettings", () => {
   });
 
   it("describes the selected provider as the default rather than active", async () => {
-    vi.spyOn(api, "imageGenerationSettings").mockResolvedValue([settings]);
-    vi.spyOn(api, "activateImageGenerationProfile").mockResolvedValue({ ...settings, is_active: true });
+    vi.spyOn(api, "imageGenerationSettings").mockResolvedValue([{ ...settings, is_active: true }]);
 
     render(<ImageGenerationSettings />);
     await screen.findByDisplayValue("gemini-nano-banana-2.1");
 
-    const setDefault = screen.getByRole("button", { name: "Set as default" });
-    fireEvent.click(setDefault);
     expect(await screen.findByText(/Default/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Set as default" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Set as default" })).not.toBeInTheDocument();
   });
 
   it("copies and reveals a previously saved API key only when requested", async () => {

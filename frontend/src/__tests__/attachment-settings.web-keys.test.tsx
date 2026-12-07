@@ -10,8 +10,13 @@ vi.mock("../product", async (importOriginal) => ({
 }));
 
 const audioProfile = {
+  id: "audio-qianwen", name: "千问云", base_url: "https://cn-beijing.maas.qianwenaiapi.com/api/v1", model: "qwen-audio-3.1-asr-flash-filetrans",
+  api_key_env: "HYPERAGENT_QIANWEN_ASR_API_KEY", language: "zh", protocol: "qianwen_filetrans" as const, is_active: true,
+  api_key_configured: true, api_key_length: 12, created_at: "2026-01-01", updated_at: "2026-01-01",
+};
+const siliconflowProfile = {
   id: "audio-siliconflow", name: "SiliconFlow", base_url: "https://api.siliconflow.cn/v1", model: "FunAudioLLM/SenseVoiceSmall",
-  api_key_env: "HYPERAGENT_SILICONFLOW_ASR_API_KEY", language: "zh", protocol: "openai_compatible" as const, is_active: true,
+  api_key_env: "HYPERAGENT_SILICONFLOW_ASR_API_KEY", language: "zh", protocol: "openai_compatible" as const, is_active: false,
   api_key_configured: true, api_key_length: 12, created_at: "2026-01-01", updated_at: "2026-01-01",
 };
 const videoProfile = {
@@ -27,6 +32,14 @@ const ocrProfile = {
 
 describe("Web attachment API key controls", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it("does not show the removed SiliconFlow speech preset", async () => {
+    vi.spyOn(api, "audioTranscriptionProfiles").mockResolvedValue([audioProfile, siliconflowProfile]);
+    const { container } = render(<AudioTranscriptionSettings />);
+    await screen.findByRole("button", { name: /千问云/ });
+
+    expect(container.querySelector(".profile-list")?.textContent).not.toContain("SiliconFlow");
+  });
 
   it.each([
     {
@@ -127,13 +140,13 @@ describe("Web attachment API key controls", () => {
     vi.spyOn(api, "audioTranscriptionProfiles").mockResolvedValue([audioProfile]);
     vi.spyOn(api, "realtimeSpeechProfile").mockResolvedValue({
       provider: "qianwen_cloud", endpoint: "wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime",
-      model: "qwen3-asr-flash-realtime", region: "cn-beijing", is_active: false,
+      model: "qwen3-asr-flash-realtime", region: "cn-beijing", is_active: true,
       api_key_configured: true, api_key_length: 19, audio_chunk_size_samples: 4096,
     });
     const readRealtimeKey = vi.spyOn(api, "realtimeSpeechApiKey").mockResolvedValue({ api_key: "qwen-realtime-secret" });
     const saveRealtime = vi.spyOn(api, "saveRealtimeSpeechProfile").mockResolvedValue({
       provider: "qianwen_cloud", endpoint: "wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime",
-      model: "qwen3-asr-flash-realtime", region: "cn-beijing", is_active: false,
+      model: "qwen3-asr-flash-realtime", region: "cn-beijing", is_active: true,
       vad_silence_duration_ms: 1200, api_key_configured: true, api_key_length: 19,
       audio_chunk_size_samples: 2048,
     });
@@ -142,6 +155,7 @@ describe("Web attachment API key controls", () => {
 
     render(<AudioTranscriptionSettings />);
     await screen.findByRole("button", { name: /QwenCloud real-time speech/ });
+    expect(document.querySelector('.realtime-speech-form input[type="checkbox"]')).toBeNull();
     const listItems = document.querySelectorAll(".profile-list .profile-item");
     expect(listItems[listItems.length - 1]).toHaveTextContent("QwenCloud real-time speech");
     fireEvent.click(screen.getByRole("button", { name: /QwenCloud real-time speech/ }));
@@ -177,7 +191,7 @@ describe("Web attachment API key controls", () => {
     await waitFor(() => expect(saveRealtime).toHaveBeenCalledWith({
       provider: "qianwen_cloud",
       model: "qwen3-asr-flash-realtime", region: "cn-beijing",
-      vad_silence_duration_ms: 1200, is_active: false,
+      vad_silence_duration_ms: 1200,
       audio_chunk_size_samples: 2048,
     }));
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
@@ -188,7 +202,7 @@ describe("Web attachment API key controls", () => {
     await waitFor(() => expect(saveRealtime).toHaveBeenLastCalledWith({
       provider: "qianwen_cloud", api_key: "replacement-secret",
       model: "qwen3-asr-flash-realtime", region: "cn-beijing",
-      vad_silence_duration_ms: 1200, is_active: false,
+      vad_silence_duration_ms: 1200,
       audio_chunk_size_samples: 2048,
     }));
   });

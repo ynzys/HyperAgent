@@ -6,16 +6,12 @@ import { IS_WEB_MODE } from "./product";
 import { writeClipboardText } from "./clipboard";
 
 const EMPTY_PROFILE: AudioTranscriptionProfileInput = { name: "", base_url: "", model: "", api_key_env: "HYPERAGENT_ASR_API_KEY", language: "", protocol: "auto", is_active: false };
-const PROVIDED_PROFILE_IDS = new Set(["audio-siliconflow", "audio-qianwen"]);
+const PROVIDED_PROFILE_IDS = new Set(["audio-qianwen"]);
 const PROVIDED_PROFILE_IDENTITIES = [
-  { base_url: "https://api.siliconflow.cn/v1", model: "FunAudioLLM/SenseVoiceSmall", protocol: "openai_compatible" },
   { base_url: "https://maas.qianwenaiapi.com", model: "qwen-audio-3.1-asr-flash-filetrans", protocol: "qianwen_filetrans" },
   { base_url: "https://cn-beijing.maas.qianwenaiapi.com/api/v1", model: "qwen-audio-3.1-asr-flash-filetrans", protocol: "qianwen_filetrans" },
 ] as const;
-const AUDIO_PROFILE_APPLY_URLS = {
-  openai_compatible: "https://cloud.siliconflow.cn/account/ak",
-  qianwen_filetrans: "https://platform.qianwenai.com/home/api-keys",
-} as const;
+const AUDIO_PROFILE_APPLY_URL = "https://platform.qianwenai.com/home/api-keys";
 const REALTIME_SPEECH_API_KEY_ENV = "HYPERAGENT_REALTIME_ASR_API_KEY";
 function apiKeyMask(length?: number) { return "*".repeat(Math.max(length || 8, 1)); }
 function isProvidedAudioProfile(profile: Pick<AudioTranscriptionProfile, "id" | "base_url" | "model" | "protocol"> | AudioTranscriptionProfileInput) {
@@ -36,7 +32,6 @@ function RealtimeSpeechSettings() {
   const [region, setRegion] = useState("cn-beijing");
   const [vadSilenceDurationMs, setVadSilenceDurationMs] = useState(800);
   const [audioChunkSizeSamples, setAudioChunkSizeSamples] = useState(4096);
-  const [isActive, setIsActive] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +46,6 @@ function RealtimeSpeechSettings() {
       setRegion(saved.region);
       setVadSilenceDurationMs(saved.vad_silence_duration_ms ?? 800);
       setAudioChunkSizeSamples(saved.audio_chunk_size_samples ?? 4096);
-      setIsActive(saved.is_active);
     }).catch((reason) => setError((reason as Error).message)).finally(() => setLoading(false));
   }, []);
 
@@ -109,7 +103,7 @@ function RealtimeSpeechSettings() {
     setSavedFeedback(false);
     if (savedFeedbackTimer.current !== null) window.clearTimeout(savedFeedbackTimer.current);
     const input: RealtimeSpeechProfileInput = {
-      provider: "qianwen_cloud", model: "qwen3-asr-flash-realtime", region, is_active: isActive,
+      provider: "qianwen_cloud", model: "qwen3-asr-flash-realtime", region,
       vad_silence_duration_ms: vadSilenceDurationMs,
       audio_chunk_size_samples: audioChunkSizeSamples,
       ...(!apiKeyMasked && apiKey.trim() ? { api_key: apiKey.trim() } : {}),
@@ -144,8 +138,7 @@ function RealtimeSpeechSettings() {
         <option value="cn-beijing">{t("settings.realtimeSpeechRegionBeijing")}</option><option value="ap-southeast-1">{t("settings.realtimeSpeechRegionSingapore")}</option>
       </select></label>
       <label>{t("settings.audioTranscriptionKeyEnv")}<input value={REALTIME_SPEECH_API_KEY_ENV} readOnly /></label>
-      <label className="realtime-api-key-field"><span className="profile-field-label"><span>{t("settings.realtimeSpeechApiKey")}</span>{!IS_WEB_MODE && <button type="button" className="settings-inline-link" onClick={() => void api.openExternalUrl(AUDIO_PROFILE_APPLY_URLS.qianwen_filetrans).catch((reason) => setError((reason as Error).message))}>{t("settings.applyApiKey")}</button>}</span><div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} value={apiKey} onFocus={beginRealtimeApiKeyEdit} onBlur={restoreRealtimeApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); setApiKeyCopied(false); }} placeholder={profile?.api_key_configured ? t("settings.realtimeSpeechApiKeySaved") : t("settings.realtimeSpeechApiKeyRequired")} autoComplete="new-password" /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyRealtimeApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleRealtimeApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
-      <p className="secret-note">{profile?.api_key_configured ? t("settings.realtimeSpeechKeyConfigured") : t("settings.realtimeSpeechKeyMissing")}</p>
+      <label className="realtime-api-key-field"><span className="profile-field-label"><span>{t("settings.realtimeSpeechApiKey")}</span>{!IS_WEB_MODE && <button type="button" className="settings-inline-link" onClick={() => void api.openExternalUrl(AUDIO_PROFILE_APPLY_URL).catch((reason) => setError((reason as Error).message))}>{t("settings.applyApiKey")}</button>}</span><div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} value={apiKey} onFocus={beginRealtimeApiKeyEdit} onBlur={restoreRealtimeApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); setApiKeyCopied(false); }} placeholder={profile?.api_key_configured ? t("settings.realtimeSpeechApiKeySaved") : t("settings.realtimeSpeechApiKeyRequired")} autoComplete="new-password" /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyRealtimeApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleRealtimeApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
       <label>{t("settings.audioTranscriptionLanguage")}<input value="zh" readOnly /></label>
       <label>{t("settings.realtimeSpeechVadSilenceDuration")}<input type="number" min={200} max={6000} step={100} required value={vadSilenceDurationMs} onChange={(event) => setVadSilenceDurationMs(event.currentTarget.valueAsNumber || 800)} /></label>
       <p className="secret-note">{t("settings.realtimeSpeechVadSilenceHelp")}</p>
@@ -153,11 +146,10 @@ function RealtimeSpeechSettings() {
         {[1024, 2048, 4096, 8192].map((size) => <option key={size} value={size}>{size.toLocaleString()}</option>)}
       </select></label>
       <p className="secret-note">{t("settings.realtimeSpeechAudioChunkSizeHelp")}</p>
-      <label className="realtime-speech-active"><input type="checkbox" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />{t("settings.realtimeSpeechEnable")}</label>
-      {profile?.is_active && <p className="secret-note">{t("settings.realtimeSpeechEnabled")}</p>}
+      <p className="secret-note">{t(profile?.api_key_configured ? "settings.realtimeSpeechEnabled" : "settings.realtimeSpeechKeyMissing")}</p>
       {error && <div className="form-error" role="alert">{error}</div>}
       {savedFeedback && <div className="settings-action-feedback" role="status" aria-live="polite"><Check size={16} aria-hidden="true" /><span>{t("settings.saved")}</span></div>}
-      <footer className="settings-save-footer"><button className="primary" disabled={saving || loading || (isActive && !profile?.api_key_configured && !apiKey.trim())}>{saving ? t("common.saving") : t("settings.saveConfiguration")}</button></footer>
+      <footer className="settings-save-footer"><button className="primary" disabled={saving || loading || (!profile?.api_key_configured && !apiKey.trim())}>{saving ? t("common.saving") : t("settings.saveConfiguration")}</button></footer>
     </form>;
 }
 
@@ -216,22 +208,22 @@ export function AudioTranscriptionSettings() {
     <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.audioTranscription")}</h1><p>{t("settings.audioTranscriptionDescription")}</p></div></header>
     <div className="profile-layout">
       <aside className="profile-list"><div className="profile-list-head"><span>{t("settings.audioTranscriptionProfiles")}</span></div>
-        {profiles.map((profile) => <button type="button" key={profile.id} className={`profile-item ${selectedId === profile.id ? "selected" : ""}`} onClick={() => applyProfile(profile)}><span className="profile-item-name">{profile.name}</span><span className="profile-item-meta">{profile.model} / {profile.api_key_configured ? t("settings.keySaved") : t("settings.keyNeeded")}{profile.is_active ? ` / ${t("settings.active")}` : ""}</span></button>)}
+        {profiles.map((profile) => <button type="button" key={profile.id} className={`profile-item ${selectedId === profile.id ? "selected" : ""}`} onClick={() => applyProfile(profile)}><span className="profile-item-name">{profile.name}</span><span className="profile-item-meta">{profile.model} / {profile.api_key_configured ? t("settings.keySaved") : t("settings.keyNeeded")}{profile.is_active ? ` / ${t("settings.defaultProfile")}` : ""}</span></button>)}
         {profiles.length > 0 && <div className="profile-list-divider" role="separator" aria-orientation="horizontal" />}
-        <button type="button" className={`profile-item ${realtimeSelected ? "selected" : ""}`} onClick={() => { setSelectedId(null); setRealtimeSelected(true); }}><span className="profile-item-name">{t("settings.realtimeSpeechTitle")}</span><span className="profile-item-meta">qwen3-asr-flash-realtime</span></button>
+        <button type="button" className={`profile-item ${realtimeSelected ? "selected" : ""}`} onClick={() => { setSelectedId(null); setRealtimeSelected(true); }}><span className="profile-item-name">{t("settings.realtimeSpeechTitle")}</span><span className="profile-item-meta">qwen3-asr-flash-realtime / {t("settings.defaultProfile")}</span></button>
       </aside>
       {realtimeSelected ? <RealtimeSpeechSettings /> : selectedId ? <form className="profile-form" onSubmit={save}>
-        <div className="form-heading"><div><span className="eyebrow">REMOTE ASR</span><h2>{t("settings.audioTranscriptionProfiles")}</h2></div>{selectedId && <div className="profile-actions"><button type="button" onClick={() => void activate()} disabled={saving || draft.is_active || !keyConfigured}>{t("settings.activate")}</button></div>}</div>
+        <div className="form-heading"><div><span className="eyebrow">REMOTE ASR</span><h2>{t("settings.audioTranscriptionProfiles")}</h2></div>{selectedId && profiles.length > 1 && <div className="profile-actions"><button type="button" onClick={() => void activate()} disabled={saving || draft.is_active || !keyConfigured}>{t("settings.setAsDefault")}</button></div>}</div>
         <label>{t("settings.audioTranscriptionName")}<input required value={draft.name} readOnly /></label>
         <label>{t("settings.audioTranscriptionEndpoint")}<input required type="url" value={draft.base_url} readOnly /></label>
         <label>{t("settings.audioTranscriptionModel")}<input required value={draft.model} readOnly /></label>
         <label>{t("settings.audioTranscriptionProtocol")}<select className="settings-select" value={draft.protocol || "auto"} disabled><option value="auto">{t("settings.audioTranscriptionProtocolAuto")}</option><option value="openai_compatible">{t("settings.audioTranscriptionProtocolOpenAI")}</option><option value="qianwen_filetrans">{t("settings.audioTranscriptionProtocolQianwen")}</option></select></label>
         <label>{t("settings.audioTranscriptionKeyEnv")}<input required value={draft.api_key_env} readOnly /></label>
-        <label><span className="profile-field-label"><span>{t("settings.audioTranscriptionApiKey")}</span>{!IS_WEB_MODE && <button type="button" className="settings-inline-link" onClick={() => { const url = AUDIO_PROFILE_APPLY_URLS[draft.protocol as keyof typeof AUDIO_PROFILE_APPLY_URLS] || AUDIO_PROFILE_APPLY_URLS.openai_compatible; void api.openExternalUrl(url).catch((reason) => setError((reason as Error).message)); }}>{t("settings.applyApiKey")}</button>}</span><div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); }} placeholder={keyConfigured ? t("settings.enterReplacementKey") : t("settings.pasteApiKey")} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
+        <label><span className="profile-field-label"><span>{t("settings.audioTranscriptionApiKey")}</span>{!IS_WEB_MODE && <button type="button" className="settings-inline-link" onClick={() => void api.openExternalUrl(AUDIO_PROFILE_APPLY_URL).catch((reason) => setError((reason as Error).message))}>{t("settings.applyApiKey")}</button>}</span><div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); }} placeholder={keyConfigured ? t("settings.enterReplacementKey") : t("settings.pasteApiKey")} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
         <p className="secret-note">{t("settings.audioTranscriptionApiKeyHint")}</p>
         <label>{t("settings.audioTranscriptionLanguage")}<input value={draft.language || ""} onChange={(event) => updateDraft("language", event.target.value)} placeholder="zh" /></label>
         {error && <div className="form-error" role="alert">{error}</div>}
-        <p className="secret-note">{draft.is_active ? t("settings.audioTranscriptionActiveHint") : t("settings.audioTranscriptionInactiveHint")}</p>
+        <p className="secret-note">{draft.is_active ? t("settings.audioTranscriptionDefaultHint") : t("settings.audioTranscriptionNotDefaultHint")}</p>
         <footer className="settings-save-footer"><button className="primary" disabled={saving || loading || !selectedId}>{saving ? t("common.saving") : t("settings.saveConfiguration")}</button></footer>
       </form> : <div className="profile-form profile-empty">{t("settings.noSupportedModels")}</div>}
     </div>

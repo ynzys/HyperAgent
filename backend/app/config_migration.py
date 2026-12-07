@@ -100,6 +100,8 @@ def _copy_table(
             f"DELETE FROM {table} WHERE id IN (?, ?)",
             ("audio-siliconflow", "audio-qianwen"),
         )
+        profile_id_index = columns.index("id")
+        rows = [row for row in rows if row[profile_id_index] != "audio-siliconflow"]
     elif table in {"audio_transcription_profiles", "video_understanding_profiles"}:
         profile_ids = [row[columns.index("id")] for row in rows]
         if profile_ids:

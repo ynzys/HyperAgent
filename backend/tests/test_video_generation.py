@@ -115,7 +115,9 @@ def test_video_profile_defaults_are_isolated_and_keep_user_model_lists(tmp_path:
     assert by_id[GOOGLE_VIDEO_PROFILE_ID]["model"] == GOOGLE_VIDEO_DEFAULT_MODEL
     assert by_id[QIANWEN_VIDEO_PROFILE_ID]["model_ids"] == list(QIANWEN_VIDEO_DEFAULT_MODELS)
     assert by_id[BYTEDANCE_VIDEO_PROFILE_ID]["model_ids"] == list(BYTEDANCE_VIDEO_DEFAULT_MODELS)
-    assert all(not profile["is_active"] for profile in profiles)
+    assert bool(by_id[GOOGLE_VIDEO_PROFILE_ID]["is_active"]) is True
+    assert bool(by_id[QIANWEN_VIDEO_PROFILE_ID]["is_active"]) is False
+    assert bool(by_id[BYTEDANCE_VIDEO_PROFILE_ID]["is_active"]) is False
 
     bytedance = by_id[BYTEDANCE_VIDEO_PROFILE_ID]
     bytedance["model_ids"] = ["custom-seedance"]

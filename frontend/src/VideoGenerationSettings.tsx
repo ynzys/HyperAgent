@@ -175,7 +175,7 @@ export function VideoGenerationSettings() {
       {draft ? <form className="profile-form" onSubmit={(event) => void save(event)}>
         <div className="form-heading">
           <div><span className="eyebrow">{providerName(draft.provider, t).toUpperCase()}</span><h2>{t("settings.videoGenerationProfile")}</h2></div>
-          <div className="profile-actions">{selectedId && profiles.some((item) => item.id === selectedId) && <button type="button" onClick={() => void activate()} disabled={saving || loading || draft.is_active || !keyConfigured}>{t("settings.setAsDefault")}</button>}</div>
+          <div className="profile-actions">{selectedId && profiles.length > 1 && profiles.some((item) => item.id === selectedId) && <button type="button" onClick={() => void activate()} disabled={saving || loading || draft.is_active || !keyConfigured}>{t("settings.setAsDefault")}</button>}</div>
         </div>
         <label>{t("settings.videoGenerationProvider")}<input value={providerName(draft.provider, t)} readOnly /></label>
         <label>{t("settings.videoGenerationName")}<input required maxLength={120} value={draft.name} onChange={(event) => updateDraft("name", event.target.value)} disabled={loading || saving} /></label>

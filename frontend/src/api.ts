@@ -210,7 +210,6 @@ export type RealtimeSpeechProfileInput = {
   region: string;
   vad_silence_duration_ms?: number;
   audio_chunk_size_samples?: number;
-  is_active: boolean;
 };
 export type RealtimeSpeechSession = {
   provider: "qianwen_cloud";

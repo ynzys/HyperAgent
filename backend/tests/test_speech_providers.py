@@ -142,8 +142,9 @@ def test_realtime_speech_profile_is_independent_of_file_transcription_profiles(t
         assert configured["audio_chunk_size_samples"] == 2048
         preserved = store.save_realtime_speech_profile({
             "provider": "qianwen_cloud", "secret_env": QWEN_REALTIME_API_KEY_ENV,
-            "model": "qwen3-asr-flash-realtime", "region": "cn-beijing", "is_active": True,
+            "model": "qwen3-asr-flash-realtime", "region": "cn-beijing", "is_active": False,
         })
+        assert preserved["is_active"] == 1
         assert preserved["vad_silence_duration_ms"] == 1600
         assert preserved["audio_chunk_size_samples"] == 2048
         with pytest.raises(ValueError, match="between 200 and 6000"):

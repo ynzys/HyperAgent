@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .image_generation import ImageGenerationError, ReferenceImage, _resolve_reference_images
 from .model_catalog import model_http_client
 from .models import TransportMode
+from .qianwen_cloud import QIANWEN_CLOUD_BEIJING_API_BASE_URL, normalize_qianwen_cloud_api_base_url
 from .tooling import BUILTIN_TOOL_SOURCE, ToolBundle
 from .attachments.audio_video_validation import media_duration_milliseconds, validate_audio_video
 from .attachments.file_validation import InvalidFile, MAX_VIDEO_FILE_BYTES
@@ -33,7 +34,7 @@ GOOGLE_VIDEO_API_KEY_ENV = "HYPERAGENT_GOOGLE_VIDEO_API_KEY"
 GOOGLE_VIDEO_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
 GOOGLE_VIDEO_DEFAULT_MODEL = "gemini-omni-1.2-flash"
 GOOGLE_VIDEO_DEFAULT_MODELS = (GOOGLE_VIDEO_DEFAULT_MODEL,)
-QIANWEN_VIDEO_DEFAULT_BASE_URL = "https://cn-beijing.maas.qianwenaiapi.com"
+QIANWEN_VIDEO_DEFAULT_BASE_URL = QIANWEN_CLOUD_BEIJING_API_BASE_URL
 QIANWEN_VIDEO_ENDPOINT_PATH = "/api/v1/services/aigc/video-generation/video-synthesis"
 QIANWEN_VIDEO_DEFAULT_MODEL = "wan3.0-video-prime"
 QIANWEN_VIDEO_DEFAULT_MODELS = (QIANWEN_VIDEO_DEFAULT_MODEL, "wan3.0-video")
@@ -171,17 +172,10 @@ def google_video_request(
 
 
 def qianwen_video_endpoint(base_url: str) -> str:
-    base = _validated_base_url(base_url, "Qwen Cloud")
+    base = normalize_qianwen_cloud_api_base_url(_validated_base_url(base_url, "Qwen Cloud"))
     if base.endswith(QIANWEN_VIDEO_ENDPOINT_PATH):
         return base
-    for suffix in ("/api/v1", "/compatible-mode/v1"):
-        if base.endswith(suffix):
-            base = base.removesuffix(suffix)
-            break
-    parsed = urlsplit(base)
-    if parsed.hostname == "maas.qianwenaiapi.com":
-        base = f"{parsed.scheme}://cn-beijing.maas.qianwenaiapi.com"
-    return base + QIANWEN_VIDEO_ENDPOINT_PATH
+    return f"{base}{QIANWEN_VIDEO_ENDPOINT_PATH.removeprefix('/api/v1')}"
 
 
 def bytedance_video_endpoint(base_url: str) -> str:
@@ -447,11 +441,8 @@ class QianwenCloudVideoProvider(_VideoProvider):
                 task_id = output.get("task_id") if isinstance(output, dict) else None
                 if not isinstance(task_id, str) or not task_id:
                     raise VideoGenerationError("invalid_response", "Qwen Cloud returned no video task ID.")
-                parsed = urlsplit(profile["base_url"].rstrip("/"))
-                host = parsed.netloc
-                if host == "maas.qianwenaiapi.com":
-                    host = "cn-beijing.maas.qianwenaiapi.com"
-                task_url = f"{parsed.scheme}://{host}/api/v1/tasks/{quote(task_id, safe='')}"
+                parsed = urlsplit(endpoint)
+                task_url = f"{parsed.scheme}://{parsed.netloc}/api/v1/tasks/{quote(task_id, safe='')}"
                 return self._poll_task(
                     client,
                     url=task_url,

@@ -193,6 +193,10 @@ def test_model_configuration_templates_share_qwen_models_and_persist_builtin_edi
     token_plan = next(template for template in templates if template["id"] == "qwen-token-plan")
     pay_as_you_go = next(template for template in templates if template["id"] == "qwen-pay-as-you-go")
     deepseek = next(template for template in templates if template["id"] == "deepseek-official")
+    assert token_plan["base_url"] == "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1"
+    assert pay_as_you_go["base_url"] == "https://maas.qianwenaiapi.com/compatible-mode/v1"
+    assert token_plan["api_key_signup_url"] == "https://platform.qianwenai.com/home/api-keys"
+    assert pay_as_you_go["api_key_signup_url"] == "https://platform.qianwenai.com/home/api-keys"
     assert token_plan["models"] == pay_as_you_go["models"]
     assert "deepseek-v4-flash" not in deepseek["models"]
 

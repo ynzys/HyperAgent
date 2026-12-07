@@ -278,7 +278,9 @@ def test_qianwen_provider_uses_native_cloud_endpoint_and_response(monkeypatch):
     assert qianwen_image_endpoint(profile["base_url"]) == (
         "https://cn-beijing.maas.qianwenaiapi.com/api/v1/services/aigc/multimodal-generation/generation"
     )
-    assert qianwen_image_endpoint("https://maas.qianwenaiapi.com/compatible-mode/v1") == qianwen_image_endpoint(profile["base_url"])
+    assert qianwen_image_endpoint("https://maas.qianwenaiapi.com/compatible-mode/v1") == (
+        "https://maas.qianwenaiapi.com/api/v1/services/aigc/multimodal-generation/generation"
+    )
     assert calls["url"] == qianwen_image_endpoint(profile["base_url"])
     assert calls["headers"]["Authorization"] == "Bearer test-key"
     assert calls["json"] == {

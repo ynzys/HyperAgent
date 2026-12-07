@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .attachments.image_validation import MAX_IMAGE_BYTES, InvalidImage, normalize_image
 from .model_catalog import model_http_client
 from .models import TransportMode
+from .qianwen_cloud import QIANWEN_CLOUD_BEIJING_API_BASE_URL, normalize_qianwen_cloud_api_base_url
 from .tooling import BUILTIN_TOOL_SOURCE, ToolBundle
 
 
@@ -32,7 +33,7 @@ GOOGLE_IMAGE_DEFAULT_MODEL = "gemini-nano-banana-2.1"
 GOOGLE_IMAGE_LEGACY_DEFAULT_MODEL = "gemini-3-pro-image-preview"
 GOOGLE_IMAGE_DEFAULT_MODELS = (GOOGLE_IMAGE_DEFAULT_MODEL,)
 GOOGLE_IMAGE_TIMEOUT_SECONDS = 180.0
-QIANWEN_IMAGE_DEFAULT_BASE_URL = "https://cn-beijing.maas.qianwenaiapi.com"
+QIANWEN_IMAGE_DEFAULT_BASE_URL = QIANWEN_CLOUD_BEIJING_API_BASE_URL
 QIANWEN_IMAGE_LEGACY_BASE_URL = "https://maas.qianwenaiapi.com/compatible-mode/v1"
 QIANWEN_IMAGE_ENDPOINT_PATH = "/api/v1/services/aigc/multimodal-generation/generation"
 QIANWEN_IMAGE_DEFAULT_MODEL = "qwen-image-3.0-pro"
@@ -407,17 +408,10 @@ def _validated_provider_image_url(value: str, *, provider: str) -> str:
 
 
 def qianwen_image_endpoint(base_url: str) -> str:
-    base = base_url.rstrip("/")
+    base = normalize_qianwen_cloud_api_base_url(base_url)
     if base.endswith(QIANWEN_IMAGE_ENDPOINT_PATH):
         return base
-    for suffix in ("/compatible-mode/v1/images/generations", "/compatible-mode/v1", "/api/v1"):
-        if base.endswith(suffix):
-            base = base.removesuffix(suffix)
-            break
-    parsed = urlsplit(base)
-    if parsed.hostname == "maas.qianwenaiapi.com":
-        base = f"{parsed.scheme}://cn-beijing.maas.qianwenaiapi.com"
-    return base + QIANWEN_IMAGE_ENDPOINT_PATH
+    return f"{base}{QIANWEN_IMAGE_ENDPOINT_PATH.removeprefix('/api/v1')}"
 
 
 def _extract_qianwen_image_urls(payload: dict[str, Any]) -> list[str]:

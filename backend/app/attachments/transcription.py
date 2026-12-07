@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+from ..qianwen_cloud import normalize_qianwen_cloud_api_base_url
 
 from .provider_usage import token_usage_from_payload
 
@@ -152,6 +153,9 @@ def _bounded_segments(raw_segments: Any) -> list[dict[str, Any]]:
 
 
 def _qianwen_api_root(base_url: str) -> str:
+    normalized = normalize_qianwen_cloud_api_base_url(base_url)
+    if normalized != base_url.rstrip("/"):
+        return normalized
     base_url = base_url.rstrip("/")
     marker = "/api/v1/"
     if marker in base_url:

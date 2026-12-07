@@ -10,6 +10,7 @@ const PROVIDED_PROFILE_IDS = new Set(["audio-siliconflow", "audio-qianwen"]);
 const PROVIDED_PROFILE_IDENTITIES = [
   { base_url: "https://api.siliconflow.cn/v1", model: "FunAudioLLM/SenseVoiceSmall", protocol: "openai_compatible" },
   { base_url: "https://maas.qianwenaiapi.com", model: "qwen-audio-3.1-asr-flash-filetrans", protocol: "qianwen_filetrans" },
+  { base_url: "https://cn-beijing.maas.qianwenaiapi.com/api/v1", model: "qwen-audio-3.1-asr-flash-filetrans", protocol: "qianwen_filetrans" },
 ] as const;
 const AUDIO_PROFILE_APPLY_URLS = {
   openai_compatible: "https://cloud.siliconflow.cn/account/ak",

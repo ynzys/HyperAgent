@@ -19,7 +19,7 @@ from app.attachments import extraction
 from app.attachments.image_validation import InvalidImage, normalize_image
 from app.attachments.vision import attachment_marker, convert_image_to_png, image_content_for_model
 from app.attachments import transcription
-from app.attachments.transcription import TranscriptionResult
+from app.attachments.transcription import TranscriptionResult, _qianwen_api_root
 from app.attachments.video import extract_video_audio
 from app.models import PermissionDecision, PermissionPolicy
 from app.service import RuntimeService
@@ -712,6 +712,10 @@ def test_transcription_segments_are_bounded(monkeypatch):
 
 
 def test_qianwen_filetrans_uses_upload_submit_poll_and_result_download(monkeypatch):
+    assert _qianwen_api_root("https://maas.qianwenaiapi.com") == "https://maas.qianwenaiapi.com/api/v1"
+    assert _qianwen_api_root("https://maas.qianwenaiapi.com/compatible-mode/v1") == "https://maas.qianwenaiapi.com/api/v1"
+    assert _qianwen_api_root("https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1") == "https://cn-beijing.maas.qianwenaiapi.com/api/v1"
+
     class FakeResponse:
         def __init__(self, status_code: int, payload=None):
             self.status_code = status_code

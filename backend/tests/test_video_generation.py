@@ -129,6 +129,7 @@ def test_video_profile_defaults_are_isolated_and_keep_user_model_lists(tmp_path:
 def test_video_endpoints_and_google_request_defaults():
     assert google_video_endpoint("https://generativelanguage.googleapis.com") == "https://generativelanguage.googleapis.com/v1beta/interactions"
     assert qianwen_video_endpoint("https://cn-beijing.maas.qianwenaiapi.com") == "https://cn-beijing.maas.qianwenaiapi.com/api/v1/services/aigc/video-generation/video-synthesis"
+    assert qianwen_video_endpoint("https://maas.qianwenaiapi.com/compatible-mode/v1") == "https://maas.qianwenaiapi.com/api/v1/services/aigc/video-generation/video-synthesis"
     assert bytedance_video_endpoint("https://ark.cn-beijing.volces.com/api/v3") == "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks"
 
     request = google_video_request(

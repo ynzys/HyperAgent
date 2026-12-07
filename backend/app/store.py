@@ -72,7 +72,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 51
+SCHEMA_VERSION = 55
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 _UNCHANGED = object()
 
@@ -672,6 +672,8 @@ class Store:
             self._migrate_podcast_generation_single_provider()
         if version < 51:
             self._migrate_podcast_tos_prefix_brand()
+        if version < 55:
+            self._migrate_qianwen_native_api_endpoints()
         self._ensure_realtime_speech_profile_columns()
         if version < 30:
             self._migrate_conversation_permission_policies()
@@ -1475,6 +1477,26 @@ class Store:
                    FROM podcast_generation_profiles_legacy"""
             )
             conn.execute("DROP TABLE podcast_generation_profiles_legacy")
+
+    def _migrate_qianwen_native_api_endpoints(self) -> None:
+        from .qianwen_cloud import normalize_qianwen_cloud_api_base_url
+
+        tables = (
+            ("audio_transcription_profiles", "base_url", "protocol = 'qianwen_filetrans'"),
+            ("image_generation_profiles", "base_url", "provider = 'qianwen_cloud'"),
+            ("video_generation_profiles", "base_url", "provider = 'qianwen_cloud'"),
+        )
+        timestamp = now()
+        for table, column, provider_filter in tables:
+            rows = self.conn.execute(f"SELECT id, {column} FROM {table} WHERE {provider_filter}").fetchall()
+            for row in rows:
+                previous = str(row[column] or "")
+                normalized = normalize_qianwen_cloud_api_base_url(previous)
+                if normalized != previous:
+                    self.conn.execute(
+                        f"UPDATE {table} SET {column} = ?, updated_at = ? WHERE id = ?",
+                        (normalized, timestamp, row["id"]),
+                    )
 
     def _migrate_podcast_tos_prefix_brand(self) -> None:
         timestamp = now()
@@ -2823,7 +2845,7 @@ class Store:
             {
                 "id": "audio-qianwen",
                 "name": "千问云",
-                "base_url": "https://maas.qianwenaiapi.com",
+                "base_url": "https://cn-beijing.maas.qianwenaiapi.com/api/v1",
                 "model": "qwen-audio-3.1-asr-flash-filetrans",
                 "api_key_env": "HYPERAGENT_QIANWEN_ASR_API_KEY",
                 "language": "zh",
@@ -2858,6 +2880,10 @@ class Store:
         protocol = str(data.get("protocol", "auto")).strip() or "auto"
         if protocol not in {"auto", "openai_compatible", "qianwen_filetrans"}:
             raise ValueError("Unsupported audio transcription protocol")
+        if protocol == "qianwen_filetrans":
+            from .qianwen_cloud import normalize_qianwen_cloud_api_base_url
+
+            base_url = normalize_qianwen_cloud_api_base_url(base_url)
         if not name or not base_url or not model or not api_key_env:
             raise ValueError("Audio transcription profile requires name, base URL, model, and API key environment variable")
         timestamp = now()
@@ -3274,6 +3300,10 @@ class Store:
         profile_id = str(data.get("id") or GOOGLE_IMAGE_PROFILE_ID).strip()
         provider = str(data.get("provider") or "google").strip().lower()
         name, base_url, model = (str(data.get(key, "")).strip() for key in ("name", "base_url", "model"))
+        if provider == "qianwen_cloud":
+            from .qianwen_cloud import normalize_qianwen_cloud_api_base_url
+
+            base_url = normalize_qianwen_cloud_api_base_url(base_url)
         default_key_env = GOOGLE_IMAGE_API_KEY_ENV if profile_id == GOOGLE_IMAGE_PROFILE_ID else self._profile_key_env("IMAGE", profile_id)
         api_key_env = str(data.get("api_key_env") or default_key_env).strip()
         try:
@@ -3660,6 +3690,10 @@ class Store:
             QIANWEN_VIDEO_PROFILE_ID: "qianwen_cloud",
             BYTEDANCE_VIDEO_PROFILE_ID: "bytedance",
         }.get(profile_id)
+        if provider == "qianwen_cloud":
+            from .qianwen_cloud import normalize_qianwen_cloud_api_base_url
+
+            base_url = normalize_qianwen_cloud_api_base_url(base_url)
         parsed_base_url = urlsplit(base_url)
         if expected_provider is None or provider != expected_provider:
             raise ValueError("Video-generation profile must match one of the three built-in providers")

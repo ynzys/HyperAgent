@@ -501,15 +501,15 @@ Office 容器虽在上传阶段已经执行 ZIP 项数、解压总量、压缩�
 
 #### 已实现：音频远程转写、视频音轨转写和视频联合理解
 
-音频附件和录音文件不引入本地 Python 音频识别库。系统使用独立配置的远程 ASR 服务。普通服务采用 OpenAI 兼容的 `POST /audio/transcriptions` multipart 接口；检测到千问云 `maas.qianwenaiapi.com` 与 `*-filetrans` 模型时，自动切换为千问云异步 DashScope 流程：获取上传凭证、上传到临时 OSS、提交 `file_urls`、轮询任务并下载转写 JSON。配置字段包括名称、接口地址、模型、可选语言和 API Key 环境变量；API Key 仍保存在 Runtime 的本地 `.env`，不进入 SQLite。配置可以有多个，但数据库通过激活操作保证最多一个 `is_active`。
+音频附件和录音文件不引入本地 Python 音频识别库。系统使用独立配置的远程 ASR 服务。普通服务采用 OpenAI 兼容的 `POST /audio/transcriptions` multipart 接口；检测到千问云 `maas.qianwenaiapi.com` 与 `*-filetrans` 模型时，自动切换为千问云异步 DashScope 流程：获取上传凭证、上传到临时 OSS、提交 `file_urls`、轮询任务并下载转写 JSON。配置字段包括名称、接口地址、模型、可选语言和 API Key 环境变量；API Key 仍保存在 Runtime 的本地 `.env`，不进入 SQLite。配置状态使用一个默认端点，不另设独立激活状态。数据库中的 `is_active` 字段表示默认选择；默认端点的通用规则见[模型配置默认端点选择](design/model-profile-default-selection.md)。
 
 #### 已实现：聊天输入框中的千问云实时语音识别
 
-聊天实时语音是独立的 ASR 配置和 WebSocket 链路，不复用 `*-filetrans` 批量转写协议。当前服务商固定为千问云，模型为 `qwen3-asr-flash-realtime`，支持北京和新加坡区域。上游地址为 `wss://{region}.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime`。API Key 存在 Runtime 管理的 `.env` 中，环境变量名为 `HYDROAGENT_REALTIME_ASR_API_KEY`，由桌面 Runtime 或 Web 后端在连接上游时通过 Bearer 鉴权，浏览器不直接持有上游连接凭据。
+聊天实时语音是独立的 ASR 配置和 WebSocket 链路，不复用 `*-filetrans` 批量转写协议。当前服务商固定为千问云，模型为 `qwen3-asr-flash-realtime`，支持北京和新加坡区域。上游地址为 `wss://{region}.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime`。API Key 存在 Runtime 管理的 `.env` 中，环境变量名为 `HYPERAGENT_REALTIME_ASR_API_KEY`，由桌面 Runtime 或 Web 后端在连接上游时通过 Bearer 鉴权，浏览器不直接持有上游连接凭据。
 
 前端通过 `getUserMedia` 采集单声道音频，将样本编码为 16 kHz PCM16，并以 `input_audio_buffer.append` 事件持续发送。会话使用中文转写和服务端 VAD；静音阈值保存在 `realtime_speech_profiles.vad_silence_duration_ms`，默认 800 ms，可设为 200–6000 ms。停止录音时发送 `session.finish`，等待千问云返回最终转写后结束会话。临时识别文本仅作为输入框预览，已完成的语音段追加到草稿中；此功能只做语音识别转文字，不包含机器翻译，也不保存录音文件。
 
-桌面和 Web 共用 Composer 实时语音按钮，支持点击开始/结束及 `Ctrl+Shift` 按住说话、松开结束。移动 App 工具栏单独显示实时语音波形按钮，点击开始、再次点击结束；实时服务未启用时按钮禁用并提示先到设置中启用。原麦克风按钮继续切换传统录音上传模式。移动端也保留在文本输入框按住约 350 ms 的快捷手势，实时服务可用时走流式识别，不可用时回退到传统录音上传识别。普通上传识别仍使用激活的音频转写配置，因此其千问 `*-filetrans` / DashScope 兼容逻辑与实时 WebSocket 链路分离。
+桌面和 Web 共用 Composer 实时语音按钮，支持点击开始/结束及 `Ctrl+Shift` 按住说话、松开结束。移动 App 工具栏单独显示实时语音波形按钮，点击开始、再次点击结束。实时语音只有一个固定配置，不提供启用复选框；配置好 API Key 后服务可用，缺少 Key 时按钮禁用并提示到设置中配置 Key。原麦克风按钮继续切换传统录音上传模式。移动端也保留在文本输入框按住约 350 ms 的快捷手势，实时服务可用时走流式识别，不可用时回退到传统录音上传识别。普通上传识别使用默认音频转写配置，因此其千问 `*-filetrans` / DashScope 兼容逻辑与实时 WebSocket 链路分离。
 
 桌面和 Web 的浏览器 WebSocket 先连接本机 Runtime 或 Web 后端代理，再由服务端连接千问云。Web 会话校验登录身份、会话所属权和 Origin；上游 API Key 不通过会话初始化接口返回。实时语音代码不使用阿里云 NLS/NTS 客户端或百炼实时语音端点。
 
@@ -517,11 +517,11 @@ Web 实时语音纳入现有音频专业服务计费，沿用后台配置的每�
 
 转写由内置 `transcribe_attachment` 工具按需触发。工具只能读取当前 Conversation 的音频附件；已有同一附件哈希、同一转写模型和版本的成功 `transcript` Extraction 时直接读取结果，不再次请求远程服务。首次成功后保存正文、分段/时间戳（服务返回时保留）、模型标识、状态和错误诊断，因此后续 Run 可以随时通过附件工具读取，不依赖首次 Run、IM 进程或原始上传缓存。
 
-音频转写和视频音轨转写不引入本地 Python 识别库。视频理解先用 `ffmpeg` 从 MP4 等已接受格式中提取单声道 16 kHz WAV，再调用激活的 ASR 配置；画面侧按时间范围抽取 JPEG 关键帧，使用视频理解配置通过 OpenAI 兼容的多帧消息请求远程模型。两条结果都写入 `attachment_extractions`，按附件哈希、模型配置、时间范围、提示词和版本复用，后续 Run 可以通过工具读取分段文本或完整理解结果。
+音频转写和视频音轨转写不引入本地 Python 识别库。视频理解先用 `ffmpeg` 从 MP4 等已接受格式中提取单声道 16 kHz WAV，再调用默认 ASR 配置；画面侧按时间范围抽取 JPEG 关键帧，使用默认视频理解配置通过 OpenAI 兼容的多帧消息请求远程模型。两条结果都写入 `attachment_extractions`，按附件哈希、模型配置、时间范围、提示词和版本复用，后续 Run 可以通过工具读取分段文本或完整理解结果。
 
 每次视频工具调用的时间范围最多 10 分钟；未指定结束时间时也按 10 分钟封顶。关键帧最多 48 帧，发送总大小最多 16 MiB；单帧最多 2.5 MiB。抽取的 WAV 通过 ffmpeg `-fs` 限制为最多 64 MiB，避免在进程内无界累积输出。工具调用总数、文本搜索的附件数量（最多 50 个）、搜索文本量（最多 1,000,000 字符）和单次搜索耗时（最多 10 秒）均有限制，达到限制时返回 `truncated` 和扫描统计。
 
-远程服务不可用、没有激活配置、格式不支持、时间范围超限或结果无法保存时，Extraction 标记为 `failed`，工具返回稳定的错误类别，Runtime 不因单个附件处理失败而崩溃。说话人识别、波形分析、严格容器/编解码器验证和本地 fallback 仍属于后续专项。
+远程服务不可用、没有可用默认配置、格式不支持、时间范围超限或结果无法保存时，Extraction 标记为 `failed`，工具返回稳定的错误类别，Runtime 不因单个附件处理失败而崩溃。说话人识别、波形分析、严格容器/编解码器验证和本地 fallback 仍属于后续专项。
 
 ## 10. 上下文构建策略
 
@@ -775,7 +775,7 @@ attachment.context.selected
 
 ### 批次 E：音频和视频理解
 
-1. **第一批**：远程模型音频转写；独立配置页、多配置单激活、`transcript` Extraction 持久化和跨 Run 复用。
+1. **第一批**：远程模型音频转写；独立配置页、唯一默认端点、`transcript` Extraction 持久化和跨 Run 复用。
 2. **第二批（已实现）**：视频音轨转写；按时间范围缓存，复用音频配置。
 3. **第三批（已实现）**：视频关键帧抽取和远程联合理解；结果保留时间范围、帧数和音频转写状态。
 4. **当前收敛项**：文本解析并发去重、视频时间范围和输出资源上限、跨 provider 的 SSE/JSON/错误响应测试。
@@ -812,8 +812,8 @@ attachment.context.selected
 
 - 图片仍能按现有视觉输入规则工作；
 - OCR 结果和原图可以分别选择进入上下文（OCR 当前暂缓）；
-- 音频转写通过激活的远程 ASR 配置按需执行，成功结果以 `transcript` Extraction 保存并可跨 Run 分段读取；
-- 视频音轨转写和视频联合理解通过激活的远程配置按需执行，结果持久化并可跨 Run 读取；
+- 音频转写通过默认远程 ASR 配置按需执行，成功结果以 `transcript` Extraction 保存并可跨 Run 分段读取；
+- 视频音轨转写和视频联合理解通过默认远程配置按需执行，结果持久化并可跨 Run 读取；
 - 视频转写和关键帧结果保留时间定位，并拒绝超过 10 分钟的单次范围；
 - 视频抽帧、音频抽取和跨附件搜索达到资源预算时返回明确的截断/资源限制状态；
 - 多媒体处理和上传阶段严格媒体格式验证分别有明确状态；严格验证不等于支持所有媒体格式。

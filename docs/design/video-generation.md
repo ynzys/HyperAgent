@@ -4,7 +4,7 @@
 
 Video generation is a first-party Agent capability exposed as the `builtin:video-generation` capability and `generate_video` tool. The built-in `video-creator` Agent declares this capability. The tool accepts one prompt and optional reference images, then saves one validated MP4 in the active project's `generated/videos/` directory. Provider adapters keep provider-specific request and task-polling contracts behind the shared tool input and result.
 
-The settings page has three fixed provider profiles: Google Gemini Omni Flash, Qwen Cloud Wan, and ByteDance Volcengine Seedance. Each profile stores its endpoint, credential reference, transport mode, model-ID list, selected model, and default/active state. Model IDs are maintained manually. The active profile is used by default. An Agent can select an inactive configured profile by profile ID/name, model ID, or provider alias.
+The settings page has three fixed provider profiles: Google Gemini Omni Flash, Qwen Cloud Wan, and ByteDance Volcengine Seedance. Each profile stores its endpoint, credential reference, transport mode, model-ID list, and selected model. Model IDs are maintained manually. Google is the initial default, and the user can set another configured profile as the default. An Agent can select another configured profile by profile ID/name, model ID, or provider alias. The shared selection behavior is defined in [Model profile default selection](model-profile-default-selection.md).
 
 ## Provider configuration
 
@@ -22,7 +22,7 @@ The Qwen Cloud profile uses the user's regional `maas.qianwenaiapi.com` endpoint
 generate_video(prompt, model?, aspect_ratio?, duration?, resolution?, reference_images?)
 ```
 
-`prompt` is required and bounded to 4,000 characters. `model` accepts a configured profile ID/name, a model ID in that provider's list, or an alias such as Google, Qwen, or Seedance. Without `model`, the active profile is selected. `aspect_ratio`, `duration`, and `resolution` are optional and validated against the tool and provider constraints.
+`prompt` is required and bounded to 4,000 characters. `model` accepts a configured profile ID/name, a model ID in that provider's list, or an alias such as Google, Qwen, or Seedance. Without `model`, the default profile is selected. `aspect_ratio`, `duration`, and `resolution` are optional and validated against the tool and provider constraints.
 
 `reference_images` accepts current-conversation attachment IDs, project-relative image paths, or absolute local image paths explicitly provided by the user. Relative paths are confined to the active project. Web Runtime also confines absolute paths to that project. Image bytes are read through the same reference-image resolver used by image generation, which validates and normalizes supported image formats, strips metadata, and enforces per-image and aggregate size limits. URLs are not accepted as image references.
 

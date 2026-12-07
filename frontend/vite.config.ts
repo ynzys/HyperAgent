@@ -28,6 +28,9 @@ export default defineConfig(({ mode }) => {
         },
       },
     ],
+    optimizeDeps: {
+      include: ["@tauri-apps/plugin-dialog"],
+    },
     server: {
       host: "127.0.0.1",
       port: product.ports.viteDevelopment,

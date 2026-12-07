@@ -639,11 +639,12 @@ def test_image_generation_tool_writes_image_under_project(tmp_path: Path, monkey
         project=SimpleNamespace(canonical_path=str(project_root)),
         provider=Provider(),
     )
-    result = bundle.tools[0].invoke({"prompt": "a lighthouse", "aspect_ratio": "1:1"})
+    generation_tool = next(tool for tool in bundle.tools if tool.name == "generate_image")
+    result = generation_tool.invoke({"prompt": "a lighthouse", "aspect_ratio": "1:1"})
 
-    assert bundle.bindings[0].name == "generate_image"
-    assert bundle.bindings[0].source == "builtin"
-    assert bundle.bindings[0].requires_approval is True
+    assert next(binding for binding in bundle.bindings if binding.name == "generate_image").source == "builtin"
+    assert next(binding for binding in bundle.bindings if binding.name == "generate_image").requires_approval is True
+    assert next(binding for binding in bundle.bindings if binding.name == "list_image_generation_profiles").requires_approval is False
     assert IMAGE_GENERATION_CAPABILITY == "builtin:image-generation"
     assert result["ok"] is True
     assert result["path"].startswith("generated/images/image-")
@@ -656,6 +657,28 @@ def test_image_generation_tool_writes_image_under_project(tmp_path: Path, monkey
     assert output_path.is_file()
     with Image.open(output_path) as image:
         assert image.size == (8, 6)
+
+    store.close()
+
+
+def test_image_generation_profiles_tool_lists_selected_models_without_credentials(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    store.ensure_default_image_generation_profile()
+    store.activate_image_generation_profile("image-qianwen-cloud")
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+
+    bundle = create_image_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(project_root)),
+    )
+    profiles_tool = next(tool for tool in bundle.tools if tool.name == "list_image_generation_profiles")
+    result = profiles_tool.invoke({})
+
+    assert result["active_profile"]["id"] == "image-qianwen-cloud"
+    assert result["active_profile"]["model"] == QIANWEN_IMAGE_DEFAULT_MODEL
+    assert {profile["provider"] for profile in result["profiles"]} == {"google", "qianwen_cloud", "bytedance"}
+    assert all("api_key_env" not in profile and "api_key" not in profile for profile in result["profiles"])
 
     store.close()
 

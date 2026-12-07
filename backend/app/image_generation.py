@@ -26,6 +26,7 @@ from .tooling import BUILTIN_TOOL_SOURCE, ToolBundle
 
 IMAGE_GENERATION_CAPABILITY = "builtin:image-generation"
 IMAGE_GENERATION_TOOL_NAME = "generate_image"
+IMAGE_GENERATION_PROFILES_TOOL_NAME = "list_image_generation_profiles"
 GOOGLE_IMAGE_PROFILE_ID = "image-google"
 GOOGLE_IMAGE_API_KEY_ENV = "HYPERAGENT_GOOGLE_IMAGE_API_KEY"
 GOOGLE_IMAGE_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
@@ -873,6 +874,25 @@ def create_image_generation_tool_bundle(
         "bytedance": OpenAICompatibleImageGenerationProvider(),
     }
 
+    def list_image_generation_profiles() -> dict[str, Any]:
+        try:
+            profiles = store.image_generation_profiles()
+        except KeyError:
+            profiles = []
+        safe_profiles = [
+            {
+                "id": str(item.get("id", "")),
+                "provider": str(item.get("provider", "")),
+                "name": str(item.get("name", "")),
+                "model": str(item.get("model", "")),
+                "model_ids": [str(model_id) for model_id in item.get("model_ids", [])],
+                "is_active": bool(item.get("is_active")),
+            }
+            for item in profiles
+        ]
+        active_profile = next((item for item in safe_profiles if item["is_active"]), None)
+        return {"active_profile": active_profile, "profiles": safe_profiles}
+
     def generate_image(
         prompt: str,
         aspect_ratio: str | None = None,
@@ -1134,6 +1154,16 @@ def create_image_generation_tool_bundle(
             result.update(image_results[0])
         return result
 
+    profiles_tool = StructuredTool.from_function(
+        func=list_image_generation_profiles,
+        name=IMAGE_GENERATION_PROFILES_TOOL_NAME,
+        description=(
+            "Read the configured image-generation profiles without generating an image. Returns each provider, endpoint name, "
+            "currently selected model, available model IDs, and which profile is active. Does not return API keys or other credentials. "
+            "For a simple question about the default endpoint, answer with only the active provider, endpoint name, and selected model. "
+            "Use the complete profiles list only when the user asks to compare or list configurations."
+        ),
+    )
     tool = StructuredTool.from_function(
         func=generate_image,
         name=IMAGE_GENERATION_TOOL_NAME,
@@ -1145,10 +1175,17 @@ def create_image_generation_tool_bundle(
             "Provider/model limits differ and are reported by the tool. Set model to a provider alias such as Qwen, a profile ID or name, or a model ID in that profile's list. Provider aliases use that profile's selected model even when it is inactive."
         ),
     )
-    return ToolBundle.from_tools(
-        [tool],
-        source=BUILTIN_TOOL_SOURCE,
-        requires_approval=True,
+    return ToolBundle.combine(
+        ToolBundle.from_tools(
+            [tool],
+            source=BUILTIN_TOOL_SOURCE,
+            requires_approval=True,
+        ),
+        ToolBundle.from_tools(
+            [profiles_tool],
+            source=BUILTIN_TOOL_SOURCE,
+            requires_approval=False,
+        ),
     )
 
 

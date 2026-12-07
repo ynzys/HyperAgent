@@ -174,8 +174,8 @@
 .settings-page-header h1 {
   margin: 5px 0 0;
   color: var(--text-strong);
-  font-size: 24px;
-  font-weight: 650;
+  font-size: var(--font-size-page-title);
+  font-weight: var(--font-weight-heading);
 }
 
 .settings-page-header p {
@@ -199,7 +199,7 @@
 }
 
 .realtime-speech-form .form-heading { grid-column: 1 / -1; }
-.realtime-speech-form .form-heading h2 { margin: 4px 0 0; font-size: 18px; font-weight: 600; }
+.realtime-speech-form .form-heading h2 { margin: 4px 0 0; font-size: var(--font-size-section-title); font-weight: var(--font-weight-heading); }
 .realtime-speech-form .form-heading p { margin: 6px 0 0; color: var(--text-muted); font-size: var(--font-size-help); }
 .realtime-speech-form { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
 .realtime-speech-form .secret-note,
@@ -400,8 +400,8 @@
 
 .form-heading h3 {
   margin: 4px 0 0;
-  font-size: 18px;
-  font-weight: 600;
+  font-size: var(--font-size-section-title);
+  font-weight: var(--font-weight-heading);
 }
 
 .profile-actions {
@@ -422,6 +422,7 @@
   gap: 6px;
   color: var(--text-secondary);
   font-size: var(--font-size-label);
+  font-weight: var(--font-weight-label);
   line-height: 1.4;
 }
 
@@ -1037,7 +1038,8 @@
 .reasoning-template-manager-header h2 {
   margin: 0;
   color: var(--text-strong);
-  font-size: 18px;
+  font-size: var(--font-size-section-title);
+  font-weight: var(--font-weight-heading);
   line-height: 1.35;
 }
 
@@ -1179,7 +1181,7 @@
 
 .model-configuration-template-dialog { width: min(960px, 100%); max-height: min(820px, calc(100vh - 40px)); display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: 0 18px 60px var(--shadow); }
 .model-configuration-template-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border-subtle); }
-.model-configuration-template-header h2 { margin: 0; color: var(--text-strong); font-size: 18px; line-height: 1.35; }
+.model-configuration-template-header h2 { margin: 0; color: var(--text-strong); font-size: var(--font-size-section-title); font-weight: var(--font-weight-heading); line-height: 1.35; }
 .model-configuration-template-header .icon-button { width: var(--icon-button-size-compact); height: var(--icon-button-size-compact); display: inline-grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: var(--radius-xs); background: transparent; color: var(--text-secondary); cursor: pointer; }
 .model-configuration-template-header .icon-button:hover { background: var(--surface-hover); color: var(--text-strong); }
 .model-configuration-template-header .icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -1600,8 +1602,8 @@
 .permission-section-heading h2 {
   margin: 0;
   color: var(--text-strong);
-  font-size: 18px;
-  font-weight: 600;
+  font-size: var(--font-size-section-title);
+  font-weight: var(--font-weight-heading);
 }
 
 .permission-section-heading p {
@@ -1768,8 +1770,9 @@
 .context-settings-form label {
   display: grid;
   gap: 6px;
-  color: var(--text-secondary);
+  color: var(--text-strong);
   font-size: var(--font-size-label);
+  font-weight: var(--font-weight-label);
 }
 
 .context-settings-form input {
@@ -1780,6 +1783,8 @@
   outline: none;
   background: var(--canvas);
   color: var(--text-strong);
+  font-size: var(--font-size-control);
+  font-weight: 400;
 }
 
 .context-settings-form input:focus { border-color: var(--accent-muted); }
@@ -1787,6 +1792,7 @@
 .context-settings-form small {
   color: var(--text-muted);
   font-size: var(--font-size-meta);
+  font-weight: 400;
   line-height: 1.4;
 }
 
@@ -1798,7 +1804,7 @@
 }
 
 .web-billing-section { display: grid; gap: 12px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--border-subtle); }
-.web-billing-section h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.web-billing-section h2 { margin: 0; font-size: var(--font-size-section-title); font-weight: var(--font-weight-heading); }
 .web-billing-price-form { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; }
 .web-billing-price-form > button { min-height: var(--control-height); }
 .web-billing-native-price-form { box-sizing: border-box; max-width: none; grid-template-columns: repeat(6, minmax(88px, 1fr)) max-content; align-items: end; overflow-x: auto; }
@@ -1841,7 +1847,7 @@
 }
 .web-billing-history { display: grid; gap: 8px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border-subtle); }
 .web-billing-topup { display: grid; gap: 12px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border-subtle); }
-.web-billing-topup h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.web-billing-topup h2 { margin: 0; font-size: var(--font-size-section-title); font-weight: var(--font-weight-heading); }
 .web-billing-topup-controls { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
 .web-billing-topup-controls label { display: grid; gap: 6px; min-width: 180px; color: var(--text-secondary); font-size: var(--font-size-label); }
 .web-billing-topup-controls input,
@@ -2002,7 +2008,8 @@
   max-width: 430px;
   gap: 6px;
   color: var(--text-secondary);
-  font-size: var(--font-size-control);
+  font-size: var(--font-size-label);
+  font-weight: var(--font-weight-label);
 }
 
 .web-publication-ip-control {
@@ -2110,8 +2117,8 @@
 .appearance-section h2 {
   margin: 0 0 13px;
   color: var(--text-strong);
-  font-size: 16px;
-  font-weight: 600;
+  font-size: var(--font-size-section-title);
+  font-weight: var(--font-weight-heading);
 }
 
 .appearance-options {
@@ -2257,16 +2264,20 @@
 }
 
 /* Typography baseline: settings uses the same label/control/help hierarchy everywhere. */
+.settings-page h2 { font-size: var(--font-size-section-title); font-weight: var(--font-weight-heading); }
+.settings-page label { font-size: var(--font-size-label); font-weight: var(--font-weight-label); }
+.settings-page label :is(input, select, textarea) { font-weight: 400; }
+.settings-page label > small { font-weight: 400; }
 .settings-navigation-label { font-size: var(--font-size-meta); font-weight: 600; letter-spacing: .04em; }
 .settings-navigation-list button { min-height: 38px; font-size: var(--font-size-control); }
 .settings-navigation-foot { font-size: var(--font-size-meta); letter-spacing: .04em; }
-.settings-page-header h1 { font-size: var(--font-size-page-title); font-weight: 600; }
+.settings-page-header h1 { font-size: var(--font-size-page-title); font-weight: var(--font-weight-heading); }
 .settings-page-header p { font-size: var(--font-size-help); line-height: 1.55; }
 .profile-list-head { font-size: var(--font-size-meta); font-weight: 600; letter-spacing: .04em; }
 .profile-item-name { font-size: var(--font-size-control); }
 .profile-item-meta { font-size: var(--font-size-meta); }
 .profile-empty { font-size: var(--font-size-help); line-height: 1.55; }
-.form-heading h3 { font-size: 18px; font-weight: 600; }
+.form-heading h3 { font-size: var(--font-size-section-title); font-weight: var(--font-weight-heading); }
 .profile-actions button { font-size: var(--font-size-control); }
 .profile-form label,
 .environment-variable-head { font-size: var(--font-size-label); line-height: 1.4; }
@@ -2286,7 +2297,6 @@
 .model-capability-restored { color: var(--text-secondary); font-size: var(--font-size-help); line-height: 1.5; }
 .form-error,
 .secret-note { font-size: var(--font-size-help); line-height: 1.55; }
-.permission-section-heading h2 { font-size: 18px; font-weight: 600; }
 .permission-section-heading p { font-size: var(--font-size-help); line-height: 1.55; }
 .permission-project-path { font-size: var(--font-size-meta); }
 .permission-project-note { font-size: var(--font-size-help); }
@@ -2296,15 +2306,13 @@
 .permission-warning { font-size: var(--font-size-help); line-height: 1.5; }
 .accent-swatch-label { font-size: var(--font-size-control); }
 .accent-swatch-label small { font-size: var(--font-size-meta); }
-.context-settings-form label,
-.web-settings-section label { font-size: var(--font-size-label); line-height: 1.4; }
+.context-settings-form label { line-height: 1.4; }
 .context-settings-form input,
 .web-settings-section input { min-height: var(--control-height); font-size: var(--font-size-control); line-height: 1.4; }
 .context-settings-form small,
 .web-settings-section small,
 .web-settings-section-description { font-size: var(--font-size-help); line-height: 1.55; }
 .web-settings-section .danger-text { font-size: var(--font-size-control); }
-.appearance-section h2 { font-size: 16px; font-weight: 600; }
 .appearance-options span { font-size: var(--font-size-control); }
 .appearance-options small { font-size: var(--font-size-help); }
 .agent-service-settings .settings-page-header { align-items: flex-start; }
@@ -2334,11 +2342,11 @@
 .agent-service-create { display: grid; gap: 14px; }
 .agent-service-create > div:first-child p { margin: 5px 0 0; color: var(--text-secondary); font-size: var(--font-size-help); line-height: 1.5; }
 .agent-service-list-heading { display: flex; align-items: center; gap: 9px; margin: 22px 0 8px; }
-.agent-service-list-heading h2 { margin: 0; font-size: 18px; }
+.agent-service-list-heading h2 { margin: 0; font-size: var(--font-size-section-title); font-weight: var(--font-weight-heading); }
 .agent-service-list-heading > span { display: grid; place-items: center; min-width: 24px; height: 24px; border-radius: 4px; color: var(--text-secondary); background: var(--surface-rail-alt); font-size: var(--font-size-meta); }
 .agent-service-app { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 16px; padding: 15px 0; border-top: 1px solid var(--border-subtle); }
 .agent-service-app-main { display: grid; justify-items: start; gap: 5px; min-width: 0; }
-.agent-service-app-main h3 { margin: 1px 0; font-size: var(--font-size-label); font-weight: 600; }
+.agent-service-app-main h3 { margin: 1px 0; font-size: var(--font-size-label); font-weight: var(--font-weight-label); }
 .agent-service-app-main code { color: var(--text-strong); font-family: var(--font-sans); font-size: var(--font-size-control); }
 .agent-service-app-main small { color: var(--text-secondary); font-size: var(--font-size-help); }
 .agent-service-app-main small,
@@ -2369,7 +2377,7 @@
 
 @media (max-width: 570px) {
   .settings-navigation-list button { min-height: 34px; }
-  .settings-page-header h1 { font-size: 24px; }
+  .settings-page-header h1 { font-size: var(--font-size-page-title); }
 }
 .web-account-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 20px 0; }
 .web-account-summary > div { display: grid; gap: 6px; padding: 14px; border: 1px solid var(--border-color, #d7dfe2); border-radius: 8px; background: var(--panel-background, #fff); }

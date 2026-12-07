@@ -29,13 +29,13 @@
 .mcp-empty { margin: 0; padding: 12px; color: var(--text-subtle); font-size: var(--font-size-help); line-height: 1.55; }
 .mcp-detail { min-width: 0; padding: 23px; display: grid; align-content: start; gap: 13px; }
 .mcp-detail form { display: grid; gap: 13px; }
-.mcp-detail label { display: grid; gap: 6px; color: var(--text-secondary); font-size: var(--font-size-label); line-height: 1.4; }
+.mcp-detail label { display: grid; gap: 6px; color: var(--text-secondary); font-size: var(--font-size-label); font-weight: var(--font-weight-label); line-height: 1.4; }
 .mcp-detail input, .mcp-detail select, .mcp-detail textarea { width: 100%; border: 1px solid var(--border-input); border-radius: var(--radius-md); outline: none; background: var(--canvas); color: var(--text-strong); }
 .mcp-detail input, .mcp-detail select { min-height: var(--control-height); }
 .mcp-detail input, .mcp-detail select { padding: 8px; font-size: var(--font-size-control); line-height: 1.4; }
 .mcp-import-path { cursor: pointer; }
 .mcp-detail-heading { display: flex; align-items: start; justify-content: space-between; gap: 14px; }
-.mcp-detail-heading h2 { margin: 4px 0 0; overflow-wrap: anywhere; color: var(--text-strong); font-size: 18px; font-weight: 600; }
+.mcp-detail-heading h2 { margin: 4px 0 0; overflow-wrap: anywhere; color: var(--text-strong); font-size: var(--font-size-section-title); font-weight: var(--font-weight-heading); }
 .mcp-detail-actions { display: flex; flex: 0 0 auto; gap: 5px; margin-left: auto; }
 .mcp-detail-actions .danger:hover { border-color: var(--danger-accent); color: var(--danger-text); }
 .mcp-detail textarea { min-height: 66px; padding: 9px; resize: vertical; font-family: var(--font-mono); font-size: var(--font-size-code); line-height: 1.45; }

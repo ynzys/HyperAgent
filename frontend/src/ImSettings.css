@@ -12,7 +12,7 @@
 }
 
 .im-section-heading { margin-bottom: 16px; }
-.im-section-heading h2 { margin: 0; color: var(--text-strong); }
+.im-section-heading h2 { margin: 0; color: var(--text-strong); font-size: var(--font-size-section-title); font-weight: var(--font-weight-heading); }
 .im-section-heading .web-settings-section-description { margin: 5px 0 0; }
 
 .im-add-channel {
@@ -77,7 +77,7 @@
 .im-channel-editor-header { flex: 1; align-items: start; }
 .im-channel-summary .im-channel-editor-header > span:first-child { min-width: 0; }
 .im-channel-summary strong { display: block; color: var(--text-strong); font-size: var(--font-size-control); font-weight: 600; }
-.im-channel-editor-header h3 { margin: 0; color: var(--text-strong); font-size: 18px; font-weight: 600; }
+.im-channel-editor-header h3 { margin: 0; color: var(--text-strong); font-size: var(--font-size-section-title); font-weight: var(--font-weight-heading); }
 .im-channel-meta { margin: 3px 0 0; color: var(--text-muted); font-size: var(--font-size-meta); overflow-wrap: anywhere; }
 
 .im-channel-status {
@@ -106,6 +106,7 @@
   gap: 6px;
   color: var(--text-secondary);
   font-size: var(--font-size-label);
+  font-weight: var(--font-weight-label);
   line-height: 1.4;
 }
 

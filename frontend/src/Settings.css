@@ -42,8 +42,7 @@
 }
 
 .settings-back,
-.profile-actions button,
-.profile-list-head button {
+.profile-actions button {
   padding: 7px;
   border: 0;
   background: transparent;
@@ -225,10 +224,6 @@
   font-size: var(--font-size-meta);
   font-weight: 600;
   letter-spacing: .04em;
-}
-
-.profile-list-head button {
-  color: var(--text-link);
 }
 
 .profile-form .profile-actions button:hover:not(:disabled) {

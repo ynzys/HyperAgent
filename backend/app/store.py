@@ -72,7 +72,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 57
+SCHEMA_VERSION = 58
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 _UNCHANGED = object()
 
@@ -271,6 +271,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS context_settings (
               singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
               auto_compact_threshold REAL NOT NULL,
+              office_document_max_size_mib INTEGER NOT NULL DEFAULT 100,
               updated_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS application_settings (
@@ -679,6 +680,8 @@ class Store:
         self._ensure_realtime_speech_profile_columns()
         if version < 57:
             self._migrate_default_profile_selections()
+        if version < 58:
+            self._migrate_office_document_max_size()
         if version < 30:
             self._migrate_conversation_permission_policies()
         if version < 35:
@@ -686,9 +689,10 @@ class Store:
             self._migrate_protocol_reasoning_levels()
         self._assert_baseline_schema()
         self.conn.execute(
-            """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
-               VALUES (1, ?, ?)""",
-            (DEFAULT_AUTO_COMPACT_THRESHOLD, now()),
+            """INSERT OR IGNORE INTO context_settings
+               (singleton, auto_compact_threshold, office_document_max_size_mib, updated_at)
+               VALUES (1, ?, ?, ?)""",
+            (DEFAULT_AUTO_COMPACT_THRESHOLD, 100, now()),
         )
         self.conn.execute(
             """INSERT OR IGNORE INTO application_settings
@@ -1321,6 +1325,13 @@ class Store:
                 "ALTER TABLE application_settings ADD COLUMN persist_im_bindings INTEGER NOT NULL DEFAULT 0"
             )
 
+    def _migrate_office_document_max_size(self) -> None:
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(context_settings)")}
+        if "office_document_max_size_mib" not in columns:
+            self.conn.execute(
+                "ALTER TABLE context_settings ADD COLUMN office_document_max_size_mib INTEGER NOT NULL DEFAULT 100"
+            )
+
     def _migrate_im_delivery_outbox(self) -> None:
         """Add the durable payload needed to resume IM deliveries after restart."""
 
@@ -1907,7 +1918,7 @@ class Store:
                 "reasoning_level_exclusions_json", "reasoning_levels_by_protocol_json",
                 "reasoning_level_exclusions_by_protocol_json", "discovered_at", "updated_at",
             },
-            "context_settings": {"singleton", "auto_compact_threshold", "updated_at"},
+            "context_settings": {"singleton", "auto_compact_threshold", "office_document_max_size_mib", "updated_at"},
             "application_settings": {
                 "singleton", "default_web_url", "default_project_permission_preset",
                 "web_search_max_calls_per_run", "web_search_provider",
@@ -5416,22 +5427,38 @@ class Store:
 
     def context_settings(self) -> ContextSettings:
         row = self.conn.execute(
-            "SELECT auto_compact_threshold FROM context_settings WHERE singleton = 1"
+            "SELECT auto_compact_threshold, office_document_max_size_mib FROM context_settings WHERE singleton = 1"
         ).fetchone()
         if not row:
             raise RuntimeError("Context settings are unavailable")
-        return ContextSettings(auto_compact_threshold=row["auto_compact_threshold"])
+        return ContextSettings(
+            auto_compact_threshold=row["auto_compact_threshold"],
+            office_document_max_size_mib=row["office_document_max_size_mib"],
+        )
 
-    def save_context_settings(self, auto_compact_threshold: float | int) -> ContextSettings:
-        settings = ContextSettings(auto_compact_threshold=auto_compact_threshold)
+    def save_context_settings(
+        self,
+        auto_compact_threshold: float | int,
+        office_document_max_size_mib: int | None = None,
+    ) -> ContextSettings:
+        current = self.context_settings()
+        settings = ContextSettings(
+            auto_compact_threshold=auto_compact_threshold,
+            office_document_max_size_mib=(
+                current.office_document_max_size_mib
+                if office_document_max_size_mib is None
+                else office_document_max_size_mib
+            ),
+        )
         with self.transaction() as conn:
             conn.execute(
-                """INSERT INTO context_settings (singleton, auto_compact_threshold, updated_at)
-                   VALUES (1, ?, ?)
+                """INSERT INTO context_settings (singleton, auto_compact_threshold, office_document_max_size_mib, updated_at)
+                   VALUES (1, ?, ?, ?)
                    ON CONFLICT(singleton) DO UPDATE SET
                      auto_compact_threshold = excluded.auto_compact_threshold,
+                     office_document_max_size_mib = excluded.office_document_max_size_mib,
                      updated_at = excluded.updated_at""",
-                (settings.auto_compact_threshold, now()),
+                (settings.auto_compact_threshold, settings.office_document_max_size_mib, now()),
             )
         return settings
 

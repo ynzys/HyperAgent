@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .models import StoredAttachment
 from .audio_video_validation import media_kind_for_name, validate_audio_video
 from .file_validation import MAX_FILE_BYTES, MAX_VIDEO_FILE_BYTES
-from .extraction import EXTRACTOR_VERSION
+from .extraction import EXTRACTOR_VERSION, MAX_OFFICE_DOCUMENT_SIZE_MIB
 from .image_validation import normalize_image
 from .transcription import TRANSCRIBER_VERSION
 from .video import MAX_VIDEO_TIME_RANGE_SECONDS, validate_video_time_range
@@ -116,11 +116,24 @@ def create_attachment_tool_bundle(
         return ToolBundle.from_tools((), source=BUILTIN_TOOL_SOURCE, requires_approval=False)
     lock = threading.Lock()
     calls = 0
+    store = getattr(attachment_service, "store", None)
+    context_settings = getattr(store, "context_settings", None)
+    office_max_size_mib = (
+        context_settings().office_document_max_size_mib
+        if callable(context_settings)
+        else MAX_OFFICE_DOCUMENT_SIZE_MIB
+    )
 
     def extract_text(attachment: StoredAttachment) -> str | None:
+        if not callable(context_settings):
+            if billing_meter is None:
+                return attachment_service.ensure_text_extraction(attachment)
+            return attachment_service.ensure_text_extraction(attachment, billing_meter=billing_meter)
         if billing_meter is None:
-            return attachment_service.ensure_text_extraction(attachment)
-        return attachment_service.ensure_text_extraction(attachment, billing_meter=billing_meter)
+            return attachment_service.ensure_text_extraction(attachment, office_max_size_mib=office_max_size_mib)
+        return attachment_service.ensure_text_extraction(
+            attachment, billing_meter=billing_meter, office_max_size_mib=office_max_size_mib,
+        )
 
     def check_call(attachment_id: str | None = None) -> StoredAttachment | None:
         nonlocal calls
@@ -380,6 +393,8 @@ def create_attachment_tool_bundle(
             limit = MAX_VIDEO_FILE_BYTES if kind == "video" else MAX_FILE_BYTES
             if size > limit:
                 return {"ok": False, "error": {"code": "resource_limit", "message": "The project file exceeds the supported size limit."}}
+            if resolved.suffix.lower() in {".docx", ".xlsx", ".pptx"} and size > office_max_size_mib * 1024 * 1024:
+                return {"ok": False, "error": {"code": "resource_limit", "message": f"This Office document exceeds the configured {office_max_size_mib} MiB parsing limit."}}
             if kind in {"audio", "video"}:
                 validate_audio_video(resolved, resolved.name)
             content = resolved.read_bytes()
@@ -468,12 +483,14 @@ def create_attachment_tool_bundle(
             def extract_project_document() -> dict[str, Any]:
                 document, extractor_id, _ocr_error_code = attachment_service.extract_document_content(
                     resolved.name, content, ocr_profile, billing_meter=billing_meter,
+                    office_max_size_mib=office_max_size_mib,
                 )
                 text = document.text
                 return {"ok": True, "name": resolved.name, "extractor_id": extractor_id, "text": _bounded(text[:max_chars]), "truncated": len(text) > max_chars}
 
             return cache_result({
                 "pipeline": "document-extraction-v1", "extractor_version": EXTRACTOR_VERSION,
+                "office_document_max_size_mib": office_max_size_mib,
                 "ocr_version": "qwen3.5-ocr-responses-file-data-v1", "max_chars": max_chars,
                 "ocr_profile": profile_identity(ocr_profile),
             }, extract_project_document)

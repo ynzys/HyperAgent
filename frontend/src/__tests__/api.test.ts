@@ -383,18 +383,18 @@ describe("api.contextSettings", () => {
   it("reads and writes the global automatic compaction threshold", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ auto_compact_threshold: 0.85 }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ auto_compact_threshold: 0.85, office_document_max_size_mib: 100 }), { status: 200 }))
       .mockResolvedValueOnce(runtimeTokenResponse())
-      .mockResolvedValueOnce(new Response(JSON.stringify({ auto_compact_threshold: 0.8 }), { status: 200 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ auto_compact_threshold: 0.8, office_document_max_size_mib: 64 }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(api.contextSettings()).resolves.toEqual({ auto_compact_threshold: 0.85 });
-    await expect(api.saveContextSettings({ auto_compact_threshold: 0.8 })).resolves.toEqual({ auto_compact_threshold: 0.8 });
+    await expect(api.contextSettings()).resolves.toEqual({ auto_compact_threshold: 0.85, office_document_max_size_mib: 100 });
+    await expect(api.saveContextSettings({ auto_compact_threshold: 0.8, office_document_max_size_mib: 64 })).resolves.toEqual({ auto_compact_threshold: 0.8, office_document_max_size_mib: 64 });
     expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8865/context-settings", undefined);
     expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8865/runtime/request-token");
     expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8865/context-settings", expect.objectContaining({
       method: "PUT",
-      body: JSON.stringify({ auto_compact_threshold: 0.8 }),
+      body: JSON.stringify({ auto_compact_threshold: 0.8, office_document_max_size_mib: 64 }),
     }));
     expectRuntimeToken(fetchMock.mock.calls[2][1]);
   });

@@ -1118,8 +1118,12 @@ class RuntimeService:
         return profile
 
     def _snapshot(self, profile):
+        context_settings = self.store.context_settings()
         snapshot = {
-            "context_settings": self.store.context_settings().model_dump(mode="json"),
+            "context_settings": {
+                "auto_compact_threshold": context_settings.auto_compact_threshold,
+                "office_document_max_size_mib": context_settings.office_document_max_size_mib,
+            },
             "enable_general_purpose_subagent": self.store.application_settings().enable_general_purpose_subagent,
         }
         if profile:

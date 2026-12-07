@@ -233,6 +233,7 @@ class AttachmentService:
         ocr_profile: dict[str, object] | None = None,
         *,
         billing_meter: object | None = None,
+        office_max_size_mib: int | None = None,
     ) -> tuple[ExtractionResult, str, str | None]:
         """Extract one document using the same parser and optional OCR as attachments."""
         api_key = os.environ.get(str(ocr_profile.get("api_key_env")), "") if ocr_profile else ""
@@ -265,7 +266,15 @@ class AttachmentService:
                     billing_meter.release(reservation)
                 ocr_error_code = str(exc) if str(exc).startswith("ocr_") else "ocr_provider_failed"
         try:
-            result = DEFAULT_EXTRACTOR_REGISTRY.extract(original_name, content)
+            result = DEFAULT_EXTRACTOR_REGISTRY.extract(
+                original_name,
+                content,
+                office_max_size_mib=(
+                    self.store.context_settings().office_document_max_size_mib
+                    if office_max_size_mib is None
+                    else office_max_size_mib
+                ),
+            )
         except ValueError as exc:
             if ocr_error_code:
                 exc.ocr_error_code = ocr_error_code
@@ -309,18 +318,31 @@ class AttachmentService:
                 billing_meter.release(reservation)
             raise
 
-    def ensure_text_extraction(self, attachment: StoredAttachment, billing_meter: object | None = None) -> str | None:
+    def ensure_text_extraction(
+        self,
+        attachment: StoredAttachment,
+        billing_meter: object | None = None,
+        *,
+        office_max_size_mib: int | None = None,
+    ) -> str | None:
         """Return one persisted extraction, deduplicating concurrent first reads."""
 
         profile = self.store.active_ocr_profile() if attachment.original_name.lower().endswith(".pdf") else None
+        if office_max_size_mib is None:
+            office_max_size_mib = self.store.context_settings().office_document_max_size_mib
         profile_key = f":{profile['id']}:{profile['model']}" if profile and os.environ.get(profile["api_key_env"]) else ""
-        lock_key = f"{attachment.id}:{attachment.sha256}:{EXTRACTOR_VERSION}{profile_key}"
+        suffix = Path(attachment.original_name).suffix.lower()
+        office_key = f":office-{office_max_size_mib}" if suffix in {".docx", ".xlsx", ".pptx"} else ""
+        lock_key = f"{attachment.id}:{attachment.sha256}:{EXTRACTOR_VERSION}{profile_key}{office_key}"
         with self._text_extraction_locks.hold(lock_key):
-            return self._ensure_text_extraction(attachment, profile, billing_meter=billing_meter)
+            return self._ensure_text_extraction(
+                attachment, profile, billing_meter=billing_meter,
+                office_max_size_mib=office_max_size_mib,
+            )
 
     def _ensure_text_extraction(
         self, attachment: StoredAttachment, ocr_profile: dict[str, object] | None = None,
-        *, billing_meter: object | None = None,
+        *, billing_meter: object | None = None, office_max_size_mib: int,
     ) -> str | None:
         """Return a bounded deterministic extraction, reusing the persisted result."""
 
@@ -331,11 +353,18 @@ class AttachmentService:
         ocr_api_key = os.environ.get(str(ocr_profile.get("api_key_env")), "") if ocr_profile else ""
         ocr_error_code = "ocr_credentials_missing" if ocr_profile and not ocr_api_key else None
         extractor_version = EXTRACTOR_VERSION
+        if Path(attachment.original_name).suffix.lower() in {".docx", ".xlsx", ".pptx"}:
+            extractor_version = f"{EXTRACTOR_VERSION}-office-{office_max_size_mib}mib"
         if ocr_profile and ocr_api_key:
             config_fingerprint = hashlib.sha256(
                 f"qwen3.5-ocr-responses-file-data-v1\n{ocr_profile['id']}\n{ocr_profile['base_url']}\n{ocr_profile['model']}".encode("utf-8")
             ).hexdigest()[:16]
-            extractor_version = f"{EXTRACTOR_VERSION}-ocr-{config_fingerprint}"
+            office_suffix = (
+                f"-office-{office_max_size_mib}mib"
+                if Path(attachment.original_name).suffix.lower() in {".docx", ".xlsx", ".pptx"}
+                else ""
+            )
+            extractor_version = f"{EXTRACTOR_VERSION}-ocr-{config_fingerprint}{office_suffix}"
         existing = self.store.attachment_extraction(attachment.id, "text", attachment.sha256, extractor_version)
         if existing is not None and existing["status"] == "succeeded" and existing["result_storage_key"]:
             should_retry_ocr = bool(
@@ -379,6 +408,7 @@ class AttachmentService:
             content = self.read(attachment.storage_key)
             result, extractor_id, ocr_error_code = self.extract_document_content(
                 attachment.original_name, content, ocr_profile, billing_meter=billing_meter,
+                office_max_size_mib=office_max_size_mib,
             )
             storage_key = f"{attachment.id}/text/{extractor_version}/result.json"
             payload = json.dumps(

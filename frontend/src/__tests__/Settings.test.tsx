@@ -1732,17 +1732,20 @@ describe("Settings model capabilities", () => {
 
   it("keeps automatic compaction as a global setting", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
-    vi.spyOn(api, "contextSettings").mockResolvedValue({ auto_compact_threshold: 0.85 });
-    const saveContextSettings = vi.spyOn(api, "saveContextSettings").mockResolvedValue({ auto_compact_threshold: 0.8 });
+    vi.spyOn(api, "contextSettings").mockResolvedValue({ auto_compact_threshold: 0.85, office_document_max_size_mib: 100 });
+    const saveContextSettings = vi.spyOn(api, "saveContextSettings").mockResolvedValue({ auto_compact_threshold: 0.8, office_document_max_size_mib: 80 });
     renderSettings();
 
     fireEvent.click(screen.getByRole("button", { name: "Context" }));
     const threshold = await screen.findByRole("spinbutton", { name: /Auto compact threshold/ });
     expect(threshold).toHaveValue(85);
     fireEvent.change(threshold, { target: { value: "80" } });
+    const officeMaxSize = await screen.findByRole("spinbutton", { name: /Maximum Office document size/ });
+    expect(officeMaxSize).toHaveValue(100);
+    fireEvent.change(officeMaxSize, { target: { value: "80" } });
     fireEvent.click(screen.getByRole("button", { name: "Save context settings" }));
 
-    await waitFor(() => expect(saveContextSettings).toHaveBeenCalledWith({ auto_compact_threshold: 0.8 }));
+    await waitFor(() => expect(saveContextSettings).toHaveBeenCalledWith({ auto_compact_threshold: 0.8, office_document_max_size_mib: 80 }));
   });
 
   it("saves the global default address for new Web tabs", async () => {

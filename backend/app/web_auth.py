@@ -329,6 +329,7 @@ class PasswordChangeBody(BaseModel):
 class WebContextSettingsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     auto_compact_threshold: float = Field(gt=0, lt=1)
+    office_document_max_size_mib: int | None = Field(default=None, strict=True, ge=20, le=100)
 
 
 class WebReasoningTemplate(BaseModel):
@@ -2693,7 +2694,11 @@ def create_web_auth_router(
             raise HTTPException(403, "CSRF validation failed")
         if runtime_store is None:
             raise HTTPException(503, "Context settings are unavailable")
-        saved = await asyncio.to_thread(runtime_store.save_context_settings, body.auto_compact_threshold)
+        saved = await asyncio.to_thread(
+            runtime_store.save_context_settings,
+            body.auto_compact_threshold,
+            body.office_document_max_size_mib,
+        )
         return saved.model_dump(mode="json")
 
     def application_settings_payload(settings) -> dict[str, object]:

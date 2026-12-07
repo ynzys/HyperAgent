@@ -1934,6 +1934,7 @@ class ContextSettingsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     auto_compact_threshold: float
+    office_document_max_size_mib: int | None = Field(default=None, strict=True, ge=20, le=100)
 
     @field_validator("auto_compact_threshold", mode="before")
     @classmethod
@@ -2439,7 +2440,10 @@ def get_context_settings():
 
 @app.put("/context-settings")
 def save_context_settings(body: ContextSettingsRequest):
-    return store.save_context_settings(body.auto_compact_threshold).model_dump(mode="json")
+    return store.save_context_settings(
+        body.auto_compact_threshold,
+        body.office_document_max_size_mib,
+    ).model_dump(mode="json")
 
 
 @app.get("/application-settings")

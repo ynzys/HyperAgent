@@ -68,16 +68,16 @@ describe("Web attachment API", () => {
 
   it("routes administrator context settings through the Web catalog", async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ auto_compact_threshold: 0.85 }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ auto_compact_threshold: 0.85, office_document_max_size_mib: 100 }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-context" }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ auto_compact_threshold: 0.8 }), { status: 200 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ auto_compact_threshold: 0.8, office_document_max_size_mib: 72 }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(api.contextSettings()).resolves.toEqual({ auto_compact_threshold: 0.85 });
-    await expect(api.saveContextSettings({ auto_compact_threshold: 0.8 })).resolves.toEqual({ auto_compact_threshold: 0.8 });
+    await expect(api.contextSettings()).resolves.toEqual({ auto_compact_threshold: 0.85, office_document_max_size_mib: 100 });
+    await expect(api.saveContextSettings({ auto_compact_threshold: 0.8, office_document_max_size_mib: 72 })).resolves.toEqual({ auto_compact_threshold: 0.8, office_document_max_size_mib: 72 });
 
     expect(fetchMock).toHaveBeenNthCalledWith(1, `${window.location.origin}/api/web/v1/context-settings`, expect.objectContaining({ credentials: "include" }));
-    expect(fetchMock).toHaveBeenNthCalledWith(3, `${window.location.origin}/api/web/v1/context-settings`, expect.objectContaining({ method: "PUT", credentials: "include", body: JSON.stringify({ auto_compact_threshold: 0.8 }) }));
+    expect(fetchMock).toHaveBeenNthCalledWith(3, `${window.location.origin}/api/web/v1/context-settings`, expect.objectContaining({ method: "PUT", credentials: "include", body: JSON.stringify({ auto_compact_threshold: 0.8, office_document_max_size_mib: 72 }) }));
     expect(new Headers(fetchMock.mock.calls[2][1].headers).get("X-HyperAgent-CSRF")).toBe("csrf-context");
   });
 

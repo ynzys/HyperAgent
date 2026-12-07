@@ -702,11 +702,17 @@ def test_web_context_settings_use_admin_scoped_catalog_routes(tmp_path):
         loaded = client.get("/api/web/v1/context-settings")
         assert loaded.status_code == 200
         assert loaded.json()["auto_compact_threshold"] == 0.85
+        assert loaded.json()["office_document_max_size_mib"] == 100
 
-        saved = client.put("/api/web/v1/context-settings", headers=_csrf(client), json={"auto_compact_threshold": 0.8})
+        saved = client.put(
+            "/api/web/v1/context-settings", headers=_csrf(client),
+            json={"auto_compact_threshold": 0.8, "office_document_max_size_mib": 72},
+        )
         assert saved.status_code == 200
         assert saved.json()["auto_compact_threshold"] == 0.8
+        assert saved.json()["office_document_max_size_mib"] == 72
         assert runtime.context_settings().auto_compact_threshold == 0.8
+        assert runtime.context_settings().office_document_max_size_mib == 72
 
         _active_account(identity, client, login="ordinary")
         assert client.get("/api/web/v1/context-settings").status_code == 403

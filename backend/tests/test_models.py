@@ -118,10 +118,20 @@ class TestNormalizeTransportSettings:
 class TestContextSettings:
     def test_defaults_to_the_auto_compact_threshold(self):
         assert ContextSettings().auto_compact_threshold == DEFAULT_AUTO_COMPACT_THRESHOLD
+        assert ContextSettings().office_document_max_size_mib == 100
 
     def test_normalizes_a_valid_threshold(self):
         assert normalize_auto_compact_threshold(0.9) == 0.9
         assert ContextSettings(auto_compact_threshold=0.75).auto_compact_threshold == 0.75
+
+    @pytest.mark.parametrize("value", [20, 50, 100])
+    def test_accepts_an_office_document_size_limit(self, value):
+        assert ContextSettings(office_document_max_size_mib=value).office_document_max_size_mib == value
+
+    @pytest.mark.parametrize("value", [19, 101, True, "50", 50.5])
+    def test_rejects_invalid_office_document_size_limits(self, value):
+        with pytest.raises(ValueError):
+            ContextSettings(office_document_max_size_mib=value)
 
     @pytest.mark.parametrize("value", [0, 1, -0.1, 1.1, True, "0.85"])
     def test_rejects_invalid_thresholds(self, value):

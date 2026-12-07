@@ -15,10 +15,13 @@ from docx import Document
 from openpyxl import load_workbook
 from pptx import Presentation
 
+from ..models import DEFAULT_OFFICE_DOCUMENT_MAX_SIZE_MIB
+
 
 EXTRACTOR_ID = "builtin-text"
 EXTRACTOR_VERSION = "3"
 MAX_INPUT_BYTES = 20 * 1024 * 1024
+MAX_OFFICE_DOCUMENT_SIZE_MIB = DEFAULT_OFFICE_DOCUMENT_MAX_SIZE_MIB
 MAX_OUTPUT_CHARS = 200_000
 MAX_PDF_OUTPUT_CHARS = 2_000_000
 MAX_OFFICE_OUTPUT_CHARS = 1_000_000
@@ -67,21 +70,38 @@ class ContextBlock:
 
 class ExtractorRegistry:
     def __init__(self) -> None:
-        self._extractors: dict[str, Callable[[str, bytes], ExtractionResult]] = {}
+        self._extractors: dict[str, Callable[..., ExtractionResult]] = {}
 
-    def register(self, suffixes: set[str], extractor: Callable[[str, bytes], ExtractionResult]) -> None:
+    def register(self, suffixes: set[str], extractor: Callable[..., ExtractionResult]) -> None:
         for suffix in suffixes:
             self._extractors[suffix.lower()] = extractor
 
     def supports(self, original_name: str) -> bool:
         return Path(original_name).suffix.lower() in self._extractors
 
-    def extract(self, original_name: str, content: bytes) -> ExtractionDocument:
+    def extract(
+        self,
+        original_name: str,
+        content: bytes,
+        *,
+        office_max_size_mib: int | None = None,
+    ) -> ExtractionDocument:
         suffix = Path(original_name).suffix.lower()
         extractor = self._extractors.get(suffix)
         if extractor is None:
             raise ValueError("unsupported_format")
-        result = extractor(original_name, content)
+        if suffix in _OFFICE_SUFFIXES:
+            result = extractor(
+                original_name,
+                content,
+                office_max_size_mib=(
+                    MAX_OFFICE_DOCUMENT_SIZE_MIB
+                    if office_max_size_mib is None
+                    else office_max_size_mib
+                ),
+            )
+        else:
+            result = extractor(original_name, content)
         return ExtractionDocument(
             original_name=original_name,
             extract_kind="text",
@@ -117,12 +137,19 @@ class _HTMLTextParser(HTMLParser):
             self.parts.append(data)
 
 
-def extract_text_attachment(original_name: str, content: bytes) -> ExtractionResult:
+def extract_text_attachment(
+    original_name: str,
+    content: bytes,
+    *,
+    office_max_size_mib: int = MAX_OFFICE_DOCUMENT_SIZE_MIB,
+) -> ExtractionResult:
     deadline = time.monotonic() + MAX_PARSE_SECONDS
     suffix = Path(original_name).suffix.lower()
     if suffix not in _SUPPORTED_SUFFIXES:
         raise ValueError("unsupported_format")
-    if len(content) > MAX_INPUT_BYTES:
+    if suffix in _OFFICE_SUFFIXES and len(content) > office_max_size_mib * 1024 * 1024:
+        raise ValueError("resource_limit")
+    if suffix not in _OFFICE_SUFFIXES and len(content) > MAX_INPUT_BYTES:
         raise ValueError("resource_limit")
     if suffix in _PDF_SUFFIXES:
         return _extract_pdf(content, deadline)

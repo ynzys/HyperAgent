@@ -277,6 +277,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [addingModel, setAddingModel] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [autoCompactThreshold, setAutoCompactThreshold] = useState("85");
+  const [officeDocumentMaxSize, setOfficeDocumentMaxSize] = useState("100");
   const [contextSettingsLoading, setContextSettingsLoading] = useState(false);
   const [contextSettingsSaving, setContextSettingsSaving] = useState(false);
   const [contextSettingsError, setContextSettingsError] = useState<string | null>(null);
@@ -427,6 +428,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       .then((settings) => {
         if (disposed) return;
         setAutoCompactThreshold(String(Math.round(settings.auto_compact_threshold * 100)));
+        setOfficeDocumentMaxSize(String(settings.office_document_max_size_mib));
         setContextSettingsError(null);
       })
       .catch((reason) => {
@@ -972,12 +974,21 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       setContextSettingsError(t("settings.thresholdError"));
       return;
     }
+    const officeDocumentMaxSizeMiB = Number(officeDocumentMaxSize.trim());
+    if (!Number.isInteger(officeDocumentMaxSizeMiB) || officeDocumentMaxSizeMiB < 20 || officeDocumentMaxSizeMiB > 100) {
+      setContextSettingsError(t("settings.officeDocumentMaxSizeError"));
+      return;
+    }
 
     setContextSettingsSaving(true);
     setContextSettingsError(null);
     try {
-      const saved = await api.saveContextSettings({ auto_compact_threshold: percentage / 100 });
+      const saved = await api.saveContextSettings({
+        auto_compact_threshold: percentage / 100,
+        office_document_max_size_mib: officeDocumentMaxSizeMiB,
+      });
       setAutoCompactThreshold(String(Math.round(saved.auto_compact_threshold * 100)));
+      setOfficeDocumentMaxSize(String(saved.office_document_max_size_mib));
     } catch (reason) {
       setContextSettingsError((reason as Error).message);
     } finally {
@@ -1623,6 +1634,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.context")}</h1><p>{t("settings.contextDescription")}</p></div></header>
         <form className="context-settings-form" onSubmit={saveContextSettings}>
           <label>{t("settings.autoCompactThreshold")}<input type="number" min="1" max="99" step="1" inputMode="numeric" value={autoCompactThreshold} onChange={(event) => setAutoCompactThreshold(event.target.value)} disabled={contextSettingsLoading} /><small>{t("settings.compactThresholdHint")}</small></label>
+          <label>{t("settings.officeDocumentMaxSize")}<input type="number" min="20" max="100" step="1" inputMode="numeric" value={officeDocumentMaxSize} onChange={(event) => setOfficeDocumentMaxSize(event.target.value)} disabled={contextSettingsLoading} /><small>{t("settings.officeDocumentMaxSizeHint")}</small></label>
           {contextSettingsError && <div className="form-error" role="alert">{contextSettingsError}</div>}
           <footer className="settings-save-footer"><button className="primary" disabled={contextSettingsLoading || contextSettingsSaving}>{contextSettingsSaving ? t("common.saving") : t("settings.saveContext")}</button></footer>
         </form>

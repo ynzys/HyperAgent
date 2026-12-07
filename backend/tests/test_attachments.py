@@ -12,6 +12,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import pytest
 from PIL import Image
 from pypdf import PdfWriter
+from pptx import Presentation
+from pptx.util import Inches
 
 from app.attachments.service import AttachmentService
 from app.attachments.tools import create_attachment_tool_bundle
@@ -139,6 +141,30 @@ def test_zip_file_attachment_rejects_archives_that_expand_past_catalog_limit(tmp
         archive.writestr("large.bin", "x" * (20 * 1024 * 1024 + 1))
     with pytest.raises(InvalidFile, match="Expanded ZIP archive exceeds 20 MiB"):
         validate_file(source, source.name)
+
+
+def test_office_attachment_uses_the_configured_parse_size_limit(tmp_path: Path, monkeypatch):
+    store, _project, conversation, attachments = attachment_context(tmp_path)
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+    textbox = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(5), Inches(1))
+    textbox.text = "Office size limit works"
+    content = BytesIO()
+    presentation.save(content)
+    office_archive = BytesIO(content.getvalue())
+    with ZipFile(office_archive, "a", compression=0) as archive:
+        archive.writestr("ppt/media/size-test.bin", b"x" * (21 * 1024 * 1024))
+    source = tmp_path / "large-presentation.pptx"
+    source.write_bytes(office_archive.getvalue())
+    assert source.stat().st_size > 20 * 1024 * 1024
+    draft = attachments.create_file_draft_from_path(conversation.id, source.name, source)
+
+    assert attachments.ensure_text_extraction(draft) is not None
+    assert "Office size limit works" in attachments.ensure_text_extraction(draft)
+
+    store.save_context_settings(0.85, office_document_max_size_mib=20)
+    assert attachments.ensure_text_extraction(draft) is None
 
 
 def test_pdf_only_upload_requests_document_parsing_without_guessing_from_filename():
@@ -311,6 +337,25 @@ def test_project_file_tool_reuses_cached_parse_until_file_content_changes(tmp_pa
     assert first["text"] == cached["text"] == "first version"
     assert refreshed["text"] == "second version"
     assert calls == 2
+
+
+def test_project_office_file_uses_the_configured_size_limit(tmp_path: Path):
+    store, project, _conversation, attachments = attachment_context(tmp_path)
+    store.save_context_settings(0.85, office_document_max_size_mib=20)
+    source = Path(project.canonical_path) / "large-presentation.pptx"
+    source.write_bytes(b"x" * (21 * 1024 * 1024))
+    bundle = create_attachment_tool_bundle(
+        attachment_service=attachments,
+        project=project,
+        permission_policy=PermissionPolicy(filesystem_read=PermissionDecision.ALLOW),
+    )
+
+    tool = next(item for item in bundle.tools if item.name == "understand_project_file")
+    result = tool.invoke({"path": source.name})
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "resource_limit"
+    assert "20 MiB parsing limit" in result["error"]["message"]
 
 
 def test_project_audio_cache_is_invalidated_when_credentials_change(tmp_path: Path, monkeypatch):

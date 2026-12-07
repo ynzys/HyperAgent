@@ -637,6 +637,9 @@ def test_fresh_database_is_stamped_with_the_current_schema_version(tmp_path: Pat
     store = Store(database)
 
     assert store.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    assert {"singleton", "auto_compact_threshold", "office_document_max_size_mib", "updated_at"} <= {
+        row["name"] for row in store.conn.execute("PRAGMA table_info(context_settings)")
+    }
     assert {"summary_status", "summary_issue", "model_id", "context_window", "auto_compact_threshold"} <= {
         row["name"] for row in store.conn.execute("PRAGMA table_info(compactions)")
     }
@@ -646,6 +649,21 @@ def test_fresh_database_is_stamped_with_the_current_schema_version(tmp_path: Pat
     assert {"delivery_key", "run_id", "endpoint_key", "generation", "status"} <= {
         row["name"] for row in store.conn.execute("PRAGMA table_info(im_delivery_receipts)")
     }
+
+
+def test_schema_v57_adds_the_office_document_size_setting(tmp_path: Path):
+    database = tmp_path / "foundation.sqlite3"
+    store = Store(database)
+    store.close()
+
+    with sqlite3.connect(database) as connection:
+        connection.execute("ALTER TABLE context_settings DROP COLUMN office_document_max_size_mib")
+        connection.execute("PRAGMA user_version = 57")
+
+    migrated = Store(database)
+    assert migrated.context_settings().office_document_max_size_mib == 100
+    assert migrated.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    migrated.close()
 
 
 def test_schema_v16_adds_im_tables_without_touching_chat_history(tmp_path: Path):

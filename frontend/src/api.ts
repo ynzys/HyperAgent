@@ -515,7 +515,10 @@ export type ModelCapabilityInput = {
 export type ModelCatalog = { base_url: string; models: string[]; capabilities: ModelCapability[] };
 export type ProtocolProbeOutcome = "single" | "both" | "undetermined" | "unsupported";
 export type ProtocolProbe = { base_url: string; request_protocol: RequestProtocol | null; outcome: ProtocolProbeOutcome };
-export type ContextSettings = { auto_compact_threshold: number };
+export type ContextSettings = {
+  auto_compact_threshold: number;
+  office_document_max_size_mib: number;
+};
 export type PermissionDecision = "allow" | "interrupt" | "deny";
 export type ExecutionBackend = "filesystem" | "local_shell";
 export type ProjectPermissionPreset = "controlled" | "full_access";

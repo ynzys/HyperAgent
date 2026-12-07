@@ -138,10 +138,15 @@ def test_context_settings_are_singleton_and_validated(tmp_path: Path):
     store = Store(tmp_path / "foundation.sqlite3")
 
     assert store.context_settings().auto_compact_threshold == DEFAULT_AUTO_COMPACT_THRESHOLD
-    updated = store.save_context_settings(0.9)
+    assert store.context_settings().office_document_max_size_mib == 100
+    updated = store.save_context_settings(0.9, office_document_max_size_mib=64)
 
     assert updated.auto_compact_threshold == 0.9
+    assert updated.office_document_max_size_mib == 64
     assert store.context_settings().auto_compact_threshold == 0.9
+    assert store.context_settings().office_document_max_size_mib == 64
+    store.save_context_settings(0.85)
+    assert store.context_settings().office_document_max_size_mib == 64
     assert store.conn.execute("SELECT COUNT(*) FROM context_settings").fetchone()[0] == 1
     with pytest.raises(ValueError, match="greater than 0"):
         store.save_context_settings(0)
@@ -167,7 +172,10 @@ def test_run_snapshot_freezes_context_settings(tmp_path: Path):
     )
     store.save_context_settings(0.75)
 
-    assert run.model_snapshot["context_settings"] == {"auto_compact_threshold": 0.9}
+    assert run.model_snapshot["context_settings"] == {
+        "auto_compact_threshold": 0.9,
+        "office_document_max_size_mib": 100,
+    }
     assert run.model_snapshot["enable_general_purpose_subagent"] is False
     assert service._auto_compact_threshold_for_run(run) == 0.9
     assert service._general_purpose_enabled_for_run(run) is False
@@ -286,10 +294,14 @@ def test_context_settings_api_reads_updates_and_validates_the_singleton(tmp_path
     main = importlib.reload(main)
     client = TestClient(main.app)
 
-    assert client.get("/context-settings").json() == {"auto_compact_threshold": DEFAULT_AUTO_COMPACT_THRESHOLD}
-    assert client.put("/context-settings", json={"auto_compact_threshold": 0.9}).json() == {
-        "auto_compact_threshold": 0.9
+    assert client.get("/context-settings").json() == {
+        "auto_compact_threshold": DEFAULT_AUTO_COMPACT_THRESHOLD,
+        "office_document_max_size_mib": 100,
     }
+    assert client.put(
+        "/context-settings",
+        json={"auto_compact_threshold": 0.9, "office_document_max_size_mib": 64},
+    ).json() == {"auto_compact_threshold": 0.9, "office_document_max_size_mib": 64}
     assert client.put("/context-settings", json={"auto_compact_threshold": 1}).status_code == 422
     assert client.put(
         "/context-settings",

@@ -12,6 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 DEFAULT_AUTO_COMPACT_THRESHOLD = 0.85
+DEFAULT_OFFICE_DOCUMENT_MAX_SIZE_MIB = 100
+MIN_OFFICE_DOCUMENT_MAX_SIZE_MIB = 20
+MAX_OFFICE_DOCUMENT_MAX_SIZE_MIB = 100
 DEFAULT_WEB_HOME_URL = "https://www.deepseek.com/"
 DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN = 8
 MAX_WEB_SEARCH_MAX_CALLS_PER_RUN = 50
@@ -378,11 +381,17 @@ def normalize_auto_compact_threshold(value: float | int) -> float:
 
 
 class ContextSettings(BaseModel):
-    """Global policy used to decide when conversation context should compact."""
+    """Global context and document-extraction limits."""
 
     model_config = ConfigDict(extra="forbid")
 
     auto_compact_threshold: float = DEFAULT_AUTO_COMPACT_THRESHOLD
+    office_document_max_size_mib: int = Field(
+        default=DEFAULT_OFFICE_DOCUMENT_MAX_SIZE_MIB,
+        strict=True,
+        ge=MIN_OFFICE_DOCUMENT_MAX_SIZE_MIB,
+        le=MAX_OFFICE_DOCUMENT_MAX_SIZE_MIB,
+    )
 
     @field_validator("auto_compact_threshold", mode="before")
     @classmethod

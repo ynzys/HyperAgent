@@ -166,6 +166,125 @@ describe("App transcript scrolling", () => {
     expect(screen.getByText("Second", { selector: ".conversation-title .eyebrow" })).toBeInTheDocument();
   });
 
+  it("keeps the current transcript visible and inert while another chat in the same project loads", async () => {
+    const nextConversation: Conversation = { ...conversation, id: "conversation-next", title: "Next chat" };
+    let resolveNextConversation!: (value: Detail) => void;
+    window.localStorage.setItem("hyperagent.lastConversation.v1:desktop", JSON.stringify({ projectId: project.id, conversationId: conversation.id }));
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation, nextConversation]);
+    vi.spyOn(api, "conversation").mockImplementation((id) => id === conversation.id
+      ? Promise.resolve(detail)
+      : new Promise((resolve) => { resolveNextConversation = resolve; }));
+
+    render(<App />);
+    expect(await screen.findByText("Existing response")).toBeInTheDocument();
+    fireEvent.click(await screen.findByText("Next chat"));
+
+    expect(screen.getByText("Existing response")).toBeInTheDocument();
+    expect(screen.getByText("Loading chat...")).toBeInTheDocument();
+    expect(document.querySelector(".conversation-content")).toHaveAttribute("inert");
+
+    await act(async () => resolveNextConversation({
+      ...detail,
+      conversation: nextConversation,
+      messages: [{ ...detail.messages[0], id: "next-message", content: "Next response" }],
+    }));
+
+    expect(await screen.findByText("Next response")).toBeInTheDocument();
+    expect(screen.queryByText("Existing response")).not.toBeInTheDocument();
+    expect(document.querySelector(".conversation-content")).not.toHaveAttribute("inert");
+  });
+
+  it("keeps the previous project transcript visible until a cross-project chat is ready", async () => {
+    let resolveSecondProjectConversation!: (value: Detail) => void;
+    window.localStorage.setItem("hyperagent.lastConversation.v1:desktop", JSON.stringify({ projectId: project.id, conversationId: conversation.id }));
+    vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockImplementation(async (projectId) => projectId === secondProject.id ? [secondConversation] : [conversation]);
+    vi.spyOn(api, "conversation").mockImplementation((id) => id === conversation.id
+      ? Promise.resolve(detail)
+      : new Promise((resolve) => { resolveSecondProjectConversation = resolve; }));
+
+    render(<App />);
+    expect(await screen.findByText("Existing response")).toBeInTheDocument();
+    fireEvent.click(await screen.findByLabelText(/Expand chats for Second/));
+    fireEvent.click(await screen.findByText("Second chat"));
+
+    expect(screen.getByText("Existing response")).toBeInTheDocument();
+    expect(screen.getByText("Demo", { selector: ".conversation-title .eyebrow" })).toBeInTheDocument();
+    expect(screen.getByText("Loading chat...")).toBeInTheDocument();
+    expect(document.querySelector(".conversation-content")).toHaveAttribute("inert");
+    await waitFor(() => expect(api.conversation).toHaveBeenCalledWith(secondConversation.id));
+
+    await act(async () => resolveSecondProjectConversation({
+      ...detail,
+      conversation: secondConversation,
+      messages: [{ ...detail.messages[0], id: "second-project-message", content: "Second project response" }],
+    }));
+
+    expect(await screen.findByText("Second project response")).toBeInTheDocument();
+    expect(screen.getByText("Second", { selector: ".conversation-title .eyebrow" })).toBeInTheDocument();
+    expect(screen.queryByText("Existing response")).not.toBeInTheDocument();
+  });
+
+  it("restores the previous project if loading a cross-project chat fails", async () => {
+    window.localStorage.setItem("hyperagent.lastConversation.v1:desktop", JSON.stringify({ projectId: project.id, conversationId: conversation.id }));
+    vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockImplementation(async (projectId) => projectId === secondProject.id ? [secondConversation] : [conversation]);
+    vi.spyOn(api, "conversation").mockImplementation(async (id) => {
+      if (id === conversation.id) return detail;
+      throw new Error("Chat could not be loaded");
+    });
+
+    render(<App />);
+    expect(await screen.findByText("Existing response")).toBeInTheDocument();
+    fireEvent.click(await screen.findByLabelText(/Expand chats for Second/));
+    fireEvent.click(await screen.findByText("Second chat"));
+
+    expect(await screen.findByText("Existing response")).toBeInTheDocument();
+    expect(await screen.findByText("Demo", { selector: ".conversation-title .eyebrow" })).toBeInTheDocument();
+    expect(screen.queryByText("Loading chat...")).not.toBeInTheDocument();
+    expect(document.querySelector(".conversation-content")).not.toHaveAttribute("inert");
+    expect(screen.getByRole("alert")).toHaveTextContent("Chat could not be loaded");
+  });
+
+  it("ignores an older cross-project chat response after a newer selection", async () => {
+    const nextConversation: Conversation = { ...secondConversation, id: "conversation-next", title: "Next project chat" };
+    let resolveOlderSelection!: (value: Detail) => void;
+    window.localStorage.setItem("hyperagent.lastConversation.v1:desktop", JSON.stringify({ projectId: project.id, conversationId: conversation.id }));
+    vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockImplementation(async (projectId) => projectId === secondProject.id ? [secondConversation, nextConversation] : [conversation]);
+    vi.spyOn(api, "conversation").mockImplementation((id) => {
+      if (id === conversation.id) return Promise.resolve(detail);
+      if (id === secondConversation.id) return new Promise((resolve) => { resolveOlderSelection = resolve; });
+      return Promise.resolve({
+        ...detail,
+        conversation: nextConversation,
+        messages: [{ ...detail.messages[0], id: "newer-project-message", content: "Latest project response" }],
+      });
+    });
+
+    render(<App />);
+    expect(await screen.findByText("Existing response")).toBeInTheDocument();
+    fireEvent.click(await screen.findByLabelText(/Expand chats for Second/));
+    fireEvent.click(await screen.findByText("Second chat"));
+    await waitFor(() => expect(api.conversation).toHaveBeenCalledWith(secondConversation.id));
+    fireEvent.click(await screen.findByText("Next project chat"));
+
+    expect(await screen.findByText("Latest project response")).toBeInTheDocument();
+    await act(async () => resolveOlderSelection({
+      ...detail,
+      conversation: secondConversation,
+      messages: [{ ...detail.messages[0], id: "older-project-message", content: "Stale project response" }],
+    }));
+
+    expect(screen.getByText("Latest project response")).toBeInTheDocument();
+    expect(screen.queryByText("Stale project response")).not.toBeInTheDocument();
+  });
+
   it("keeps the desktop workspace hidden until workspace bootstrap finishes", async () => {
     nativeRuntime.enabled = true;
     vi.spyOn(api, "waitForRuntime").mockResolvedValue();

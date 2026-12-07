@@ -181,6 +181,13 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const [creatingProject, setCreatingProject] = useState(false);
   const [projectNavigationPending, setProjectNavigationPending] = useState(false);
   const projectNavigationRequestRef = useRef(0);
+  const [conversationTransition, setConversationTransition] = useState<{
+    project: Project | null;
+    detail: Detail;
+    targetId: string;
+  } | null>(null);
+  const conversationTransitionRef = useRef(conversationTransition);
+  conversationTransitionRef.current = conversationTransition;
   const [composerSessionStates, setComposerSessionStates] = useState<Record<string, ComposerSessionState>>({});
   const [draftConversationProjectId, setDraftConversationProjectId] = useState<string | null>(null);
   const [draftModelSelections, setDraftModelSelections] = useState<Record<string, { profileId: string; modelId: string | null }>>({});
@@ -211,8 +218,14 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const workspaceRef = useRef<ReturnType<typeof useWorkspaceNavigation> | null>(null);
   const selectConversationRef = useRef<((id: string, owner?: Project) => Promise<void>) | null>(null);
   const selectionRequestIdRef = useRef(0);
+  const selectionIntentRef = useRef(0);
   const pendingConversationResultsRef = useRef<Map<string, PendingConversationResult[]>>(new Map());
   const conversationStateRef = useRef<"active" | "archived">("active");
+
+  function clearConversationTransition() {
+    conversationTransitionRef.current = null;
+    setConversationTransition(null);
+  }
   const watchedRunIdsRef = useRef(new Set<string>());
   const [activeProjectDragId, setActiveProjectDragId] = useReducer((_: string | null, value: string | null) => value, null);
   const [activeConversationDrag, setActiveConversationDrag] = useReducer((_: { projectId: string; conversationId: string } | null, value: { projectId: string; conversationId: string } | null) => value, null);
@@ -253,7 +266,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       if (!current()) return;
       dispatch({ type: "SET", key: "projects", value: snapshot.projects });
       if (state.project && (!snapshot.project || (!state.project.archived && snapshot.project.archived) || (!state.project.removed && snapshot.project.removed))) {
-        selectedConversationIdRef.current = null; selectionRequestIdRef.current++;
+        selectedConversationIdRef.current = null; selectionRequestIdRef.current++; selectionIntentRef.current++;
+        clearConversationTransition();
         dispatch({ type: "CLEAR_WORKSPACE" });
         dispatch({ type: "SET", key: "notice", value: t("chat.syncedProjectUnavailable") });
         return;
@@ -263,7 +277,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       if (state.conversation && !state.isLoadingConversation) {
         const updated = snapshot.conversation;
         if (!updated || (state.conversation.conversation.lifecycle_state === "active" && updated.lifecycle_state !== "active")) {
-          selectedConversationIdRef.current = null; selectionRequestIdRef.current++;
+          selectedConversationIdRef.current = null; selectionRequestIdRef.current++; selectionIntentRef.current++;
+          clearConversationTransition();
           dispatch({ type: "CLEAR_SELECTED_CONVERSATION", conversationId: state.conversation.conversation.id });
           dispatch({ type: "SET", key: "notice", value: t("chat.syncedConversationUnavailable") });
         } else {
@@ -273,6 +288,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     });
 
   async function openLocalProject() {
+    selectionIntentRef.current += 1;
+    clearConversationTransition();
     const openedProject = await workspace.openProject();
     if (openedProject) setDraftConversationProjectId(openedProject.id);
   }
@@ -283,6 +300,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   }
 
   async function createWebProject(name: string) {
+    selectionIntentRef.current += 1;
+    clearConversationTransition();
     setCreatingProject(true);
     const requestId = ++projectNavigationRequestRef.current;
     setProjectNavigationPending(true);
@@ -312,6 +331,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
             if (!stillVisible) {
               selectedConversationIdRef.current = null;
               selectionRequestIdRef.current += 1;
+              selectionIntentRef.current += 1;
+              clearConversationTransition();
               dispatch({ type: "CLEAR_WORKSPACE" });
             }
           }
@@ -400,6 +421,11 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     [state.webCapabilityDefaults],
   );
   const isProjectDraft = Boolean(state.project && draftConversationProjectId === state.project.id);
+  const transitionDisplay = conversationTransition && state.conversation?.conversation.id !== conversationTransition.targetId
+    ? conversationTransition
+    : null;
+  const workbenchDetail = transitionDisplay?.detail ?? state.conversation;
+  const workbenchProject = transitionDisplay?.project ?? state.project;
   const draftComposerSessionKey = isProjectDraft && state.project ? `draft:${state.project.id}` : null;
   const composerSessionState = state.conversation
     ? composerSessionStates[state.conversation.conversation.id] || defaultComposerSessionState
@@ -880,6 +906,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   }
 
   async function activateProjectDraft(project: Project) {
+    selectionIntentRef.current += 1;
+    clearConversationTransition();
     const expandedProjectIds = new Set(state.expandedProjectIds);
     expandedProjectIds.add(project.id);
     dispatch({ type: "SET_EXPANDED_PROJECTS", value: expandedProjectIds });
@@ -938,17 +966,44 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   }
 
   async function selectConversation(id: string, owner?: Project, keepDraftUntilLoaded = false) {
+    const selectionIntentId = ++selectionIntentRef.current;
     if (!keepDraftUntilLoaded) setDraftConversationProjectId(null);
-    if (owner && state.project?.id !== owner.id) await workspace.activateProject(owner);
-    const selectionRequestId = ++selectionRequestIdRef.current;
-    const previousConversation = state.conversation;
     const previousConversationId = selectedConversationIdRef.current;
+    const visibleTransition = conversationTransitionRef.current;
+    const previousVisibleDetail = visibleTransition?.detail ?? state.conversation;
+    const previousVisibleProject = visibleTransition?.project ?? state.project;
+    const targetProjectId = owner?.id ?? state.project?.id;
+    const isProjectSwitch = Boolean(owner && state.project?.id !== owner.id);
+    const shouldKeepTransition = Boolean(visibleTransition || (
+      previousVisibleDetail && previousVisibleDetail.conversation.project_id !== targetProjectId
+    ));
+    if (shouldKeepTransition && previousVisibleDetail) {
+      const nextTransition = {
+        project: previousVisibleProject,
+        detail: previousVisibleDetail,
+        targetId: id,
+      };
+      conversationTransitionRef.current = nextTransition;
+      setConversationTransition(nextTransition);
+    } else if (!shouldKeepTransition) {
+      clearConversationTransition();
+    }
+    let selectionRequestId = ++selectionRequestIdRef.current;
+    let previousConversation = state.conversation;
+    let rollbackConversationId = previousConversationId;
     try {
+      if (isProjectSwitch && owner) {
+        await workspace.activateProject(owner);
+        if (selectionIntentRef.current !== selectionIntentId) return;
+        selectionRequestId = ++selectionRequestIdRef.current;
+        previousConversation = null;
+        rollbackConversationId = null;
+      }
       shouldFollowTranscriptRef.current = true;
       selectedConversationIdRef.current = id;
       dispatch({ type: "SET", key: "selectedConversationId", value: id });
       dispatch({ type: "SET", key: "isLoadingConversation", value: true });
-      dispatch({ type: "SET_CONVERSATION", value: null });
+      if (!shouldKeepTransition && !previousConversation) dispatch({ type: "SET_CONVERSATION", value: null });
       dispatch({ type: "SET", key: "openConversationMenuId", value: null });
       dispatch({ type: "SET", key: "renamingConversationId", value: null });
       const loadedDetail = await api.conversation(id);
@@ -957,6 +1012,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       pendingConversationResultsRef.current.delete(id);
       const detail = mergePendingConversationResults(loadedDetail, pendingResults);
       dispatch({ type: "SET_CONVERSATION", value: detail });
+      clearConversationTransition();
       if (keepDraftUntilLoaded) setDraftConversationProjectId(null);
       if (viewportWidth <= 570) setLayoutPrefs((current) => current.sidebarCollapsed ? current : { ...current, sidebarCollapsed: true });
       const detailActiveRunId = activeRunId(detail.runs);
@@ -969,10 +1025,18 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       writeLastConversation(detail.conversation.project_id, id, webAccount?.id);
     } catch (error) {
       if (selectionRequestIdRef.current === selectionRequestId && selectedConversationIdRef.current === id) {
-        selectedConversationIdRef.current = previousConversationId;
-        dispatch({ type: "SET", key: "selectedConversationId", value: previousConversationId });
+        if (isProjectSwitch && previousVisibleProject && previousVisibleDetail) {
+          await workspace.activateProject(previousVisibleProject);
+          if (selectionIntentRef.current !== selectionIntentId) return;
+          selectionRequestId = ++selectionRequestIdRef.current;
+          previousConversation = previousVisibleDetail;
+          rollbackConversationId = previousVisibleDetail.conversation.id;
+        }
+        selectedConversationIdRef.current = rollbackConversationId;
+        dispatch({ type: "SET", key: "selectedConversationId", value: rollbackConversationId });
         dispatch({ type: "SET_CONVERSATION", value: previousConversation });
         dispatch({ type: "SET", key: "isLoadingConversation", value: false });
+        clearConversationTransition();
         if (keepDraftUntilLoaded && owner) setDraftConversationProjectId(owner.id);
       }
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
@@ -1082,6 +1146,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       if (selectedConversationIdRef.current === target.id) {
         selectedConversationIdRef.current = null;
         selectionRequestIdRef.current++;
+        selectionIntentRef.current++;
+        clearConversationTransition();
         setDraftConversationProjectId(target.project_id);
       }
       dispatch({ type: "CLEAR_SELECTED_CONVERSATION", conversationId: target.id });
@@ -1196,6 +1262,9 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         await api.deleteConversation(createdId).catch(() => undefined);
         if (selectedConversationIdRef.current === createdId) {
           selectedConversationIdRef.current = null;
+          selectionRequestIdRef.current++;
+          selectionIntentRef.current++;
+          clearConversationTransition();
           dispatch({ type: "CLEAR_SELECTED_CONVERSATION", conversationId: createdId });
         }
         setComposerSessionStates((current) => {
@@ -1504,14 +1573,14 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     {!shellLayout.sidebarCollapsed && <div className="pane-resizer sidebar-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizeSidebar")} tabIndex={0} onPointerDown={beginPaneResize("sidebar")} onKeyDown={handlePaneResizeKey("sidebar")} />}
     <ConversationWorkbench
       onAttachmentsOpenChange={setAttachmentsOpen}
-      attachmentChoices={attachmentChoices?.conversationId === state.conversation?.conversation.id ? attachmentChoices?.ids : undefined}
+      attachmentChoices={attachmentChoices?.conversationId === workbenchDetail?.conversation.id ? attachmentChoices?.ids : undefined}
       onChooseAttachment={(attachment) => window.open(attachmentOpenUrl(attachment), "_blank", "noopener,noreferrer")}
       onDismissAttachmentChoices={() => setAttachmentChoices(null)}
-      project={state.project}
-      detail={state.conversation}
-      draftMode={isProjectDraft}
-      imBindings={state.conversation ? imBindingsByConversation[state.conversation.conversation.id] || [] : []}
-      loading={state.isLoadingConversation || projectNavigationPending}
+      project={workbenchProject}
+      detail={workbenchDetail}
+      draftMode={!transitionDisplay && isProjectDraft}
+      imBindings={workbenchDetail ? imBindingsByConversation[workbenchDetail.conversation.id] || [] : []}
+      loading={state.isLoadingConversation || projectNavigationPending || Boolean(transitionDisplay)}
       hidden={state.showSettings}
       sidebarCollapsed={shellLayout.sidebarCollapsed}
       previewOpen={previewOpen}

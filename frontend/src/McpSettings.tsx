@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Eye, EyeOff, FileInput, FilePenLine, FolderOpen, Grid2X2Plus, Plus, RefreshCw, Save, Trash2, Wifi, X } from "lucide-react";
+import { Download, Eye, EyeOff, FileInput, FilePenLine, FolderOpen, Grid2X2Plus, Plus, RefreshCw, Save, Trash2, Wifi, X } from "lucide-react";
 import { api, McpCatalog, McpConnection, McpDiscovery, McpScope, McpServerConfigDocument, McpServerConfigValues, McpServerDescriptor, McpServerInput, McpTransport, Project } from "./api";
 import "./McpSettings.css";
 import { type MessageKey, useI18n } from "./i18n";
@@ -72,6 +72,35 @@ function formatMapping(values: Record<string, string>) {
 
 function formatJsonConfig(config: Record<string, unknown>) {
   return JSON.stringify(config, null, 2);
+}
+
+function exportMcpDocument(serverId: string, configText: string) {
+  try {
+    const parsed = JSON.parse(configText) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "";
+    let serverConfig = parsed as Record<string, unknown>;
+    if (Object.hasOwn(serverConfig, "mcpServers")) {
+      const servers = serverConfig.mcpServers;
+      if (!servers || typeof servers !== "object" || Array.isArray(servers)) return "";
+      const selectedConfig = (servers as Record<string, unknown>)[serverId];
+      if (!selectedConfig || typeof selectedConfig !== "object" || Array.isArray(selectedConfig)) return "";
+      serverConfig = selectedConfig as Record<string, unknown>;
+    }
+    const managementFields = new Set([
+      "enabled",
+      "trusted",
+      "reuseScope",
+      "toolAllowlist",
+      "toolDenylist",
+      "launchMode",
+      "npmPackage",
+      "npmGlobalBin",
+    ]);
+    const config = Object.fromEntries(Object.entries(serverConfig).filter(([key]) => !managementFields.has(key)));
+    return JSON.stringify({ mcpServers: { [serverId]: config } }, null, 2);
+  } catch {
+    return "";
+  }
 }
 
 const MCP_IMPORT_TEMPLATES = [
@@ -676,6 +705,8 @@ export function McpSettings({ project, canManageGlobal = true }: { project: Proj
             <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving || loadingValues || loadingConfig || configDirty}>{saving ? t("common.saving") : t("mcp.saveServer")}</button></footer>
           </> : editMode === "json" ? <McpJsonEditor
             value={configText}
+            exportValue={selected ? exportMcpDocument(selected.server_id, configText) : ""}
+            serverId={selected?.server_id || "mcp-server"}
             onChange={(value) => { setConfigText(value); setConfigDirty(true); }}
             revealSensitive={configRevealSensitive}
             loading={loadingConfig}
@@ -860,6 +891,8 @@ function McpServerFields({
 
 type McpJsonEditorProps = {
   value: string;
+  exportValue: string;
+  serverId: string;
   onChange: (value: string) => void;
   revealSensitive: boolean;
   loading: boolean;
@@ -872,6 +905,8 @@ type McpJsonEditorProps = {
 
 function McpJsonEditor({
   value,
+  exportValue,
+  serverId,
   onChange,
   revealSensitive,
   loading,
@@ -882,17 +917,44 @@ function McpJsonEditor({
   saving,
 }: McpJsonEditorProps) {
   const { t } = useI18n();
+  const [view, setView] = useState<"installed" | "export">("installed");
   const visibilityBlocked = dirty || blocked;
   const sensitiveTitle = visibilityBlocked ? t("mcp.saveOrDiscardFirst") : revealSensitive ? t("common.hide") : t("common.show");
-  return <section className="mcp-json-editor" aria-labelledby="mcp-json-editor-title">
-    <div className="mcp-json-heading">
-      <div><span className="eyebrow" id="mcp-json-editor-title">{t("mcp.installedJson")}</span><small>{t("mcp.jsonEditorHint")}</small></div>
-      <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={sensitiveTitle} aria-label={sensitiveTitle} disabled={loading || visibilityBlocked}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>
+  function downloadExport() {
+    if (!exportValue) return;
+    const file = new Blob([`${exportValue}\n`], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${serverId}-mcp.json`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  }
+  return <section className="mcp-json-editor" aria-label={t("mcp.jsonViews")}>
+    <div className="mcp-source-tabs mcp-json-tabs" role="tablist" aria-label={t("mcp.jsonViews")}>
+      <button type="button" role="tab" aria-selected={view === "installed"} className={view === "installed" ? "selected" : ""} onClick={() => setView("installed")}>{t("mcp.installedJson")}</button>
+      <button type="button" role="tab" aria-selected={view === "export"} className={view === "export" ? "selected" : ""} onClick={() => setView("export")}>{t("mcp.exportableJson")}</button>
     </div>
-    <textarea className="mcp-json-textarea" value={value} onChange={(event) => onChange(event.target.value)} disabled={loading} spellCheck={false} aria-label={t("mcp.installedJsonAria")} />
-    <div className="mcp-json-footer">
-      <small>{t("mcp.maskedValuesHint")}</small>
-      <button type="button" className="primary" onClick={onSave} disabled={loading || saving || !dirty || blocked}><Save size={14} />{saving ? t("mcp.savingJson") : t("mcp.saveInstalledJson")}</button>
-    </div>
+    {view === "installed" ? <>
+      <div className="mcp-json-heading">
+        <small>{t("mcp.jsonEditorHint")}</small>
+        <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={sensitiveTitle} aria-label={sensitiveTitle} disabled={loading || visibilityBlocked}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>
+      </div>
+      <textarea className="mcp-json-textarea" value={value} onChange={(event) => onChange(event.target.value)} disabled={loading} spellCheck={false} aria-label={t("mcp.installedJsonAria")} />
+      <div className="mcp-json-footer">
+        <small>{t("mcp.maskedValuesHint")}</small>
+        <button type="button" className="primary" onClick={onSave} disabled={loading || saving || !dirty || blocked}><Save size={14} />{saving ? t("mcp.savingJson") : t("mcp.saveInstalledJson")}</button>
+      </div>
+    </> : <>
+      <div className="mcp-json-heading">
+        <small>{t("mcp.exportableJsonHint")}</small>
+        <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={sensitiveTitle} aria-label={sensitiveTitle} disabled={loading || visibilityBlocked}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>
+      </div>
+      <textarea className="mcp-json-textarea" value={exportValue} readOnly disabled={loading || !exportValue} spellCheck={false} aria-label={t("mcp.exportableJsonAria")} />
+      <div className="mcp-json-footer">
+        <small>{t("mcp.exportableJsonHint")}</small>
+        <button type="button" className="primary" onClick={downloadExport} disabled={loading || !exportValue}><Download size={14} />{t("mcp.downloadJson")}</button>
+      </div>
+    </>}
   </section>;
 }

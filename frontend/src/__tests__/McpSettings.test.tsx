@@ -91,6 +91,30 @@ describe("McpSettings environment variables", () => {
     await waitFor(() => expect(saveMcpServerConfig).toHaveBeenCalledWith("global", server.server_id, config, undefined));
   });
 
+  it("shows a shareable MCP document without HydroAgent management fields", async () => {
+    vi.spyOn(api, "mcpServers").mockResolvedValue(catalog);
+    vi.spyOn(api, "mcpServerSettings").mockResolvedValue(values({ ROOT: "C:/workspace" }));
+    vi.spyOn(api, "mcpServerConfig").mockResolvedValue(configDocument({ ROOT: "C:/workspace" }));
+    vi.spyOn(api, "mcpServerDiscovery").mockResolvedValue(discovery);
+
+    render(<McpSettings project={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: /demo-server/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "JSON configuration" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "EXPORTABLE JSON" }));
+
+    const exportEditor = await screen.findByLabelText("Exportable MCP JSON configuration") as HTMLTextAreaElement;
+    const exported = JSON.parse(exportEditor.value);
+    expect(exported.mcpServers[server.server_id]).toMatchObject({
+      type: "stdio",
+      command: "npx",
+      args: ["-y", "demo-mcp"],
+      env: { ROOT: "C:/workspace" },
+    });
+    expect(exported.mcpServers[server.server_id]).not.toHaveProperty("enabled");
+    expect(exported.mcpServers[server.server_id]).not.toHaveProperty("trusted");
+    expect(screen.getByRole("button", { name: "Download JSON" })).toBeEnabled();
+  });
+
   it("explains when a pasted mcpServers document does not contain the selected server", async () => {
     vi.spyOn(api, "mcpServers").mockResolvedValue(catalog);
     vi.spyOn(api, "mcpServerSettings").mockResolvedValue(values({}));

@@ -9,6 +9,7 @@
 .mcp-scope-tabs button:last-child, .mcp-source-tabs button:last-child { border-right: 0; }
 .mcp-scope-tabs button:hover, .mcp-source-tabs button:hover { background: var(--surface-hover); color: var(--text-secondary); }
 .mcp-scope-tabs button.selected, .mcp-source-tabs button.selected { background: var(--surface-selected); color: var(--text-strong); }
+.mcp-scope-tabs button:focus-visible, .mcp-source-tabs button:focus-visible, .mcp-inline-icon:focus-visible, .mcp-json-footer button:focus-visible { position: relative; z-index: 1; outline: 2px solid var(--border-selected); outline-offset: 2px; }
 .mcp-scope-tabs button:disabled { cursor: not-allowed; opacity: .5; }
 .mcp-settings-layout { min-height: 520px; display: grid; grid-template-columns: minmax(250px, .36fr) minmax(0, 1fr); overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-control); }
 .mcp-catalog { display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--surface-rail); }
@@ -63,6 +64,7 @@
 .mcp-inline-icon:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-strong); }
 .mcp-inline-icon:disabled { cursor: wait; opacity: .55; }
 .mcp-json-editor { display: grid; gap: 8px; margin-top: 3px; padding-top: 15px; border-top: 1px solid var(--border-subtle); }
+.mcp-json-tabs { width: fit-content; }
 .mcp-json-heading { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
 .mcp-json-heading > div { display: grid; gap: 4px; }
 .mcp-json-textarea { min-height: 238px !important; font-size: var(--font-size-code) !important; line-height: 1.6; }

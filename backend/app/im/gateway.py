@@ -128,7 +128,9 @@ class ConversationIngress:
             {"kind": source, "display_name": "本机操作员" if source == "desktop" else source},
             attachment_ids=attachment_ids,
         )
-        self.gateway.attach_run(run.id)
+        bindings = await self.gateway.registry.snapshot(conversation_id)
+        if bindings.bindings:
+            self.gateway.attach_run(run.id)
         return message, run, queued
 
     async def accept(

@@ -2066,34 +2066,34 @@ class RuntimeService:
             finally:
                 self.store.clear_manual_compaction_notices(run.conversation_id)
 
-    _POLL_BACKOFF = (0.05, 0.1, 0.2, 0.5)
+    _EVENT_NOTIFICATION_FALLBACK_SECONDS = 15.0
     _CANCEL_JOIN_TIMEOUT_SECONDS = 2.0
 
     async def events(self, run_id: str, after_sequence: int = 0) -> AsyncIterator[RuntimeEvent]:
         next_sequence = after_sequence
-        empty_polls = 0
         timing_enabled = os.environ.get(env_name("TIMING_LOGS")) == "1"
         stream_started = time.perf_counter() if timing_enabled else 0.0
         stream_id = id(asyncio.current_task()) if timing_enabled else 0
-        poll_count = 0
-        empty_poll_count = 0
-        max_poll_interval_ms = 0.0
-        last_poll_at = stream_started
+        database_read_count = 0
+        empty_read_count = 0
+        notification_wakeup_count = 0
+        fallback_wakeup_count = 0
+        max_wait_ms = 0.0
         last_report_at = stream_started
         first_event_logged = False
         first_assistant_delta_logged = False
+        subscription = self.store.subscribe_run_events(run_id)
+        wake_event = subscription[1]
         if timing_enabled:
             logger.warning("run_timing run_id=%s stage=sse_subscriber_open stream_id=%s after_sequence=%s", run_id, stream_id, after_sequence)
         try:
             while True:
-                poll_started = time.perf_counter() if timing_enabled else 0.0
+                # Clear before reading durable events. A commit during or after
+                # the read sets the signal and cannot be lost before the wait.
+                wake_event.clear()
                 rows = self.store.events_after(run_id, next_sequence)
-                poll_count += 1
-                if timing_enabled:
-                    max_poll_interval_ms = max(max_poll_interval_ms, (poll_started - last_poll_at) * 1000)
-                    last_poll_at = poll_started
+                database_read_count += 1
                 if rows:
-                    empty_polls = 0
                     for sequence, kind, payload in rows:
                         next_sequence = sequence
                         if timing_enabled and kind == "assistant_delta" and not first_assistant_delta_logged:
@@ -2111,25 +2111,37 @@ class RuntimeService:
                             )
                         yield RuntimeEvent(kind=kind, payload=payload, sequence=sequence)
                 else:
-                    empty_polls += 1
-                    empty_poll_count += 1
+                    empty_read_count += 1
                 if self.store.run(run_id).status not in _ACTIVE_RUN_STATUSES:
                     return
-                # Events are persisted before this loop observes them. Polling the
-                # durable log gives every SSE subscriber an independent cursor.
-                await asyncio.sleep(self._POLL_BACKOFF[min(empty_polls, len(self._POLL_BACKOFF) - 1)])
+                wait_started = time.perf_counter() if timing_enabled else 0.0
+                try:
+                    await asyncio.wait_for(
+                        wake_event.wait(),
+                        timeout=self._EVENT_NOTIFICATION_FALLBACK_SECONDS,
+                    )
+                    notification_wakeup_count += 1
+                except TimeoutError:
+                    # A low-frequency durable recheck also covers writes made
+                    # outside this Store instance, such as by another process.
+                    fallback_wakeup_count += 1
+                if timing_enabled:
+                    max_wait_ms = max(max_wait_ms, (time.perf_counter() - wait_started) * 1000)
                 if timing_enabled and time.perf_counter() - last_report_at >= 10:
                     now = time.perf_counter()
                     logger.warning(
-                        "run_timing run_id=%s stage=sse_poll_summary stream_id=%s elapsed_ms=%.1f polls=%s empty_polls=%s max_poll_interval_ms=%.1f cursor=%s",
-                        run_id, stream_id, (now - stream_started) * 1000, poll_count, empty_poll_count, max_poll_interval_ms, next_sequence,
+                        "run_timing run_id=%s stage=sse_wait_summary stream_id=%s elapsed_ms=%.1f database_reads=%s empty_reads=%s notification_wakeups=%s fallback_wakeups=%s max_wait_ms=%.1f cursor=%s",
+                        run_id, stream_id, (now - stream_started) * 1000, database_read_count, empty_read_count,
+                        notification_wakeup_count, fallback_wakeup_count, max_wait_ms, next_sequence,
                     )
                     last_report_at = now
         finally:
+            self.store.unsubscribe_run_events(run_id, subscription)
             if timing_enabled:
                 logger.warning(
-                    "run_timing run_id=%s stage=sse_subscriber_closed stream_id=%s elapsed_ms=%.1f polls=%s empty_polls=%s max_poll_interval_ms=%.1f cursor=%s",
-                    run_id, stream_id, (time.perf_counter() - stream_started) * 1000, poll_count, empty_poll_count, max_poll_interval_ms, next_sequence,
+                    "run_timing run_id=%s stage=sse_subscriber_closed stream_id=%s elapsed_ms=%.1f database_reads=%s empty_reads=%s notification_wakeups=%s fallback_wakeups=%s cursor=%s",
+                    run_id, stream_id, (time.perf_counter() - stream_started) * 1000, database_read_count,
+                    empty_read_count, notification_wakeup_count, fallback_wakeup_count, next_sequence,
                 )
 
     async def _interrupt_run_transport(self, run_id: str, task: asyncio.Task[None] | None) -> None:

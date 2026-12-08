@@ -1719,6 +1719,99 @@ async function snapshotProjectImageAttachment(conversationId: string, projectId:
   })(body);
 }
 
+type SharedRunEventStream = {
+  source: EventSource;
+  listeners: Set<(event: RunEvent) => void>;
+  history: RunEvent[];
+  stallTimer: number | undefined;
+};
+
+const sharedRunEventStreams = new Map<string, SharedRunEventStream>();
+
+function notifyRunEventListeners(stream: SharedRunEventStream, event: RunEvent) {
+  for (const listener of [...stream.listeners]) {
+    try {
+      listener(event);
+    } catch {
+      // One consumer must not prevent other consumers from receiving the event.
+    }
+  }
+}
+
+function finishSharedRunEventStream(key: string, stream: SharedRunEventStream) {
+  if (sharedRunEventStreams.get(key) !== stream) return;
+  sharedRunEventStreams.delete(key);
+  if (stream.stallTimer !== undefined) window.clearTimeout(stream.stallTimer);
+  stream.source.close();
+  notifyRunEventListeners(stream, { kind: "end", sequence: null, payload: {} });
+  stream.listeners.clear();
+}
+
+function subscribeToRunEvents(runId: string, handler: (event: RunEvent) => void): RunEventStream {
+  const eventsPath = IS_WEB_MODE ? `/api/web/v1/runs/${encodeURIComponent(runId)}/events` : `/runs/${runId}/events`;
+  const key = `${API}${eventsPath}`;
+  const listener = (event: RunEvent) => handler(event);
+  let shared = sharedRunEventStreams.get(key);
+
+  if (shared) {
+    shared.listeners.add(listener);
+    const history = [...shared.history];
+    queueMicrotask(() => {
+      if (!shared?.listeners.has(listener)) return;
+      for (const event of history) {
+        try {
+          listener(event);
+        } catch {
+          // Keep the subscription active if a consumer fails while catching up.
+        }
+      }
+    });
+  } else {
+    const source = new EventSource(`${API}${eventsPath}`, IS_WEB_MODE ? { withCredentials: true } : undefined);
+    shared = { source, listeners: new Set([listener]), history: [], stallTimer: undefined };
+    sharedRunEventStreams.set(key, shared);
+
+    const stream = shared;
+    const finish = () => finishSharedRunEventStream(key, stream);
+    for (const kind of RUN_EVENT_SOURCE_KINDS) {
+      source.addEventListener(kind, (event) => {
+        if (stream.stallTimer !== undefined) {
+          window.clearTimeout(stream.stallTimer);
+          stream.stallTimer = undefined;
+        }
+        try {
+          const parsed = parseRunEventFrame(kind, JSON.parse((event as MessageEvent).data));
+          if (!parsed) return;
+          stream.history.push(parsed);
+          notifyRunEventListeners(stream, parsed);
+        } catch {
+          // A malformed frame must not kill the subscription; the durable log resumes by sequence.
+        }
+      });
+    }
+    source.onerror = () => {
+      if (source.readyState === EventSource.CLOSED) {
+        finish();
+        return;
+      }
+      if (stream.stallTimer !== undefined) return;
+      stream.stallTimer = window.setTimeout(finish, EVENT_STREAM_STALL_MS);
+    };
+  }
+
+  let closed = false;
+  return {
+    close: () => {
+      if (closed) return;
+      closed = true;
+      const current = sharedRunEventStreams.get(key);
+      if (!current) return;
+      current.listeners.delete(listener);
+      if (current.listeners.size === 0) finishSharedRunEventStream(key, current);
+    },
+  };
+}
+
 export const api = {
   webAuth,
   realtimeSpeechProfile: () => IS_WEB_MODE
@@ -2295,51 +2388,7 @@ export const api = {
     ? webCatalogRequest<{ closed: number; connections: McpConnection[] }>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections/close-all${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" })
     : request<{ closed: number; connections: McpConnection[] }>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections/close-all${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
   events: (runId: string, handler: (event: RunEvent) => void): RunEventStream => {
-    const eventsPath = IS_WEB_MODE ? `/api/web/v1/runs/${encodeURIComponent(runId)}/events` : `/runs/${runId}/events`;
-    const stream = new EventSource(`${API}${eventsPath}`, IS_WEB_MODE ? { withCredentials: true } : undefined);
-    let ended = false;
-    let stallTimer: number | undefined;
-    const clearStallTimer = () => {
-      if (stallTimer !== undefined) {
-        window.clearTimeout(stallTimer);
-        stallTimer = undefined;
-      }
-    };
-    const finish = () => {
-      if (ended) return;
-      ended = true;
-      clearStallTimer();
-      if (stream.readyState !== EventSource.CLOSED) stream.close();
-      handler({ kind: "end", sequence: null, payload: {} });
-    };
-    for (const kind of RUN_EVENT_SOURCE_KINDS) {
-      stream.addEventListener(kind, (event) => {
-        clearStallTimer();
-        try {
-          const parsed = parseRunEventFrame(kind, JSON.parse((event as MessageEvent).data));
-          if (parsed) handler(parsed);
-        } catch {
-          // A malformed frame must not kill the subscription; the durable log resumes by sequence.
-        }
-      });
-    }
-    stream.onerror = () => {
-      // Transient failures stay CONNECTING: the browser reconnects with Last-Event-ID.
-      // A stream that never reopens is treated as end so Stop/event log cannot hang.
-      if (stream.readyState === EventSource.CLOSED) {
-        finish();
-        return;
-      }
-      if (stallTimer !== undefined) return;
-      stallTimer = window.setTimeout(finish, EVENT_STREAM_STALL_MS);
-    };
-    return {
-      close: () => {
-        ended = true;
-        clearStallTimer();
-        stream.close();
-      },
-    };
+    return subscribeToRunEvents(runId, handler);
   },
   imBindings: (conversationId: string) => IS_WEB_MODE
     ? Promise.resolve({ conversation_id: conversationId, revision: 0, bindings: [] })

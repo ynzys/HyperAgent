@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -144,6 +145,8 @@ class Store:
         self._connection_lock = threading.Lock()
         self._connections_by_thread: dict[int, sqlite3.Connection] = {}
         self._closed_connection_ids: set[int] = set()
+        self._event_waiters_lock = threading.Lock()
+        self._event_waiters: dict[str, set[tuple[asyncio.AbstractEventLoop, asyncio.Event]]] = {}
         self._connections.conn = self._connect()
 
         self.migrate()
@@ -4008,6 +4011,44 @@ class Store:
                 "INSERT INTO events (id, run_id, sequence, kind, payload_json, occurred_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (uid(), run_id, sequence, kind, json.dumps(payload), now()),
             )
+        self._wake_run_event_waiters(run_id)
+
+    def subscribe_run_events(self, run_id: str) -> tuple[asyncio.AbstractEventLoop, asyncio.Event]:
+        """Register a loop-local wake signal for durable Run event changes."""
+        subscription = (asyncio.get_running_loop(), asyncio.Event())
+        with self._event_waiters_lock:
+            self._event_waiters.setdefault(run_id, set()).add(subscription)
+        return subscription
+
+    def unsubscribe_run_events(
+        self,
+        run_id: str,
+        subscription: tuple[asyncio.AbstractEventLoop, asyncio.Event],
+    ) -> None:
+        with self._event_waiters_lock:
+            waiters = self._event_waiters.get(run_id)
+            if waiters is None:
+                return
+            waiters.discard(subscription)
+            if not waiters:
+                self._event_waiters.pop(run_id, None)
+
+    def _wake_run_event_waiters(self, run_id: str) -> None:
+        with self._event_waiters_lock:
+            waiters = tuple(self._event_waiters.get(run_id, ()))
+        stale_waiters = []
+        for loop, event in waiters:
+            try:
+                loop.call_soon_threadsafe(event.set)
+            except RuntimeError:
+                stale_waiters.append((loop, event))
+        if stale_waiters:
+            with self._event_waiters_lock:
+                remaining = self._event_waiters.get(run_id)
+                if remaining is not None:
+                    remaining.difference_update(stale_waiters)
+                    if not remaining:
+                        self._event_waiters.pop(run_id, None)
 
     def im_channel_configurations(self, provider: str | None = None) -> list[dict[str, Any]]:
         """Read App-owned IM configuration; credentials remain in LocalEnvStore."""

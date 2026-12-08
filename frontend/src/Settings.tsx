@@ -9,6 +9,7 @@ import { SkillSettings } from "./SkillSettings";
 import { McpSettings } from "./McpSettings";
 import { AgentSettings } from "./AgentSettings";
 import { UpdateSettings } from "./UpdateSettings";
+import type { UpdateReadyController } from "./useUpdateReadyReload";
 import { WebVersionSettings } from "./WebVersionSettings";
 import { ScheduleSettings } from "./ScheduleSettings";
 import { ImSettings } from "./ImSettings";
@@ -143,6 +144,7 @@ type SettingsProps = {
   initialSection?: SettingsSection;
   onSectionChange?: (section: SettingsSection) => void;
   startupUpdate?: UpdateCheckInfo | null;
+  updateReady?: UpdateReadyController;
   onClose: () => void;
   onLogout?: () => void;
   onThemeChange: (theme: ThemePreference) => void;
@@ -157,7 +159,7 @@ type SettingsProps = {
   onWebAccountChange?: (account: WebAccount | null) => void;
 };
 
-export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, webCapabilityDefaults, initialSection, onSectionChange, startupUpdate = null, onClose, onLogout, onThemeChange, onAccentChange, onChatDensityChange, onWebCapabilityDefaultsChange, onSaved, onModelCapabilitySaved, onPermissionSaved, onOpenConversation, webAccount = null, onWebAccountChange }: SettingsProps) {
+export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, webCapabilityDefaults, initialSection, onSectionChange, startupUpdate = null, updateReady, onClose, onLogout, onThemeChange, onAccentChange, onChatDensityChange, onWebCapabilityDefaultsChange, onSaved, onModelCapabilitySaved, onPermissionSaved, onOpenConversation, webAccount = null, onWebAccountChange }: SettingsProps) {
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => IS_WEB_MODE
@@ -1630,7 +1632,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             {selected && <><label>{t("settings.connectionName")}<input value={selected.name} readOnly /></label><label>{t("settings.modelList")}<select className="settings-select" value={model} disabled={!catalogModelIds.length} onChange={(event) => setModel(event.target.value)}>{catalogModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select></label></>}
           </section>}
         </div>
-      </section> : section === "skills" ? <SkillSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "agents" ? <AgentSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "schedules" ? <ScheduleSettings project={project} onOpenConversation={onOpenConversation} /> : section === "mcp" ? <McpSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "updates" ? (IS_WEB_MODE ? <WebVersionSettings admin={isWebAdmin} /> : <UpdateSettings initialUpdate={startupUpdate} />) : section === "audio" ? <AudioTranscriptionSettings /> : section === "video" ? <VideoUnderstandingSettings /> : section === "ocr" ? <OcrSettings /> : section === "imageGeneration" ? <ImageGenerationSettings /> : section === "videoGeneration" ? <VideoGenerationAdminSettings /> : section === "podcastGeneration" ? <PodcastGenerationSettings /> : section === "context" ? <section className="settings-page context-settings-page">
+      </section> : section === "skills" ? <SkillSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "agents" ? <AgentSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "schedules" ? <ScheduleSettings project={project} onOpenConversation={onOpenConversation} /> : section === "mcp" ? <McpSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "updates" ? (IS_WEB_MODE ? <WebVersionSettings admin={isWebAdmin} /> : <UpdateSettings initialUpdate={startupUpdate} updateReady={updateReady} />) : section === "audio" ? <AudioTranscriptionSettings /> : section === "video" ? <VideoUnderstandingSettings /> : section === "ocr" ? <OcrSettings /> : section === "imageGeneration" ? <ImageGenerationSettings /> : section === "videoGeneration" ? <VideoGenerationAdminSettings /> : section === "podcastGeneration" ? <PodcastGenerationSettings /> : section === "context" ? <section className="settings-page context-settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.context")}</h1><p>{t("settings.contextDescription")}</p></div></header>
         <form className="context-settings-form" onSubmit={saveContextSettings}>
           <label>{t("settings.autoCompactThreshold")}<input type="number" min="1" max="99" step="1" inputMode="numeric" value={autoCompactThreshold} onChange={(event) => setAutoCompactThreshold(event.target.value)} disabled={contextSettingsLoading} /><small>{t("settings.compactThresholdHint")}</small></label>

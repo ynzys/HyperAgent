@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.111] - 2026-12-08（HyperAgent Windows 桌面版）
+
+- 将已下载更新状态和完成事件监听提升到应用级，更新设置页关闭或完成事件漏收时仍能显示重启安装提示。
+
 ## [0.2.110] - 2026-12-08（HyperAgent Windows 桌面版）
 
 - Windows 桌面版测试更新版本，用于验证 `0.2.109` 的已下载更新安装流程。

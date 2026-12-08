@@ -11,7 +11,14 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
   ...await importOriginal<typeof import("@tauri-apps/api/core")>(),
   isTauri: () => nativeRuntime.enabled,
 }));
-vi.mock("../useStartupUpdateCheck", () => ({ useStartupUpdateCheck: () => undefined }));
+vi.mock("../useStartupUpdateCheck", () => ({
+  useStartupUpdateCheck: () => undefined,
+  clearUpdateInstalling: vi.fn(),
+  clearUpdateProgress: vi.fn(),
+  getPendingUpdate: vi.fn().mockResolvedValue(null),
+  installDownloaded: vi.fn().mockResolvedValue(undefined),
+  onUpdateDownloaded: vi.fn().mockResolvedValue(() => {}),
+}));
 
 const project: Project = {
   id: "project-1",

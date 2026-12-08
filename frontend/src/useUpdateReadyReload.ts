@@ -16,11 +16,13 @@ export type UpdateReadyState = {
   update: UpdateDownloadedEvent | null;
 };
 
-export function useUpdateReadyReload(): {
+export type UpdateReadyController = {
   ready: UpdateReadyState;
   refresh: () => Promise<void>;
   restart: () => Promise<void>;
-} {
+};
+
+export function useUpdateReadyReload(): UpdateReadyController {
   const [update, setUpdate] = useState<UpdateDownloadedEvent | null>(null);
 
   async function refresh() {

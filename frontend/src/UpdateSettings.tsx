@@ -21,9 +21,26 @@ import {
 } from "./useStartupUpdateCheck";
 
 import { clearUpdateInstalling, UPDATE_INSTALLING_KEY } from "./useStartupUpdateCheck";
-import { useUpdateReadyReload } from "./useUpdateReadyReload";
+import { useUpdateReadyReload, type UpdateReadyController } from "./useUpdateReadyReload";
 
-export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: UpdateCheckInfo | null }) {
+type UpdateSettingsProps = {
+  initialUpdate?: UpdateCheckInfo | null;
+  updateReady?: UpdateReadyController;
+};
+
+export function UpdateSettings(props: UpdateSettingsProps) {
+  if (props.updateReady) {
+    return <UpdateSettingsContent initialUpdate={props.initialUpdate} updateReady={props.updateReady} />;
+  }
+  return <StandaloneUpdateSettings initialUpdate={props.initialUpdate} />;
+}
+
+function StandaloneUpdateSettings({ initialUpdate }: Pick<UpdateSettingsProps, "initialUpdate">) {
+  const updateReady = useUpdateReadyReload();
+  return <UpdateSettingsContent initialUpdate={initialUpdate} updateReady={updateReady} />;
+}
+
+function UpdateSettingsContent({ initialUpdate = null, updateReady }: UpdateSettingsProps & { updateReady: UpdateReadyController }) {
   const { t } = useI18n();
   const [currentVersion, setCurrentVersion] = useState<string | null>(null);
   const [updateUrl, setUpdateUrl] = useState<string>(getStoredUpdateUrl() || "");
@@ -43,7 +60,6 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
   const [message, setMessage] = useState<string | null>(initialUpdate?.available ? t("settings.updateAvailable") : null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<UpdateDownloadProgress | null>(() => getStoredUpdateProgress());
-  const updateReady = useUpdateReadyReload();
   const autoCheckedRef = useRef(false);
   const updateUrlEditedRef = useRef(false);
 

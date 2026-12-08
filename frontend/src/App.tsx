@@ -11,6 +11,7 @@ import { subscribeRuntimeEvents } from "./runtime-events";
 import { subscribeImEvents } from "./im-events";
 import { useScheduleIndex } from "./useScheduleIndex";
 import { useStartupUpdateCheck } from "./useStartupUpdateCheck";
+import { useUpdateReadyReload } from "./useUpdateReadyReload";
 import { type ComposerSessionState } from "./Composer";
 import { ConversationWorkbench } from "./ConversationWorkbench";
 import hyperagentAppIcon from "./assets/hyperagent-app-icon.svg";
@@ -244,6 +245,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const [attachmentChoices, setAttachmentChoices] = useState<{ conversationId: string; ids: string[] } | null>(null);
   const previewOccluded = Boolean(attachmentsOpen || state.showSettings || state.pendingDeletion || pendingProjectDeletion || pendingProjectArchive || pendingProjectRemoval || scheduleDialog || activeProjectDragId || activeConversationDrag);
   const startupUpdate = useStartupUpdateCheck();
+  const updateReady = useUpdateReadyReload();
+  const [updateRestartError, setUpdateRestartError] = useState<string | null>(null);
 
   const workspace = useWorkspaceNavigation({
     state,
@@ -1651,6 +1654,17 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       workspaceRevision={state.workspaceRevision}
     />
     {previewOpen && !previewMaximized && <div className="pane-resizer preview-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizePreview")} tabIndex={0} onPointerDown={beginPaneResize("preview")} onKeyDown={handlePaneResizeKey("preview")} />}
+    {updateReady.ready.ready && !(state.showSettings && settingsSection === "updates") && <div className="app-update-ready" role="alert">
+      <div>
+        <strong>{t("settings.updateReadyRestart")}{updateReady.ready.update?.version ? ` (${updateReady.ready.update.version})` : ""}</strong>
+        <p>{t("settings.updateCloseToInstall")}</p>
+        {updateRestartError && <p className="app-update-error">{updateRestartError}</p>}
+      </div>
+      <button type="button" className="primary" onClick={() => {
+        setUpdateRestartError(null);
+        void updateReady.restart().catch((reason: Error) => setUpdateRestartError(reason.message));
+      }}>{t("settings.restartNow")}</button>
+    </div>}
     {state.notice && <div className="notice" role="alert"><span>{localizeNetworkError(state.notice, () => t("common.networkRequestFailed"), () => t("chat.noAuthorizedModelAvailable"))}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>{t("chat.dismiss")}</button></div>}
     {modelSetupPromptOpen && <div className="model-setup-prompt" role="status">
       <span>{t("settings.modelSetupRequired")}</span>
@@ -1712,6 +1726,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       chatDensity={state.chatDensity}
       webCapabilityDefaults={state.webCapabilityDefaults}
       startupUpdate={startupUpdate}
+      updateReady={updateReady}
       webAccount={webAccount}
       onWebAccountChange={onWebAccountChange}
       onLogout={IS_WEB_MODE && webAccount ? () => void logoutWebAccount() : undefined}

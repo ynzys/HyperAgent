@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 
@@ -43,6 +44,24 @@ function UpdateReadyProbe() {
 function StartupUpdateProbe() {
   useStartupUpdateCheck();
   return null;
+}
+
+function SharedUpdateSettingsProbe({ initialUpdate }: { initialUpdate: { available: boolean; version: string; currentVersion: string; body: string | null } }) {
+  const updateReady = useUpdateReadyReload();
+  return <>
+    <output>{updateReady.ready.update?.version ?? "none"}</output>
+    <UpdateSettings initialUpdate={initialUpdate} updateReady={updateReady} />
+  </>;
+}
+
+function AppOwnedUpdateProbe({ initialUpdate }: { initialUpdate: { available: boolean; version: string; currentVersion: string; body: string | null } }) {
+  const updateReady = useUpdateReadyReload();
+  const [settingsOpen, setSettingsOpen] = useState(true);
+  return <>
+    <output>{updateReady.ready.update?.version ?? "none"}</output>
+    <button type="button" onClick={() => setSettingsOpen(false)}>Close settings</button>
+    {settingsOpen && <UpdateSettings initialUpdate={initialUpdate} updateReady={updateReady} />}
+  </>;
 }
 
 describe("update ready state", () => {
@@ -130,6 +149,48 @@ describe("update ready state", () => {
     }
 
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("0.2.20"));
+  });
+
+  it("refreshes the app-owned ready state after download if the completion event is missed", async () => {
+    let pendingReads = 0;
+    nativeUpdate.invoke.mockImplementation((command: string) => {
+      if (command === "get_pending_update") {
+        pendingReads += 1;
+        return Promise.resolve(pendingReads > 2
+          ? { version: "0.2.25", body: null }
+          : null);
+      }
+      return Promise.resolve(undefined);
+    });
+
+    render(<SharedUpdateSettingsProbe
+      initialUpdate={{ available: true, version: "0.2.25", currentVersion: "0.2.24", body: null }}
+    />);
+    await waitFor(() => expect(nativeUpdate.listeners.get("update-downloaded")?.size).toBe(1));
+    fireEvent.click(await screen.findByRole("button", { name: "Install update" }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Update downloaded (0.2.25)"));
+    expect(screen.getByText("0.2.25")).toBeInTheDocument();
+    expect(nativeUpdate.invoke).toHaveBeenCalledWith("download_update", expect.anything());
+  });
+
+  it("keeps listening for download completion after the update settings page closes", async () => {
+    nativeUpdate.invoke.mockResolvedValue(null);
+    render(<AppOwnedUpdateProbe
+      initialUpdate={{ available: true, version: "0.2.26", currentVersion: "0.2.25", body: null }}
+    />);
+    await waitFor(() => expect(nativeUpdate.listeners.get("update-downloaded")?.size).toBe(1));
+    fireEvent.click(await screen.findByRole("button", { name: "Install update" }));
+    await waitFor(() => expect(nativeUpdate.invoke).toHaveBeenCalledWith("download_update", expect.anything()));
+    fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
+
+    act(() => {
+      for (const listener of nativeUpdate.listeners.get("update-downloaded") || []) {
+        listener({ payload: { version: "0.2.26", body: null } });
+      }
+    });
+
+    expect(screen.getByText("0.2.26")).toBeInTheDocument();
   });
 
   it("persists download progress while the Updates page is not mounted", async () => {

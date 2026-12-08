@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.108] - 2026-12-08（HyperAgent Windows 桌面版）
+
+- Windows 桌面主程序从 `app.exe` 改为 `hyperagent.exe`；NSIS 安装和卸载流程检查新进程名，并清理升级遗留的 `app.exe`。
+
 ## [0.2.95] - 2026-12-03（HyperAgent Android）
 
 - 修复 Android Release 在较新 Android WebView 中使用非标准 `capacitor://` scheme 导致的路由兼容问题，恢复为独立 HTTPS WebView 来源。

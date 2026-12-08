@@ -1,6 +1,6 @@
 [project]
 name = "hyperagent-runtime"
-version = "0.2.107"
+version = "0.2.108"
 description = "Local-first HyperAgent SDK and desktop runtime"
 requires-python = ">=3.11"
 dependencies = [

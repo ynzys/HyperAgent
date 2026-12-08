@@ -37,6 +37,7 @@ export const settings = {
   "settings.im": "IM channels",
   "settings.audioTranscription": "Speech recognition",
   "settings.videoUnderstanding": "Video understanding",
+  "settings.videoUnderstandingProtocolHint": "Responses mode sends sampled video frames as images. Confirm that your provider supports image input through the Responses API.",
   "settings.ocr": "PDF OCR",
   "settings.ocrDescription": "Use Qwen3.5-OCR to parse PDFs. Built-in text extraction is used when the service is unavailable.",
   "settings.imageGeneration": "Image generation",

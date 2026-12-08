@@ -650,8 +650,7 @@ class Store:
             pass
         if version < 24:
             self._migrate_audio_transcription_protocol()
-        if version < 26:
-            self._ensure_video_understanding_profiles_table()
+        self._ensure_video_understanding_profiles_table()
         self._ensure_ocr_profiles_table()
         self._ensure_image_generation_profiles_table()
         self._ensure_video_generation_profiles_table()
@@ -1383,10 +1382,17 @@ class Store:
         self.conn.execute(
             """CREATE TABLE IF NOT EXISTS video_understanding_profiles (
               id TEXT PRIMARY KEY, name TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,
-              api_key_env TEXT NOT NULL, is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+              api_key_env TEXT NOT NULL, request_protocol TEXT NOT NULL DEFAULT 'chat_completions'
+                CHECK (request_protocol IN ('chat_completions', 'responses')),
+              is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
               created_at TEXT NOT NULL, updated_at TEXT NOT NULL
             )"""
         )
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(video_understanding_profiles)")}
+        if "request_protocol" not in columns:
+            self.conn.execute(
+                "ALTER TABLE video_understanding_profiles ADD COLUMN request_protocol TEXT NOT NULL DEFAULT 'chat_completions'"
+            )
 
     def _ensure_ocr_profiles_table(self) -> None:
         self.conn.execute(
@@ -3111,6 +3117,12 @@ class Store:
     def save_video_understanding_profile(self, data: dict[str, Any]) -> dict[str, Any]:
         profile_id = data.get("id") or uid()
         name, base_url, model = (str(data.get(key, "")).strip() for key in ("name", "base_url", "model"))
+        requested_protocol = data.get("request_protocol")
+        if requested_protocol is not None and (
+            not isinstance(requested_protocol, str)
+            or requested_protocol not in {"chat_completions", "responses"}
+        ):
+            raise ValueError("Video understanding request protocol must be chat_completions or responses")
         api_key_env = self._video_key_env_for_profile(profile_id, str(data.get("api_key_env", "")).strip())
         if not name or not base_url or not model or not api_key_env:
             raise ValueError("Video understanding profile requires name, base URL, model, and API key environment variable")
@@ -3118,14 +3130,18 @@ class Store:
         with self.transaction() as conn:
             if data.get("is_active"):
                 conn.execute("UPDATE video_understanding_profiles SET is_active = 0, updated_at = ?", (timestamp,))
-            existing = conn.execute("SELECT created_at FROM video_understanding_profiles WHERE id = ?", (profile_id,)).fetchone()
+            existing = conn.execute("SELECT created_at, request_protocol FROM video_understanding_profiles WHERE id = ?", (profile_id,)).fetchone()
+            request_protocol = requested_protocol or (existing["request_protocol"] if existing else "chat_completions")
             conn.execute(
                 """INSERT INTO video_understanding_profiles
-                   (id, name, base_url, model, api_key_env, is_active, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   (id, name, base_url, model, api_key_env, request_protocol, is_active, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(id) DO UPDATE SET name=excluded.name, base_url=excluded.base_url,
-                   model=excluded.model, api_key_env=excluded.api_key_env, is_active=excluded.is_active, updated_at=excluded.updated_at""",
-                (profile_id, name, base_url.rstrip("/"), model, api_key_env, int(bool(data.get("is_active"))), existing["created_at"] if existing else timestamp, timestamp),
+                   model=excluded.model, api_key_env=excluded.api_key_env, request_protocol=excluded.request_protocol,
+                   is_active=excluded.is_active, updated_at=excluded.updated_at""",
+                (profile_id, name, base_url.rstrip("/"), model, api_key_env,
+                 request_protocol, int(bool(data.get("is_active"))),
+                 existing["created_at"] if existing else timestamp, timestamp),
             )
         self._ensure_default_profile_selection("video_understanding_profiles", ("video-qianwen-omni",))
         return self.video_understanding_profile(profile_id)

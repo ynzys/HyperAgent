@@ -515,6 +515,7 @@ class WebVideoProfileBody(BaseModel):
     api_key_env: str = Field(min_length=1, max_length=120)
     api_key: str | None = Field(default=None, min_length=1, max_length=10_000)
     clear_api_key: bool = False
+    request_protocol: Literal["chat_completions", "responses"] = "chat_completions"
     is_active: bool = False
 
 

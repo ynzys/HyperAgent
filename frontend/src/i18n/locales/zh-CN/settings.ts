@@ -124,6 +124,7 @@ export const settings = {
   "settings.videoUnderstandingName": "配置名称",
   "settings.videoUnderstandingEndpoint": "接口地址",
   "settings.videoUnderstandingModel": "模型",
+  "settings.videoUnderstandingProtocolHint": "Responses 模式会将视频抽取为多张图片发送，请确认服务商支持 Responses API 图像输入。",
   "settings.videoUnderstandingKeyEnv": "API Key 环境变量",
   "settings.videoUnderstandingApiKey": "API Key",
   "settings.videoUnderstandingApiKeyHint": "请先在千问云控制台申请 API Key，再粘贴到这里。",

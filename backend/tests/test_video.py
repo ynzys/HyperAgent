@@ -79,6 +79,63 @@ def test_video_provider_accepts_regular_json_response(monkeypatch):
     assert video._request_video_completion("https://video.example/chat/completions", "secret", {}) == ("json result", None)
 
 
+def test_responses_api_extracts_text_and_usage_from_stream(monkeypatch):
+    response = _StreamResponse(
+        content_type="text/event-stream",
+        lines=[
+            'data: {"type":"response.output_text.delta","delta":"frame summary"}',
+            'data: {"type":"response.completed","response":{"usage":{"input_tokens":900,"output_tokens":100}}}',
+            "data: [DONE]",
+        ],
+    )
+    monkeypatch.setattr(video.httpx, "stream", lambda *_args, **_kwargs: response)
+
+    result = video._request_video_completion(
+        "https://video.example/responses", "secret", {}, request_protocol="responses",
+    )
+
+    assert result == ("frame summary", (900, 100))
+
+
+def test_responses_api_accepts_non_streaming_output_text(monkeypatch):
+    response = _StreamResponse(
+        content_type="application/json",
+        payload={"output_text": "A person enters the room.", "usage": {"input_tokens": 120, "output_tokens": 15}},
+    )
+    monkeypatch.setattr(video.httpx, "stream", lambda *_args, **_kwargs: response)
+
+    assert video._request_video_completion(
+        "https://video.example/responses", "secret", {}, request_protocol="responses",
+    ) == ("A person enters the room.", (120, 15))
+
+
+def test_understand_video_builds_responses_image_input(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(video, "extract_video_frames", lambda *_args, **_kwargs: [b"jpeg-frame"])
+
+    def request(endpoint, _api_key, payload, *, request_protocol):
+        captured["endpoint"] = endpoint
+        captured["payload"] = payload
+        captured["request_protocol"] = request_protocol
+        return "summary", (12, 3)
+
+    monkeypatch.setattr(video, "_request_video_completion", request)
+
+    result = video.understand_video(
+        base_url="https://video.example/v1/chat/completions", model="vision-model", api_key="secret",
+        request_protocol="responses", filename="clip.mp4", content=b"video", prompt="Summarize it",
+    )
+
+    assert captured["endpoint"] == "https://video.example/v1/responses"
+    assert captured["payload"]["input"][0]["content"][0] == {"type": "input_text", "text": "Summarize it"}
+    image = captured["payload"]["input"][0]["content"][1]
+    assert image["type"] == "input_image"
+    assert image["image_url"].startswith("data:image/jpeg;base64,")
+    assert captured["request_protocol"] == "responses"
+    assert result["text"] == "summary"
+    assert (result["input_tokens"], result["output_tokens"]) == (12, 3)
+
+
 def test_video_provider_reports_error_status_and_invalid_sse(monkeypatch):
     error = _StreamResponse(content_type="application/json", payload={"error": {"code": "quota_exceeded"}}, status_code=429)
     monkeypatch.setattr(video.httpx, "stream", lambda *_args, **_kwargs: error)

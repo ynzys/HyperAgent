@@ -7,7 +7,7 @@ import { writeClipboardText } from "./clipboard";
 
 const EMPTY_PROFILE: VideoUnderstandingProfileInput = {
   name: "", base_url: "https://maas.qianwenaiapi.com/compatible-mode/v1", model: "qwen3.8-omni-flash",
-  api_key_env: "HYPERAGENT_QIANWEN_VIDEO_API_KEY", is_active: false,
+  api_key_env: "HYPERAGENT_QIANWEN_VIDEO_API_KEY", request_protocol: "chat_completions", is_active: false,
 };
 const PROVIDED_PROFILE_IDS = new Set(["video-qianwen-omni"]);
 function apiKeyMask(length?: number) { return "*".repeat(Math.max(length || 8, 1)); }
@@ -28,7 +28,7 @@ export function VideoUnderstandingSettings() {
 
   function applyProfile(profile: VideoUnderstandingProfile) {
     setSelectedId(profile.id);
-    setDraft({ id: profile.id, name: profile.name, base_url: profile.base_url, model: profile.model, api_key_env: profile.api_key_env, is_active: profile.is_active });
+    setDraft({ id: profile.id, name: profile.name, base_url: profile.base_url, model: profile.model, api_key_env: profile.api_key_env, request_protocol: profile.request_protocol || "chat_completions", is_active: profile.is_active });
     setApiKey(profile.api_key_configured ? apiKeyMask(profile.api_key_length) : "");
     setApiKeyMasked(profile.api_key_configured);
     setApiKeyVisible(false);
@@ -72,6 +72,8 @@ export function VideoUnderstandingSettings() {
         <label>{t("settings.videoUnderstandingName")}<input required value={draft.name} readOnly /></label>
         <label>{t("settings.videoUnderstandingEndpoint")}<input required type="url" value={draft.base_url} readOnly /></label>
         <label>{t("settings.videoUnderstandingModel")}<input required value={draft.model} readOnly /></label>
+        <label>{t("settings.requestProtocol")}<select className="settings-select" value={draft.request_protocol || "chat_completions"} disabled={saving} onChange={(event) => updateDraft("request_protocol", event.target.value as "chat_completions" | "responses")}><option value="chat_completions">{t("settings.chatCompletions")}</option><option value="responses">{t("settings.responses")}</option></select></label>
+        <p className="secret-note">{t("settings.videoUnderstandingProtocolHint")}</p>
         <label>{t("settings.videoUnderstandingKeyEnv")}<input required value={draft.api_key_env} readOnly /></label>
         <label><span className="profile-field-label"><span>{t("settings.videoUnderstandingApiKey")}</span>{!IS_WEB_MODE && <button type="button" className="settings-inline-link" onClick={() => void api.openExternalUrl("https://platform.qianwenai.com/home/api-keys").catch((reason) => setError((reason as Error).message))}>{t("settings.applyApiKey")}</button>}</span><div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); }} placeholder={keyConfigured ? t("settings.enterReplacementKey") : t("settings.pasteApiKey")} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
         <p className="secret-note">{t("settings.videoUnderstandingApiKeyHint")}</p>

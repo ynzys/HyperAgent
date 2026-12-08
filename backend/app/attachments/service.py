@@ -660,6 +660,7 @@ class AttachmentService:
                 )
             result = understand_video(
                 base_url=str(profile.get("base_url") or ""), model=model, api_key=api_key,
+                request_protocol=str(profile.get("request_protocol") or "chat_completions"),
                 filename=filename, content=content, prompt=prompt,
                 start_seconds=start_seconds, end_seconds=end_seconds, max_frames=max_frames,
                 audio_transcript=str(audio_result.get("text") or "") if audio_result.get("ok") else "",
@@ -818,6 +819,7 @@ class AttachmentService:
         fingerprint = hashlib.sha256(
             (
                 f"{profile.get('id', '')}\n{profile.get('base_url', '')}\n{model}\n"
+                f"{profile.get('request_protocol', 'chat_completions')}\n"
                 f"{start_seconds:.3f}\n{end_seconds}\n{max_frames}\n{prompt}\n{audio_fingerprint}"
             ).encode("utf-8")
         ).hexdigest()[:20]

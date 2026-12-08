@@ -224,6 +224,7 @@ export type VideoUnderstandingProfile = {
   base_url: string;
   model: string;
   api_key_env: string;
+  request_protocol?: "chat_completions" | "responses";
   is_active: boolean;
   api_key_configured: boolean;
   api_key_length: number;
@@ -236,6 +237,7 @@ export type VideoUnderstandingProfileInput = {
   base_url: string;
   model: string;
   api_key_env: string;
+  request_protocol?: "chat_completions" | "responses";
   api_key?: string;
   clear_api_key?: boolean;
   is_active?: boolean;

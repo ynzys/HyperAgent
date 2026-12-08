@@ -41,6 +41,20 @@ describe("Web attachment API key controls", () => {
     expect(container.querySelector(".profile-list")?.textContent).not.toContain("SiliconFlow");
   });
 
+  it("saves the selected video-understanding request protocol", async () => {
+    vi.spyOn(api, "videoUnderstandingProfiles").mockResolvedValue([videoProfile]);
+    const saveProfile = vi.spyOn(api, "saveVideoUnderstandingProfile").mockResolvedValue({
+      ...videoProfile, request_protocol: "responses",
+    });
+    render(<VideoUnderstandingSettings />);
+    const protocol = await screen.findByLabelText("Request protocol");
+
+    fireEvent.change(protocol, { target: { value: "responses" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({ request_protocol: "responses" })));
+  });
+
   it.each([
     {
       name: "audio transcription",

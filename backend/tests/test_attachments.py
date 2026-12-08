@@ -608,7 +608,7 @@ def test_audio_and_video_profiles_get_isolated_api_key_environment_names(tmp_pat
 
     first_video = store.save_video_understanding_profile({
         "name": "First video", "base_url": "https://video.example/v1", "model": "video-a",
-        "api_key_env": "HYPERAGENT_QIANWEN_VIDEO_API_KEY",
+        "api_key_env": "HYPERAGENT_QIANWEN_VIDEO_API_KEY", "request_protocol": "responses",
     })
     second_video = store.save_video_understanding_profile({
         "name": "Second video", "base_url": "https://video.example/v1", "model": "video-b",
@@ -617,6 +617,8 @@ def test_audio_and_video_profiles_get_isolated_api_key_environment_names(tmp_pat
     assert first_video["api_key_env"] != second_video["api_key_env"]
     assert first_video["api_key_env"].startswith("HYPERAGENT_VIDEO_PROFILE_")
     assert second_video["api_key_env"].startswith("HYPERAGENT_VIDEO_PROFILE_")
+    assert first_video["request_protocol"] == "responses"
+    assert second_video["request_protocol"] == "chat_completions"
 
 
 def test_legacy_duplicate_attachment_key_names_are_split(tmp_path: Path):

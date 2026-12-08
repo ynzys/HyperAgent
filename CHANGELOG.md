@@ -6,6 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.109] - 2026-12-08（HyperAgent Windows 桌面版）
+
+- 修复已下载的更新再次点击“安装更新”时重复下载的问题，检测到待安装包后直接启动安装并重启。
+- 将可用更新版本提示改为“发现新版本”，区分版本可用与下载完成状态。
+
 ## [0.2.108] - 2026-12-08（HyperAgent Windows 桌面版）
 
 - Windows 桌面主程序从 `app.exe` 改为 `hyperagent.exe`；NSIS 安装和卸载流程检查新进程名，并清理升级遗留的 `app.exe`。

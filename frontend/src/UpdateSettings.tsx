@@ -11,6 +11,7 @@ import {
   DEFAULT_UPDATE_URL,
   getStoredUpdateProgress,
   getConfiguredUpdateUrl,
+  getPendingUpdate,
   getStoredUpdateUrl,
   onUpdateDownloadProgress,
   setConfiguredUpdateUrl,
@@ -163,6 +164,11 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
     setError(null);
     setProgress(null);
     try {
+      const pendingUpdate = await getPendingUpdate();
+      if (pendingUpdate) {
+        await updateReady.restart();
+        return;
+      }
       try {
         window.localStorage.setItem(UPDATE_INSTALLING_KEY, "1");
       } catch {

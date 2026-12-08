@@ -254,7 +254,7 @@ export const settings = {
   "settings.checkingUpdates": "Checking for updates...",
   "settings.updateAvailable": "An update is available.",
   "settings.upToDate": "{productName} is up to date.",
-  "settings.updateVersion": "Version {version} is ready to install.",
+  "settings.updateVersion": "Version {version} is available.",
   "settings.updateDetails": "Details",
   "settings.installUpdate": "Install update",
   "settings.installingUpdate": "Installing update...",

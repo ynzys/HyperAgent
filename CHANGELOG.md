@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.110] - 2026-12-08（HyperAgent Windows 桌面版）
+
+- Windows 桌面版测试更新版本，用于验证 `0.2.109` 的已下载更新安装流程。
+
 ## [0.2.109] - 2026-12-08（HyperAgent Windows 桌面版）
 
 - 修复已下载的更新再次点击“安装更新”时重复下载的问题，检测到待安装包后直接启动安装并重启。

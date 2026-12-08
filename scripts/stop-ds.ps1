@@ -51,9 +51,9 @@ if ($uvicornProcs) {
     Write-Host "  后端未在运行" -ForegroundColor DarkGray
 }
 
-# 2. 停止 Tauri app.exe + tauri dev 进程链
+# 2. 停止 Tauri hyperagent.exe + tauri dev 进程链
 Write-Host "[2/3] 停止 Tauri App..." -ForegroundColor Yellow
-$tauriProcs = Get-Process -Name "app" -ErrorAction SilentlyContinue |
+$tauriProcs = Get-Process -Name "hyperagent" -ErrorAction SilentlyContinue |
     Where-Object { Test-CurrentRepoApp $_ }
 if ($tauriProcs) {
     $tauriProcs | ForEach-Object {
@@ -61,7 +61,7 @@ if ($tauriProcs) {
         Stop-Process -Id $_.Id -Force
     }
     Start-Sleep -Milliseconds 500
-    $remainingApp = Get-Process -Name "app" -ErrorAction SilentlyContinue |
+    $remainingApp = Get-Process -Name "hyperagent" -ErrorAction SilentlyContinue |
         Where-Object { Test-CurrentRepoApp $_ }
     if ($remainingApp) {
         Write-Host "  Tauri App 仍有进程残留" -ForegroundColor Red

@@ -17,7 +17,7 @@ const viteSmokePathKey = `VITE_${technicalPrefix}_SMOKE_PROJECT_PATH`;
 const dataDirEnv = `${technicalPrefix}_DATA_DIR`;
 const logDirEnv = `${technicalPrefix}_LOG_DIR`;
 const runtimePortEnv = `${technicalPrefix}_RUNTIME_PORT`;
-const appExecutable = process.env[`${technicalPrefix}_TAURI_APP_EXECUTABLE`] || path.join(frontendDir, "src-tauri", "target", "debug", "app.exe");
+const appExecutable = process.env[`${technicalPrefix}_TAURI_APP_EXECUTABLE`] || path.join(frontendDir, "src-tauri", "target", "debug", "hyperagent.exe");
 
 function reservePort() {
   return new Promise((resolve, reject) => {

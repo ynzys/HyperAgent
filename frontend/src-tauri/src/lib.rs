@@ -685,7 +685,7 @@ fn get_pending_update(
 fn prepare_for_update_exit(app: &AppHandle) {
     stop_runtime_sidecar(app);
 
-    // The Windows installer replaces app.exe after this process exits. Give the
+    // The Windows installer replaces hyperagent.exe after this process exits. Give the
     // sidecar and Tauri child processes a bounded window to release inherited
     // handles before the updater invokes the installer.
     #[cfg(target_os = "windows")]

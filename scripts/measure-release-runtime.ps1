@@ -1,5 +1,5 @@
 param(
-    [string]$Executable = "frontend\src-tauri\target\x86_64-pc-windows-msvc\release\app.exe",
+    [string]$Executable = "frontend\src-tauri\target\x86_64-pc-windows-msvc\release\hyperagent.exe",
     [string]$RuntimeExecutable = "",
     [string]$DataRoot = "",
     [int]$Port = 8867,
@@ -17,7 +17,7 @@ $healthEndpoint = if ($HealthUrl) { $HealthUrl } else { "http://127.0.0.1:$Port/
 $runtimeName = [IO.Path]::GetFileNameWithoutExtension($executablePath)
 $runtimeProcessName = if ($directRuntime) { $runtimeName } else { "hyperagent-runtime" }
 $existing = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
-    ($directRuntime -and $_.ProcessName -eq $runtimeName) -or (-not $directRuntime -and $_.ProcessName -eq "app" -and $_.Path -eq $executablePath)
+    ($directRuntime -and $_.ProcessName -eq $runtimeName) -or (-not $directRuntime -and $_.ProcessName -eq $runtimeName -and $_.Path -eq $executablePath)
 })
 if ($existing.Count -gt 0) {
     throw "HyperAgent release processes are already running; stop them before measuring."
@@ -126,7 +126,7 @@ $runtimeChildren = Get-Process -ErrorAction SilentlyContinue | Where-Object {
 $runtimeChildren | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 $remaining = Get-Process -ErrorAction SilentlyContinue | Where-Object {
-    ($directRuntime -and $_.ProcessName -eq $runtimeName) -or (-not $directRuntime -and $_.ProcessName -eq "app" -and $_.Path -eq $executablePath)
+    ($directRuntime -and $_.ProcessName -eq $runtimeName) -or (-not $directRuntime -and $_.ProcessName -eq $runtimeName -and $_.Path -eq $executablePath)
 }
 $observation.process_cleanup_verified = @($remaining).Count -eq 0
 

@@ -28,6 +28,16 @@ type UpdateSettingsProps = {
   updateReady?: UpdateReadyController;
 };
 
+function updateErrorMessage(reason: unknown, fallback: string): string {
+  if (reason instanceof Error && reason.message.trim()) return reason.message;
+  if (typeof reason === "string" && reason.trim()) return reason;
+  if (typeof reason === "object" && reason !== null && "message" in reason
+    && typeof reason.message === "string" && reason.message.trim()) {
+    return reason.message;
+  }
+  return fallback;
+}
+
 export function UpdateSettings(props: UpdateSettingsProps) {
   if (props.updateReady) {
     return <UpdateSettingsContent initialUpdate={props.initialUpdate} updateReady={props.updateReady} />;
@@ -165,7 +175,7 @@ function UpdateSettingsContent({ initialUpdate = null, updateReady }: UpdateSett
       setUpdate(nextUpdate);
       setMessage(nextUpdate?.available ? t("settings.updateAvailable") : t("settings.upToDate"));
     } catch (reason) {
-      setError((reason as Error).message);
+      setError(updateErrorMessage(reason, t("settings.updateFailed")));
     } finally {
       setChecking(false);
     }
@@ -193,12 +203,9 @@ function UpdateSettingsContent({ initialUpdate = null, updateReady }: UpdateSett
       await downloadUpdate(updateUrl);
       await updateReady.refresh();
     } catch (reason) {
-      try {
-        window.localStorage.removeItem(UPDATE_INSTALLING_KEY);
-      } catch {
-        // Storage is best-effort.
-      }
-      setError((reason as Error).message);
+      clearUpdateInstalling();
+      clearUpdateProgress();
+      setError(updateErrorMessage(reason, t("settings.updateFailed")));
       setInstalling(false);
     }
   }

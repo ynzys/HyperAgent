@@ -556,7 +556,7 @@ fn pending_update_files(app: &AppHandle) -> Result<PendingUpdateFiles, String> {
     let directory = app
         .path()
         .app_data_dir()
-        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("Unable to resolve the application data directory for updates: {error}"))?
         .join("updates");
     Ok(PendingUpdateFiles {
         archive: directory.join("pending-update.bin"),
@@ -613,7 +613,9 @@ fn stage_pending_update(
         .archive
         .parent()
         .ok_or_else(|| "Unable to resolve update storage directory".to_string())?;
-    fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    fs::create_dir_all(directory).map_err(|error| {
+        format!("Unable to create update storage directory {}: {error}", directory.display())
+    })?;
     let metadata = PendingUpdateMetadata {
         version,
         url,
@@ -621,9 +623,13 @@ fn stage_pending_update(
         bytes: bytes.len() as u64,
         sha256: sha256_hex(bytes),
     };
-    write_atomic(&files.archive, bytes)?;
+    write_atomic(&files.archive, bytes).map_err(|error| {
+        format!("Unable to save the downloaded update to {}: {error}", files.archive.display())
+    })?;
     let serialized = serde_json::to_vec_pretty(&metadata).map_err(|error| error.to_string())?;
-    write_atomic(&files.metadata, &serialized)?;
+    write_atomic(&files.metadata, &serialized).map_err(|error| {
+        format!("Unable to save update metadata to {}: {error}", files.metadata.display())
+    })?;
     Ok(())
 }
 

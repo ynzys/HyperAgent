@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "HyperAgent",
-  "version": "0.2.112",
+  "version": "0.2.113",
   "identifier": "com.hyperagent.desktop",
   "build": {
     "frontendDist": "../dist",
@@ -28,7 +28,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY1REM0REVFNjNDNzE5RTEKUldUaEdjZGo3azNjWlVEL2s1Smk2Rnc0UU9WL3VNRE5MeW5QNWVha3Y1Witsd3pxUlFJUFc0UW8K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNBMjg1RkNBMEZBMjgwOUYKUldTZmdLSVB5bDhvT3RtbW54aFN4TmxFT1VxS2ZiVnRna0RtOTQvK0Nkc0VwYmUxTWk3cWxkcDEK",
       "endpoints": [
         "https://hdupdate.myseek.fun/hyperagent/latest.json"
       ]

@@ -174,6 +174,24 @@ describe("update ready state", () => {
     expect(nativeUpdate.invoke).toHaveBeenCalledWith("download_update", expect.anything());
   });
 
+  it("shows Tauri string errors when the downloaded update cannot be staged", async () => {
+    const storageError = "Unable to create update storage directory C:\\Users\\test\\AppData\\Roaming\\com.hyperagent.desktop\\updates: Access denied";
+    nativeUpdate.invoke.mockImplementation((command: string) => {
+      if (command === "get_pending_update") return Promise.resolve(null);
+      if (command === "download_update") return Promise.reject(storageError);
+      return Promise.resolve(undefined);
+    });
+    render(<UpdateSettings
+      initialUpdate={{ available: true, version: "0.2.27", currentVersion: "0.2.26", body: null }}
+    />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Install update" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(storageError);
+    expect(window.localStorage.getItem("hyperagent.updateInstalling")).toBeNull();
+    expect(window.localStorage.getItem("hyperagent.updateProgress")).toBeNull();
+  });
+
   it("keeps listening for download completion after the update settings page closes", async () => {
     nativeUpdate.invoke.mockResolvedValue(null);
     render(<AppOwnedUpdateProbe

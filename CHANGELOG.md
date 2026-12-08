@@ -6,6 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.113] - 2026-12-08（HyperAgent Windows 桌面版）
+
+- 修正 updater 内置公钥与 Windows 更新包签名公钥不一致的问题，恢复应用内更新验签与暂存。
+- 更新失败时展示 Tauri 原始字符串错误，并在暂存失败时报告具体目标路径。
+
 ## [0.2.112] - 2026-12-08（HyperAgent Windows 桌面版测试更新）
 
 - 仅递增 Windows 版本号，供 `0.2.111` 验证应用内更新下载完成提示与重启安装流程。

@@ -261,6 +261,7 @@ export const settings = {
   "settings.downloadingUpdate": "Downloading update... {percent}%",
   "settings.updateReadyRestart": "Update downloaded",
   "settings.updateCloseToInstall": "Closing the app will install the update automatically.",
+  "settings.updateFailed": "The update could not be downloaded or staged. Check the error details and try again.",
   "settings.restartNow": "Restart to finish",
   "settings.localPreferences": "LOCAL PREFERENCES",
   "settings.runtime": "RUNTIME",

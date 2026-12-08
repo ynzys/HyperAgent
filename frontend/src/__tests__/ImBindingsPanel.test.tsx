@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, type ImBinding, type ImDiscoveredEndpoint, type ImEndpoint } from "../api";
+import { api, type ImBinding, type ImDiscoveredEndpoint, type ImEndpoint, type Run } from "../api";
 import { ImBindingsPanel } from "../ImBindingsPanel";
 import { I18nProvider } from "../i18n";
 import { LOCALE_STORAGE_KEY } from "../i18n/locale-resolver";
@@ -59,6 +59,14 @@ beforeEach(() => window.localStorage.setItem(LOCALE_STORAGE_KEY, "en-US"));
 afterEach(() => { vi.restoreAllMocks(); window.localStorage.clear(); });
 
 describe("ImBindingsPanel", () => {
+  it("blocks binding while the current Run is active", () => {
+    renderPanel([], true, { id: "run-active", status: "waiting_approval" } as Run);
+
+    expect(screen.queryByRole("button", { name: "Bind IM endpoint" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send and bind recipient" })).not.toBeInTheDocument();
+    expect(screen.getByText("Wait for the current Run to finish before binding IM.")).toBeInTheDocument();
+  });
+
   it("lists discovered unbound endpoints and binds the selected endpoint", async () => {
     const room = endpoint("room-1", "Product room");
     vi.spyOn(api, "imEndpoints").mockResolvedValue({ endpoints: [discovered(room)] });

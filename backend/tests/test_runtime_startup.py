@@ -2,10 +2,35 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from app.product import env_name
+
+
+def test_default_model_sdk_prewarm_initializes_its_cached_tls_context(monkeypatch):
+    from app import main
+
+    profile = SimpleNamespace(
+        provider=main.ModelProvider.OPENAI_COMPATIBLE,
+        request_protocol=main.RequestProtocol.RESPONSES,
+    )
+    monkeypatch.setattr(main.store, "default_profile", lambda: profile)
+    cached_ssl_context = Mock()
+    modules = {
+        "langchain_openai.chat_models._client_utils": SimpleNamespace(
+            _cached_ssl_context=cached_ssl_context,
+        ),
+    }
+    monkeypatch.setattr(main, "import_module", lambda name: modules.get(name, SimpleNamespace()))
+    monkeypatch.setenv("SSL_CERT_FILE", "C:/certs/custom.pem")
+    monkeypatch.setenv("SSL_CERT_DIR", "C:/certs/custom-dir")
+
+    main._prewarm_default_model_sdk()
+
+    cached_ssl_context.assert_called_once_with("C:/certs/custom.pem", "C:/certs/custom-dir")
 
 
 @pytest.mark.parametrize(

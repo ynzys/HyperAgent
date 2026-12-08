@@ -12,7 +12,7 @@ from app.im.approval_interactions import ApprovalInteractionRegistry, approval_c
 from app.im.gateway import ConversationIngress, ImGateway, ProactiveBindPendingError
 from app.im.delivery_errors import ImDeliveryError
 from app.models import ApprovalDecision, RunStatus
-from app.service import _run_input_prompt
+from app.service import RuntimeService, _run_input_prompt
 from app.store import Store
 
 
@@ -423,6 +423,51 @@ def test_desktop_run_without_im_bindings_does_not_start_an_im_event_relay(tmp_pa
             assert service.event_subscriptions == 0
             assert gateway._relay_tasks == {}
         finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_binding_is_rejected_while_a_run_is_active(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        store, conversation_id = create_conversation(tmp_path)
+        service = RuntimeService(store)
+        endpoint_item = endpoint("late-bind")
+        registry = BindingRegistry(ImStatusHub())
+        gateway = ImGateway(registry, store, service, FakeImTransport())
+        try:
+            _message, run = store.begin_run(conversation_id, "in progress", {})
+            store.mark_run(run.id, RunStatus.RUNNING)
+
+            with pytest.raises(ValueError, match="active Run"):
+                await gateway.bind_endpoint(endpoint_item, conversation_id)
+
+            assert await registry.binding_for_endpoint(endpoint_item.key) is None
+        finally:
+            await service.shutdown()
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_proactive_binding_is_rejected_before_sending_during_an_active_run(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        store, conversation_id = create_conversation(tmp_path)
+        service = RuntimeService(store)
+        endpoint_item = endpoint("late-proactive-bind")
+        transport = FakeImTransport()
+        gateway = ImGateway(BindingRegistry(ImStatusHub()), store, service, transport)
+        try:
+            _message, run = store.begin_run(conversation_id, "in progress", {})
+            store.mark_run(run.id, RunStatus.RUNNING)
+
+            with pytest.raises(ValueError, match="active Run"):
+                await gateway.proactive_bind(endpoint_item, conversation_id, "hello")
+
+            assert transport.deliveries == []
+            assert await gateway.registry.binding_for_endpoint(endpoint_item.key) is None
+        finally:
+            await service.shutdown()
             store.close()
 
     asyncio.run(scenario())

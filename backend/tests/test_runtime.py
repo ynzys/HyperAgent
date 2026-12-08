@@ -1058,6 +1058,52 @@ def test_assistant_response_filter_never_leaks_a_split_closing_marker():
     assert visible == "Visible"
 
 
+def test_assistant_response_filter_releases_plain_text_immediately():
+    response_filter = runtime.AssistantResponseFilter()
+
+    parts = response_filter.feed(AIMessageChunk(content="Hello"))
+
+    assert [(part.kind, part.text) for part in parts] == [("visible", "Hello")]
+
+
+def test_assistant_response_filter_handles_thinking_tags_at_every_chunk_boundary():
+    content = "Before <thinking data='x'>private reasoning</thinking> after <think>more</think>!"
+    expected = [
+        ("visible", "Before "),
+        ("reasoning", "private reasoning"),
+        ("visible", " after "),
+        ("reasoning", "more"),
+        ("visible", "!"),
+    ]
+
+    for boundary in range(len(content) + 1):
+        response_filter = runtime.AssistantResponseFilter()
+        parts = response_filter.feed(AIMessageChunk(content=content[:boundary]))
+        parts.extend(response_filter.feed(AIMessageChunk(content=content[boundary:])))
+        parts.extend(response_filter.finish())
+        normalized = []
+        for part in parts:
+            if normalized and normalized[-1][0] == part.kind:
+                normalized[-1] = (part.kind, normalized[-1][1] + part.text)
+            else:
+                normalized.append((part.kind, part.text))
+
+        assert normalized == expected, boundary
+
+    response_filter = runtime.AssistantResponseFilter()
+    parts = []
+    for character in content:
+        parts.extend(response_filter.feed(AIMessageChunk(content=character)))
+    parts.extend(response_filter.finish())
+    normalized = []
+    for part in parts:
+        if normalized and normalized[-1][0] == part.kind:
+            normalized[-1] = (part.kind, normalized[-1][1] + part.text)
+        else:
+            normalized.append((part.kind, part.text))
+    assert normalized == expected
+
+
 def test_assistant_response_filter_reads_provider_reasoning_fields():
     response_filter = runtime.AssistantResponseFilter()
 
@@ -1140,7 +1186,7 @@ def test_assistant_response_filter_flushes_visible_tail_at_tool_call_boundary():
     response_filter = runtime.AssistantResponseFilter()
 
     visible = response_filter.feed(AIMessageChunk(content="The previous sentence is complete."))
-    assert "".join(part.text for part in visible if part.kind == "visible") != "The previous sentence is complete."
+    assert "".join(part.text for part in visible if part.kind == "visible") == "The previous sentence is complete."
 
     visible.extend(response_filter.feed(AIMessageChunk(content="", tool_call_chunks=[{"name": "grep", "args": "{}"}])))
 

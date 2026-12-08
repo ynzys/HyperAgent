@@ -54,7 +54,7 @@ For the Windows desktop development path, the repository also provides one-comma
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\start-ds.ps1
-powershell -ExecutionPolicy Bypass -File scripts\stop-all.ps1
+powershell -ExecutionPolicy Bypass -File scripts\stop-ds.ps1
 ```
 
 `start-ds.ps1` starts the Runtime, Vite, and the Tauri shell, waits on `/health`, and prints the data and log directories. It only builds the Runtime sidecar when the binary is missing, so normal development startup does not run the multi-minute PyInstaller build. When backend changes need to be packaged into the sidecar, run `powershell -ExecutionPolicy Bypass -File scripts\start-ds.ps1 -RebuildSidecar`. Development launchers always use `%USERPROFILE%\.hyperagent-dev` and `%USERPROFILE%\.hyperagent-dev\logs`; installed releases continue to use `%USERPROFILE%\.hyperagent`. This separation prevents development migrations from changing the installed profile.

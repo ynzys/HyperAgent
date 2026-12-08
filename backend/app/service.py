@@ -502,6 +502,13 @@ class RuntimeService:
     def _lifecycle_lock(self, conversation_id: str) -> asyncio.Lock:
         return self._lifecycle_locks.setdefault(conversation_id, asyncio.Lock())
 
+    @asynccontextmanager
+    async def conversation_lifecycle_guard(self, conversation_id: str):
+        """Serialize external conversation lifecycle changes with Run startup."""
+
+        async with self._lifecycle_lock(conversation_id):
+            yield
+
     def _discard_conversation_locks(self, conversation_id: str) -> None:
         """Drop idle per-conversation locks after its persistent state is gone."""
 

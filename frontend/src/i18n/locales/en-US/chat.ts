@@ -79,6 +79,7 @@ export const chat = {
   "chat.imEndpointBoundTo": "Bound to “{name}”",
   "chat.imAlreadyBound": "Already bound",
   "chat.imBinding": "Binding…",
+  "chat.imBindingWaitForRun": "Wait for the current Run to finish before binding IM.",
   "chat.imBind": "Bind",
   "chat.imRetryJoin": "Retry join notice",
   "chat.imJoinDeliveryFailed": "Join notice or context delivery failed: {error}",

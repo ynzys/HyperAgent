@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 一键停止：后端 + Tauri App + 前端（macOS/Linux）
-# 与 scripts/stop-all.ps1 等价的 shell 版本
+# macOS/Linux shell 版本；Windows 桌面开发使用 scripts/stop-ds.ps1
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

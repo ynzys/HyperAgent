@@ -79,6 +79,7 @@ export const chat = {
   "chat.imEndpointBoundTo": "已绑定到「{name}」",
   "chat.imAlreadyBound": "已绑定",
   "chat.imBinding": "绑定中…",
+  "chat.imBindingWaitForRun": "当前运行结束后才能绑定 IM。",
   "chat.imBind": "绑定",
   "chat.imRetryJoin": "重试加入通知",
   "chat.imJoinDeliveryFailed": "加入通知或摘要投递失败：{error}",

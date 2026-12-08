@@ -29,7 +29,7 @@ Windows 发行物需要完成代码签名。由于本阶段暂不购买 Apple De
 - `frontend/src-tauri/tauri.conf.json` 中 `bundle.active` 为 `false`；
 - `beforeDevCommand` 使用 Windows PowerShell 和 `Get-NetTCPConnection`，不能作为 macOS 启动方案；
 - Python FastAPI Runtime 没有打包为 Tauri sidecar；
-- `scripts/start-ds.ps1` 和 `scripts/stop-all.ps1` 仅是 Windows 开发辅助脚本；
+- `scripts/start-ds.ps1` 和 `scripts/stop-ds.ps1` 仅是 Windows 开发辅助脚本；
 - 没有 Windows/macOS 的构建矩阵和发行物 smoke 流程；
 - README 仍明确说明 Python sidecar、安装包、签名和自动更新尚未实现；
 - 当前存在未提交的 M4/MCP 相关改动，不能从 dirty workspace 生成发行物；

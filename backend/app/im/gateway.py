@@ -9,6 +9,7 @@ import logging
 import re
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from typing import Any, Protocol
 
 from ..resource_limits import join_thread
@@ -221,70 +222,95 @@ class ImGateway:
     def join_error(self, endpoint_key: str) -> str | None:
         return self._join_errors.get(endpoint_key)
 
+    @asynccontextmanager
+    async def _conversation_lifecycle_guard(self, conversation_id: str):
+        guard = getattr(self.service, "conversation_lifecycle_guard", None)
+        if guard is None:
+            yield
+            return
+        async with guard(conversation_id):
+            yield
+
     async def bind_endpoint(self, endpoint: ImEndpoint, conversation_id: str) -> dict[str, Any]:
         """Bind an endpoint and deliver its join notice and marked context snapshot first."""
 
-        async with self._binding_locks.hold(endpoint.key):
-            binding = await self.registry.bind(endpoint, conversation_id)
-            if binding.state == "active":
+        async with self._conversation_lifecycle_guard(conversation_id):
+            async with self._binding_locks.hold(endpoint.key):
+                existing = await self.registry.binding_for_endpoint(endpoint.key)
+                if existing is not None and existing.conversation_id == conversation_id and existing.state == "active":
+                    return {
+                        "snapshot": await self.registry.snapshot(conversation_id),
+                        "join_status": "already_active",
+                        "error": self.join_error(endpoint.key),
+                    }
+                active_run = await join_thread(self.store.active_run_for_conversation, conversation_id)
+                if active_run is not None:
+                    raise ValueError("Wait for the active Run to finish before binding an IM endpoint")
+
+                binding = await self.registry.bind(endpoint, conversation_id)
+                if binding.state == "active":
+                    return {
+                        "snapshot": await self.registry.snapshot(conversation_id),
+                        "join_status": "already_active",
+                        "error": self.join_error(endpoint.key),
+                    }
+
+                status, error = await self._send_join_context(binding, allow_joining=True)
+                activated = await self.registry.activate(endpoint.key, binding.generation)
+                if not activated and status != "skipped_unbound":
+                    status, error = "skipped_unbound", None
+                if status == "failed" and error:
+                    self._join_errors[endpoint.key] = error
+                else:
+                    self._join_errors.pop(endpoint.key, None)
                 return {
                     "snapshot": await self.registry.snapshot(conversation_id),
-                    "join_status": "already_active",
-                    "error": self.join_error(endpoint.key),
+                    "join_status": status,
+                    "error": error,
                 }
-
-            status, error = await self._send_join_context(binding, allow_joining=True)
-            activated = await self.registry.activate(endpoint.key, binding.generation)
-            if not activated and status != "skipped_unbound":
-                status, error = "skipped_unbound", None
-            if status == "failed" and error:
-                self._join_errors[endpoint.key] = error
-            else:
-                self._join_errors.pop(endpoint.key, None)
-            return {
-                "snapshot": await self.registry.snapshot(conversation_id),
-                "join_status": status,
-                "error": error,
-            }
 
     async def proactive_bind(
         self, endpoint: ImEndpoint, conversation_id: str, text: str,
     ) -> dict[str, Any]:
         """Send a desktop initiated message, then activate or transfer its endpoint."""
 
-        async with self._binding_locks.hold(endpoint.key):
-            pending = self._pending_proactive_binds.get(endpoint.key)
-            resent = True
-            if pending is not None:
-                pending_endpoint, pending_conversation_id, pending_text = pending
-                if (pending_endpoint != endpoint
-                        or pending_conversation_id != conversation_id
-                        or pending_text != text):
-                    raise ProactiveBindPendingError(
-                        "A previous proactive message was sent but its binding is pending; retry that same request first",
+        async with self._conversation_lifecycle_guard(conversation_id):
+            active_run = await join_thread(self.store.active_run_for_conversation, conversation_id)
+            if active_run is not None:
+                raise ValueError("Wait for the active Run to finish before binding an IM endpoint")
+            async with self._binding_locks.hold(endpoint.key):
+                pending = self._pending_proactive_binds.get(endpoint.key)
+                resent = True
+                if pending is not None:
+                    pending_endpoint, pending_conversation_id, pending_text = pending
+                    if (pending_endpoint != endpoint
+                            or pending_conversation_id != conversation_id
+                            or pending_text != text):
+                        raise ProactiveBindPendingError(
+                            "A previous proactive message was sent but its binding is pending; retry that same request first",
+                        )
+                    resent = False
+                else:
+                    await self.transport.send(endpoint, {
+                        "kind": "proactive.message",
+                        "payload": {"text": text},
+                    })
+                try:
+                    binding, previous_conversation_id = await self.registry.bind_or_transfer(
+                        endpoint, conversation_id,
                     )
-                resent = False
-            else:
-                await self.transport.send(endpoint, {
-                    "kind": "proactive.message",
-                    "payload": {"text": text},
-                })
-            try:
-                binding, previous_conversation_id = await self.registry.bind_or_transfer(
-                    endpoint, conversation_id,
-                )
-            except Exception as exc:
-                if resent:
-                    self._pending_proactive_binds[endpoint.key] = (endpoint, conversation_id, text)
-                raise ProactiveBindPendingError(
-                    "The proactive message was sent, but the endpoint binding was not committed; retry the same request",
-                ) from exc
-            self._pending_proactive_binds.pop(endpoint.key, None)
-            return {
-                "binding": binding,
-                "transferred": previous_conversation_id is not None,
-                "previous_conversation_id": previous_conversation_id,
-            }
+                except Exception as exc:
+                    if resent:
+                        self._pending_proactive_binds[endpoint.key] = (endpoint, conversation_id, text)
+                    raise ProactiveBindPendingError(
+                        "The proactive message was sent, but the endpoint binding was not committed; retry the same request",
+                    ) from exc
+                self._pending_proactive_binds.pop(endpoint.key, None)
+                return {
+                    "binding": binding,
+                    "transferred": previous_conversation_id is not None,
+                    "previous_conversation_id": previous_conversation_id,
+                }
 
     async def retry_join_context(self, conversation_id: str, endpoint_key: str) -> dict[str, str | None]:
         async with self._binding_locks.hold(endpoint_key):

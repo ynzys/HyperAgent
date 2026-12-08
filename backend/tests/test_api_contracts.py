@@ -577,12 +577,21 @@ def test_file_attachment_upload_fails_closed_when_scanner_is_unavailable(main_ap
 
 def test_app_lifespan_closes_store(main_app, monkeypatch):
     closed: list[bool] = []
+    prewarm_order: list[str] = []
 
     def close_store() -> None:
         closed.append(True)
 
+    monkeypatch.setattr(main_app, "default_model_tls_context", lambda: prewarm_order.append("tls"))
+    monkeypatch.setattr(
+        main_app.service.adapter,
+        "_load_runtime_dependencies",
+        lambda: prewarm_order.append("runtime"),
+    )
+    monkeypatch.setattr(main_app, "_prewarm_default_model_sdk", lambda: prewarm_order.append("sdk"))
     monkeypatch.setattr(main_app.store, "close", close_store)
     with TestClient(main_app.app) as client:
+        assert prewarm_order == ["tls", "runtime", "sdk"]
         assert client.get("/health").status_code == 200
 
     assert closed == [True]

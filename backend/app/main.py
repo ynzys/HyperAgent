@@ -774,6 +774,12 @@ def _prewarm_default_model_sdk() -> None:
     if profile.request_protocol is RequestProtocol.RESPONSES:
         import_module("openai.resources.responses.responses")
 
+    client_utils = import_module("langchain_openai.chat_models._client_utils")
+    client_utils._cached_ssl_context(
+        os.environ.get("SSL_CERT_FILE"),
+        os.environ.get("SSL_CERT_DIR"),
+    )
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -794,7 +800,7 @@ async def lifespan(_app: FastAPI):
                 raise
 
         async def prewarm_runtime_dependencies() -> None:
-            """Load model certificates, the optional agent stack, and SDK imports in the background."""
+            """Load model certificates, the optional agent stack, and SDK imports before readiness."""
 
             try:
                 await asyncio.to_thread(default_model_tls_context)
@@ -844,6 +850,7 @@ async def lifespan(_app: FastAPI):
             await asyncio.to_thread(get_local_publisher(STATE_ROOT).start)
         except (OSError, ValueError, RuntimeError):
             logger.exception("Independent publisher unavailable; host remains usable, publishing tools will report the error")
+        await prewarm_task
         yield
     finally:
         # Stop producers before consumers, and databases before the process lock.

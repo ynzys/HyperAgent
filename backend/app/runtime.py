@@ -273,6 +273,7 @@ BASE_CHAT_SYSTEM_PROMPT = (
 _CONVERSATION_HISTORY_MAX_BYTES = 4 * 1024 * 1024
 
 _THINK_OPEN = re.compile(r"<think(?:ing)?\b[^>]*>", re.IGNORECASE)
+_THINK_OPEN_PREFIX = re.compile(r"<think", re.IGNORECASE)
 _THINK_CLOSE = re.compile(r"</think(?:ing)?>", re.IGNORECASE)
 
 
@@ -282,6 +283,40 @@ class AssistantTextPart:
 
     kind: Literal["visible", "reasoning"]
     text: str
+
+
+def _incomplete_think_tag_suffix(text: str, *, closing: bool) -> str:
+    """Return the trailing fragment that could complete a thinking tag."""
+    tags = ("</think>", "</thinking>") if closing else ("<think>", "<thinking>")
+    if closing:
+        for tag in tags:
+            for length in range(min(len(tag) - 1, len(text)), 0, -1):
+                suffix = text[-length:]
+                if tag.startswith(suffix.casefold()):
+                    return suffix
+        return ""
+
+    matches = _THINK_OPEN_PREFIX.finditer(text)
+    start = None
+    for match in matches:
+        start = match.start()
+    if start is None:
+        for tag in tags:
+            for length in range(min(len(tag) - 1, len(text)), 0, -1):
+                suffix = text[-length:]
+                if tag.startswith(suffix.casefold()):
+                    return suffix
+        return ""
+
+    candidate = text[start:]
+    remainder = candidate[len("<think"):].casefold()
+    if not remainder or "ing".startswith(remainder):
+        return candidate
+    if remainder.startswith("ing"):
+        remainder = remainder[3:]
+    if remainder and (remainder[0].isalnum() or remainder[0] == "_"):
+        return ""
+    return candidate if ">" not in remainder else ""
 
 
 class AssistantResponseFilter:
@@ -328,13 +363,11 @@ class AssistantResponseFilter:
                         parts.append(AssistantTextPart("reasoning", self._pending))
                         self._pending = ""
                         break
-                    # Hold a short suffix so a marker split across chunks is detected
-                    # before its leading characters are published as reasoning.
-                    keep = max(len("<thinking>"), len("</thinking>"))
-                    if len(self._pending) <= keep:
-                        break
-                    parts.append(AssistantTextPart("reasoning", self._pending[:-keep]))
-                    self._pending = self._pending[-keep:]
+                    incomplete_tag = _incomplete_think_tag_suffix(self._pending, closing=True)
+                    safe_end = len(self._pending) - len(incomplete_tag)
+                    if safe_end:
+                        parts.append(AssistantTextPart("reasoning", self._pending[:safe_end]))
+                    self._pending = incomplete_tag
                     break
                 reasoning = self._pending[:close.start()]
                 if reasoning:
@@ -354,12 +387,12 @@ class AssistantResponseFilter:
                 parts.append(AssistantTextPart("visible", self._pending))
                 self._pending = ""
                 break
-            # Keep a short suffix so a marker split across stream chunks is detected.
-            keep = max(len("<thinking>"), len("</thinking>"))
-            if len(self._pending) <= keep:
-                break
-            parts.append(AssistantTextPart("visible", self._pending[:-keep]))
-            self._pending = self._pending[-keep:]
+            incomplete_tag = _incomplete_think_tag_suffix(self._pending, closing=False)
+            safe_end = len(self._pending) - len(incomplete_tag)
+            if safe_end:
+                parts.append(AssistantTextPart("visible", self._pending[:safe_end]))
+            self._pending = incomplete_tag
+            break
         return [part for part in parts if part.text]
 
 
@@ -5637,6 +5670,7 @@ class DeepAgentsAdapter:
                                         )
                                         log_timing("agent_ready")
                                         first_chunk_received = False
+                                        first_visible_text_logged = False
                                         response_parts: list[str] = []
                                         # HTTP-backed providers publish structured reasoning from each
                                         # response's own SSE parser. The message filter still handles
@@ -5708,12 +5742,18 @@ class DeepAgentsAdapter:
                                                         if part.kind == "reasoning":
                                                             publish("reasoning", part.text)
                                                         else:
+                                                            if not first_visible_text_logged:
+                                                                first_visible_text_logged = True
+                                                                log_timing("model_first_visible_text", text_chars=len(part.text))
                                                             response_parts.append(part.text)
                                                             publish("chunk", (part.text, {}))
                                                 for part in response_filter.finish():
                                                     if part.kind == "reasoning":
                                                         publish("reasoning", part.text)
                                                     else:
+                                                        if not first_visible_text_logged:
+                                                            first_visible_text_logged = True
+                                                            log_timing("model_first_visible_text", text_chars=len(part.text))
                                                         response_parts.append(part.text)
                                                         publish("chunk", (part.text, {}))
                                                 if request.profile.provider is ModelProvider.GOOGLE_GENAI:

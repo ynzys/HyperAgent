@@ -3,6 +3,8 @@ import { Link, Link2Off, RefreshCw, Send, Unlink, X } from "lucide-react";
 import { api, type ImBinding, type ImDeliveryReceipt, type ImDiscoveredEndpoint, type ImEndpoint, type ImFeishuChannel, type ImProactiveRecipient, type ImProactiveRecipientType, type Run } from "./api";
 import { useI18n } from "./i18n";
 
+const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
+
 type ImBindingsPanelProps = {
   conversationId: string;
   canBind: boolean;
@@ -75,6 +77,8 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
   const proactiveRequestRef = useRef(0);
   const endpointRequestRef = useRef(0);
   const bindingsIdentity = bindings.map((binding) => endpointKey(binding.endpoint)).join("|");
+  const runIsActive = Boolean(run && ACTIVE_RUN_STATUSES.has(run.status));
+  const bindingAllowed = canBind && !runIsActive;
 
   const loadEndpoints = useCallback(async () => {
     const requestId = ++endpointRequestRef.current;
@@ -142,7 +146,6 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
     let active = true;
     let timer: number | null = null;
     const runId = run?.id;
-    const runIsActive = Boolean(run && ["queued", "resolving", "running", "waiting_approval", "resuming"].includes(run.status));
     if (!runId) {
       setDeliveries([]);
       return;
@@ -173,7 +176,7 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
   }
 
   async function bindEndpoint(endpoint: ImDiscoveredEndpoint) {
-    if (!canBind || endpoint.binding || busyEndpointKey || busyAll) return;
+    if (!bindingAllowed || endpoint.binding || busyEndpointKey || busyAll) return;
     setBusyEndpointKey(endpoint.endpoint_key);
     setError(null);
     setNotice(null);
@@ -244,7 +247,7 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
   async function proactiveBind() {
     const recipient = proactiveRecipients.find((item) => item.subject_id === selectedRecipientId);
     const text = proactiveText.trim();
-    if (!canBind || !proactiveChannelId || !recipient || !text || proactiveBusy || busyEndpointKey || busyAll) return;
+    if (!bindingAllowed || !proactiveChannelId || !recipient || !text || proactiveBusy || busyEndpointKey || busyAll) return;
     setProactiveBusy(true);
     setError(null);
     setNotice(null);
@@ -285,14 +288,15 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
         {bindings.length > 1 && <button type="button" className="im-binding-button im-unbind-all" onClick={() => void unbindAll()} disabled={busyAll || Boolean(busyEndpointKey)}>
           <Link2Off size={14} aria-hidden="true" />{t("chat.imUnbindAll")}
         </button>}
-        {canBind && <button type="button" className="im-binding-button" onClick={() => { setPickerOpen((open) => !open); setError(null); setNotice(null); if (!pickerOpen) void loadEndpoints(); }} disabled={busyAll || Boolean(busyEndpointKey)} aria-expanded={pickerOpen}>
+        {bindingAllowed && <button type="button" className="im-binding-button" onClick={() => { setPickerOpen((open) => !open); setError(null); setNotice(null); if (!pickerOpen) void loadEndpoints(); }} disabled={busyAll || Boolean(busyEndpointKey)} aria-expanded={pickerOpen}>
           <Link size={14} aria-hidden="true" />{t("chat.imBindEndpoint")}
         </button>}
-        {canBind && <button type="button" className="im-binding-button" onClick={() => { setProactiveOpen((open) => !open); setError(null); setNotice(null); if (!proactiveOpen) void loadProactiveChannels(); }} disabled={busyAll || Boolean(busyEndpointKey) || proactiveBusy} aria-expanded={proactiveOpen}>
+        {bindingAllowed && <button type="button" className="im-binding-button" onClick={() => { setProactiveOpen((open) => !open); setError(null); setNotice(null); if (!proactiveOpen) void loadProactiveChannels(); }} disabled={busyAll || Boolean(busyEndpointKey) || proactiveBusy} aria-expanded={proactiveOpen}>
           <Send size={14} aria-hidden="true" />{t("chat.imProactiveBind")}
         </button>}
       </div>
     </div>
+    {canBind && runIsActive && <p className="conversation-im-feedback" role="status">{t("chat.imBindingWaitForRun")}</p>}
     {bindings.length > 0 && <ul className="conversation-im-binding-list">{bindings.map((binding) => {
       const bindingKey = endpointKey(binding.endpoint);
       const discovered = endpoints.find((candidate) => candidate.endpoint_key === bindingKey);
@@ -353,7 +357,7 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
             <span className="conversation-im-provider">{providerLabel(candidate.endpoint, t)} · {channelLabel(candidate.endpoint)} · {subjectLabel(candidate.endpoint, t)}</span>
             {boundElsewhere && <span className="im-endpoint-bound-location">{t("chat.imEndpointBoundTo", { name: boundLocation })}</span>}
           </div>
-          <button type="button" className="im-binding-button" onClick={() => void bindEndpoint(candidate)} disabled={!canBind || boundElsewhere || Boolean(busyEndpointKey) || busyAll}>
+          <button type="button" className="im-binding-button" onClick={() => void bindEndpoint(candidate)} disabled={!bindingAllowed || boundElsewhere || Boolean(busyEndpointKey) || busyAll}>
             <Link size={14} aria-hidden="true" />{boundElsewhere ? t("chat.imAlreadyBound") : busyEndpointKey === candidate.endpoint_key ? t("chat.imBinding") : t("chat.imBind")}
           </button>
         </li>;
@@ -401,7 +405,7 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
         <label className="im-proactive-field">{t("chat.imFirstMessage")}
           <textarea value={proactiveText} onChange={(event) => setProactiveText(event.target.value)} rows={3} maxLength={100000} placeholder={t("chat.imFirstMessagePlaceholder")} disabled={proactiveBusy} />
         </label>
-        <button type="button" className="im-binding-button im-proactive-submit" onClick={() => void proactiveBind()} disabled={!selectedRecipientId || !proactiveText.trim() || proactiveBusy || loadingProactiveRecipients}>
+        <button type="button" className="im-binding-button im-proactive-submit" onClick={() => void proactiveBind()} disabled={!bindingAllowed || !selectedRecipientId || !proactiveText.trim() || proactiveBusy || loadingProactiveRecipients}>
           <Send size={14} aria-hidden="true" />{proactiveBusy ? t("chat.imProactiveSending") : t("chat.imSendAndBind")}
         </button>
       </>}

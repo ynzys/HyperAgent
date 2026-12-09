@@ -130,6 +130,7 @@ export function MobileApp() {
   const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
+  const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
@@ -144,6 +145,21 @@ export function MobileApp() {
     document.addEventListener("pointerdown", dismissOutside, true);
     return () => document.removeEventListener("pointerdown", dismissOutside, true);
   }, [conversationMenuOpen]);
+  useEffect(() => {
+    if (!attachmentMenuOpen) return;
+    function dismissOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !attachmentMenuRef.current?.contains(event.target)) setAttachmentMenuOpen(false);
+    }
+    function dismissOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setAttachmentMenuOpen(false);
+    }
+    document.addEventListener("pointerdown", dismissOutside, true);
+    document.addEventListener("keydown", dismissOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside, true);
+      document.removeEventListener("keydown", dismissOnEscape);
+    };
+  }, [attachmentMenuOpen]);
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [renameBusy, setRenameBusy] = useState(false);
@@ -1058,7 +1074,14 @@ export function MobileApp() {
           </div>}
         </div>
 
-        <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} aria-haspopup="dialog" aria-expanded={attachmentMenuOpen} onClick={() => setAttachmentMenuOpen(true)} disabled={running || uploading || realtimeVoice.phase !== "idle" || !detail}><Plus size={19} /></button>
+        <div ref={attachmentMenuRef} className="mobile-attachment-anchor">
+          <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} aria-haspopup="menu" aria-expanded={attachmentMenuOpen} aria-controls="mobile-attachment-menu" onClick={() => setAttachmentMenuOpen((open) => !open)} disabled={running || uploading || realtimeVoice.phase !== "idle" || !detail}><Plus size={19} /></button>
+          {attachmentMenuOpen && <div id="mobile-attachment-menu" className="mobile-attachment-menu" role="menu" aria-label={t("mobile.uploadFiles")}>
+            <button type="button" role="menuitem" className="mobile-attachment-menu-option" onClick={() => void chooseImages()} disabled={uploading}><ImageIcon size={17} aria-hidden="true" /><span>{t("mobile.chooseImages")}</span></button>
+            <button type="button" role="menuitem" className="mobile-attachment-menu-option" onClick={() => { setAttachmentMenuOpen(false); fileInputRef.current?.click(); }} disabled={uploading}><FileIcon size={17} aria-hidden="true" /><span>{t("mobile.chooseFile")}</span></button>
+            <button type="button" role="menuitem" className="mobile-attachment-menu-option" onClick={() => void takePhoto()} disabled={uploading}><CameraIcon size={17} aria-hidden="true" /><span>{t("mobile.takePhoto")}</span></button>
+          </div>}
+        </div>
         <RealtimeVoiceButton phase={realtimeVoice.phase} className="mobile-icon-button" disabled={!realtimeVoice.available || running || uploading || !detail} unavailable={!realtimeVoice.available} holdToTalk start={realtimeVoice.start} stop={realtimeVoice.stop} />
         {reasoningLevels.length > 0 && <label className="mobile-reasoning-picker">
           <CpuAiIcon size={16} aria-hidden="true" />
@@ -1176,15 +1199,6 @@ export function MobileApp() {
       <button type="button" className={screen === "settings" ? "selected" : ""} onClick={() => { setSettingsSection("account"); changeScreen("settings"); }}><Settings2 size={19} /><span>{t("mobile.settings")}</span></button>
     </nav>}
     {projectManagerOpen && <MobileProjectManager sessionKey={account.id} selectedId={projectId} onClose={() => setProjectManagerOpen(false)} onChanged={refreshProjects} />}
-    {attachmentMenuOpen && <ModalShell className="mobile-attachment-source-dialog" labelledBy="mobile-attachment-source-title" onClose={() => setAttachmentMenuOpen(false)}>
-      <div className="mobile-attachment-source-heading"><h2 id="mobile-attachment-source-title">{t("mobile.attachmentSourceTitle")}</h2></div>
-      <div className="mobile-attachment-source-options">
-        <button type="button" className="mobile-attachment-source-option" onClick={() => void chooseImages()} disabled={uploading}><ImageIcon size={20} aria-hidden="true" /><span>{t("mobile.chooseImages")}</span></button>
-        <button type="button" className="mobile-attachment-source-option" onClick={() => { setAttachmentMenuOpen(false); fileInputRef.current?.click(); }} disabled={uploading}><FileIcon size={20} aria-hidden="true" /><span>{t("mobile.chooseFile")}</span></button>
-        <button type="button" className="mobile-attachment-source-option" onClick={() => void takePhoto()} disabled={uploading}><CameraIcon size={20} aria-hidden="true" /><span>{t("mobile.takePhoto")}</span></button>
-      </div>
-      <button type="button" className="mobile-attachment-source-cancel" onClick={() => setAttachmentMenuOpen(false)}>{t("common.cancel")}</button>
-    </ModalShell>}
     {modelPickerOpen && detail && <ModalShell className="mobile-model-picker-dialog" labelledBy="mobile-model-picker-title" onClose={() => { if (!changingConversationModel) setModelPickerOpen(false); }}>
       <div className="mobile-rename-heading"><h2 id="mobile-model-picker-title">{t("mobile.changeConversationModel")}</h2><button className="mobile-icon-button" type="button" aria-label={t("mobile.dismiss")} disabled={changingConversationModel} onClick={() => setModelPickerOpen(false)}><X size={18} /></button></div>
       <p className="mobile-model-picker-current">{t("mobile.currentModel", { model: activeModelId || activeProfile?.name || t("mobile.chooseModel") })}</p>

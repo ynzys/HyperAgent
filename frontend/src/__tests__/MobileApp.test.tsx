@@ -75,11 +75,17 @@ describe("MobileApp", () => {
     await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
 
     fireEvent.click(screen.getByRole("button", { name: "上传文件" }));
-    const dialog = await screen.findByRole("dialog", { name: "添加附件" });
-    expect(within(dialog).getByRole("button", { name: "图片" })).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "文件" })).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "拍照" })).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "图片" }));
+    let menu = await screen.findByRole("menu", { name: "上传文件" });
+    expect(within(menu).getByRole("menuitem", { name: "图片" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "文件" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "拍照" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "添加附件" })).not.toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByRole("textbox", { name: "发送消息给HyperAgent" }));
+    expect(screen.queryByRole("menu", { name: "上传文件" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "上传文件" }));
+    menu = await screen.findByRole("menu", { name: "上传文件" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "图片" }));
 
     await waitFor(() => expect(mobileCameraMocks.chooseFromGallery).toHaveBeenCalledOnce());
     await waitFor(() => expect(upload).toHaveBeenCalledOnce());
@@ -90,7 +96,7 @@ describe("MobileApp", () => {
     expect(upload.mock.calls[0][1]).toMatchObject({ name: expect.stringMatching(/^photo-\d+-1\.jpg$/), type: "image/jpeg" });
 
     fireEvent.click(screen.getByRole("button", { name: "上传文件" }));
-    fireEvent.click(await screen.findByRole("button", { name: "拍照" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "拍照" }));
     await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
     expect(mobileCameraMocks.takePhoto).toHaveBeenCalledWith({ quality: 90, includeMetadata: true });
   });
@@ -104,7 +110,7 @@ describe("MobileApp", () => {
     const openPicker = vi.spyOn(fileInput, "click");
 
     fireEvent.click(screen.getByRole("button", { name: "上传文件" }));
-    fireEvent.click(await screen.findByRole("button", { name: "文件" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "文件" }));
 
     expect(openPicker).toHaveBeenCalledOnce();
     expect(fileInput.accept).not.toMatch(/image/i);

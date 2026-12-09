@@ -76,7 +76,6 @@ export const mobile = {
   "mobile.composerPlaceholder": "Type a message",
   "mobile.composerVoicePlaceholder": "Type a message or hold the mic to speak",
   "mobile.uploadFiles": "Upload files",
-  "mobile.attachmentSourceTitle": "Add attachment",
   "mobile.chooseImages": "Photos",
   "mobile.chooseFile": "Files",
   "mobile.takePhoto": "Take photo",

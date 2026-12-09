@@ -224,15 +224,12 @@ html:has(.mobile-app), body:has(.mobile-app) {
 .mobile-voice-button.recording { color: var(--danger-accent); background: var(--danger-surface); }
 .mobile-send-button.stop { background: var(--danger, #b54745); }
 .mobile-file-input { display: none; }
-.mobile-attachment-source-dialog { display: grid; gap: 12px; width: min(420px, 100%); padding: 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text-primary); box-shadow: 0 18px 48px var(--shadow); }
-.mobile-attachment-source-heading h2 { margin: 0 0 4px; font-size: 18px; font-weight: 600; line-height: 1.35; }
-.mobile-attachment-source-options { display: grid; gap: 8px; }
-.mobile-attachment-source-option, .mobile-attachment-source-cancel { display: flex; align-items: center; min-height: var(--control-height, 40px); gap: 10px; padding: 0 12px; border: 1px solid var(--border-control); border-radius: 6px; background: var(--surface-control); color: var(--text-primary); font: inherit; font-size: var(--font-size-control); text-align: left; }
-.mobile-attachment-source-option svg { flex: 0 0 auto; color: var(--text-link); }
-.mobile-attachment-source-option:hover:not(:disabled), .mobile-attachment-source-cancel:hover:not(:disabled) { background: var(--surface-hover); }
-.mobile-attachment-source-option:focus-visible, .mobile-attachment-source-cancel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.mobile-attachment-source-option:disabled, .mobile-attachment-source-cancel:disabled { opacity: .5; }
-.mobile-attachment-source-cancel { justify-content: center; background: var(--surface-elevated); }
+.mobile-attachment-anchor { position: relative; flex: 0 0 var(--control-height-compact); width: var(--control-height-compact); }
+.mobile-attachment-menu { position: absolute; z-index: 6; bottom: calc(100% + 8px); left: 0; display: grid; width: min(184px, calc(100vw - 24px)); padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-elevated); color: var(--text-primary); box-shadow: 0 8px 24px var(--shadow); }
+.mobile-attachment-menu-option { display: flex; align-items: center; width: 100%; min-height: var(--control-height-compact); gap: 9px; padding: 0 9px; border: 0; border-radius: 4px; background: transparent; color: inherit; text-align: left; font: inherit; font-size: var(--font-size-control); }
+.mobile-attachment-menu-option svg { flex: 0 0 auto; color: var(--text-link); }
+.mobile-attachment-menu-option:hover:not(:disabled), .mobile-attachment-menu-option:focus-visible { background: var(--surface-hover); outline: none; }
+.mobile-attachment-menu-option:disabled { opacity: .5; }
 .mobile-attachment-strip { display: flex; gap: 6px; overflow: auto; padding: 4px 12px 8px; background: var(--surface, #fff); }
 .mobile-attachment-strip > span { display: flex; align-items: center; gap: 5px; max-width: 75%; padding: 4px 7px; border: 1px solid var(--border, #dce1e8); border-radius: 6px; font-size: 13px; }
 .mobile-attachment-strip > span > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

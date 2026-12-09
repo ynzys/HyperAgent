@@ -76,7 +76,6 @@ export const mobile = {
   "mobile.composerPlaceholder": "输入消息",
   "mobile.composerVoicePlaceholder": "输入消息，或按住麦克风说话",
   "mobile.uploadFiles": "上传文件",
-  "mobile.attachmentSourceTitle": "添加附件",
   "mobile.chooseImages": "图片",
   "mobile.chooseFile": "文件",
   "mobile.takePhoto": "拍照",

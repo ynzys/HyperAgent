@@ -29,6 +29,7 @@
 | 验证 Web 构建 | 推送待验证提交，手动触发 `web-linux-package.yml`，不创建发布标签 |
 
 - 桌面版本按目标独立记录：发布目标落后时追到其他目标的最高版本，持平或领先时在最高版本上增加 PATCH。macOS 发布无需先创建 Windows 标签或 Release。工作流校验各目标的实际发布版本序列；验证构建使用仓库当前版本，不升版。其他平台版本策略见 `docs/VERSIONING.md`。
+- Android App 与 iOS App 共用移动端版本序列。两端正常同版发布；平台可独立触发，后续补发继续使用同一版本。版本从两端最新成功发布版本的较高者递增 PATCH。详细规则见 `docs/VERSIONING.md`。
 - 发布目标未指定且会话中没有明确目标时，先询问 Windows、macOS Apple Silicon、macOS Intel、Web 或全端；不得根据当前操作系统、最近运行的工作流或包名猜测。
 - 明确的发布口令已授权完成版本更新、提交、推送、打标签及正式发布，无需逐步重复确认。只更新规范或讨论方案不视为发布指令。
 - 正式发布必须由对应 tag push 触发，不能用手动验证工作流代替；已有标签不得删除、移动或强制覆盖，发布修复使用新版本。
@@ -80,7 +81,7 @@ HyperAgent 的 UI 以“中正、清晰、克制、可扫描”为基准。后�
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **HyperAgent** (9293 symbols, 47020 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **HyperAgent** (9307 symbols, 47540 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > If any GitNexus tool warns the index is stale, run `npx gitnexus analyze` in terminal first.
 

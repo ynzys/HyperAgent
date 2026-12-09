@@ -6,6 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [Android/iOS App 0.2.105] - 2026-12-09（HyperAgent Android 与 iOS App）
+
+- 附件菜单统一为贴近聊天输入区“+”按钮的图片、文件、拍照三项菜单；照片库与原生相机结果复用附件上传流程。
+- App 登录使用最长 30 天的服务端持久会话，不在设备上缓存明文密码，并覆盖 MFA 登录。
+
 ## [0.2.114] - 2026-12-09（HyperAgent Windows 桌面版测试更新）
 
 - 仅递增 Windows 版本号，供 `0.2.113` 验证应用内更新签名校验、下载暂存和重启安装流程。

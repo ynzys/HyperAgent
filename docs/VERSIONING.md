@@ -1,6 +1,6 @@
 # HyperAgent 版本号规则
 
-HyperAgent 以 `0.2.103` 作为从 HydroAgent 派生后的首个产品基线。桌面三个发布目标按目标仓库内各自最新成功发布版本推进；Android App、iOS App、Web 与官网使用独立版本通道。历史发布记录保留其原仓库和产品身份。
+HyperAgent 以 `0.2.103` 作为从 HydroAgent 派生后的首个产品基线。桌面三个发布目标按目标仓库内各自最新成功发布版本推进；Android App 与 iOS App 共用移动端版本序列，Web 与官网使用独立版本通道。历史发布记录保留其原仓库和产品身份。
 
 ## 当前基线
 
@@ -28,16 +28,18 @@ The release entries below record the source HydroAgent history. They are not Hyp
 - macOS Intel `macos-x86_64-v0.2.98` 于 2026-11-30 被版本校验拒绝，未生成产物；标签已占用，修复发布须使用下一个未占用版本。
 - macOS Intel `macos-x86_64-v0.2.99` 的首次运行因 OSS 缺少 Apple Silicon 专属清单而未通过版本校验，未生成产物；标签已占用。
 - Web 最新发布版本：`0.2.106`
-- 当前 Android App 版本：`0.2.95`
+- Android 最新成功发布版本：`0.2.95`
 - HyperAgent Android `android-v0.2.95` 指向提交 `5164d6a4777462c72d61d206e0b0578744e9db2c`。Android Release 使用 HTTPS WebView 来源 `https://mobile.ha.myseek.fun`；签名 APK、GitHub Release 与 OSS 下载清单均已核验成功。APK SHA-256：`4ee1de3945ba53ee2be1e8026632e5b9feb6a8e697d020c8c887d41d1298191c`。[Android CI](https://github.com/ynzys/HyperAgent/actions/runs/47036392386) · [GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/android-v0.2.95) · [Android 下载页](https://hdupdate.myseek.fun/hyperagent/app/android/download.html)
 - HyperAgent Android `android-v0.2.94` 指向提交 `61fe984d7ef033bb384217be8dcf32e853051711`。签名 APK、GitHub Release 和 OSS 下载清单均发布成功，但 Android Release WebView 使用的 `capacitor://localhost` 在 Android WebView 117 及之后版本可能无法正确路由，已由 `0.2.95` 替代。APK SHA-256：`b39e93417b07a69a8b7b50abde08f704a5ecca34a394da8269460c42542402df`。[Android CI](https://github.com/ynzys/HyperAgent/actions/runs/47024943581) · [GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/android-v0.2.94) · [Android 下载页](https://hdupdate.myseek.fun/hyperagent/app/android/download.html)
-- 当前 iOS App 版本：`0.2.101`
+- iOS 最新成功发布版本：`0.2.104`
+- HyperAgent iOS `ios-v0.2.104` 指向提交 `e7aebf2f8332e914ba08f7312abea2c23ca64d16`。CI run [#47007802824](https://github.com/ynzys/HyperAgent/actions/runs/47007802824) 由 tag push 触发并成功；签名 IPA 已上传 TestFlight 和 GitHub Release。IPA SHA-256：`21484c947872ba0305c6000f40321138515839602c3fd35de63ddc8b23541b02`。[GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/ios-v0.2.104)
+- iOS `ios-v0.2.102` 与 `ios-v0.2.103` 标签已占用，工作流均被取消且没有发布产物；不得复用。
 - iOS `ios-v0.2.101` 指向 `be23e094fd5b47cc3651a80fbc9f2938f2e9610d`。签名 IPA 已核验包含 `HydroAgentTransfers` 原生注册项，TestFlight 上传与 GitHub Release 均成功。[iOS CI](https://github.com/ynzys/HydroAgent/actions/runs/46352825648)
 - iOS `ios-v0.2.100` 指向 `6f67ce2e0f488b3f370bc9864bd320629be43669`。签名 IPA、TestFlight 上传和 Release 包配置检查均成功。[iOS CI](https://github.com/ynzys/HydroAgent/actions/runs/46348514310)
 - Windows `v0.2.98`、Web `web-v0.2.98`、Android `android-v0.2.93` 指向 `bd420c48004e96543f1798bdb526724d99505ae0`。三个发布工作流均成功，GitHub Release 与 OSS 更新清单已核验。[Windows CI](https://github.com/ynzys/HydroAgent/actions/runs/46277655132) · [Web CI](https://github.com/ynzys/HydroAgent/actions/runs/46276115082) · [Android CI](https://github.com/ynzys/HydroAgent/actions/runs/46276107902)
 - iOS `ios-v0.2.99` 指向 `465b3c892cd188f39c7982555fb4c9233512447f`。签名 IPA、包内配置检查、GitHub Release 和 TestFlight 上传均通过。[iOS CI](https://github.com/ynzys/HydroAgent/actions/runs/46276396078)
 - iOS App `0.2.98` 在 Swift 插件协议校验失败，未生成 IPA 或上传 TestFlight。修复使用新版本 `0.2.99`。[CI 记录](https://github.com/ynzys/HydroAgent/actions/runs/46276122012)
-- iOS App 使用独立版本标签 `ios-vX.Y.Z`；正式发布记录见 GitHub Release，IPA 同时上传至 TestFlight。
+- iOS App 使用平台专属标签 `ios-vX.Y.Z`；版本号遵循 Android/iOS 共用的移动端版本序列。正式发布记录见 GitHub Release，IPA 同时上传至 TestFlight。
 - 当前官网版本：`0.1.9`
 - 标签 `v0.2.96`、`web-v0.2.96`、`android-v0.2.88` 与 `ios-v0.2.94` 已推送，但一次推送包含 4 个标签，超过 [GitHub push 事件的标签数限制](https://docs.github.com/en/webhooks/webhook-events-and-payloads#push)，因此没有触发构建或生成发布产物；本次使用新版本重新发布。
 - 发布基线提交：`5ba2cb0a2d6edf169d380f258cd33fd435c77d92`（桌面/Web `0.2.83` 发布记录已核验）。
@@ -212,8 +214,8 @@ MAJOR.MINOR.PATCH
 | `发布 macOS Apple Silicon 版 X.Y.Z` | 创建 annotated tag `macos-aarch64-vX.Y.Z`，独立构建并发布 Apple Silicon Release |
 | `发布 macOS Intel 版 X.Y.Z` | 创建 annotated tag `macos-x86_64-vX.Y.Z`，独立构建并发布 Intel Release |
 | `发布 Web 版 X.Y.Z` | 创建 annotated tag `web-vX.Y.Z`，通过 tag push 触发 `web-release.yml`，构建 Linux x86_64 与 aarch64，执行正式发布 |
-| `发布 Android App X.Y.Z` | 创建 annotated tag `android-vX.Y.Z`，通过 tag push 触发 `android-app-release.yml`，构建正式签名 APK 并发布到 GitHub Release 与 OSS 下载页 |
-| `发布 iOS App X.Y.Z` | 创建 annotated tag `ios-vX.Y.Z`，通过 tag push 触发 `ios-testflight.yml`，构建签名 IPA、发布到 GitHub Release 并上传到 TestFlight，不上传 OSS |
+| `发布 Android App X.Y.Z` | 使用共用移动端版本号，创建 annotated tag `android-vX.Y.Z`，通过 tag push 触发 `android-app-release.yml`，构建正式签名 APK 并发布到 GitHub Release 与 OSS 下载页 |
+| `发布 iOS App X.Y.Z` | 使用共用移动端版本号，创建 annotated tag `ios-vX.Y.Z`，通过 tag push 触发 `ios-testflight.yml`，构建签名 IPA、发布到 GitHub Release 并上传到 TestFlight，不上传 OSS |
 | `发布官网版 X.Y.Z` | 创建 annotated tag `website-vX.Y.Z`，通过 tag push 触发 `website-release.yml`，构建并冒烟测试 Docker 镜像，发布官网 Docker 部署包到 GitHub Release 与 OSS |
 | `全桌面发布 X.Y.Z` | 在同一发布提交上创建 Windows、Apple Silicon 和 Intel 三个目标标签，逐个推送并跟踪三个发布流程 |
 | `全端发布 X.Y.Z` | 在同一发布提交上创建 Windows、Apple Silicon、Intel 和 Web 标签，逐个推送并跟踪四套发布流程 |
@@ -222,7 +224,7 @@ MAJOR.MINOR.PATCH
 | `验证 macOS Intel 构建` | 手动触发 Intel 工作流的 `mode=validate`；不升版、不创建标签、不发布 |
 | `验证 Web 构建` | 手动触发 `web-linux-package.yml`；不升版、不创建标签、不发布 |
 
-桌面三个目标分别记录最新成功发布版本。发布目标落后于其他桌面目标时追到当前最高版本；目标与当前最高版本持平或领先时，在最高版本上增加 PATCH。macOS 可独立发布，不要求先创建 Windows 标签或 Release。相同版本的目标应尽量使用同一源提交。若该版本号已经被失败或取消的发布标签占用，则使用下一个未占用版本。工作流校验发布版本不低于规则计算出的最小版本。Web 使用仓库当前统一版本的 PATCH 加一；Android App 和 iOS App 各自使用其独立版本 PATCH 加一；官网使用官网发布通道当前版本的 PATCH 加一，尚无成功发布版本时从 `0.1.0` 开始。iOS 非正式构建可手动派发工作流并输入版本。指定版本时使用指定版本；若版本字段不一致，先定位差异，不能自行取其中一个。未指定发布目标且会话中没有明确目标时，先询问 Windows、Apple Silicon、Intel、Web、Android App、iOS App、官网或全端，不根据本机系统或最近操作猜测。
+桌面三个目标分别记录最新成功发布版本。发布目标落后于其他桌面目标时追到当前最高版本；目标与当前最高版本持平或领先时，在最高版本上增加 PATCH。macOS 可独立发布，不要求先创建 Windows 标签或 Release。相同版本的目标应尽量使用同一源提交。若该版本号已经被失败或取消的发布标签占用，则使用下一个未占用版本。工作流校验发布版本不低于规则计算出的最小版本。Web 使用仓库当前统一版本的 PATCH 加一。Android App 与 iOS App 共用一条移动端版本序列，以两端最新成功发布版本中的较高者作为当前版本，下一次移动端发布递增 PATCH。正常情况下，同一轮移动端发布为两端使用相同版本号和源提交；平台可独立触发发布，另一平台可随后以相同版本补发。平台专属紧急修复也递增共用版本，之后的两端版本继续从该序列推进。迁移时以 iOS 最新成功发布版本 `0.2.104` 作为移动端版本基线，因此下一移动端正式发布版本不低于 `0.2.105`；历史 Android `0.2.95` 与 iOS `0.2.101` 的发布记录保持不变，标签 `ios-v0.2.102`、`ios-v0.2.103` 已占用。Android/iOS 标签分别采用 `android-vX.Y.Z` 与 `ios-vX.Y.Z`，失败或取消的标签仍视为已占用，不能重用。验证构建沿用当前版本，不升版、不创建正式标签。官网使用官网发布通道当前版本的 PATCH 加一，尚无成功发布版本时从 `0.1.0` 开始。iOS 非正式构建可手动派发工作流并输入版本。指定版本时使用指定版本；若版本字段不一致，先定位差异，不能自行取其中一个。未指定发布目标且会话中没有明确目标时，先询问 Windows、Apple Silicon、Intel、Web、Android App、iOS App、官网或全端，不根据本机系统或最近操作猜测。
 
 发布口令授权执行完整流程，包括版本更新、必要检查、提交、推送、创建标签及正式发布，无需逐步重复确认。讨论方案、修改规范或仅要求修改版本字段，不自动触发发布。
 
@@ -257,7 +259,7 @@ git tag -a web-vX.Y.Z RELEASE_COMMIT -m "HyperAgent Web X.Y.Z"
 9. 跟踪本次 CI 到结束。成功后核对相应 GitHub Release、各目标平台安装包或归档，以及工作流负责的签名、公证、更新清单和 OSS 上传步骤。失败、取消或跳过必要任务时，报告具体任务和原因，不宣称发布成功。
 10. 交付版本号、标签、提交 SHA、CI 链接、发布页链接及最终结果。修复工作流后直接重跑旧标签的 CI 仍使用旧提交配置；要包含修复，必须创建新版本标签。
 
-Android App 使用独立版本标签 `android-vX.Y.Z`，iOS App 使用独立版本标签 `ios-vX.Y.Z`，均不修改桌面/Web manifest 版本字段。Android release 必须由固定的 Actions signing secrets 签名；正式 keystore 丢失后无法原地升级已分发 App。iOS release 上传签名 IPA 到 GitHub Release 和 TestFlight，不上传 OSS。两端版本、签名配置和分发说明见 [`docs/ANDROID-DISTRIBUTION.md`](ANDROID-DISTRIBUTION.md)。
+Android App 使用 `android-vX.Y.Z`，iOS App 使用 `ios-vX.Y.Z` 作为各自发布标签，两端共享同一移动端版本序列，均不修改桌面/Web manifest 版本字段。Android release 必须由固定的 Actions signing secrets 签名；正式 keystore 丢失后无法原地升级已分发 App。iOS release 上传签名 IPA 到 GitHub Release 和 TestFlight，不上传 OSS。两端版本、签名配置和分发说明见 [`docs/ANDROID-DISTRIBUTION.md`](ANDROID-DISTRIBUTION.md)。
 
 官网使用独立版本标签 `website-vX.Y.Z`，不修改桌面/Web/Android 的应用版本字段。tag push 会构建并冒烟测试官网 Docker 镜像，将包含页面、Nginx 配置和 Compose 文件的 `HyperAgent-website-X.Y.Z.zip` 上传到 GitHub Release 与 `oss://<bucket>/hyperagent/website/releases/website-vX.Y.Z/`；OSS 同时维护 `website/latest.json` 版本索引，并仅保留最新 3 个官网版本。OSS 官网包的公开前缀为 `https://hdupdate.myseek.fun/hyperagent/website/`。服务器下载解压后运行 `docker compose up -d --build` 完成安装或升级。具体流程见 [`docs/WEBSITE-RELEASE.md`](WEBSITE-RELEASE.md)。
 

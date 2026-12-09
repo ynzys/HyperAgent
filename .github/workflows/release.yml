@@ -23,6 +23,6 @@ jobs:
     with:
       platform: windows
       target: x86_64-pc-windows-msvc
-      runner: windows-latest
+      runner: self-hosted-windows
       channel: windows-x86_64
     secrets: inherit

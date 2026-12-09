@@ -66,6 +66,8 @@ export function useModalFocus(ref: RefObject<HTMLElement | null>, onClose: () =>
 export type ModalShellProps = {
   /** The dialog's own class: sizing and spacing belong to the caller. */
   className: string;
+  /** Optional backdrop class for dialogs with a distinct alignment. */
+  backdropClassName?: string;
   labelledBy: string;
   /** A plain dialog, or a confirmation the user must answer. */
   role?: "dialog" | "alertdialog";
@@ -77,10 +79,10 @@ export type ModalShellProps = {
 };
 
 /** The backdrop, the panel and the keyboard contract every modal in the app shares. */
-export function ModalShell({ className, labelledBy, role = "dialog", focusInput = false, dismissOnBackdrop = false, onClose, children }: ModalShellProps) {
+export function ModalShell({ className, backdropClassName, labelledBy, role = "dialog", focusInput = false, dismissOnBackdrop = false, onClose, children }: ModalShellProps) {
   const ref = useRef<HTMLElement>(null);
   useModalFocus(ref, onClose, focusInput);
-  return <div className="modal-backdrop" role="presentation" onClick={dismissOnBackdrop ? (event) => {
+  return <div className={`modal-backdrop${backdropClassName ? ` ${backdropClassName}` : ""}`} role="presentation" onClick={dismissOnBackdrop ? (event) => {
     if (event.target === event.currentTarget) onClose();
   } : undefined}>
     <section ref={ref} className={className} role={role} aria-modal="true" aria-labelledby={labelledBy} tabIndex={-1}>

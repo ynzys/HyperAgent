@@ -1,8 +1,8 @@
 import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Camera, MediaTypeSelection } from "@capacitor/camera";
 import { Filesystem } from "@capacitor/filesystem";
-import { ArrowLeft, CalendarClock, Camera as CameraIcon, Check, ChevronDown, ChevronRight, Code2, Download, Eye, File as FileIcon, Folder, FolderOpen, Hand, Image as ImageIcon, LoaderCircle, LogOut, MessageSquare, Mic, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, ShieldAlert, Square, Trash2, Upload, X } from "lucide-react";
-import { api, ApiError, type AgentDescriptor, type Conversation, type McpServerDescriptor, type MessageAttachment, type ModelCatalog, type PermissionPolicy, type Profile, type Project, type ReasoningLevelOption, type ReasoningProtocol, type Schedule, type SkillDescriptor, type TreeItem, type VisionInputState, type WebAccount } from "./api";
+import { ArrowLeft, Bot, CalendarClock, Camera as CameraIcon, Check, ChevronDown, ChevronRight, Code2, Download, Eye, File as FileIcon, FileText, Folder, FolderOpen, Globe, Grid2X2Plus, Hand, Image as ImageIcon, LoaderCircle, LogOut, MessageSquare, Mic, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Send, Settings2, ShieldAlert, SlidersHorizontal, Square, Trash2, Upload, X, Zap } from "lucide-react";
+import { api, ApiError, type AgentDescriptor, type AgentMode, type Conversation, type McpServerDescriptor, type MessageAttachment, type ModelCatalog, type PermissionPolicy, type Profile, type Project, type ReasoningLevelOption, type ReasoningProtocol, type Schedule, type SkillDescriptor, type TreeItem, type VisionInputState, type WebAccount } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { CpuAiIcon } from "./CpuAiIcon";
 import { MobileChatTranscript } from "./MobileChatTranscript";
@@ -33,11 +33,29 @@ type Screen = "chats" | "chat" | "files" | "settings";
 type SettingsSection = "models" | "tools" | "account" | "myBilling";
 type ModelChoice = { profileId: string; modelId: string };
 type MobilePreferences = { agent: string; skill: string; mcpRefs: string[]; webSearch: boolean };
+type MobileSessionCapabilities = { agentMode: AgentMode; selectedAgents: string[]; skill: string; mcpRefs: string[]; webSearch: boolean; webResearch: boolean };
 const MOBILE_THEME_KEY = `${THEME_STORAGE_KEY}:mobile-app`;
 type MobileTheme = "light" | "dark" | "system";
 const EMPTY_PREFERENCES: MobilePreferences = { agent: "", skill: "", mcpRefs: [], webSearch: false };
+const EMPTY_SESSION_CAPABILITIES: MobileSessionCapabilities = { agentMode: "direct", selectedAgents: [], skill: "", mcpRefs: [], webSearch: false, webResearch: false };
 const preferencesKey = (id: string) => `hyperagent.mobile.preferences.v1:${id}`;
+const sessionCapabilitiesKey = (id: string) => `hyperagent.mobile.session-capabilities.v1:${id}`;
 const visibleProjectTreeItems = (items: TreeItem[]) => items.filter((item) => item.name !== ".hyperagent");
+
+function capabilitiesFromPreferences(preferences: MobilePreferences): MobileSessionCapabilities {
+  return {
+    ...EMPTY_SESSION_CAPABILITIES,
+    selectedAgents: preferences.agent ? [preferences.agent] : [],
+    skill: preferences.skill,
+    mcpRefs: preferences.mcpRefs,
+    webSearch: preferences.webSearch,
+  };
+}
+
+function explicitDelegateFor(content: string, selectedAgents: string[], agentMode: AgentMode) {
+  if (agentMode !== "delegate") return undefined;
+  return selectedAgents.find((name) => new RegExp(`(?:^|\\s)@${name.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")}(?=$|\\s|[.,!?，。！？])`, "i").test(content));
+}
 
 function providerLabel(profile: Profile) {
   if (profile.provider === "anthropic") return "Anthropic";
@@ -115,6 +133,8 @@ export function MobileApp() {
   const [skills, setSkills] = useState<SkillDescriptor[]>([]);
   const [mcpServers, setMcpServers] = useState<McpServerDescriptor[]>([]);
   const [preferences, setPreferences] = useState<MobilePreferences>(EMPTY_PREFERENCES);
+  const [sessionCapabilities, setSessionCapabilities] = useState<MobileSessionCapabilities>(EMPTY_SESSION_CAPABILITIES);
+  const [capabilitySheetOpen, setCapabilitySheetOpen] = useState(false);
   const [path, setPath] = useState("");
   const [treeItems, setTreeItems] = useState<Array<{ name: string; path: string; kind: "directory" | "file" }>>([]);
   const [nextFileOffset, setNextFileOffset] = useState<number | null>(null);
@@ -546,10 +566,32 @@ export function MobileApp() {
     return () => { active = false; };
   }, [account, projectId]);
 
+  useEffect(() => {
+    const conversationId = detail?.conversation.id;
+    const defaults = capabilitiesFromPreferences(preferences);
+    if (!conversationId) { setSessionCapabilities(defaults); return; }
+    try {
+      const saved = localStorage.getItem(sessionCapabilitiesKey(conversationId));
+      setSessionCapabilities(saved ? { ...defaults, ...JSON.parse(saved) } : defaults);
+    } catch { setSessionCapabilities(defaults); }
+  }, [detail?.conversation.id, preferences]);
+
   function updatePreferences(update: Partial<MobilePreferences>) {
     setPreferences((current) => {
       const next = { ...current, ...update };
       if (projectId) localStorage.setItem(preferencesKey(projectId), JSON.stringify(next));
+      return next;
+    });
+  }
+
+  function updateSessionCapabilities(update: Partial<MobileSessionCapabilities>) {
+    setSessionCapabilities((current) => {
+      const next = { ...current, ...update };
+      const conversationId = detail?.conversation.id;
+      if (conversationId) {
+        try { localStorage.setItem(sessionCapabilitiesKey(conversationId), JSON.stringify(next)); }
+        catch { /* Session settings remain available for the current view. */ }
+      }
       return next;
     });
   }
@@ -745,17 +787,20 @@ export function MobileApp() {
     event.preventDefault();
     const content = draft.trim();
     if ((!content && !attachments.length) || !detail || running || uploading || realtimeVoice.phase !== "idle") return;
-    const refs = [...preferences.mcpRefs, ...(preferences.webSearch ? ["builtin:web-access"] : []), ...(preferences.agent ? [`agent:${preferences.agent}`] : [])];
-    const skill = skills.find((item) => `${item.scope}/${item.name}` === preferences.skill);
-    const prompt = `${skill ? `/skill ${preferences.skill}\n` : ""}${content}`;
+    const selectedAgents = sessionCapabilities.agentMode === "direct" ? sessionCapabilities.selectedAgents.slice(0, 1) : sessionCapabilities.selectedAgents;
+    const refs = [...sessionCapabilities.mcpRefs, ...selectedAgents.map((name) => `agent:${name}`), ...(sessionCapabilities.webSearch ? ["builtin:web-access"] : []), ...(sessionCapabilities.webResearch ? ["builtin:web-research"] : [])];
+    const skill = skills.find((item) => `${item.scope}/${item.name}` === sessionCapabilities.skill);
+    const prompt = `${skill ? `/skill ${sessionCapabilities.skill}\n` : ""}${content}`;
+    const agentMode = selectedAgents.length ? sessionCapabilities.agentMode : undefined;
+    const explicitAgent = explicitDelegateFor(content, selectedAgents, sessionCapabilities.agentMode);
     const conversationId = detail.conversation.id;
     followTranscriptRef.current = true;
     locatedConversationRef.current = null;
     setDraft(""); setError("");
     try {
       const sent = reasoningLevels.length
-        ? await chat.send(prompt, refs, attachments, preferences.agent ? "direct" : undefined, undefined, reasoningLevelOverride || undefined, !reasoningLevelOverride)
-        : await chat.send(prompt, refs, attachments, preferences.agent ? "direct" : undefined);
+        ? await chat.send(prompt, refs, attachments, agentMode, explicitAgent, reasoningLevelOverride || undefined, !reasoningLevelOverride)
+        : await chat.send(prompt, refs, attachments, agentMode, explicitAgent);
       if (sent) setAttachments((current) => current.filter((item) => !attachments.some((sentItem) => sentItem.id === item.id)));
     } catch (reason) {
       if (chat.isSelectedConversation(conversationId)) {
@@ -975,6 +1020,7 @@ export function MobileApp() {
     try { return new URL(import.meta.env[viteEnvName("API_URL")] as string || window.location.origin).origin; }
     catch { return window.location.origin; }
   })();
+  const activeCapabilityCount = sessionCapabilities.selectedAgents.length + Number(Boolean(sessionCapabilities.skill)) + sessionCapabilities.mcpRefs.length + Number(sessionCapabilities.webSearch) + Number(sessionCapabilities.webResearch);
 
   if (loading) return <main data-theme={resolvedTheme} className="mobile-app mobile-loading" aria-busy="true"><LoaderCircle className="spin" size={22} /><span>{t("mobile.connecting")}</span></main>;
   if (sessionStatus === "unavailable" || (account && workspaceStatus === "unavailable")) return <main data-theme={resolvedTheme} className="mobile-app mobile-loading mobile-load-error">
@@ -1074,6 +1120,11 @@ export function MobileApp() {
           </div>}
         </div>
 
+        <button type="button" className="mobile-capabilities-trigger" aria-label={t("mobile.capabilities")} title={t("mobile.capabilities")} aria-haspopup="dialog" aria-expanded={capabilitySheetOpen} onClick={() => setCapabilitySheetOpen(true)} disabled={!detail || running}>
+          <SlidersHorizontal size={16} aria-hidden="true" />
+          <span>{t("mobile.capabilities")}</span>
+          {activeCapabilityCount > 0 && <span className="mobile-capabilities-count">{activeCapabilityCount}</span>}
+        </button>
         <div ref={attachmentMenuRef} className="mobile-attachment-anchor">
           <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} aria-haspopup="menu" aria-expanded={attachmentMenuOpen} aria-controls="mobile-attachment-menu" onClick={() => setAttachmentMenuOpen((open) => !open)} disabled={running || uploading || realtimeVoice.phase !== "idle" || !detail}><Plus size={19} /></button>
           {attachmentMenuOpen && <div id="mobile-attachment-menu" className="mobile-attachment-menu" role="menu" aria-label={t("mobile.uploadFiles")}>
@@ -1098,6 +1149,66 @@ export function MobileApp() {
         {running ? <button className="mobile-send-button stop" type="button" aria-label={t("mobile.stopResponse")} onClick={() => void cancelRun()}><Square size={16} fill="currentColor" /></button> : <button className="mobile-send-button" type="submit" aria-label={t("mobile.sendMessage")} disabled={(!draft.trim() && !attachments.length) || uploading || realtimeVoice.phase !== "idle" || !detail}><Send size={18} /></button>}
         </div>
       </form>
+      {capabilitySheetOpen && <ModalShell className="mobile-capabilities-sheet" backdropClassName="mobile-capabilities-backdrop" labelledBy="mobile-capabilities-title" dismissOnBackdrop onClose={() => setCapabilitySheetOpen(false)}>
+        <header className="mobile-capabilities-sheet-header">
+          <div><h2 id="mobile-capabilities-title">{t("mobile.capabilities")}</h2><p>{t("mobile.capabilitiesSessionHint")}</p></div>
+          <button type="button" className="mobile-icon-button" aria-label={t("common.close")} onClick={() => setCapabilitySheetOpen(false)}><X size={19} /></button>
+        </header>
+        <div className="mobile-capabilities-sheet-content">
+          <section className="mobile-capability-section" aria-labelledby="mobile-agent-heading">
+            <h3 id="mobile-agent-heading"><Bot size={17} aria-hidden="true" />{t("mobile.agent")}</h3>
+            <div className="mobile-agent-mode" role="group" aria-label={t("mobile.agentMode")}>
+              <button type="button" className={sessionCapabilities.agentMode === "direct" ? "selected" : ""} aria-pressed={sessionCapabilities.agentMode === "direct"} onClick={() => updateSessionCapabilities({ agentMode: "direct", selectedAgents: [] })}>{t("mobile.replaceMainAgent")}</button>
+              <button type="button" className={sessionCapabilities.agentMode === "delegate" ? "selected" : ""} aria-pressed={sessionCapabilities.agentMode === "delegate"} onClick={() => updateSessionCapabilities({ agentMode: "delegate", selectedAgents: [] })}>{t("mobile.delegateAgent")}</button>
+            </div>
+            {agents.length ? <div className="mobile-capability-options" role={sessionCapabilities.agentMode === "direct" ? "radiogroup" : "group"} aria-label={t("mobile.agent")}>
+              {sessionCapabilities.agentMode === "direct" && <label className="mobile-capability-option">
+                <input type="radio" name="mobile-main-agent" checked={sessionCapabilities.selectedAgents.length === 0} onChange={() => updateSessionCapabilities({ selectedAgents: [] })} />
+                <span><strong>{t("mobile.defaultAssistant")}</strong></span>
+              </label>}
+              {agents.map((agent) => {
+                const selected = sessionCapabilities.selectedAgents.includes(agent.name);
+                return <label className={`mobile-capability-option${selected ? " selected" : ""}`} key={agent.name}>
+                  <input type={sessionCapabilities.agentMode === "direct" ? "radio" : "checkbox"} name={sessionCapabilities.agentMode === "direct" ? "mobile-main-agent" : undefined} checked={selected} onChange={(event) => {
+                    if (sessionCapabilities.agentMode === "direct") updateSessionCapabilities({ selectedAgents: [agent.name] });
+                    else updateSessionCapabilities({ selectedAgents: event.target.checked ? [...sessionCapabilities.selectedAgents, agent.name] : sessionCapabilities.selectedAgents.filter((name) => name !== agent.name) });
+                  }} />
+                  <span><strong>{agent.name}</strong></span>
+                </label>;
+              })}
+            </div> : <p className="mobile-capabilities-empty">{t("chat.noAgents")}</p>}
+          </section>
+
+          <section className="mobile-capability-section" aria-labelledby="mobile-skill-heading">
+            <h3 id="mobile-skill-heading"><Zap size={17} aria-hidden="true" />{t("mobile.skill")}</h3>
+            <label className="mobile-capability-select"><select aria-label={t("mobile.skill")} value={sessionCapabilities.skill} onChange={(event) => updateSessionCapabilities({ skill: event.target.value })}>
+              <option value="">{t("mobile.noSkill")}</option>
+              {skills.map((skill) => <option key={`${skill.scope}/${skill.name}`} value={`${skill.scope}/${skill.name}`}>{skill.name}</option>)}
+            </select><ChevronDown size={16} aria-hidden="true" /></label>
+          </section>
+
+          <section className="mobile-capability-section" aria-labelledby="mobile-mcp-heading">
+            <h3 id="mobile-mcp-heading"><Grid2X2Plus size={17} aria-hidden="true" />{t("mobile.mcpServers")}{sessionCapabilities.mcpRefs.length > 0 && <span className="mobile-capability-section-count">{sessionCapabilities.mcpRefs.length}</span>}</h3>
+            {mcpServers.length ? <div className="mobile-capability-options">
+              {mcpServers.map((server) => {
+                const ref = `mcp:${server.scope}:${server.server_id}`;
+                const selected = sessionCapabilities.mcpRefs.includes(ref);
+                return <label className={`mobile-capability-option${selected ? " selected" : ""}`} key={ref}>
+                  <input type="checkbox" checked={selected} onChange={(event) => updateSessionCapabilities({ mcpRefs: event.target.checked ? [...sessionCapabilities.mcpRefs, ref] : sessionCapabilities.mcpRefs.filter((item) => item !== ref) })} />
+                  <span><strong>{server.server_id}</strong><small>{t(server.scope === "global" ? "chat.globalScope" : "chat.projectScope")} · {server.transport || "MCP"}</small></span>
+                </label>;
+              })}
+            </div> : <p className="mobile-capabilities-empty">{t("mobile.noTrustedMcp")}</p>}
+          </section>
+
+          <section className="mobile-capability-section" aria-labelledby="mobile-web-heading">
+            <h3 id="mobile-web-heading"><Globe size={17} aria-hidden="true" />{t("mobile.webAccess")}</h3>
+            <label className="mobile-capability-toggle"><span><Search size={16} aria-hidden="true" /><span><strong>{t("chat.networkModeSearch")}</strong><small>{t("chat.networkModeSearchDescription")}</small></span></span><input type="checkbox" checked={sessionCapabilities.webSearch} onChange={(event) => updateSessionCapabilities({ webSearch: event.target.checked })} /></label>
+            <label className="mobile-capability-toggle"><span><FileText size={16} aria-hidden="true" /><span><strong>{t("chat.networkModeResearch")}</strong><small>{t("chat.networkModeResearchDescription")}</small></span></span><input type="checkbox" checked={sessionCapabilities.webResearch} onChange={(event) => updateSessionCapabilities({ webResearch: event.target.checked })} /></label>
+          </section>
+        </div>
+        <footer className="mobile-capabilities-sheet-footer"><button type="button" className="mobile-capabilities-done" onClick={() => setCapabilitySheetOpen(false)}>{t("common.close")}</button></footer>
+      </ModalShell>}
 
     </>}
 

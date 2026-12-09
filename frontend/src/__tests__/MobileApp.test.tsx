@@ -61,6 +61,43 @@ function touch(node: Element, type: string, x: number, y: number, count = 1) {
 }
 
 describe("MobileApp", () => {
+  it("configures session capabilities and sends agent delegation with web, MCP, and skill selections", async () => {
+    prepareApi();
+    vi.mocked(api.availableAgents).mockResolvedValue({ effective_agents: [{ name: "writer", description: "Research and draft", status: "ready" }] } as never);
+    vi.mocked(api.availableSkills).mockResolvedValue({ effective_skills: [{ name: "research", scope: "project", status: "ready" }] } as never);
+    vi.mocked(api.availableMcpServers).mockResolvedValue({ servers: [{ server_id: "sources", scope: "project", status: "ready", enabled: true, trusted: true, transport: "http" }] } as never);
+    const send = vi.spyOn(api, "send").mockImplementation(() => new Promise(() => {}));
+
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
+    await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
+    fireEvent.click(screen.getByRole("button", { name: "能力" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "能力" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "委派" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /writer/ }));
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "技能" }), { target: { value: "project/research" } });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /sources/ }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /网页搜索/ }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /深度研究/ }));
+    fireEvent.click(dialog.querySelector(".mobile-capabilities-done")!);
+
+    fireEvent.change(screen.getByRole("textbox", { name: "发送消息给HyperAgent" }), { target: { value: "@writer Draft a source summary" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+
+    expect(send).toHaveBeenCalledWith(
+      secondConversation.id,
+      "/skill project/research\n@writer Draft a source summary",
+      ["mcp:project:sources", "agent:writer", "builtin:web-access", "builtin:web-research"],
+      [],
+      "delegate",
+      "writer",
+      undefined,
+      false,
+    );
+    expect(localStorage.getItem("hyperagent.mobile.session-capabilities.v1:chat-2")).toContain('"agentMode":"delegate"');
+  });
+
   it("uses the in-app source menu and uploads photos selected from the gallery or camera", async () => {
     prepareApi();
     const upload = vi.spyOn(api, "uploadImageAttachment").mockResolvedValue({

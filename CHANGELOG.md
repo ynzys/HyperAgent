@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.114] - 2026-12-09（HyperAgent Windows 桌面版测试更新）
+
+- 仅递增 Windows 版本号，供 `0.2.113` 验证应用内更新签名校验、下载暂存和重启安装流程。
+
 ## [0.2.113] - 2026-12-08（HyperAgent Windows 桌面版）
 
 - 修正 updater 内置公钥与 Windows 更新包签名公钥不一致的问题，恢复应用内更新验签与暂存。

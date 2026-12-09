@@ -83,6 +83,7 @@ logger = logging.getLogger("hyperagent.web_auth")
 SESSION_COOKIE = "__Host-hyperagent_session"
 CSRF_COOKIE = "__Host-hyperagent_csrf"
 SESSION_COOKIE_MAX_AGE_SECONDS = 8 * 60 * 60
+PERSISTENT_SESSION_COOKIE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
 _CSRF_HEADER = "x-hyperagent-csrf"
 _IOS_CAPACITOR_ORIGIN = "capacitor://localhost"
 _IOS_CAPACITOR_ORIGIN_HEADER = "x-hyperagent-native-origin"
@@ -134,12 +135,14 @@ class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     login: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=128)
+    remember_me: bool = False
 
 
 class MfaLoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     challenge_token: str = Field(min_length=32, max_length=256)
     code: str = Field(min_length=6, max_length=20)
+    remember_me: bool = False
 
 
 class MfaEnrollmentRequest(BaseModel):
@@ -1455,7 +1458,10 @@ def create_web_auth_router(
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         try:
-            result = await asyncio.to_thread(store.authenticate_for_login, login=body.login, password=body.password)
+            result = await asyncio.to_thread(
+                store.authenticate_for_login, login=body.login, password=body.password,
+                persistent_session=body.remember_me,
+            )
         except IdentityError:
             result = None
         if result is None:
@@ -1468,8 +1474,9 @@ def create_web_auth_router(
             return {"mfa_required": True, "challenge_token": challenge_token}
         assert session_token is not None
         csrf_token = secrets.token_urlsafe(32)
-        response.set_cookie(session_cookie, session_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=True, secure=secure_cookies, samesite=_cookie_same_site(request), path="/")
-        response.set_cookie(csrf_cookie, csrf_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=False, secure=secure_cookies, samesite=_cookie_same_site(request), path="/")
+        cookie_max_age = PERSISTENT_SESSION_COOKIE_MAX_AGE_SECONDS if body.remember_me else SESSION_COOKIE_MAX_AGE_SECONDS
+        response.set_cookie(session_cookie, session_token, max_age=cookie_max_age, httponly=True, secure=secure_cookies, samesite=_cookie_same_site(request), path="/")
+        response.set_cookie(csrf_cookie, csrf_token, max_age=cookie_max_age, httponly=False, secure=secure_cookies, samesite=_cookie_same_site(request), path="/")
         response.headers["Cache-Control"] = "no-store"
         return {"account": _account_payload(account), "csrf_token": csrf_token}
 
@@ -1479,13 +1486,17 @@ def create_web_auth_router(
             raise HTTPException(429, "Login rate limit exceeded", headers={"Retry-After": "300"})
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
-        result = await asyncio.to_thread(store.complete_mfa_login, body.challenge_token, body.code)
+        result = await asyncio.to_thread(
+            store.complete_mfa_login, body.challenge_token, body.code,
+            persistent_session=body.remember_me,
+        )
         if result is None:
             raise HTTPException(401, "MFA authentication failed")
         account, session_token = result
         csrf_token = secrets.token_urlsafe(32)
-        response.set_cookie(session_cookie, session_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=True, secure=secure_cookies, samesite=_cookie_same_site(request), path="/")
-        response.set_cookie(csrf_cookie, csrf_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=False, secure=secure_cookies, samesite=_cookie_same_site(request), path="/")
+        cookie_max_age = PERSISTENT_SESSION_COOKIE_MAX_AGE_SECONDS if body.remember_me else SESSION_COOKIE_MAX_AGE_SECONDS
+        response.set_cookie(session_cookie, session_token, max_age=cookie_max_age, httponly=True, secure=secure_cookies, samesite=_cookie_same_site(request), path="/")
+        response.set_cookie(csrf_cookie, csrf_token, max_age=cookie_max_age, httponly=False, secure=secure_cookies, samesite=_cookie_same_site(request), path="/")
         response.headers["Cache-Control"] = "no-store"
         return {"account": _account_payload(account), "csrf_token": csrf_token}
 

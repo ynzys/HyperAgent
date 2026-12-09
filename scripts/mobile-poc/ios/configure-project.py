@@ -17,6 +17,8 @@ def configure(app_root: Path, source: Path, version: str, local_hostname: str, a
         raise SystemExit("IOS_API_URL must include a valid hostname.")
     info.update(
         NSMicrophoneUsageDescription="HyperAgent uses the microphone when you record a voice message.",
+        NSCameraUsageDescription="HyperAgent uses the camera when you add a photo to a chat.",
+        NSPhotoLibraryUsageDescription="HyperAgent lets you choose photos to attach to a chat.",
         CFBundleShortVersionString=version,
         ITSAppUsesNonExemptEncryption=False,
         WKAppBoundDomains=list(dict.fromkeys([local_hostname, api_host])),

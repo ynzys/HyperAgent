@@ -182,6 +182,47 @@ def _client(tmp_path, *, mailer=None, **kwargs):
     return store, TestClient(app)
 
 
+def test_persistent_login_keeps_mobile_sessions_alive_for_30_days(tmp_path):
+    store, client = _client(tmp_path)
+    try:
+        _pending, verification_token = store.create_pending_account(
+            login="mobile-persistent", email="mobile-persistent@example.com", display_name="Mobile User",
+            password="mobile-persistent-password",
+        )
+        store.verify_email(verification_token)
+
+        response = client.post("/api/web/v1/auth/login", headers=_csrf(client), json={
+            "login": "mobile-persistent", "password": "mobile-persistent-password", "remember_me": True,
+        })
+
+        assert response.status_code == 200, response.text
+        assert all("Max-Age=2592000" in value for value in response.headers.get_list("set-cookie"))
+        session_token = client.cookies.get("hyperagent_dev_session")
+        row = store._conn.execute(
+            "SELECT persistent,last_interaction_at FROM auth_sessions WHERE token_hash=?",
+            (digest_token(session_token),),
+        ).fetchone()
+        assert row["persistent"] == 1
+        assert store.account_for_session(session_token) is not None
+
+        with store._lock:
+            store._conn.execute(
+                "UPDATE auth_sessions SET last_interaction_at=? WHERE token_hash=?",
+                ((datetime.now(UTC) - timedelta(minutes=31)).isoformat(), digest_token(session_token)),
+            )
+        assert store.account_for_session(session_token) is not None
+
+        with store._lock:
+            store._conn.execute(
+                "UPDATE auth_sessions SET last_interaction_at=? WHERE token_hash=?",
+                ((datetime.now(UTC) - timedelta(days=31)).isoformat(), digest_token(session_token)),
+            )
+        assert store.account_for_session(session_token) is None
+    finally:
+        client.close()
+        store.close()
+
+
 def _register(client, store, headers, body):
     payload = dict(body)
     invitation = None

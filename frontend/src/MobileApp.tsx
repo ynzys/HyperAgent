@@ -1,5 +1,7 @@
 import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CalendarClock, Check, ChevronDown, ChevronRight, Code2, Download, Eye, File, Folder, FolderOpen, Hand, Mic, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, ShieldAlert, Square, Trash2, Upload, X } from "lucide-react";
+import { Camera, MediaTypeSelection } from "@capacitor/camera";
+import { Filesystem } from "@capacitor/filesystem";
+import { ArrowLeft, CalendarClock, Camera as CameraIcon, Check, ChevronDown, ChevronRight, Code2, Download, Eye, File as FileIcon, Folder, FolderOpen, Hand, Image as ImageIcon, LoaderCircle, LogOut, MessageSquare, Mic, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, ShieldAlert, Square, Trash2, Upload, X } from "lucide-react";
 import { api, ApiError, type AgentDescriptor, type Conversation, type McpServerDescriptor, type MessageAttachment, type ModelCatalog, type PermissionPolicy, type Profile, type Project, type ReasoningLevelOption, type ReasoningProtocol, type Schedule, type SkillDescriptor, type TreeItem, type VisionInputState, type WebAccount } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { CpuAiIcon } from "./CpuAiIcon";
@@ -127,7 +129,8 @@ export function MobileApp() {
   const [reasoningLevelOverrides, setReasoningLevelOverrides] = useState<Record<string, string>>({});
   const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
-  const attachmentInputRef = useRef<HTMLInputElement>(null);
+  const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
   const [refreshingConversations, setRefreshingConversations] = useState(false);
@@ -544,7 +547,7 @@ export function MobileApp() {
     event.preventDefault(); setBusy(true); setError("");
     let authenticated = false;
     try {
-      const result = await api.webAuth.login(login, password);
+      const result = await api.webAuth.login(login, password, true);
       authenticated = true;
       if ("mfa_required" in result) { setMfaChallenge(result.challenge_token); return; }
       setAccount(result.account);
@@ -582,7 +585,7 @@ export function MobileApp() {
     event.preventDefault(); setBusy(true); setError("");
     let authenticated = false;
     try {
-      const result = await api.webAuth.loginMfa(mfaChallenge, mfaCode);
+      const result = await api.webAuth.loginMfa(mfaChallenge, mfaCode, true);
       authenticated = true;
       setAccount(result.account);
       setMfaChallenge("");
@@ -746,7 +749,7 @@ export function MobileApp() {
     }
   }
 
-  async function addAttachments(files: FileList | null) {
+  async function addAttachments(files: FileList | File[] | null) {
     if (!files || !detail || uploading) return;
     const conversationId = detail.conversation.id;
     const version = ++uploadVersion.current;
@@ -772,8 +775,75 @@ export function MobileApp() {
     finally {
       if (version === uploadVersion.current) {
         setUploading(false);
-        if (attachmentInputRef.current) attachmentInputRef.current.value = "";
+        if (fileInputRef.current) fileInputRef.current.value = "";
       }
+    }
+  }
+
+  async function attachNativePhotos(photos: Array<{ uri?: string; webPath?: string; format?: string }>) {
+    const files = await Promise.all(photos.map(async (photo, index) => {
+      const format = (photo.format || "jpeg").toLowerCase();
+      const mimeType = `image/${format === "jpg" ? "jpeg" : format}`;
+      let blob: Blob;
+      if (photo.uri) {
+        const result = await Filesystem.readFile({ path: photo.uri });
+        if (typeof result.data === "string") {
+          const binary = atob(result.data);
+          const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+          blob = new Blob([bytes], { type: mimeType });
+        } else {
+          blob = result.data;
+        }
+      } else if (photo.webPath) {
+        const response = await fetch(photo.webPath);
+        if (!response.ok) throw new Error(t("mobile.photoCouldNotLoad"));
+        blob = await response.blob();
+      } else {
+        throw new Error(t("mobile.photoCouldNotLoad"));
+      }
+      return new File([blob], `photo-${Date.now()}-${index + 1}.${format === "jpeg" ? "jpg" : format}`, {
+        type: blob.type || mimeType,
+      });
+    }));
+    await addAttachments(files);
+  }
+
+  async function chooseImages() {
+    const conversationId = detail?.conversation.id;
+    setAttachmentMenuOpen(false);
+    if (!conversationId || uploading) return;
+    try {
+      const selection = await Camera.chooseFromGallery({
+        mediaType: MediaTypeSelection.Photo,
+        allowMultipleSelection: true,
+        limit: 8,
+        includeMetadata: true,
+      });
+      if (!chat.isSelectedConversation(conversationId)) return;
+      await attachNativePhotos(selection.results.map((result) => ({
+        uri: result.uri,
+        webPath: result.webPath,
+        format: result.metadata?.format,
+      })));
+    } catch (reason) {
+      if (!(reason instanceof Error && /cancel/i.test(reason.message))) showError(reason);
+    }
+  }
+
+  async function takePhoto() {
+    const conversationId = detail?.conversation.id;
+    setAttachmentMenuOpen(false);
+    if (!conversationId || uploading) return;
+    try {
+      const photo = await Camera.takePhoto({ quality: 90, includeMetadata: true });
+      if (!chat.isSelectedConversation(conversationId)) return;
+      await attachNativePhotos([{
+        uri: photo.uri,
+        webPath: photo.webPath,
+        format: photo.metadata?.format,
+      }]);
+    } catch (reason) {
+      if (!(reason instanceof Error && /cancel/i.test(reason.message))) showError(reason);
     }
   }
 
@@ -949,7 +1019,7 @@ export function MobileApp() {
       <header className="mobile-topbar mobile-chat-topbar"><button className="mobile-icon-button" type="button" aria-label={t("mobile.backToConversations")} onClick={navigateBack}><ArrowLeft size={21} /></button><div className="mobile-topbar-title"><strong>{detail?.conversation.title || t("mobile.conversation")}</strong><small>{activeProject?.display_name || t("mobile.project")}</small></div><button className="mobile-model-trigger" type="button" aria-label={t("mobile.currentModel", { model: activeModelId || activeProfile?.name || t("mobile.chooseModel") })} title={running ? t("mobile.modelChangeWhileRunning") : t("mobile.changeConversationModel")} disabled={!detail || running || changingConversationModel || !profiles.length} onClick={() => { setModelChangeError(""); setModelPickerOpen(true); }}><span>{activeModelId || activeProfile?.name || t("mobile.chooseModel")}</span><ChevronDown size={15} aria-hidden="true" /></button><div ref={conversationMenuRef} className="mobile-chat-menu-anchor" onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setConversationMenuOpen(false); }} onKeyDown={(event) => { if (event.key === "Escape") setConversationMenuOpen(false); }}>
         <button className="mobile-icon-button" type="button" aria-label={t("mobile.conversationActions")} aria-haspopup="menu" aria-expanded={conversationMenuOpen} onClick={() => setConversationMenuOpen((open) => !open)}><MoreHorizontal size={21} /></button>
         {conversationMenuOpen && <div className="mobile-chat-menu" role="menu" aria-label={t("mobile.conversationActions")}>
-          <button type="button" role="menuitem" disabled={!detail} onClick={() => { setConversationMenuOpen(false); setAttachmentsConversationId(detail?.conversation.id || null); }}><File size={17} /><span>{t("chat.conversationAttachments")}</span></button>
+          <button type="button" role="menuitem" disabled={!detail} onClick={() => { setConversationMenuOpen(false); setAttachmentsConversationId(detail?.conversation.id || null); }}><FileIcon size={17} /><span>{t("chat.conversationAttachments")}</span></button>
           <button type="button" role="menuitem" onClick={beginRenameConversation}><Pencil size={17} /><span>{t("mobile.renameConversation")}</span></button>
           <button type="button" role="menuitem" onClick={() => void openConversationSchedule()} disabled={scheduleLoading}><CalendarClock size={17} /><span>{t("mobile.scheduledTask")}</span></button>
           <button type="button" role="menuitem" className="danger" disabled={!detail} onClick={() => { setConversationMenuOpen(false); setDeleteTarget(detail?.conversation ?? null); }}><Trash2 size={17} /><span>{t("common.delete")}</span></button>
@@ -971,7 +1041,7 @@ export function MobileApp() {
       {chat.connectionStatus && <div className="mobile-inline-status" role="status" aria-live="polite">{t(chat.connectionStatus === "offline" ? "mobile.networkDisconnected" : "mobile.networkSyncing")}</div>}
       {error && <div className="mobile-inline-error" role="alert">{error}<button type="button" aria-label="Dismiss" onClick={() => setError("")}><X size={16} /></button></div>}
       <form className="mobile-composer" onSubmit={(event) => void sendMessage(event)}>
-        <input ref={attachmentInputRef} className="mobile-file-input" type="file" multiple accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,.txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx,.pptx,.mp3,.wav,.mp4" onChange={(event) => void addAttachments(event.target.files)} />
+        <input ref={fileInputRef} className="mobile-file-input" type="file" multiple accept=".txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx,.pptx,.mp3,.wav,.mp4" onChange={(event) => void addAttachments(event.target.files)} />
         <div className="mobile-composer-input" data-mobile-no-gesture>
           <textarea ref={mobileComposerTextareaRef} aria-label={t("mobile.messagePlaceholder")} placeholder={t(running ? "mobile.generating" : realtimeVoice.available ? "mobile.composerVoicePlaceholder" : "mobile.composerPlaceholder")} value={withRealtimeSpeechPreview(draft, realtimeVoice.interim)} onChange={(event) => setDraft(event.target.value)} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} disabled={running || !detail} readOnly={realtimeVoice.phase !== "idle"} rows={1} />
       {(attachments.length > 0 || uploading) && <div className="mobile-attachment-strip">{attachments.map((item) => <span key={item.id}>{(item.kind === "image" || item.media_type.startsWith("image/")) && <img src={api.attachmentBlobUrl(item.id)} alt={item.original_name} />}<span>{item.original_name}</span><button type="button" aria-label={t("mobile.removeAttachment", { name: item.original_name })} onClick={() => setAttachments((current) => current.filter((attachment) => attachment.id !== item.id))}><X size={14} /></button></span>)}{uploading && <span>{t("mobile.uploading")}</span>}</div>}
@@ -988,7 +1058,7 @@ export function MobileApp() {
           </div>}
         </div>
 
-        <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} onClick={() => attachmentInputRef.current?.click()} disabled={running || uploading || realtimeVoice.phase !== "idle" || !detail}><Plus size={19} /></button>
+        <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} aria-haspopup="dialog" aria-expanded={attachmentMenuOpen} onClick={() => setAttachmentMenuOpen(true)} disabled={running || uploading || realtimeVoice.phase !== "idle" || !detail}><Plus size={19} /></button>
         <RealtimeVoiceButton phase={realtimeVoice.phase} className="mobile-icon-button" disabled={!realtimeVoice.available || running || uploading || !detail} unavailable={!realtimeVoice.available} holdToTalk start={realtimeVoice.start} stop={realtimeVoice.stop} />
         {reasoningLevels.length > 0 && <label className="mobile-reasoning-picker">
           <CpuAiIcon size={16} aria-hidden="true" />
@@ -1021,7 +1091,7 @@ export function MobileApp() {
           const isSwiped = gestures.swipe.id === swipeId && gestures.swipe.offset === -88;
           return <div className="mobile-swipe-row" key={item.path} data-mobile-swipe-id={swipeId}>
             <button type="button" className="mobile-swipe-delete" aria-label={t("mobile.deleteProjectResourceNamed", { name: item.name })} tabIndex={isSwiped ? 0 : -1} aria-hidden={!isSwiped} onClick={() => setResourceDeleteTarget(item)}><Trash2 size={18} />{t("common.delete")}</button>
-            <button type="button" className="mobile-file-row" style={{ transform: `translateX(${gestures.swipe.id === swipeId ? gestures.swipe.offset : 0}px)` }} onClick={() => { if (gestures.swipe.id) gestures.closeSwipe(); else if (item.kind === "directory") void openDirectory(item.path); else openFile(item); }}>{item.kind === "directory" ? <Folder size={19} /> : <File size={18} />}<span>{item.name}</span>{item.kind === "directory" && <ChevronRight size={16} />}</button>
+            <button type="button" className="mobile-file-row" style={{ transform: `translateX(${gestures.swipe.id === swipeId ? gestures.swipe.offset : 0}px)` }} onClick={() => { if (gestures.swipe.id) gestures.closeSwipe(); else if (item.kind === "directory") void openDirectory(item.path); else openFile(item); }}>{item.kind === "directory" ? <Folder size={19} /> : <FileIcon size={18} />}<span>{item.name}</span>{item.kind === "directory" && <ChevronRight size={16} />}</button>
           </div>;
         })}
         {nextFileOffset !== null && <button type="button" className="mobile-update-button mobile-file-more" disabled={filesBusy} onClick={() => void loadFilePage(projectId, path, nextFileOffset)}><Plus size={18} />{t("mobile.loadMoreFiles")}</button>}
@@ -1106,6 +1176,15 @@ export function MobileApp() {
       <button type="button" className={screen === "settings" ? "selected" : ""} onClick={() => { setSettingsSection("account"); changeScreen("settings"); }}><Settings2 size={19} /><span>{t("mobile.settings")}</span></button>
     </nav>}
     {projectManagerOpen && <MobileProjectManager sessionKey={account.id} selectedId={projectId} onClose={() => setProjectManagerOpen(false)} onChanged={refreshProjects} />}
+    {attachmentMenuOpen && <ModalShell className="mobile-attachment-source-dialog" labelledBy="mobile-attachment-source-title" onClose={() => setAttachmentMenuOpen(false)}>
+      <div className="mobile-attachment-source-heading"><h2 id="mobile-attachment-source-title">{t("mobile.attachmentSourceTitle")}</h2></div>
+      <div className="mobile-attachment-source-options">
+        <button type="button" className="mobile-attachment-source-option" onClick={() => void chooseImages()} disabled={uploading}><ImageIcon size={20} aria-hidden="true" /><span>{t("mobile.chooseImages")}</span></button>
+        <button type="button" className="mobile-attachment-source-option" onClick={() => { setAttachmentMenuOpen(false); fileInputRef.current?.click(); }} disabled={uploading}><FileIcon size={20} aria-hidden="true" /><span>{t("mobile.chooseFile")}</span></button>
+        <button type="button" className="mobile-attachment-source-option" onClick={() => void takePhoto()} disabled={uploading}><CameraIcon size={20} aria-hidden="true" /><span>{t("mobile.takePhoto")}</span></button>
+      </div>
+      <button type="button" className="mobile-attachment-source-cancel" onClick={() => setAttachmentMenuOpen(false)}>{t("common.cancel")}</button>
+    </ModalShell>}
     {modelPickerOpen && detail && <ModalShell className="mobile-model-picker-dialog" labelledBy="mobile-model-picker-title" onClose={() => { if (!changingConversationModel) setModelPickerOpen(false); }}>
       <div className="mobile-rename-heading"><h2 id="mobile-model-picker-title">{t("mobile.changeConversationModel")}</h2><button className="mobile-icon-button" type="button" aria-label={t("mobile.dismiss")} disabled={changingConversationModel} onClick={() => setModelPickerOpen(false)}><X size={18} /></button></div>
       <p className="mobile-model-picker-current">{t("mobile.currentModel", { model: activeModelId || activeProfile?.name || t("mobile.chooseModel") })}</p>

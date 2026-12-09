@@ -14,7 +14,14 @@ const mobileUpdaterMocks = vi.hoisted(() => ({
   downloadAndInstallAndroidUpdate: vi.fn(),
   listenForAndroidUpdateProgress: vi.fn(async () => ({ remove: vi.fn() })),
 }));
+const mobileCameraMocks = vi.hoisted(() => ({
+  chooseFromGallery: vi.fn(),
+  takePhoto: vi.fn(),
+}));
+const mobileFilesystemMocks = vi.hoisted(() => ({ readFile: vi.fn() }));
 vi.mock("../mobile-updater", () => mobileUpdaterMocks);
+vi.mock("@capacitor/camera", () => ({ Camera: mobileCameraMocks, MediaTypeSelection: { Photo: 0 } }));
+vi.mock("@capacitor/filesystem", () => ({ Filesystem: mobileFilesystemMocks }));
 
 vi.mock("../realtime-speech", () => ({ startRealtimeSpeech: vi.fn() }));
 
@@ -25,6 +32,9 @@ beforeEach(() => {
   mobileUpdaterMocks.checkForAndroidUpdate.mockReset();
   mobileUpdaterMocks.downloadAndInstallAndroidUpdate.mockReset();
   mobileUpdaterMocks.listenForAndroidUpdateProgress.mockResolvedValue({ remove: vi.fn() });
+  mobileCameraMocks.chooseFromGallery.mockReset().mockResolvedValue({ results: [] });
+  mobileCameraMocks.takePhoto.mockReset().mockResolvedValue({ uri: "file:///camera.jpg", metadata: { format: "jpeg" } });
+  mobileFilesystemMocks.readFile.mockReset().mockResolvedValue({ data: "aGVsbG8=" });
 });
 
 const account: WebAccount = {
@@ -51,6 +61,71 @@ function touch(node: Element, type: string, x: number, y: number, count = 1) {
 }
 
 describe("MobileApp", () => {
+  it("uses the in-app source menu and uploads photos selected from the gallery or camera", async () => {
+    prepareApi();
+    const upload = vi.spyOn(api, "uploadImageAttachment").mockResolvedValue({
+      id: "photo-draft", original_name: "photo.jpg", media_type: "image/jpeg", byte_size: 5,
+      width: null, height: null, created_at: "2026-12-09T00:00:00Z",
+    } as never);
+    mobileCameraMocks.chooseFromGallery.mockResolvedValueOnce({
+      results: [{ uri: "file:///gallery.jpg", metadata: { format: "jpeg" } }],
+    });
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
+    await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
+
+    fireEvent.click(screen.getByRole("button", { name: "上传文件" }));
+    const dialog = await screen.findByRole("dialog", { name: "添加附件" });
+    expect(within(dialog).getByRole("button", { name: "图片" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "文件" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "拍照" })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "图片" }));
+
+    await waitFor(() => expect(mobileCameraMocks.chooseFromGallery).toHaveBeenCalledOnce());
+    await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+    expect(mobileCameraMocks.chooseFromGallery).toHaveBeenCalledWith({
+      mediaType: 0, allowMultipleSelection: true, limit: 8, includeMetadata: true,
+    });
+    expect(mobileFilesystemMocks.readFile).toHaveBeenCalledWith({ path: "file:///gallery.jpg" });
+    expect(upload.mock.calls[0][1]).toMatchObject({ name: expect.stringMatching(/^photo-\d+-1\.jpg$/), type: "image/jpeg" });
+
+    fireEvent.click(screen.getByRole("button", { name: "上传文件" }));
+    fireEvent.click(await screen.findByRole("button", { name: "拍照" }));
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+    expect(mobileCameraMocks.takePhoto).toHaveBeenCalledWith({ quality: 90, includeMetadata: true });
+  });
+
+  it("opens the file picker without including image types that trigger the native camera menu", async () => {
+    prepareApi();
+    const { container } = render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
+    await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
+    const fileInput = container.querySelector<HTMLInputElement>(".mobile-file-input")!;
+    const openPicker = vi.spyOn(fileInput, "click");
+
+    fireEvent.click(screen.getByRole("button", { name: "上传文件" }));
+    fireEvent.click(await screen.findByRole("button", { name: "文件" }));
+
+    expect(openPicker).toHaveBeenCalledOnce();
+    expect(fileInput.accept).not.toMatch(/image/i);
+  });
+
+  it("requests a persistent login session and carries it through MFA", async () => {
+    prepareApi();
+    vi.mocked(api.webAuth.me).mockRejectedValue(new ApiError("Unauthorized", null, 401));
+    const login = vi.spyOn(api.webAuth, "login").mockResolvedValue({ mfa_required: true, challenge_token: "challenge-token" });
+    const loginMfa = vi.spyOn(api.webAuth, "loginMfa").mockResolvedValue({ account });
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.change(await screen.findByLabelText("账号"), { target: { value: "mobile-user" } });
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "mobile-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
+    await waitFor(() => expect(login).toHaveBeenCalledWith("mobile-user", "mobile-password", true));
+
+    fireEvent.change(await screen.findByLabelText("验证码"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "继续" }));
+    await waitFor(() => expect(loginMfa).toHaveBeenCalledWith("challenge-token", "123456", true));
+  });
+
   it("retries the workspace when the network returns without discarding the verified session", async () => {
     prepareApi();
     vi.mocked(api.projects).mockRejectedValueOnce(new TypeError("offline"));

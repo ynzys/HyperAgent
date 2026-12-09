@@ -37,6 +37,8 @@ _EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 _ACTION_TOKEN_TTL = timedelta(hours=24)
 _SESSION_TTL = timedelta(hours=8)
 _SESSION_IDLE_TTL = timedelta(minutes=30)
+_PERSISTENT_SESSION_TTL = timedelta(days=30)
+_PERSISTENT_SESSION_IDLE_TTL = timedelta(days=30)
 MAX_SERVICE_GRANT_ITEMS = 100
 MAX_CONCURRENCY_LIMIT = 100
 MAX_ACCESS_KEYS_PER_ACCOUNT = 10
@@ -220,7 +222,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 30
+    SCHEMA_VERSION = 31
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -281,6 +283,7 @@ class WebIdentityStore:
                     created_at TEXT NOT NULL,
                     last_interaction_at TEXT NOT NULL,
                     expires_at TEXT NOT NULL,
+                    persistent INTEGER NOT NULL DEFAULT 0 CHECK(persistent IN (0,1)),
                     revoked_at TEXT
                 );
                 CREATE INDEX IF NOT EXISTS ix_auth_sessions_account ON auth_sessions(account_id,revoked_at);
@@ -1040,6 +1043,23 @@ class WebIdentityStore:
                     """
                 )
 
+            version_row = self._conn.execute("SELECT MAX(version) FROM web_schema_migrations").fetchone()
+            version = int(version_row[0] or 0)
+            if version < 31:
+                session_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(auth_sessions)")}
+                migration = ""
+                if "persistent" not in session_columns:
+                    migration = "ALTER TABLE auth_sessions ADD COLUMN persistent INTEGER NOT NULL DEFAULT 0 CHECK(persistent IN (0,1));"
+                self._conn.executescript(
+                    f"""
+                    BEGIN IMMEDIATE;
+                    {migration}
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(31,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+
     def create_realtime_speech_ticket(self, session_token: str, conversation_id: str, origin: str) -> str:
         """Issue a one-use, 60-second credential bound to the current session and conversation."""
         if self.account_for_session(session_token, touch=False) is None:
@@ -1443,11 +1463,12 @@ class WebIdentityStore:
             updated = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (row["id"],)).fetchone()
         return self._account(updated)
 
-    def _create_session_locked(self, account_id: str, now: datetime) -> str:
+    def _create_session_locked(self, account_id: str, now: datetime, *, persistent: bool = False) -> str:
         raw_token = secrets.token_urlsafe(32)
+        ttl = _PERSISTENT_SESSION_TTL if persistent else _SESSION_TTL
         self._conn.execute(
-            "INSERT INTO auth_sessions(id,account_id,token_hash,created_at,last_interaction_at,expires_at) VALUES(?,?,?,?,?,?)",
-            (str(uuid.uuid4()), account_id, _token_digest(raw_token), _stamp(now), _stamp(now), _stamp(now + _SESSION_TTL)),
+            "INSERT INTO auth_sessions(id,account_id,token_hash,created_at,last_interaction_at,expires_at,persistent) VALUES(?,?,?,?,?,?,?)",
+            (str(uuid.uuid4()), account_id, _token_digest(raw_token), _stamp(now), _stamp(now), _stamp(now + ttl), int(persistent)),
         )
         return raw_token
 
@@ -1463,7 +1484,7 @@ class WebIdentityStore:
             now = _utcnow()
             return self._account(row), self._create_session_locked(row["id"], now)
 
-    def authenticate_for_login(self, *, login: str, password: str) -> tuple[WebAccount, str | None, str | None] | None:
+    def authenticate_for_login(self, *, login: str, password: str, persistent_session: bool = False) -> tuple[WebAccount, str | None, str | None] | None:
         """Return account/session for ordinary users or a one-use MFA challenge for admins."""
         login_key = normalize_login(login)
         with self._lock:
@@ -1472,7 +1493,7 @@ class WebIdentityStore:
                 return None
             now = _utcnow()
             if row["role"] != "admin" or not bool(row["mfa_enabled"]):
-                return self._account(row), self._create_session_locked(row["id"], now), None
+                return self._account(row), self._create_session_locked(row["id"], now, persistent=persistent_session), None
             raw_challenge = secrets.token_urlsafe(32)
             self._conn.execute(
                 "INSERT INTO mfa_login_challenges(token_hash,account_id,expires_at,created_at) VALUES(?,?,?,?)",
@@ -1484,7 +1505,7 @@ class WebIdentityStore:
             )
             return self._account(row), None, raw_challenge
 
-    def complete_mfa_login(self, challenge: str, code: str) -> tuple[WebAccount, str] | None:
+    def complete_mfa_login(self, challenge: str, code: str, *, persistent_session: bool = False) -> tuple[WebAccount, str] | None:
         now = _utcnow()
         challenge_hash = _token_digest(challenge)
         with self._lock:
@@ -1528,7 +1549,7 @@ class WebIdentityStore:
                     "UPDATE mfa_login_challenges SET consumed_at=? WHERE token_hash=? AND consumed_at IS NULL",
                     (_stamp(now), challenge_hash),
                 )
-                token = self._create_session_locked(row["id"], now)
+                token = self._create_session_locked(row["id"], now, persistent=persistent_session)
                 self._conn.commit()
                 return self._account(row), token
             except Exception:
@@ -1942,16 +1963,18 @@ class WebIdentityStore:
 
     def account_for_session(self, raw_token: str, *, touch: bool = True) -> WebAccount | None:
         now = _utcnow()
-        idle_after = _stamp(now - _SESSION_IDLE_TTL)
         token_hash = _token_digest(raw_token)
         with self._lock:
             row = self._conn.execute(
-                "SELECT a.*,s.id AS session_id,s.last_interaction_at FROM auth_sessions s "
+                "SELECT a.*,s.id AS session_id,s.last_interaction_at,s.persistent FROM auth_sessions s "
                 "JOIN web_accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.revoked_at IS NULL "
-                "AND s.expires_at>? AND s.last_interaction_at>? AND a.status='active'",
-                (token_hash, _stamp(now), idle_after),
+                "AND s.expires_at>? AND a.status='active'",
+                (token_hash, _stamp(now)),
             ).fetchone()
             if row is None or self._revocations.contains(token_hash):
+                return None
+            idle_ttl = _PERSISTENT_SESSION_IDLE_TTL if row["persistent"] else _SESSION_IDLE_TTL
+            if row["last_interaction_at"] <= _stamp(now - idle_ttl):
                 return None
             if touch:
                 self._conn.execute("UPDATE auth_sessions SET last_interaction_at=? WHERE id=?", (_stamp(now), row["session_id"]))

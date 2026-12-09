@@ -12,6 +12,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@capacitor/camera": "8.2.7",
     "@capacitor/core": "8.6.0",
     "@capacitor/filesystem": "8.1.6",
     "@capacitor/share": "8.0.3",

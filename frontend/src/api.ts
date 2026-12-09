@@ -1493,13 +1493,13 @@ const webAuth = {
   createAccessKey: (input: WebAccessKeyCreate) => webCatalogRequest<{ access_key: string; item: WebAccessKey }>("/me/access-keys", { method: "POST", body: JSON.stringify(input) }),
   updateAccessKey: (id: string, input: WebAccessKeyUpdate) => webCatalogRequest<{ item: WebAccessKey }>(`/me/access-keys/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) }),
   revokeAccessKey: (id: string) => webCatalogRequest<{ item: WebAccessKey }>(`/me/access-keys/${encodeURIComponent(id)}/revoke`, { method: "POST", body: "{}" }),
-  login: async (login: string, password: string) => {
-    const result = await webAuthRequest<WebAuthResponse>("/login", { method: "POST", body: JSON.stringify({ login, password }) });
+  login: async (login: string, password: string, rememberMe = false) => {
+    const result = await webAuthRequest<WebAuthResponse>("/login", { method: "POST", body: JSON.stringify({ login, password, ...(rememberMe ? { remember_me: true } : {}) }) });
     if ("csrf_token" in result && result.csrf_token) webCsrfToken = result.csrf_token;
     return result;
   },
-  loginMfa: async (challenge_token: string, code: string) => {
-    const result = await webAuthRequest<{ account: WebAccount; csrf_token?: string }>("/login/mfa", { method: "POST", body: JSON.stringify({ challenge_token, code }) });
+  loginMfa: async (challenge_token: string, code: string, rememberMe = false) => {
+    const result = await webAuthRequest<{ account: WebAccount; csrf_token?: string }>("/login/mfa", { method: "POST", body: JSON.stringify({ challenge_token, code, ...(rememberMe ? { remember_me: true } : {}) }) });
     if (result.csrf_token) webCsrfToken = result.csrf_token;
     return result;
   },

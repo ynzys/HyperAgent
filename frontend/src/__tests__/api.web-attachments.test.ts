@@ -19,6 +19,20 @@ afterEach(() => {
 });
 
 describe("Web attachment API", () => {
+  it("requests a persistent server session when the mobile app signs in", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-mobile" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ account: { id: "mobile-account" } }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.webAuth.login("mobile-user", "password", true)).resolves.toMatchObject({ account: { id: "mobile-account" } });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      `${window.location.origin}/api/web/v1/auth/login`,
+      expect.objectContaining({ credentials: "include", method: "POST", body: JSON.stringify({ login: "mobile-user", password: "password", remember_me: true }) }),
+    );
+  });
+
   it("routes iOS binary uploads and exports through the Capacitor bridge with auth headers", async () => {
     vi.stubEnv("VITE_HYPERAGENT_IOS_APP", "true");
     vi.resetModules();

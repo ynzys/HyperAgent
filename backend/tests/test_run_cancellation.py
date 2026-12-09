@@ -137,12 +137,12 @@ class ThreadDeletingAdapter:
         self.deleted_thread_ids.append(thread_id)
 
 
-async def wait_for(predicate) -> None:
-    for _ in range(50):
-        if predicate():
-            return
-        await asyncio.sleep(0)
-    raise AssertionError("condition was not reached")
+async def wait_for(predicate, *, timeout: float = 1.0) -> None:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not predicate():
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError("condition was not reached")
+        await asyncio.sleep(0.01)
 
 
 def runtime_service(tmp_path: Path) -> tuple[RuntimeService, Store, str]:

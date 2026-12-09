@@ -174,7 +174,10 @@ def test_unavailable_qwen_ocr_falls_back_to_builtin_pdf_extractor(tmp_path, monk
         return "[page 1]\nOCR recovered", 1, None
 
     monkeypatch.setattr("app.attachments.service.extract_pdf_with_qwen_ocr", unavailable_then_recovered)
-    monkeypatch.setattr("app.attachments.service.DEFAULT_EXTRACTOR_REGISTRY.extract", lambda *_args: ExtractionResult("builtin fallback", 1))
+    monkeypatch.setattr(
+        "app.attachments.service.DEFAULT_EXTRACTOR_REGISTRY.extract",
+        lambda *_args, **_kwargs: ExtractionResult("builtin fallback", 1),
+    )
 
     assert attachments.ensure_text_extraction(attachment) == "builtin fallback"
     record = store.latest_attachment_extraction(attachment.id, "text", attachment.sha256)
@@ -206,7 +209,7 @@ def test_failed_qwen_ocr_error_is_preserved_for_attachment_tool(tmp_path, monkey
     )
     monkeypatch.setattr(
         "app.attachments.service.DEFAULT_EXTRACTOR_REGISTRY.extract",
-        lambda *_args: (_ for _ in ()).throw(ValueError("no_text_layer")),
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("no_text_layer")),
     )
 
     bundle = create_attachment_tool_bundle(attachment_service=attachments, attachments=[attachment])

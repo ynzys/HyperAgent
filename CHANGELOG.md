@@ -6,9 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-## [0.2.115] - 2026-12-09（HyperAgent Windows 桌面版测试更新）
+## [0.2.115] - 2026-12-09（HyperAgent Windows 桌面版构建验证，未发布）
 
-- 使用自托管 Windows Runner 构建 Windows 安装包并验证应用内更新签名；应用功能没有变化。
+- 版本标签已触发构建，但自托管 Runner 将本机 Python 用户目录中的无关依赖打入 sidecar，发布流程已取消。该标签已占用，正式修复改用 `0.2.116`。
+
+## [0.2.116] - 2026-12-09（HyperAgent Windows 桌面版）
+
+- 隔离自托管 Runner 的 Python 用户级 site-packages，避免将机器上安装的无关依赖打入 Runtime sidecar。
 
 ## [Web 0.2.115] - 2026-12-09（HyperAgent Web）
 

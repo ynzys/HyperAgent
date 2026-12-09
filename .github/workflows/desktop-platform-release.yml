@@ -44,16 +44,32 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v6
+      - name: Set up Python with hosted cache
+        if: ${{ !contains(inputs.runner, 'self-hosted') }}
+        uses: actions/setup-python@v6
         with:
           python-version: "3.13"
           cache: pip
 
-      - uses: actions/setup-node@v5
+      - name: Set up Python on self-hosted runner
+        if: ${{ contains(inputs.runner, 'self-hosted') }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node.js with hosted cache
+        if: ${{ !contains(inputs.runner, 'self-hosted') }}
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up Node.js on self-hosted runner
+        if: ${{ contains(inputs.runner, 'self-hosted') }}
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
 
       - name: Cache Rust dependencies and build outputs
         uses: actions/cache@v6

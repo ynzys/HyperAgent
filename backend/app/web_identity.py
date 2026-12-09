@@ -2523,7 +2523,7 @@ class WebIdentityStore:
             items = self._conn.execute(
                 "SELECT id,amount_units,kind,tokens,token_price_fen_per_million,input_tokens,output_tokens,subscription_amount_units,unpaid_amount_units,payment_order_id,"
                 "input_price_fen_per_million,output_price_fen_per_million,run_id,note,created_at,reservation_id,service_category,meter_unit,meter_quantity,provider,model,native_rate_fen,native_rate_denominator,parent_run_id "
-                "FROM web_billing_transactions WHERE account_id=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
+                "FROM web_billing_transactions WHERE account_id=? ORDER BY created_at DESC,rowid DESC LIMIT ? OFFSET ?",
                 (account_id, page_size, (page - 1) * page_size),
             ).fetchall()
             transactions = []
@@ -3526,7 +3526,7 @@ class WebIdentityStore:
         if status: clauses.append("status=?"); values.append(status)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with self._lock:
-            rows = self._conn.execute(f"SELECT * FROM permission_change_requests{where} ORDER BY created_at,id", values).fetchall()
+            rows = self._conn.execute(f"SELECT * FROM permission_change_requests{where} ORDER BY created_at,rowid", values).fetchall()
         grants: dict[str, AccountServiceGrant] = {}
         result: list[PermissionChangeRequest] = []
         active_seen: set[tuple[str, str]] = set()

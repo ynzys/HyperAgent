@@ -28,6 +28,7 @@ The release entries below record the source HydroAgent history. They are not Hyp
 - macOS Intel `macos-x86_64-v0.2.98` 于 2026-11-30 被版本校验拒绝，未生成产物；标签已占用，修复发布须使用下一个未占用版本。
 - macOS Intel `macos-x86_64-v0.2.99` 的首次运行因 OSS 缺少 Apple Silicon 专属清单而未通过版本校验，未生成产物；标签已占用。
 - Web 最新发布版本：`0.2.106`
+- 仓库统一版本为 `0.2.115`，本次 Web 更新包含媒体生成、运行事件推送和工作区交互改进。变更详见 [CHANGELOG.md](../CHANGELOG.md)。
 - Android 最新成功发布版本：`0.2.105`
 - HyperAgent Android `android-v0.2.105` 指向提交 `74e51e69d8e1940af7596f675bf116e13fdc66bd`。tag push 工作流成功，已发布签名 APK、GitHub Release 与 OSS 下载清单。APK SHA-256：`557b8dcbfaa06ad0b1ce65db1d034d2279f88ba18d3ee084ec363012df70e0c7`。[Android CI #48246527467](https://github.com/ynzys/HyperAgent/actions/runs/48246527467) · [GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/android-v0.2.105)
 - HyperAgent Android `android-v0.2.95` 指向提交 `5164d6a4777462c72d61d206e0b0578744e9db2c`。Android Release 使用 HTTPS WebView 来源 `https://mobile.ha.myseek.fun`；签名 APK、GitHub Release 与 OSS 下载清单均已核验成功。APK SHA-256：`4ee1de3945ba53ee2be1e8026632e5b9feb6a8e697d020c8c887d41d1298191c`。[Android CI](https://github.com/ynzys/HyperAgent/actions/runs/47036392386) · [GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/android-v0.2.95) · [Android 下载页](https://hdupdate.myseek.fun/hyperagent/app/android/download.html)

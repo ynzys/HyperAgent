@@ -6,6 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [Web 0.2.115] - 2026-12-09（HyperAgent Web）
+
+- 新增多提供方图片、视频和播客生成，支持图片参考编辑、视频参考图，以及千问云和 Seed-Audio 播客生成。
+- Web 用量统计纳入图片和视频生成，视频理解新增 Responses API 支持。
+- 加快运行事件推送，减少切换会话时的闪烁，修复草稿会话权限和事件处理，以及 Web 空白聊天页问题。
+- 改善模型默认配置、MCP JSON 导入导出和设置页布局，支持配置 Office 文档解析上限。
+
 ## [iOS App 0.2.106] - 2026-12-09（HyperAgent iOS App）
 
 - 包含 Android/iOS App 0.2.105 的附件菜单和持久登录更新。

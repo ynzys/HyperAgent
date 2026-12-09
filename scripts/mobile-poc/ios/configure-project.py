@@ -7,7 +7,15 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
-def configure(app_root: Path, source: Path, version: str, local_hostname: str, api_origin: str) -> None:
+def configure(
+    app_root: Path,
+    source: Path,
+    version: str,
+    local_hostname: str,
+    api_origin: str,
+    team_id: str,
+    profile_name: str,
+) -> None:
     app = app_root / "App"
     info_path = app / "Info.plist"
     with info_path.open("rb") as handle:
@@ -42,6 +50,42 @@ def configure(app_root: Path, source: Path, version: str, local_hostname: str, a
     settings, count = re.subn(r"IPHONEOS_DEPLOYMENT_TARGET = [\d.]+;", "IPHONEOS_DEPLOYMENT_TARGET = 16.4;", settings)
     if not count:
         raise SystemExit("Could not find the generated iOS deployment targets.")
+
+    app_release_pattern = re.compile(
+        r"(?ms)^\s+[A-F0-9]+ /\* Release \*/ = \{\n"
+        r"(?P<configuration>.*?^\s+\};\n\s+name = Release;\n\s+\};)"
+    )
+    app_release_matches = [
+        match
+        for match in app_release_pattern.finditer(settings)
+        if "PRODUCT_BUNDLE_IDENTIFIER = com.hyperagent.mobile;" in match.group("configuration")
+    ]
+    if len(app_release_matches) != 1:
+        raise SystemExit("Could not find the generated iOS App Release build settings.")
+
+    app_release = app_release_matches[0].group(0)
+    signing_settings = {
+        "CODE_SIGN_IDENTITY": '"Apple Distribution"',
+        "CODE_SIGN_STYLE": "Manual",
+        "DEVELOPMENT_TEAM": team_id,
+        "PROVISIONING_PROFILE_SPECIFIER": json.dumps(profile_name),
+    }
+    for key, value in signing_settings.items():
+        setting_pattern = rf"(?m)^(\s*){key} = [^;]+;"
+        app_release, setting_count = re.subn(
+            setting_pattern,
+            rf"\g<1>{key} = {value};",
+            app_release,
+            count=1,
+        )
+        if not setting_count:
+            insertion = f"\t\t\t\t{key} = {value};\n"
+            app_release = app_release.replace("buildSettings = {\n", "buildSettings = {\n" + insertion, 1)
+    settings = (
+        settings[: app_release_matches[0].start()]
+        + app_release
+        + settings[app_release_matches[0].end() :]
+    )
 
     for name, kind, phase, reference, build_file, anchor in (
         ("HyperAgentTransfers.swift", "sourcecode.swift", "Sources", "F13500010000000000000001", "F13500010000000000000002", "AppDelegate.swift"),

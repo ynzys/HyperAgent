@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [iOS App 0.2.106] - 2026-12-09（HyperAgent iOS App）
+
+- 修复 iOS 归档时 App Store provisioning profile 被错误应用到相机 Swift Package targets 的问题。
+
 ## [Android/iOS App 0.2.105] - 2026-12-09（HyperAgent Android 与 iOS App）
 
 - 附件菜单统一为贴近聊天输入区“+”按钮的图片、文件、拍照三项菜单；照片库与原生相机结果复用附件上传流程。

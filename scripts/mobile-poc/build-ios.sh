@@ -75,7 +75,14 @@ app_icon_dir="$poc_root/ios/App/App/Assets.xcassets/AppIcon.appiconset"
 cp "$repo_root/scripts/mobile-poc/ios-app-icon.png" "$app_icon_dir/AppIcon-512@2x.png"
 
 ios_source="$repo_root/scripts/mobile-poc/ios"
-python3 "$ios_source/configure-project.py" "$poc_root/ios/App" "$ios_source" "$version" "$ios_hostname" "$api_origin"
+python3 "$ios_source/configure-project.py" \
+  "$poc_root/ios/App" \
+  "$ios_source" \
+  "$version" \
+  "$ios_hostname" \
+  "$api_origin" \
+  "$APPLE_TEAM_ID" \
+  "$IOS_PROFILE_NAME"
 
 archive_path="$poc_root/build/HyperAgent.xcarchive"
 export_path="$poc_root/build/export"
@@ -108,10 +115,6 @@ xcodebuild\
   -archivePath "$archive_path"\
   -derivedDataPath "$poc_root/build/DerivedData"\
   -allowProvisioningUpdates\
-  CODE_SIGN_STYLE=Manual\
-  CODE_SIGN_IDENTITY="Apple Distribution"\
-  DEVELOPMENT_TEAM="$APPLE_TEAM_ID"\
-  PROVISIONING_PROFILE_SPECIFIER="$IOS_PROFILE_NAME"\
   MARKETING_VERSION="$version"\
   CURRENT_PROJECT_VERSION="${GITHUB_RUN_ID:-1}"\
   archive

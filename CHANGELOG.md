@@ -8,9 +8,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [iOS App 0.2.106] - 2026-12-09（HyperAgent iOS App）
 
+- 包含 Android/iOS App 0.2.105 的附件菜单和持久登录更新。
 - 修复 iOS 归档时 App Store provisioning profile 被错误应用到相机 Swift Package targets 的问题。
 
-## [Android/iOS App 0.2.105] - 2026-12-09（HyperAgent Android 与 iOS App）
+## [Android App 0.2.105] - 2026-12-09（HyperAgent Android App）
 
 - 附件菜单统一为贴近聊天输入区“+”按钮的图片、文件、拍照三项菜单；照片库与原生相机结果复用附件上传流程。
 - App 登录使用最长 30 天的服务端持久会话，不在设备上缓存明文密码，并覆盖 MFA 登录。

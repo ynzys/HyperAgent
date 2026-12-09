@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.115] - 2026-12-09（HyperAgent Windows 桌面版测试更新）
+
+- 使用自托管 Windows Runner 构建 Windows 安装包并验证应用内更新签名；应用功能没有变化。
+
 ## [Web 0.2.115] - 2026-12-09（HyperAgent Web）
 
 - 新增多提供方图片、视频和播客生成，支持图片参考编辑、视频参考图，以及千问云和 Seed-Audio 播客生成。

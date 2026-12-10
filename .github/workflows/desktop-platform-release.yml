@@ -69,8 +69,14 @@ jobs:
           python-version: "3.13"
           cache: pip
 
-      - name: Set up Python on self-hosted runner
-        if: ${{ contains(inputs.runner, 'self-hosted') }}
+      - name: Set up Python on self-hosted Windows runner
+        if: ${{ inputs.platform == 'windows' && contains(inputs.runner, 'self-hosted') }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Set up Python on self-hosted macOS runner
+        if: ${{ inputs.platform == 'macos' && contains(inputs.runner, 'self-hosted') }}
         shell: bash
         run: |
           if ! brew list --versions python@3.13 >/dev/null 2>&1; then

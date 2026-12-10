@@ -9,7 +9,7 @@ import hashlib
 import sqlite3
 import threading
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator
@@ -1568,7 +1568,8 @@ class Store:
         table_sql = str(row["sql"] or "") if row else ""
         if "qwen3_tts" in table_sql:
             return
-        with self.transaction() as conn:
+        transaction = nullcontext(self.conn) if self.conn.in_transaction else self.transaction()
+        with transaction as conn:
             conn.execute("ALTER TABLE podcast_generation_profiles RENAME TO podcast_generation_profiles_legacy")
             self._ensure_podcast_generation_profiles_table()
             conn.execute(

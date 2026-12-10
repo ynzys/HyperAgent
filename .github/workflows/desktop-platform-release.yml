@@ -71,12 +71,21 @@ jobs:
 
       - name: Set up Python on self-hosted runner
         if: ${{ contains(inputs.runner, 'self-hosted') }}
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
-        env:
-          RUNNER_TOOL_CACHE: ${{ runner.temp }}/../_tool
-          AGENT_TOOLSDIRECTORY: ${{ runner.temp }}/../_tool
+        shell: bash
+        run: |
+          if ! brew list --versions python@3.13 >/dev/null 2>&1; then
+            brew install python@3.13
+          fi
+          python_bin="$(brew --prefix python@3.13)/bin/python3.13"
+          if [[ ! -x "$python_bin" ]]; then
+            echo "::error::Homebrew Python 3.13 was not found at $python_bin"
+            exit 1
+          fi
+          python_shim="$RUNNER_TEMP/python-bin"
+          mkdir -p "$python_shim"
+          ln -sf "$python_bin" "$python_shim/python"
+          echo "$python_shim" >> "$GITHUB_PATH"
+          "$python_shim/python" --version
 
       - name: Create an isolated Python release environment
         shell: bash

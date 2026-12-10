@@ -327,6 +327,27 @@ jobs:
             echo "::error::Developer ID Application identity was not imported into the keychain"
             exit 1
           fi
+          leaf_certificate="$RUNNER_TEMP/DeveloperID-leaf.pem"
+          chain_log="$RUNNER_TEMP/DeveloperID-chain-verification.log"
+          test_source="$RUNNER_TEMP/codesign-keychain-test.c"
+          test_binary="$RUNNER_TEMP/codesign-keychain-test"
+          trap 'rm -f "$leaf_certificate" "$chain_log" "$test_source" "$test_binary"' EXIT
+          security find-certificate -p -c "$identity" "$keychain" > "$leaf_certificate"
+          echo "Verifying Developer ID leaf certificate through the imported G2 intermediate:"
+          if security verify-cert -c "$leaf_certificate" -c "$RUNNER_TEMP/DeveloperIDG2CA.cer" -p codeSign -v -P > "$chain_log" 2>&1; then
+            cat "$chain_log"
+            echo "Developer ID certificate chain verification succeeded."
+          else
+            chain_status=$?
+            cat "$chain_log"
+            echo "::warning::Developer ID certificate chain verification failed with exit code $chain_status; continuing to isolate private-key signing access."
+          fi
+          printf 'int main(void) { return 0; }\n' > "$test_source"
+          /usr/bin/clang "$test_source" -o "$test_binary"
+          echo "Testing access to the imported signing identity with a temporary Mach-O binary:"
+          codesign --verbose=4 --force --options runtime --timestamp=none --keychain "$keychain" --sign "$identity" "$test_binary"
+          codesign --verify --strict --verbose=4 "$test_binary"
+          echo "Temporary Mach-O signing and verification succeeded."
           # The restored Cargo cache may not preserve readable/executable
           # modes for downloaded ClamAV files. Normalize them before Tauri
           # copies the resources into the app bundle.

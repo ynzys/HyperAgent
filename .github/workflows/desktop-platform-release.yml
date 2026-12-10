@@ -294,7 +294,8 @@ jobs:
         run: |
           set -euo pipefail
           clamav_dir=".build/clamav/${{ inputs.target }}"
-          identity="$(security find-identity -v -p codesigning | awk -F '\"' '/Developer ID Application/ { print $2; exit }')"
+          keychain="$RUNNER_TEMP/clamav-signing.keychain-db"
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk -F '\"' '/Developer ID Application/ { print $2; exit }')"
           if [ -z "$identity" ]; then
             echo "::error::Developer ID Application identity was not imported into the keychain"
             exit 1

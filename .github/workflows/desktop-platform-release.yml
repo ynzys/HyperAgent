@@ -278,15 +278,34 @@ jobs:
         run: |
           set -euo pipefail
           keychain="$RUNNER_TEMP/clamav-signing.keychain-db"
+          original_keychains="$RUNNER_TEMP/clamav-original-keychains.txt"
           certificate="$RUNNER_TEMP/DeveloperID.p12"
+          security list-keychains -d user | sed -E 's/^[[:space:]]*"//; s/"$//' > "$original_keychains"
           printf '%s' "$APPLE_CERTIFICATE" | tr -d ' \t\r\n' | openssl base64 -d -A -out "$certificate"
           security create-keychain -p "" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "" "$keychain"
           security import "$certificate" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "" "$keychain"
-          security list-keychains -d user -s "$keychain" login.keychain-db
-          security default-keychain -s "$keychain"
+          keychains=("$keychain")
+          while IFS= read -r existing_keychain; do
+            if [ -n "$existing_keychain" ] && [ "$existing_keychain" != "$keychain" ] && [ -e "$existing_keychain" ]; then
+              keychains+=("$existing_keychain")
+            fi
+          done < "$original_keychains"
+          for system_keychain in /Library/Keychains/System.keychain /System/Library/Keychains/SystemRootCertificates.keychain; do
+            if [ -e "$system_keychain" ]; then
+              keychains+=("$system_keychain")
+            fi
+          done
+          security list-keychains -d user -s "${keychains[@]}"
+          identities="$(security find-identity -v -p codesigning "$keychain")"
+          printf '%s\n' "$identities"
+          if ! printf '%s\n' "$identities" | grep -q 'Developer ID Application:'; then
+            echo "::error::No valid Developer ID Application identity was found after importing the certificate"
+            security find-certificate -a -c "Developer ID Application" "$keychain" || true
+            exit 1
+          fi
 
       - name: Sign bundled ClamAV resources
         if: inputs.platform == 'macos'
@@ -565,6 +584,25 @@ jobs:
         if: always() && inputs.platform == 'macos'
         shell: bash
         run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+
+      - name: Restore macOS signing keychains
+        if: always() && inputs.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/clamav-signing.keychain-db"
+          original_keychains="$RUNNER_TEMP/clamav-original-keychains.txt"
+          if [ -f "$original_keychains" ]; then
+            keychains=("$HOME/Library/Keychains/login.keychain-db")
+            while IFS= read -r existing_keychain; do
+              if [ -n "$existing_keychain" ] && [ "$existing_keychain" != "$keychain" ] && [ "$existing_keychain" != "$HOME/Library/Keychains/login.keychain-db" ] && [ -e "$existing_keychain" ]; then
+                keychains+=("$existing_keychain")
+              fi
+            done < "$original_keychains"
+            security list-keychains -d user -s "${keychains[@]}"
+          fi
+          security delete-keychain "$keychain" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/DeveloperID.p12" "$original_keychains"
 
       - name: Normalize macOS updater artifact
         if: inputs.platform == 'macos'

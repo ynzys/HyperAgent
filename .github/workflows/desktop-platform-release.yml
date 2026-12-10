@@ -280,11 +280,15 @@ jobs:
           keychain="$RUNNER_TEMP/clamav-signing.keychain-db"
           original_keychains="$RUNNER_TEMP/clamav-original-keychains.txt"
           certificate="$RUNNER_TEMP/DeveloperID.p12"
+          intermediate="$RUNNER_TEMP/DeveloperIDG2CA.cer"
           security list-keychains -d user | sed -E 's/^[[:space:]]*"//; s/"$//' > "$original_keychains"
+          curl --fail --silent --show-error --location https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$intermediate"
+          printf '%s  %s\n' 'f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a' "$intermediate" | shasum -a 256 -c -
           printf '%s' "$APPLE_CERTIFICATE" | tr -d ' \t\r\n' | openssl base64 -d -A -out "$certificate"
           security create-keychain -p "" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "" "$keychain"
+          security add-certificates -k "$keychain" "$intermediate"
           security import "$certificate" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "" "$keychain"
           keychains=("$keychain")
@@ -602,7 +606,7 @@ jobs:
             security list-keychains -d user -s "${keychains[@]}"
           fi
           security delete-keychain "$keychain" 2>/dev/null || true
-          rm -f "$RUNNER_TEMP/DeveloperID.p12" "$original_keychains"
+          rm -f "$RUNNER_TEMP/DeveloperID.p12" "$RUNNER_TEMP/DeveloperIDG2CA.cer" "$original_keychains"
 
       - name: Normalize macOS updater artifact
         if: inputs.platform == 'macos'

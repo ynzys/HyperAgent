@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [Android App 0.2.107] - 2026-12-10（HyperAgent Android App）
+
+- 新增会话级 Agent、Skill、MCP 与 Web 能力配置，可在移动端按会话选择运行能力。
+
 ## [0.2.115] - 2026-12-09（HyperAgent Windows 桌面版构建验证，未发布）
 
 - 版本标签已触发构建，但自托管 Runner 将本机 Python 用户目录中的无关依赖打入 sidecar，发布流程已取消。该标签已占用，正式修复改用 `0.2.116`。

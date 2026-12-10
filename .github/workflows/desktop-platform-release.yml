@@ -282,7 +282,11 @@ jobs:
           certificate="$RUNNER_TEMP/DeveloperID.p12"
           intermediate="$RUNNER_TEMP/DeveloperIDG2CA.cer"
           security list-keychains -d user | sed -E 's/^[[:space:]]*"//; s/"$//' > "$original_keychains"
-          curl --fail --silent --show-error --location https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$intermediate"
+          # Self-hosted Macs do not ship the Developer ID G2 intermediate that
+          # issues current certificates, and downloading it mid-build is not
+          # reliable (Apple's CDN answered 403). The certificate is public, so
+          # keep it in the repository and pin its digest instead.
+          cp .github/apple-certs/DeveloperIDG2CA.cer "$intermediate"
           printf '%s  %s\n' 'f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a' "$intermediate" | shasum -a 256 -c -
           printf '%s' "$APPLE_CERTIFICATE" | tr -d ' \t\r\n' | openssl base64 -d -A -out "$certificate"
           keychain_password="$(openssl rand -hex 24)"
@@ -344,8 +348,17 @@ jobs:
           fi
           printf 'int main(void) { return 0; }\n' > "$test_source"
           /usr/bin/clang "$test_source" -o "$test_binary"
-          echo "Testing access to the imported signing identity with a temporary Mach-O binary:"
-          codesign --verbose=4 --force --options runtime --timestamp=none --keychain "$keychain" --sign "$identity" "$test_binary"
+          # Sign a throwaway binary with the exact flags used for the bundled
+          # resources. codesign obtains a secure timestamp over the network and
+          # honours the macOS system proxy, so this fails fast and explains
+          # itself instead of surfacing errSecInternalComponent mid-bundle.
+          echo "Signing a temporary Mach-O binary to check identity and Apple timestamp access:"
+          if ! codesign --verbose=4 --force --options runtime --timestamp --keychain "$keychain" --sign "$identity" "$test_binary"; then
+            echo "System proxy settings seen by codesign and notarytool:"
+            scutil --proxy || true
+            echo "::error::Developer ID signing failed. codesign needs Apple's timestamp server; this network refused the connection to timestamp.apple.com. macOS applies the system proxy automatically and ignores HTTP_PROXY/HTTPS_PROXY, so enable the system-proxy mode in the proxy client on this runner and rerun."
+            exit 1
+          fi
           codesign --verify --strict --verbose=4 "$test_binary"
           echo "Temporary Mach-O signing and verification succeeded."
           # The restored Cargo cache may not preserve readable/executable
@@ -359,14 +372,14 @@ jobs:
           # resources copied into Contents/Resources. Sign their dependencies
           # first so Apple's nested-code verification accepts the final app.
           while IFS= read -r library; do
-            codesign --force --options runtime --timestamp --sign "$identity" "$library"
+            codesign --force --options runtime --timestamp --keychain "$keychain" --sign "$identity" "$library"
           done < <(find "$clamav_dir/lib" -type f -name '*.dylib' -print)
           while IFS= read -r executable; do
             # Cache extraction can restore executable resources without their
             # execute bit. Tauri reads these files while assembling the app,
             # so restore the mode before signing and bundling them.
             chmod +x "$executable"
-            codesign --force --options runtime --timestamp --sign "$identity" "$executable"
+            codesign --force --options runtime --timestamp --keychain "$keychain" --sign "$identity" "$executable"
           done < <(find "$clamav_dir/bin" -type f -print)
           # codesign may attach macOS ACL/extended metadata to the source inode;
           # rewrite the signed bytes to a clean inode so Rust/Tauri can

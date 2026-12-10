@@ -94,7 +94,7 @@ export const settings = {
   "settings.podcastGenerationName": "配置名称",
   "settings.podcastGenerationEndpoint": "API 端点",
   "settings.podcastGenerationVolcengineEndpointHint": "使用火山方舟 API v3 基址，系统会追加 /contents/generations。",
-  "settings.podcastGenerationQwenEndpointHint": "填写 MLX Audio 服务基址，系统会请求 /audio/speech。默认地址为 https://strata.remindlog.com/v1。",
+  "settings.podcastGenerationQwenEndpointHint": "填写 MLX Audio 服务基址，系统会请求 /v1/audio/speech。默认地址为 https://llm.strata.remindlog.com/v1。",
   "settings.podcastGenerationModel": "模型 ID",
   "settings.podcastGenerationVolcengineModelListHint": "填写火山方舟模型接入点 ID。默认值为 doubao-seed-audio-1-5-261128。",
   "settings.podcastGenerationQwenModelListHint": "填写 MLX Audio 服务已加载或可加载的 TTS 模型 ID。",

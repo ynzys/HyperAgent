@@ -96,7 +96,7 @@ describe("ImageGenerationSettings", () => {
       settings,
       { ...settings, id: "image-qianwen-cloud", provider: "qianwen_cloud", name: "千问云图像生成", model: "qwen-image-3.0-pro", base_url: "https://cn-beijing.maas.qianwenaiapi.com", model_ids: ["qwen-image-3.0", "qwen-image-3.0-pro"], transport_mode: "direct", api_key_env: "HYPERAGENT_IMAGE_PROFILE_IMAGE_QIANWEN_CLOUD_API_KEY", api_key_configured: false, api_key_length: 0 },
       { ...settings, id: "image-bytedance", provider: "bytedance", name: "字节 Seedream", model: "doubao-seedream-5-5-261028", model_ids: ["doubao-seedream-5-5-261028", "doubao-seedream-5-0-pro-260628", "doubao-seedream-5-0-260128", "doubao-seedream-5-0-flash-260915"], transport_mode: "direct", api_key_env: "HYPERAGENT_IMAGE_PROFILE_IMAGE_BYTEDANCE_API_KEY", api_key_configured: false, api_key_length: 0 },
-      { ...settings, id: "image-mlx", provider: "mlx", name: "MLX-Serve 图像生成", base_url: "https://strata.remindlog.com/v1", model: "FLUX2-klein-9B-mlx-4bit", model_ids: ["FLUX2-klein-9B-mlx-4bit", "FLUX2-dev-mlx-8bit", "Krea-2-Turbo-MLX-Serve-mixed-4-8", "flux2-klein-base-9b-mlx-4bit", "Qwen-Image-2.1-MLX-Serve-8bit"], transport_mode: "direct", api_key_env: "HYPERAGENT_IMAGE_PROFILE_IMAGE_MLX_API_KEY", api_key_configured: false, api_key_length: 0 },
+      { ...settings, id: "image-mlx", provider: "mlx", name: "MLX-Serve 图像生成", base_url: "https://llm.strata.remindlog.com/v1", model: "FLUX2-klein-9B-mlx-4bit", model_ids: ["FLUX2-klein-9B-mlx-4bit", "FLUX2-dev-mlx-8bit", "Krea-2-Turbo-MLX-Serve-mixed-4-8", "flux2-klein-base-9b-mlx-4bit", "Qwen-Image-2.1-MLX-Serve-8bit"], transport_mode: "direct", api_key_env: "HYPERAGENT_IMAGE_PROFILE_IMAGE_MLX_API_KEY", api_key_configured: false, api_key_length: 0 },
     ]);
     render(<ImageGenerationSettings />);
     await screen.findByDisplayValue("gemini-nano-banana-2.1");
@@ -117,7 +117,7 @@ describe("ImageGenerationSettings", () => {
     expect(screen.getByDisplayValue("ByteDance Volcengine")).toBeInTheDocument();
     expect(screen.getAllByRole("combobox")[1]).toHaveValue("direct");
     fireEvent.click(screen.getByRole("button", { name: /MLX-Serve 图像生成/ }));
-    expect(screen.getByDisplayValue("https://strata.remindlog.com/v1")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("https://llm.strata.remindlog.com/v1")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Model ID" })).toHaveValue("FLUX2-klein-9B-mlx-4bit");
     expect(screen.getByRole("option", { name: "FLUX2-dev-mlx-8bit" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "FLUX2-klein-9B-mlx-4bit" })).toBeInTheDocument();

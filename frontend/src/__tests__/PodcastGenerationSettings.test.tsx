@@ -28,7 +28,7 @@ const qwenProfile: PodcastProfile = {
   id: "audio-qwen3-tts",
   provider: "qwen3_tts",
   name: "Qwen3-TTS local",
-  base_url: "https://strata.remindlog.com/v1",
+  base_url: "https://llm.strata.remindlog.com/v1",
   model: "Qwen3-TTS-12Hz-1.7B-Base-8bit",
   model_ids: ["Qwen3-TTS-12Hz-1.7B-Base-8bit"],
   api_key_env: "HYPERAGENT_QWEN3_TTS_API_KEY",
@@ -85,7 +85,7 @@ describe("PodcastGenerationSettings", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /Qwen3-TTS local/ }));
     expect(screen.getByLabelText("Provider")).toHaveValue("Qwen3-TTS (MLX Audio)");
-    expect(screen.getByDisplayValue("https://strata.remindlog.com/v1")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("https://llm.strata.remindlog.com/v1")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("Usually not required for a local service")).toBeInTheDocument();
     expect(screen.queryByLabelText("TOS bucket")).not.toBeInTheDocument();
 

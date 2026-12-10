@@ -4,7 +4,7 @@
 
 音频生成工具支持火山方舟 Seed-Audio 1.5 Content Generation API，以及面向口播的 Qwen3-TTS MLX Audio 服务。Seed-Audio 覆盖文生音频、多模态参考生音频、音频分轨和视频翻配。Qwen3-TTS 通过 OpenAI 风格的 `/v1/audio/speech` 端点生成口播，仅支持文字转语音。播客创作工具可通过 `engine` 选择 Qwen3-TTS 口播，其他音频制作任务继续使用 Seed-Audio。
 
-配置分别保存 Seed-Audio 和 Qwen3-TTS 服务基址、模型列表、网络路由和凭证。Qwen3-TTS 的 API Key 可选，默认服务基址为 `https://strata.remindlog.com/v1`。升级时旧千问播客配置会取消默认状态并保留在数据库中，运行时不再读取它。
+配置分别保存 Seed-Audio 和 Qwen3-TTS 服务基址、模型列表、网络路由和凭证。Qwen3-TTS 的 API Key 可选，默认服务基址为 `https://llm.strata.remindlog.com/v1`。升级时旧千问播客配置会取消默认状态并保留在数据库中，运行时不再读取它。
 
 Seed-Audio API：
 
@@ -49,6 +49,7 @@ Seed-Audio 可为含视频的参考生成及视频翻配直接返回原生配音
 设置页提供 Seed-Audio 与 Qwen3-TTS 两个服务配置：
 
 - API 基址默认 `https://ark.cn-beijing.volces.com/api/v3`，请求时追加 `/contents/generations`。
+- Qwen3-TTS 服务基址默认 `https://llm.strata.remindlog.com/v1`，服务请求路径为 `/v1/audio/speech`。初始化时只把仍为旧默认值 `https://strata.remindlog.com/v1` 的已保存配置更新为新地址，用户自定义基址不变。
 - 模型列表手动维护，默认 `doubao-seed-audio-1-5-261128`。
 - API Key 由 Runtime 的环境凭证存储保存，普通配置响应只返回状态和长度。Qwen3-TTS 服务默认按本地无鉴权部署，可选填写 API Key。
 - 本地视频上传配置 TOS Bucket 和对象前缀。通过相同 Ark API Key 调用 Files API 写入 Bucket，不需要单独的 TOS Access Key/Secret。Bucket 必须位于北京区域并已授权给 API Key 所属的方舟项目。

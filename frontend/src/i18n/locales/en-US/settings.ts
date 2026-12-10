@@ -95,7 +95,7 @@ export const settings = {
   "settings.podcastGenerationName": "Profile name",
   "settings.podcastGenerationEndpoint": "API endpoint",
   "settings.podcastGenerationVolcengineEndpointHint": "Uses the Volcengine Ark API v3 base URL. The system appends /contents/generations.",
-  "settings.podcastGenerationQwenEndpointHint": "Enter the MLX Audio service base URL. The system calls /audio/speech. Default: https://strata.remindlog.com/v1.",
+  "settings.podcastGenerationQwenEndpointHint": "Enter the MLX Audio service base URL. The system calls /v1/audio/speech. Default: https://llm.strata.remindlog.com/v1.",
   "settings.podcastGenerationModel": "Model ID",
   "settings.podcastGenerationVolcengineModelListHint": "Enter a Volcengine Ark model endpoint ID. The default is doubao-seed-audio-1-5-261128.",
   "settings.podcastGenerationQwenModelListHint": "Enter a TTS model ID available to the MLX Audio service.",

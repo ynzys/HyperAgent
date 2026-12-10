@@ -3390,6 +3390,8 @@ class Store:
                     "is_active": False,
                 })
                 continue
+            if profile_id == MLX_IMAGE_PROFILE_ID and profile["base_url"].rstrip("/") == "https://strata.remindlog.com/v1":
+                profile = self.save_image_generation_profile({**profile, "base_url": MLX_IMAGE_DEFAULT_BASE_URL})
             stored_model_ids = self.conn.execute(
                 "SELECT model_ids_json FROM image_generation_profiles WHERE id = ?", (profile_id,)
             ).fetchone()["model_ids_json"]
@@ -3666,9 +3668,9 @@ class Store:
                 model_ids.insert(0, profile["model"])
             profile = self.save_podcast_generation_profile({**profile, "model_ids": model_ids})
         try:
-            self.podcast_generation_profile(QWEN_TTS_PROFILE_ID)
+            qwen_tts_profile = self.podcast_generation_profile(QWEN_TTS_PROFILE_ID)
         except KeyError:
-            self.save_podcast_generation_profile({
+            qwen_tts_profile = self.save_podcast_generation_profile({
                 "id": QWEN_TTS_PROFILE_ID,
                 "provider": "qwen3_tts",
                 "name": "Qwen3-TTS 语音合成",
@@ -3682,6 +3684,8 @@ class Store:
                 "tos_prefix": "",
                 "is_active": False,
             })
+        if qwen_tts_profile["base_url"].rstrip("/") == "https://strata.remindlog.com/v1":
+            self.save_podcast_generation_profile({**qwen_tts_profile, "base_url": QWEN_TTS_DEFAULT_BASE_URL})
         self._ensure_default_profile_selection("podcast_generation_profiles", (PODCAST_GENERATION_PROFILE_ID,))
         return self.podcast_generation_profile(PODCAST_GENERATION_PROFILE_ID)
 

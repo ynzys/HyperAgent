@@ -10,6 +10,12 @@ HyperAgent stores a model profile as a provider protocol plus the minimum fields
 
 Second-layer gateways that already expose OpenAI-compatible APIs should use `openai_compatible` instead of being enumerated as separate providers.
 
+## Packaged presets and saved profiles
+
+The general chat-model setup has three separate layers. The provider types and native-provider endpoint fallbacks are defined in code. The nine built-in connection templates and twelve built-in reasoning-level templates are packaged in the two JSON catalogs below. A `ModelProfile` is a user's saved connection in SQLite, not a packaged default model: Store initialization seeds the template catalogs but does not create a default chat-model profile. Applying a connection template copies its values into a new profile draft, and saving that draft persists the profile. Updating a packaged template does not rewrite profiles already created from it.
+
+This means that saying “model presets are JSON” is accurate for the general connection and reasoning template catalogs, but not for provider-type definitions, endpoint fallbacks, or saved profiles. The specialized image, audio, video, OCR, transcription, and related model presets are separate profile groups with their own initializers and migrations, described by their corresponding design documents.
+
 ## Field ownership
 
 - All profiles keep `provider`, `base_url`, `model`, `api_key_env`, `temperature`, and default/profile metadata.
@@ -33,17 +39,17 @@ Template parameters are configuration values that pass through to the model clie
 
 The packaged model configuration catalog is defined in `backend/app/data/model_configuration_templates.json`. Its nine built-ins cover DeepSeek, OpenAI, Gemini, Claude, two Qwen endpoints, separate GLM Chat Completions and Responses endpoints, and Kimi. The current packaged IDs, endpoints, default models, and reasoning choices are:
 
-| ID | Provider and protocol | Default model | Reasoning preset |
-| --- | --- | --- | --- |
-| `deepseek-official` | OpenAI-compatible Chat Completions | `deepseek-v4-pro` | `builtin-deepseek-chat-completions` |
-| `openai-official` | OpenAI-compatible Chat Completions | `gpt-6.2-sol` | `builtin-gpt-chat-completions` |
-| `gemini-official` | Gemini provider-native | `gemini-4-neon` | `builtin-gemini` |
-| `claude-official` | Anthropic provider-native | `claude-opus-5-5` | `builtin-claude` |
-| `qwen-token-plan` | OpenAI-compatible Chat Completions | `qwen3.8-max` | none, uses endpoint defaults |
-| `qwen-pay-as-you-go` | OpenAI-compatible Chat Completions | `qwen3.8-max` | none, uses endpoint defaults |
-| `glm-chat-completions` | OpenAI-compatible Chat Completions | `glm-5.3-flash` | `builtin-glm5-chat-completions` |
-| `glm-responses` | OpenAI-compatible Responses | `glm-5.4` | `builtin-glm5-responses` |
-| `kimi-official` | OpenAI-compatible Chat Completions | `kimi-k3.1-pro` | fallback `reasoning_effort: high` |
+| ID | Provider and protocol | Endpoint | Default model | Reasoning preset |
+| --- | --- | --- | --- | --- |
+| `deepseek-official` | OpenAI-compatible Chat Completions | `https://api.deepseek.com` | `deepseek-v4-pro` | `builtin-deepseek-chat-completions` |
+| `openai-official` | OpenAI-compatible Chat Completions | `https://api.openai.com/v1` | `gpt-6.2-sol` | `builtin-gpt-chat-completions` |
+| `gemini-official` | Gemini provider-native | `https://generativelanguage.googleapis.com` | `gemini-4-neon` | `builtin-gemini` |
+| `claude-official` | Anthropic provider-native | `https://api.anthropic.com` | `claude-opus-5-5` | `builtin-claude` |
+| `qwen-token-plan` | OpenAI-compatible Chat Completions | `https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1` | `qwen3.8-max` | none, uses endpoint defaults |
+| `qwen-pay-as-you-go` | OpenAI-compatible Chat Completions | `https://maas.qianwenaiapi.com/compatible-mode/v1` | `qwen3.8-max` | none, uses endpoint defaults |
+| `glm-chat-completions` | OpenAI-compatible Chat Completions | `https://open.bigmodel.cn/api/paas/v4` | `glm-5.3-flash` | `builtin-glm5-chat-completions` |
+| `glm-responses` | OpenAI-compatible Responses | `https://open.bigmodel.cn/api/v1` | `glm-5.4` | `builtin-glm5-responses` |
+| `kimi-official` | OpenAI-compatible Chat Completions | `https://api.moonshot.cn/v1` | `kimi-k3.1-pro` | fallback `reasoning_effort: high` |
 
 The JSON file remains the source of truth for endpoint URLs, signup links, complete model lists, and vision model lists. Structural tests check that each default model and vision model belongs to its model list and that linked reasoning templates match the provider and protocol. These checks do not confirm model IDs or parameter support against live provider catalogs.
 

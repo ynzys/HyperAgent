@@ -4,6 +4,10 @@
 |--------|------|
 | 一键启动 | `powershell -ExecutionPolicy Bypass -File scripts\start-ds.ps1` |
 | 一键关闭 / 一键停止 | `powershell -ExecutionPolicy Bypass -File scripts\stop-ds.ps1` |
+| 桌面版快捷启动 | 双击 `scripts\start-desktop.cmd` |
+| Web 版快捷启动 | 双击 `scripts\start-web.cmd` |
+| Web App 模式快捷启动 | 双击 `scripts\start-web-app.cmd` |
+| Web 版 / Web App 模式快捷关闭 | 双击 `scripts\stop-web.cmd` |
 
 规则：
 

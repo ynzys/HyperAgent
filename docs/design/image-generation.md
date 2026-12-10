@@ -13,7 +13,7 @@ The settings page has four fixed provider profiles: Google Gemini, Qwen Cloud, B
 | Google | `https://generativelanguage.googleapis.com` | System proxy | Gemini `generateContent` with image response modality |
 | Qwen Cloud | `https://cn-beijing.maas.qianwenaiapi.com` | Direct | Native Qwen Cloud multimodal-generation endpoint |
 | ByteDance Volcengine | `https://ark.cn-beijing.volces.com/api/v3` | Direct | Ark OpenAI-compatible `images/generations` endpoint |
-| MLX-Serve | `https://strata.remindlog.com/v1` | Direct | OpenAI-compatible `images/generations` endpoint |
+| MLX-Serve | `https://llm.strata.remindlog.com/v1` | Direct | OpenAI-compatible `images/generations` endpoint |
 
 The MLX profile starts with `FLUX2-klein-9B-mlx-4bit` selected, with `FLUX2-dev-mlx-8bit`, `Krea-2-Turbo-MLX-Serve-mixed-4-8`, `flux2-klein-base-9b-mlx-4bit`, and `Qwen-Image-2.1-MLX-Serve-8bit` in its model list. The configured service must have the selected image model loaded. MLX API-key authentication is optional. Its integration currently supports text-to-image output, not reference-image editing or layer decomposition. Other profiles' defaults include current model IDs, while users can add or remove model IDs and select a default independently per provider. The Qwen Cloud profile uses Qwen Cloud's `maas.qianwenaiapi.com` service and its regional API. It must not be redirected to Alibaba Cloud Bailian/DashScope.
 
@@ -49,7 +49,7 @@ Provider errors return a bounded code and the provider's actionable message with
 
 ## Migration and compatibility
 
-The profile table migration preserves existing provider rows and API-key environment references, adds model-list storage, and seeds the four fixed provider profiles. The data migrations update a Qwen Cloud legacy base URL to the regional native endpoint, initialize current model lists while retaining custom IDs, select current defaults when the prior defaults were still selected, and change the Qwen Cloud/ByteDance/MLX transport default to direct. The MLX default changes from `Qwen-Image-2.1-MLX-Serve-8bit` to `FLUX2-klein-9B-mlx-4bit`; an existing custom model selection is preserved. Google keeps its system-proxy default. Profile selection follows the shared one-default rule described in [Model profile default selection](model-profile-default-selection.md).
+The profile table migration preserves existing provider rows and API-key environment references, adds model-list storage, and seeds the four fixed provider profiles. The data migrations update a Qwen Cloud legacy base URL to the regional native endpoint, initialize current model lists while retaining custom IDs, select current defaults when the prior defaults were still selected, and change the Qwen Cloud/ByteDance/MLX transport default to direct. The MLX default changes from `Qwen-Image-2.1-MLX-Serve-8bit` to `FLUX2-klein-9B-mlx-4bit`; an existing custom model selection is preserved. The profile initializer also changes the old MLX endpoint `https://strata.remindlog.com/v1` to `https://llm.strata.remindlog.com/v1` when the saved value still matches the old default, preserving custom endpoints. Google keeps its system-proxy default. Profile selection follows the shared one-default rule described in [Model profile default selection](model-profile-default-selection.md).
 
 ## Tests
 

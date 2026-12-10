@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "validate-desktop-release-version.py"
@@ -196,6 +198,63 @@ def test_first_hyperagent_release_uses_source_version_when_channel_is_empty(monk
 
     assert version_policy.main() == 0
     assert "latest channel versions" in capsys.readouterr().out
+
+
+def test_release_validation_accepts_source_version_when_every_request_fails(monkeypatch, capsys) -> None:
+    endpoint = "https://example.test/hyperagent/latest.json"
+
+    def unreachable(url: str, **_kwargs):
+        raise version_policy.urllib.error.URLError("connection reset")
+
+    monkeypatch.setattr(version_policy.urllib.request, "urlopen", unreachable)
+    monkeypatch.setattr(version_policy, "FETCH_BACKOFF_SECONDS", 0)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "validate-desktop-release-version.py",
+            "--channel",
+            "windows-x86_64",
+            "--tag",
+            "v0.2.118",
+            "--endpoint",
+            endpoint,
+            "--initial-version",
+            "0.2.118",
+        ],
+    )
+
+    assert version_policy.main() == 0
+    assert "is unreachable" in capsys.readouterr().out
+
+
+def test_release_validation_rejects_older_tag_when_every_request_fails(monkeypatch) -> None:
+    endpoint = "https://example.test/hyperagent/latest.json"
+
+    def unreachable(url: str, **_kwargs):
+        raise version_policy.urllib.error.URLError("connection reset")
+
+    monkeypatch.setattr(version_policy.urllib.request, "urlopen", unreachable)
+    monkeypatch.setattr(version_policy, "FETCH_BACKOFF_SECONDS", 0)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "validate-desktop-release-version.py",
+            "--channel",
+            "windows-x86_64",
+            "--tag",
+            "v0.2.117",
+            "--endpoint",
+            endpoint,
+            "--initial-version",
+            "0.2.118",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exit_info:
+        version_policy.main()
+    assert "Could not reach the updater endpoint" in str(exit_info.value)
 
 
 def test_oss_pruning_preserves_each_platforms_current_artifact_directory() -> None:

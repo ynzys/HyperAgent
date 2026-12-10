@@ -23,6 +23,6 @@ jobs:
     with:
       platform: macos
       target: aarch64-apple-darwin
-      runner: macos-15
+      runner: self-hosted-macos
       channel: darwin-aarch64
     secrets: inherit

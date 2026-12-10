@@ -6,7 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-## [0.2.117] - 2026-12-10（HyperAgent Windows 桌面版 / Web）
+## [0.2.118] - 2026-12-10（HyperAgent Windows 桌面版）
+
+- 功能内容与 `0.2.117` 相同：文生图 MLX-Serve、音频生成 Qwen3-TTS、schema 迁移事务修复与 ClamAV 预构建包。
+- 修复自托管 Windows Runner 的 Python 环境准备：该步骤误用 Homebrew 分支导致 `v0.2.117` 发布在环境准备阶段失败，标签已占用；Windows 恢复使用 `actions/setup-python`，macOS 保留 Homebrew 路径。
+
+## [0.2.117] - 2026-12-10（HyperAgent Web）
 
 - 文生图新增 MLX-Serve（Strata）提供方，与 Google、千问云、字节并列配置；端点、模型列表与可选 API Key 按提供方分别保存，默认模型改为 `FLUX2-klein-9B-mlx-4bit`，已有的自定义模型选择保持不变。
 - 音频生成新增 Qwen3-TTS（MLX Audio）提供方，原「播客生成」设置并入「音频生成」：Seed-Audio 与 Qwen3-TTS 可分别配置端点、模型和密钥，本地 MLX 服务无需 API Key。

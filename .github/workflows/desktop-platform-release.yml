@@ -74,6 +74,8 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+        env:
+          RUNNER_TOOL_CACHE: ${{ runner.temp }}/../_tool
 
       - name: Create an isolated Python release environment
         shell: bash
@@ -113,6 +115,8 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: "22"
+        env:
+          RUNNER_TOOL_CACHE: ${{ runner.temp }}/../_tool
 
       - name: Set up Rust toolchain
         if: inputs.platform == 'macos'

@@ -4,27 +4,13 @@ on:
   push:
     tags:
       - "android-v*"
-  workflow_dispatch:
-    inputs:
-      mode:
-        description: "Build and validate without publishing"
-        required: true
-        default: validate
-        type: choice
-        options:
-          - validate
-      validation_version:
-        description: "Version used for the validation APK"
-        required: true
-        default: "0.2.106"
-        type: string
 
 permissions:
   contents: write
 
 jobs:
   build:
-    runs-on: self-hosted-windows
+    runs-on: windows-2022
     env:
       HYPERAGENT_API_URL: ${{ vars.HYPERAGENT_API_URL }}
     steps:
@@ -35,25 +21,10 @@ jobs:
           node-version: "22"
           package-manager-cache: false
 
-      - name: Set up Java on GitHub-hosted runner
-        if: ${{ runner.environment != 'self-hosted' }}
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
-
-      - name: Use local Android Studio Java on self-hosted runner
-        if: ${{ runner.environment == 'self-hosted' }}
-        shell: pwsh
-        run: |
-          $javaHome = Join-Path $env:ProgramFiles "Android\Android Studio\jbr"
-          $java = Join-Path $javaHome "bin\java.exe"
-          if (-not (Test-Path $java)) { throw "Android Studio Java 21 was not found at $java" }
-          $version = (& $java -version 2>&1 | Out-String)
-          if ($version -notmatch 'version "21\.') { throw "Expected Java 21, found: $version" }
-          "JAVA_HOME=$javaHome" >> $env:GITHUB_ENV
-          "$javaHome\bin" >> $env:GITHUB_PATH
-          Write-Output "Using local Java 21 at $javaHome"
 
       - uses: android-actions/setup-android@v3
         with:
@@ -62,21 +33,9 @@ jobs:
             platforms;android-36
             build-tools;36.0.0
 
-      - name: Set up Python on GitHub-hosted runner
-        if: ${{ runner.environment != 'self-hosted' }}
-        uses: actions/setup-python@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-
-      - name: Verify local Python on self-hosted runner
-        if: ${{ runner.environment == 'self-hosted' }}
-        shell: pwsh
-        run: |
-          $version = python -c "import sys; print('.'.join(map(str, sys.version_info[:3])))"
-          if ($LASTEXITCODE -ne 0) { throw "Python is unavailable on the self-hosted runner." }
-          $parsed = [version]$version
-          if ($parsed -lt [version]"3.11") { throw "Python 3.11 or newer is required, found $version" }
-          Write-Output "Using local Python $version"
 
       - name: Install frontend dependencies
         working-directory: frontend
@@ -90,17 +49,10 @@ jobs:
           HYPERAGENT_ANDROID_KEY_ALIAS: ${{ secrets.HYPERAGENT_ANDROID_KEY_ALIAS }}
           HYPERAGENT_ANDROID_KEY_PASSWORD: ${{ secrets.HYPERAGENT_ANDROID_KEY_PASSWORD }}
         run: |
-          if ("${{ github.event_name }}" -eq "push") {
-            $tag = "${{ github.ref_name }}"
-            if ($tag -notmatch '^android-v(\d+\.\d+\.\d+)$') { throw "Invalid Android release tag: $tag" }
-            $version = $Matches[1]
-          } else {
-            $version = "${{ inputs.validation_version }}"
-            if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid Android validation version: $version" }
-            $tag = "android-v$version"
-          }
+          $tag = "${{ github.ref_name }}"
+          if ($tag -notmatch '^android-v(\d+\.\d+\.\d+)$') { throw "Invalid Android release tag: $tag" }
+          $version = $Matches[1]
           "ANDROID_VERSION=$version" >> $env:GITHUB_ENV
-          "ANDROID_TAG=$tag" >> $env:GITHUB_ENV
           foreach ($name in @("HYPERAGENT_ANDROID_RELEASE_KEYSTORE_BASE64", "HYPERAGENT_ANDROID_KEYSTORE_PASSWORD", "HYPERAGENT_ANDROID_KEY_ALIAS", "HYPERAGENT_ANDROID_KEY_PASSWORD")) {
             if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing GitHub Actions secret: $name" }
           }
@@ -137,7 +89,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $paths -notmatch 'path="preview-downloads/"' -or $paths -notmatch 'path="updates/"') {
             throw "The APK must expose both preview sharing and updates through FileProvider."
           }
-          python scripts/make-android-release-index.py --apk $apk --version $env:ANDROID_VERSION --tag $env:ANDROID_TAG --out-dir release-artifacts
+          python scripts/make-android-release-index.py --apk $apk --version $env:ANDROID_VERSION --tag "android-v$env:ANDROID_VERSION" --out-dir release-artifacts
 
       - uses: actions/upload-artifact@v5
         with:
@@ -147,7 +99,6 @@ jobs:
           retention-days: 7
 
   publish:
-    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/android-v') }}
     needs: build
     runs-on: ubuntu-22.04
     concurrency:

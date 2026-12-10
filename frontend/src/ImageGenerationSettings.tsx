@@ -5,8 +5,8 @@ import { writeClipboardText } from "./clipboard";
 import { useI18n } from "./i18n";
 
 type ImageProvider = ImageGenerationSettingsInput["provider"];
-const BUILTIN_PROFILE_IDS = ["image-google", "image-qianwen-cloud", "image-bytedance"] as const;
-const IMAGE_PROVIDER_SIGNUP_URLS: Record<ImageProvider, string> = {
+const BUILTIN_PROFILE_IDS = ["image-google", "image-qianwen-cloud", "image-bytedance", "image-mlx"] as const;
+const IMAGE_PROVIDER_SIGNUP_URLS: Partial<Record<ImageProvider, string>> = {
   google: "https://aistudio.google.com/apikey",
   qianwen_cloud: "https://platform.qianwenai.com/home/api-keys",
   bytedance: "https://console.volcengine.com/ark/region:cn-beijing/openManagement",
@@ -14,7 +14,9 @@ const IMAGE_PROVIDER_SIGNUP_URLS: Record<ImageProvider, string> = {
 
 function providerName(provider: ImageProvider, t: ReturnType<typeof useI18n>["t"]) {
   if (provider === "google") return "Google";
-  return provider === "qianwen_cloud" ? t("settings.imageGenerationQianwenCloud") : t("settings.imageGenerationByteDance");
+  if (provider === "qianwen_cloud") return t("settings.imageGenerationQianwenCloud");
+  if (provider === "bytedance") return t("settings.imageGenerationByteDance");
+  return t("settings.imageGenerationMlx");
 }
 
 function apiKeyMask(length?: number) { return "*".repeat(Math.max(length || 8, 1)); }
@@ -108,8 +110,10 @@ export function ImageGenerationSettings() {
 
   async function openProviderConsole() {
     if (!draft) return;
+    const url = IMAGE_PROVIDER_SIGNUP_URLS[draft.provider];
+    if (!url) return;
     try {
-      await api.openExternalUrl(IMAGE_PROVIDER_SIGNUP_URLS[draft.provider]);
+      await api.openExternalUrl(url);
     } catch (reason) {
       setError((reason as Error).message);
     }
@@ -128,7 +132,7 @@ export function ImageGenerationSettings() {
   }
 
   async function activate() {
-    if (!draft || !keyConfigured) return;
+    if (!draft || (draft.provider !== "mlx" && !keyConfigured)) return;
     setSaving(true); setError(null);
     try {
       const active = await api.activateImageGenerationProfile(draft.id);
@@ -143,10 +147,10 @@ export function ImageGenerationSettings() {
     <div className="profile-layout">
       <aside className="profile-list">
         <div className="profile-list-head"><span>{t("settings.imageGenerationProfiles")}</span></div>
-        {profiles.map((profile) => <button type="button" key={profile.id} className={`profile-item ${selectedId === profile.id ? "selected" : ""}`} onClick={() => applyProfile(profile)}><span className="profile-item-name">{profile.name}</span><span className="profile-item-meta">{profile.model} / {profile.api_key_configured ? t("settings.keySaved") : t("settings.keyNeeded")}{profile.is_active ? ` / ${t("settings.defaultProfile")}` : ""}</span></button>)}
+        {profiles.map((profile) => <button type="button" key={profile.id} className={`profile-item ${selectedId === profile.id ? "selected" : ""}`} onClick={() => applyProfile(profile)}><span className="profile-item-name">{profile.name}</span><span className="profile-item-meta">{profile.provider === "mlx" ? t("settings.imageGenerationKeyOptional") : profile.api_key_configured ? t("settings.keySaved") : t("settings.keyNeeded")}{profile.is_active ? ` / ${t("settings.defaultProfile")}` : ""}</span></button>)}
       </aside>
       {draft ? <form className="profile-form" onSubmit={(event) => void save(event)}>
-        <div className="form-heading"><div><span className="eyebrow">{providerName(draft.provider, t).toUpperCase()}</span><h2>{t("settings.imageGenerationProfile")}</h2></div><div className="profile-actions">{selectedId && profiles.length > 1 && profiles.some((item) => item.id === selectedId) && <button type="button" onClick={() => void activate()} disabled={saving || loading || draft.is_active || !keyConfigured}>{t("settings.setAsDefault")}</button>}</div></div>
+        <div className="form-heading"><div><span className="eyebrow">{providerName(draft.provider, t).toUpperCase()}</span><h2>{t("settings.imageGenerationProfile")}</h2></div><div className="profile-actions">{selectedId && profiles.length > 1 && profiles.some((item) => item.id === selectedId) && <button type="button" onClick={() => void activate()} disabled={saving || loading || draft.is_active || (draft.provider !== "mlx" && !keyConfigured)}>{t("settings.setAsDefault")}</button>}</div></div>
         <label>{t("settings.imageGenerationProvider")}<input value={providerName(draft.provider, t)} readOnly /></label>
         <label>{t("settings.imageGenerationName")}<input required maxLength={120} value={draft.name} onChange={(event) => updateDraft("name", event.target.value)} disabled={loading || saving} /></label>
         <label>{t("settings.imageGenerationEndpoint")}<input required type="url" value={draft.base_url} onChange={(event) => updateDraft("base_url", event.target.value)} disabled={loading || saving} /><small>{t("settings.imageGenerationEndpointHint")}</small></label>
@@ -158,8 +162,8 @@ export function ImageGenerationSettings() {
           <label>{t("settings.addModelManually")}<input maxLength={512} value={newModelId} onChange={(event) => setNewModelId(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addModelId(); } }} placeholder={t("settings.enterModelIdExample")} disabled={loading || saving} /></label>
           <button type="button" onClick={addModelId} disabled={loading || saving || draft.model_ids.length >= 100 || !newModelId.trim()}>{t("settings.add")}</button>
         </div>
-        <small className="model-add-field-note">{t("settings.imageGenerationModelListHint")}</small>
-        <label>{t("settings.imageGenerationApiKey")}<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); }} placeholder={keyConfigured ? t("settings.imageGenerationKeySaved") : t("settings.imageGenerationKeyRequired")} disabled={loading || saving} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={loading || saving || (!apiKey && !keyConfigured)}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} disabled={loading || saving || (!apiKey && !keyConfigured)}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div><div className="image-generation-key-actions"><small>{t("settings.imageGenerationApiKeyHint")}</small><button type="button" className="settings-inline-link" onClick={() => void openProviderConsole()} aria-label={t(draft.provider === "bytedance" ? "settings.imageGenerationByteDanceActivation" : "settings.applyApiKey")} disabled={loading || saving}>{t(draft.provider === "bytedance" ? "settings.imageGenerationByteDanceActivation" : "settings.applyApiKey")}<ExternalLink size={14} aria-hidden="true" /></button></div></label>
+        <small className="model-add-field-note">{t(draft.provider === "mlx" ? "settings.imageGenerationModelListMlxHint" : "settings.imageGenerationModelListHint")}</small>
+        <label>{t("settings.imageGenerationApiKey")}<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); }} placeholder={keyConfigured ? t("settings.imageGenerationKeySaved") : draft.provider === "mlx" ? t("settings.imageGenerationKeyOptional") : t("settings.imageGenerationKeyRequired")} disabled={loading || saving} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={loading || saving || (!apiKey && !keyConfigured)}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} disabled={loading || saving || (!apiKey && !keyConfigured)}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div><div className="image-generation-key-actions"><small>{t("settings.imageGenerationApiKeyHint")}</small>{draft.provider !== "mlx" && <button type="button" className="settings-inline-link" onClick={() => void openProviderConsole()} aria-label={t(draft.provider === "bytedance" ? "settings.imageGenerationByteDanceActivation" : "settings.applyApiKey")} disabled={loading || saving}>{t(draft.provider === "bytedance" ? "settings.imageGenerationByteDanceActivation" : "settings.applyApiKey")}<ExternalLink size={14} aria-hidden="true" /></button>}</div></label>
         <label>{t("settings.imageGenerationTransport")}<select className="settings-select" value={draft.transport_mode} onChange={(event) => updateDraft("transport_mode", event.target.value as TransportMode)} disabled={loading || saving}><option value="system">{t("settings.imageGenerationTransportSystem")}</option><option value="direct">{t("settings.imageGenerationTransportDirect")}</option><option value="proxy">{t("settings.imageGenerationTransportProxy")}</option></select><small>{t("settings.imageGenerationTransportHint")}</small></label>
         {draft.transport_mode === "proxy" && <label>{t("settings.imageGenerationProxyUrl")}<input required type="url" value={draft.proxy_url} onChange={(event) => updateDraft("proxy_url", event.target.value)} placeholder="http://127.0.0.1:7890" disabled={loading || saving} /></label>}
         {error && <div className="form-error" role="alert">{error}</div>}

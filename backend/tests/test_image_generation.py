@@ -22,6 +22,10 @@ from app.image_generation import (
     GOOGLE_IMAGE_DEFAULT_MODEL,
     GOOGLE_IMAGE_DEFAULT_MODELS,
     GOOGLE_IMAGE_PROFILE_ID,
+    MLX_IMAGE_DEFAULT_BASE_URL,
+    MLX_IMAGE_DEFAULT_MODEL,
+    MLX_IMAGE_DEFAULT_MODELS,
+    MLX_IMAGE_PROFILE_ID,
     IMAGE_GENERATION_CAPABILITY,
     GoogleImageGenerationProvider,
     OpenAICompatibleImageGenerationProvider,
@@ -165,6 +169,97 @@ def test_bytedance_openai_compatible_image_provider_request(monkeypatch):
         f"data:image/png;base64,{base64.b64encode(image.content).decode('ascii')}"
         for image in reference_images
     ]
+
+
+def test_mlx_openai_compatible_image_provider_supports_optional_key(monkeypatch):
+    calls = []
+    encoded = base64.b64encode(png_bytes()).decode("ascii")
+
+    class Client:
+        def post(self, url, *, headers, json):
+            calls.append((url, headers, json))
+            return httpx.Response(200, json={"data": [{"b64_json": encoded}]})
+
+    @contextmanager
+    def fake_client(*_args, **_kwargs):
+        yield Client()
+
+    monkeypatch.setattr("app.image_generation.model_http_client", fake_client)
+    profile = {
+        "provider": "mlx",
+        "base_url": MLX_IMAGE_DEFAULT_BASE_URL,
+        "model": MLX_IMAGE_DEFAULT_MODEL,
+        "transport_mode": "direct",
+        "proxy_url": "",
+    }
+    images = OpenAICompatibleImageGenerationProvider().generate(
+        profile=profile,
+        api_key="",
+        prompt="a red fox under a tree",
+        aspect_ratio="1:1",
+    )
+
+    assert len(images) == 1
+    assert images[0].media_type == "image/png"
+    assert calls[0][0] == f"{MLX_IMAGE_DEFAULT_BASE_URL}/images/generations"
+    assert calls[0][1] == {"Content-Type": "application/json"}
+    assert calls[0][2] == {
+        "model": MLX_IMAGE_DEFAULT_MODEL,
+        "prompt": "a red fox under a tree",
+        "response_format": "b64_json",
+        "size": "1024x1024",
+    }
+
+
+def test_mlx_image_profile_defaults_and_allows_activation_without_api_key(tmp_path: Path):
+    store = Store(tmp_path / "mlx-image.sqlite3")
+    profiles = store.ensure_default_image_generation_profile()
+    mlx_profile = store.image_generation_profile(MLX_IMAGE_PROFILE_ID)
+
+    assert mlx_profile["provider"] == "mlx"
+    assert mlx_profile["base_url"] == MLX_IMAGE_DEFAULT_BASE_URL
+    assert mlx_profile["model"] == MLX_IMAGE_DEFAULT_MODEL
+    assert mlx_profile["model_ids"] == list(MLX_IMAGE_DEFAULT_MODELS)
+
+    env_store = LocalEnvStore(tmp_path / ".env")
+    app = FastAPI()
+    register_local_image_generation_routes(
+        app,
+        store=store,
+        env_store=env_store,
+        runtime_write_token="runtime-token",
+        runtime_write_token_header="X-Runtime-Token",
+    )
+    client = TestClient(app)
+    activated = client.post(
+        f"/image-generation-settings/{MLX_IMAGE_PROFILE_ID}/activate",
+        headers={"X-Runtime-Token": "runtime-token"},
+    )
+    assert activated.status_code == 200
+    assert activated.json()["is_active"] is True
+    assert activated.json()["api_key_configured"] is False
+    assert store.active_image_generation_profile()["id"] == MLX_IMAGE_PROFILE_ID
+    assert profiles["id"] == GOOGLE_IMAGE_PROFILE_ID
+    store.close()
+
+
+def test_mlx_image_default_migration_replaces_only_the_previous_default(tmp_path: Path):
+    database = tmp_path / "mlx-image-migration.sqlite3"
+    store = Store(database)
+    store.ensure_default_image_generation_profile()
+    store.conn.execute(
+        "UPDATE image_generation_profiles SET model = ?, model_ids_json = ? WHERE id = ?",
+        ("Qwen-Image-2.1-MLX-Serve-8bit", json.dumps(["Qwen-Image-2.1-MLX-Serve-8bit"]), MLX_IMAGE_PROFILE_ID),
+    )
+    store.conn.execute("PRAGMA user_version = 61")
+    store.conn.commit()
+    store.close()
+
+    migrated = Store(database)
+    mlx_profile = migrated.image_generation_profile(MLX_IMAGE_PROFILE_ID)
+    assert mlx_profile["model"] == MLX_IMAGE_DEFAULT_MODEL
+    assert mlx_profile["model_ids"] == [MLX_IMAGE_DEFAULT_MODEL, "Qwen-Image-2.1-MLX-Serve-8bit"]
+    migrated.close()
 
 
 def test_bytedance_supports_seedream4_group_output_and_layer_decomposition(monkeypatch):
@@ -370,7 +465,7 @@ def test_image_generation_settings_keep_key_out_of_database_and_activate(tmp_pat
 
     initial = client.get("/image-generation-settings")
     assert initial.status_code == 200
-    assert {profile["id"] for profile in initial.json()} == {"image-google", "image-qianwen-cloud", "image-bytedance"}
+    assert {profile["id"] for profile in initial.json()} == {"image-google", "image-qianwen-cloud", "image-bytedance", MLX_IMAGE_PROFILE_ID}
     assert next(profile for profile in initial.json() if profile["id"] == GOOGLE_IMAGE_PROFILE_ID)["is_active"] is True
 
     saved = client.put("/image-generation-settings", headers={"X-Runtime-Token": "runtime-token"}, json={
@@ -507,7 +602,7 @@ def test_image_profiles_migrate_legacy_google_only_provider_constraint(tmp_path:
     migrated.ensure_default_image_generation_profile()
     migrated_profiles = {profile["id"]: profile for profile in migrated.image_generation_profiles()}
     assert {profile["provider"] for profile in migrated_profiles.values()} == {
-        "google", "qianwen_cloud", "bytedance",
+        "google", "qianwen_cloud", "bytedance", "mlx",
     }
     assert migrated_profiles[GOOGLE_IMAGE_PROFILE_ID]["model"] == GOOGLE_IMAGE_DEFAULT_MODEL
     assert migrated_profiles[GOOGLE_IMAGE_PROFILE_ID]["model_ids"] == list(GOOGLE_IMAGE_DEFAULT_MODELS)
@@ -677,7 +772,7 @@ def test_image_generation_profiles_tool_lists_selected_models_without_credential
 
     assert result["active_profile"]["id"] == "image-qianwen-cloud"
     assert result["active_profile"]["model"] == QIANWEN_IMAGE_DEFAULT_MODEL
-    assert {profile["provider"] for profile in result["profiles"]} == {"google", "qianwen_cloud", "bytedance"}
+    assert {profile["provider"] for profile in result["profiles"]} == {"google", "qianwen_cloud", "bytedance", "mlx"}
     assert all("api_key_env" not in profile and "api_key" not in profile for profile in result["profiles"])
 
     store.close()

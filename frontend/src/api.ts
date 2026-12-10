@@ -246,7 +246,7 @@ export type OcrProfile = VideoUnderstandingProfile;
 export type OcrProfileInput = VideoUnderstandingProfileInput;
 export type ImageGenerationSettings = {
   id: string;
-  provider: "google" | "qianwen_cloud" | "bytedance";
+  provider: "google" | "qianwen_cloud" | "bytedance" | "mlx";
   name: string;
   base_url: string;
   model: string;
@@ -262,7 +262,7 @@ export type ImageGenerationSettings = {
 };
 export type ImageGenerationSettingsInput = {
   id: string;
-  provider: "google" | "qianwen_cloud" | "bytedance";
+  provider: "google" | "qianwen_cloud" | "bytedance" | "mlx";
   name: string;
   base_url: string;
   model: string;

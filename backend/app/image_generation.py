@@ -34,6 +34,17 @@ GOOGLE_IMAGE_DEFAULT_MODEL = "gemini-nano-banana-2.1"
 GOOGLE_IMAGE_LEGACY_DEFAULT_MODEL = "gemini-3-pro-image-preview"
 GOOGLE_IMAGE_DEFAULT_MODELS = (GOOGLE_IMAGE_DEFAULT_MODEL,)
 GOOGLE_IMAGE_TIMEOUT_SECONDS = 180.0
+MLX_IMAGE_PROFILE_ID = "image-mlx"
+MLX_IMAGE_DEFAULT_BASE_URL = "https://strata.remindlog.com/v1"
+MLX_IMAGE_DEFAULT_MODEL = "FLUX2-klein-9B-mlx-4bit"
+MLX_IMAGE_LEGACY_DEFAULT_MODEL = "Qwen-Image-2.1-MLX-Serve-8bit"
+MLX_IMAGE_DEFAULT_MODELS = (
+    MLX_IMAGE_DEFAULT_MODEL,
+    "FLUX2-dev-mlx-8bit",
+    "Krea-2-Turbo-MLX-Serve-mixed-4-8",
+    "flux2-klein-base-9b-mlx-4bit",
+    MLX_IMAGE_LEGACY_DEFAULT_MODEL,
+)
 QIANWEN_IMAGE_DEFAULT_BASE_URL = QIANWEN_CLOUD_BEIJING_API_BASE_URL
 QIANWEN_IMAGE_LEGACY_BASE_URL = "https://maas.qianwenaiapi.com/compatible-mode/v1"
 QIANWEN_IMAGE_ENDPOINT_PATH = "/api/v1/services/aigc/multimodal-generation/generation"
@@ -64,7 +75,7 @@ class ImageGenerationInput(BaseModel):
         default=None,
         description="Optional standard ratio, supported values include 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, 2:3, and 21:9.",
     )
-    model: str | None = Field(default=None, max_length=512, description="Optional image selector. Use a configured profile ID or name, a model ID in its list, or a provider alias such as Google, Qwen, or Seedream. Provider aliases use that profile's selected model even when it is inactive. Leave empty to use the active profile.")
+    model: str | None = Field(default=None, max_length=512, description="Optional image selector. Use a configured profile ID or name, a model ID in its list, or a provider alias such as Google, Qwen, Seedream, or MLX. Provider aliases use that profile's selected model even when it is inactive. Leave empty to use the active profile.")
     reference_images: list[str] = Field(
         default_factory=list,
         max_length=14,
@@ -543,6 +554,16 @@ class OpenAICompatibleImageGenerationProvider:
         decompose_layers: bool = False,
         max_layer_images: int = 17,
     ) -> list[GeneratedImage]:
+        if profile.get("provider") == "mlx":
+            return self._generate_mlx(
+                profile=profile,
+                api_key=api_key,
+                prompt=prompt,
+                aspect_ratio=aspect_ratio,
+                reference_images=reference_images,
+                image_count=image_count,
+                decompose_layers=decompose_layers,
+            )
         model = profile["model"].strip().lower()
         seedream_4 = "seedream-4" in model
         endpoint_model = model.startswith("ep-")
@@ -644,6 +665,82 @@ class OpenAICompatibleImageGenerationProvider:
         except httpx.HTTPError as exc:
             raise ImageGenerationError("provider_unavailable", "Could not connect to the image endpoint.") from exc
         return images
+
+    def _generate_mlx(
+        self,
+        *,
+        profile: dict[str, Any],
+        api_key: str,
+        prompt: str,
+        aspect_ratio: str | None,
+        reference_images: Sequence[ReferenceImage],
+        image_count: int,
+        decompose_layers: bool,
+    ) -> list[GeneratedImage]:
+        if reference_images or decompose_layers:
+            raise ImageGenerationError(
+                "unsupported_parameter",
+                "The configured MLX image endpoint currently supports text-to-image only.",
+            )
+        endpoint = _openai_image_endpoint(profile["base_url"])
+        request_body: dict[str, Any] = {
+            "model": profile["model"],
+            "prompt": prompt,
+            "response_format": "b64_json",
+        }
+        if image_count > 1:
+            request_body["n"] = image_count
+        if aspect_ratio:
+            request_body["size"] = {
+                "1:1": "1024x1024", "2:3": "1024x1536", "3:2": "1536x1024",
+                "3:4": "1024x1365", "4:3": "1365x1024", "9:16": "1024x1792",
+                "16:9": "1792x1024", "21:9": "2048x878",
+            }[aspect_ratio]
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        try:
+            with model_http_client(
+                profile.get("transport_mode", TransportMode.DIRECT.value),
+                profile.get("proxy_url", ""),
+                timeout=httpx.Timeout(GOOGLE_IMAGE_TIMEOUT_SECONDS, connect=15.0),
+            ) as client:
+                response = client.post(endpoint, headers=headers, json=request_body)
+                if response.is_error:
+                    raise ImageGenerationError("provider_error", _openai_error_message(response))
+                try:
+                    payload = response.json()
+                except ValueError as exc:
+                    raise ImageGenerationError("invalid_response", "MLX image service returned invalid JSON.") from exc
+                images = []
+                total_image_bytes = 0
+                for image_data, media_type, metadata in _extract_openai_images_with_metadata(
+                    payload,
+                    max_images=image_count,
+                    provider="mlx",
+                ):
+                    if isinstance(image_data, str):
+                        raise ImageGenerationError(
+                            "invalid_response",
+                            "MLX image service must return image data as b64_json.",
+                        )
+                    try:
+                        normalized = normalize_image(image_data)
+                    except InvalidImage as exc:
+                        raise ImageGenerationError("invalid_image", "MLX returned an image that could not be validated.") from exc
+                    if media_type and media_type != normalized.media_type:
+                        raise ImageGenerationError("invalid_response", "MLX image metadata did not match its image data.")
+                    total_image_bytes += len(normalized.content)
+                    if total_image_bytes > MAX_GENERATED_IMAGE_BATCH_BYTES:
+                        raise ImageGenerationError("invalid_image", "The generated image batch exceeds 100 MiB.")
+                    images.append(GeneratedImage(normalized.content, normalized.media_type, normalized.width, normalized.height, metadata))
+                return images
+        except ImageGenerationError:
+            raise
+        except httpx.TimeoutException as exc:
+            raise ImageGenerationError("provider_timeout", "MLX image generation timed out.") from exc
+        except httpx.HTTPError as exc:
+            raise ImageGenerationError("provider_unavailable", "Could not connect to the MLX image endpoint.") from exc
 
 
 def _write_generated_image(project_root: Path, image: GeneratedImage) -> str:
@@ -818,6 +915,15 @@ def _validate_image_generation_options(
             raise ImageGenerationError("unsupported_parameter", "Qwen Image models do not support layer decomposition.")
         return
 
+    if provider == "mlx":
+        if reference_image_count:
+            raise ImageGenerationError("unsupported_parameter", "The configured MLX image endpoint currently supports text-to-image only.")
+        if image_count > 6:
+            raise ImageGenerationError("unsupported_parameter", "MLX image generation supports up to 6 output images per request.")
+        if decompose_layers:
+            raise ImageGenerationError("unsupported_parameter", "MLX image generation does not support layer decomposition.")
+        return
+
     if provider != "bytedance":
         raise ImageGenerationError("unsupported_provider", "The selected image provider is not supported.")
 
@@ -872,6 +978,7 @@ def create_image_generation_tool_bundle(
         "google": provider or GoogleImageGenerationProvider(),
         "qianwen_cloud": QianwenImageGenerationProvider(),
         "bytedance": OpenAICompatibleImageGenerationProvider(),
+        "mlx": OpenAICompatibleImageGenerationProvider(),
     }
 
     def list_image_generation_profiles() -> dict[str, Any]:
@@ -930,6 +1037,7 @@ def create_image_generation_tool_bundle(
                     "google": {"google", "gemini"},
                     "qianwen_cloud": {"qwen", "qianwen", "千问", "千问云", "wan"},
                     "bytedance": {"bytedance", "volcengine", "seedream", "火山", "火山引擎"},
+                    "mlx": {"mlx", "mlx-serve", "strata", "image"},
                 }
                 matched = [
                     item for item in profiles
@@ -956,7 +1064,7 @@ def create_image_generation_tool_bundle(
                 },
             }
         api_key = os.environ.get(str(profile.get("api_key_env") or GOOGLE_IMAGE_API_KEY_ENV), "").strip()
-        if not api_key:
+        if not api_key and profile.get("provider") != "mlx":
             return {
                 "ok": False,
                 "error": {

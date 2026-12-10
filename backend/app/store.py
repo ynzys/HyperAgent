@@ -73,7 +73,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 60
+SCHEMA_VERSION = 62
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 _UNCHANGED = object()
 
@@ -653,6 +653,10 @@ class Store:
         self._ensure_video_understanding_profiles_table()
         self._ensure_ocr_profiles_table()
         self._ensure_image_generation_profiles_table()
+        if version < 61:
+            self._migrate_image_generation_profiles_for_mlx()
+        if version < 62:
+            self._migrate_mlx_image_generation_default_model()
         self._ensure_video_generation_profiles_table()
         self._ensure_podcast_generation_profiles_table()
         self._ensure_podcast_generation_profile_tos_columns()
@@ -1409,7 +1413,7 @@ class Store:
 
     def _ensure_image_generation_profiles_table(self) -> None:
         create_table = """CREATE TABLE IF NOT EXISTS image_generation_profiles (
-              id TEXT PRIMARY KEY, provider TEXT NOT NULL CHECK (provider IN ('google', 'qianwen_cloud', 'bytedance')),
+              id TEXT PRIMARY KEY, provider TEXT NOT NULL CHECK (provider IN ('google', 'qianwen_cloud', 'bytedance', 'mlx')),
               name TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,
               api_key_env TEXT NOT NULL, transport_mode TEXT NOT NULL DEFAULT 'system'
                 CHECK (transport_mode IN ('system', 'direct', 'proxy')),
@@ -1437,6 +1441,57 @@ class Store:
             self.conn.execute(
                 "ALTER TABLE image_generation_profiles ADD COLUMN model_ids_json TEXT NOT NULL DEFAULT '[]'"
             )
+
+    def _migrate_image_generation_profiles_for_mlx(self) -> None:
+        row = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'image_generation_profiles'"
+        ).fetchone()
+        table_sql = str(row["sql"] or "") if row else ""
+        if "'mlx'" in table_sql:
+            return
+        create_table = """CREATE TABLE image_generation_profiles (
+              id TEXT PRIMARY KEY, provider TEXT NOT NULL CHECK (provider IN ('google', 'qianwen_cloud', 'bytedance', 'mlx')),
+              name TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,
+              api_key_env TEXT NOT NULL, transport_mode TEXT NOT NULL DEFAULT 'system'
+                CHECK (transport_mode IN ('system', 'direct', 'proxy')),
+              proxy_url TEXT NOT NULL DEFAULT '', model_ids_json TEXT NOT NULL DEFAULT '[]',
+              is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            )"""
+        self.conn.execute("ALTER TABLE image_generation_profiles RENAME TO image_generation_profiles_legacy")
+        self.conn.execute(create_table)
+        self.conn.execute(
+            """INSERT INTO image_generation_profiles
+               (id, provider, name, base_url, model, api_key_env, transport_mode, proxy_url,
+                model_ids_json, is_active, created_at, updated_at)
+               SELECT id, provider, name, base_url, model, api_key_env, transport_mode, proxy_url,
+                      model_ids_json, is_active, created_at, updated_at
+               FROM image_generation_profiles_legacy"""
+        )
+        self.conn.execute("DROP TABLE image_generation_profiles_legacy")
+
+    def _migrate_mlx_image_generation_default_model(self) -> None:
+        from .image_generation import MLX_IMAGE_DEFAULT_MODEL, MLX_IMAGE_LEGACY_DEFAULT_MODEL
+
+        row = self.conn.execute(
+            "SELECT model, model_ids_json FROM image_generation_profiles WHERE id = 'image-mlx'"
+        ).fetchone()
+        if row is None or row["model"] != MLX_IMAGE_LEGACY_DEFAULT_MODEL:
+            return
+        try:
+            model_ids = json.loads(row["model_ids_json"] or "[]")
+        except (TypeError, json.JSONDecodeError):
+            model_ids = []
+        if not isinstance(model_ids, list):
+            model_ids = []
+        if MLX_IMAGE_DEFAULT_MODEL not in model_ids:
+            model_ids.insert(0, MLX_IMAGE_DEFAULT_MODEL)
+        self.conn.execute(
+            """UPDATE image_generation_profiles
+               SET model = ?, model_ids_json = ?, updated_at = ?
+               WHERE id = 'image-mlx'""",
+            (MLX_IMAGE_DEFAULT_MODEL, json.dumps(model_ids, ensure_ascii=False), now()),
+        )
 
     def _ensure_video_generation_profiles_table(self) -> None:
         self.conn.execute(
@@ -1595,7 +1650,7 @@ class Store:
             ("audio_transcription_profiles", ("audio-qianwen",)),
             ("video_understanding_profiles", ("video-qianwen-omni",)),
             ("ocr_profiles", ("ocr-qwen-35",)),
-            ("image_generation_profiles", ("image-google", "image-qianwen-cloud", "image-bytedance")),
+            ("image_generation_profiles", ("image-google", "image-qianwen-cloud", "image-bytedance", "image-mlx")),
             ("video_generation_profiles", ("video-google", "video-qianwen-cloud", "video-bytedance")),
             ("podcast_generation_profiles", ("podcast-volcengine",)),
         )
@@ -1715,6 +1770,7 @@ class Store:
             GOOGLE_IMAGE_DEFAULT_MODEL,
             GOOGLE_IMAGE_DEFAULT_MODELS,
             GOOGLE_IMAGE_LEGACY_DEFAULT_MODEL,
+            MLX_IMAGE_DEFAULT_MODELS,
             QIANWEN_IMAGE_DEFAULT_MODELS,
         )
 
@@ -1722,6 +1778,7 @@ class Store:
             "google": GOOGLE_IMAGE_DEFAULT_MODELS,
             "qianwen_cloud": QIANWEN_IMAGE_DEFAULT_MODELS,
             "bytedance": BYTEDANCE_IMAGE_DEFAULT_MODELS,
+            "mlx": MLX_IMAGE_DEFAULT_MODELS,
         }
         rows = self.conn.execute(
             "SELECT id, provider, model, model_ids_json, transport_mode FROM image_generation_profiles"
@@ -1743,7 +1800,7 @@ class Store:
                 if selected_model and selected_model not in model_ids:
                     model_ids.insert(0, selected_model)
                 transport_mode = row["transport_mode"]
-                if row["id"] in {"image-qianwen-cloud", "image-bytedance"} and transport_mode == "system":
+                if row["id"] in {"image-qianwen-cloud", "image-bytedance", "image-mlx"} and transport_mode == "system":
                     transport_mode = "direct"
                 conn.execute(
                     """UPDATE image_generation_profiles
@@ -3301,6 +3358,10 @@ class Store:
             GOOGLE_IMAGE_DEFAULT_MODELS,
             GOOGLE_IMAGE_LEGACY_DEFAULT_MODEL,
             GOOGLE_IMAGE_PROFILE_ID,
+            MLX_IMAGE_DEFAULT_BASE_URL,
+            MLX_IMAGE_DEFAULT_MODEL,
+            MLX_IMAGE_DEFAULT_MODELS,
+            MLX_IMAGE_PROFILE_ID,
             QIANWEN_IMAGE_DEFAULT_BASE_URL,
             QIANWEN_IMAGE_DEFAULT_MODEL,
             QIANWEN_IMAGE_DEFAULT_MODELS,
@@ -3309,6 +3370,7 @@ class Store:
             (GOOGLE_IMAGE_PROFILE_ID, "google", "Google Gemini Image", GOOGLE_IMAGE_DEFAULT_BASE_URL, GOOGLE_IMAGE_DEFAULT_MODEL, GOOGLE_IMAGE_DEFAULT_MODELS, GOOGLE_IMAGE_API_KEY_ENV, "system"),
             ("image-qianwen-cloud", "qianwen_cloud", "千问云图像生成", QIANWEN_IMAGE_DEFAULT_BASE_URL, QIANWEN_IMAGE_DEFAULT_MODEL, QIANWEN_IMAGE_DEFAULT_MODELS, None, "direct"),
             ("image-bytedance", "bytedance", "字节 Seedream", BYTEDANCE_IMAGE_DEFAULT_BASE_URL, BYTEDANCE_IMAGE_DEFAULT_MODEL, BYTEDANCE_IMAGE_DEFAULT_MODELS, None, "direct"),
+            (MLX_IMAGE_PROFILE_ID, "mlx", "MLX-Serve 图像生成", MLX_IMAGE_DEFAULT_BASE_URL, MLX_IMAGE_DEFAULT_MODEL, MLX_IMAGE_DEFAULT_MODELS, None, "direct"),
         )
         for profile_id, provider, name, base_url, model, model_ids, api_key_env, transport_mode in defaults:
             try:
@@ -3342,7 +3404,7 @@ class Store:
                 if selected_model not in initial_model_ids:
                     initial_model_ids.insert(0, selected_model)
                 initial_transport_mode = profile["transport_mode"]
-                if profile_id in {"image-qianwen-cloud", "image-bytedance"} and initial_transport_mode == "system":
+                if profile_id in {"image-qianwen-cloud", "image-bytedance", MLX_IMAGE_PROFILE_ID} and initial_transport_mode == "system":
                     initial_transport_mode = "direct"
                 self.save_image_generation_profile({
                     **profile,
@@ -3351,7 +3413,7 @@ class Store:
                     "transport_mode": initial_transport_mode,
                 })
         self._ensure_default_profile_selection(
-            "image_generation_profiles", (GOOGLE_IMAGE_PROFILE_ID, "image-qianwen-cloud", "image-bytedance"),
+            "image_generation_profiles", (GOOGLE_IMAGE_PROFILE_ID, "image-qianwen-cloud", "image-bytedance", MLX_IMAGE_PROFILE_ID),
         )
         return self.image_generation_profile(GOOGLE_IMAGE_PROFILE_ID)
 
@@ -3396,7 +3458,7 @@ class Store:
             conn.execute("UPDATE image_generation_profiles SET is_active = 0, updated_at = ?", (timestamp,))
             conn.execute("UPDATE image_generation_profiles SET is_active = 1, updated_at = ? WHERE id = ?", (timestamp, profile_id))
         self._ensure_default_profile_selection(
-            "image_generation_profiles", ("image-google", "image-qianwen-cloud", "image-bytedance"),
+            "image_generation_profiles", ("image-google", "image-qianwen-cloud", "image-bytedance", "image-mlx"),
         )
         return self.image_generation_profile(profile_id)
 
@@ -3419,6 +3481,7 @@ class Store:
             BYTEDANCE_IMAGE_DEFAULT_MODELS,
             GOOGLE_IMAGE_API_KEY_ENV,
             GOOGLE_IMAGE_DEFAULT_MODELS,
+            MLX_IMAGE_DEFAULT_MODELS,
             GOOGLE_IMAGE_PROFILE_ID,
             QIANWEN_IMAGE_DEFAULT_MODELS,
         )
@@ -3451,9 +3514,10 @@ class Store:
             "image-google": "google",
             "image-qianwen-cloud": "qianwen_cloud",
             "image-bytedance": "bytedance",
+            "image-mlx": "mlx",
         }.get(profile_id)
         if expected_provider is None or provider != expected_provider:
-            raise ValueError("Image-generation profile must match one of the three built-in providers")
+            raise ValueError("Image-generation profile must match one of the built-in providers")
         if (
             not name
             or not model
@@ -3471,6 +3535,7 @@ class Store:
             "google": GOOGLE_IMAGE_DEFAULT_MODELS,
             "qianwen_cloud": QIANWEN_IMAGE_DEFAULT_MODELS,
             "bytedance": BYTEDANCE_IMAGE_DEFAULT_MODELS,
+            "mlx": MLX_IMAGE_DEFAULT_MODELS,
         }[provider]
         supplied_model_ids = data.get("model_ids")
         if supplied_model_ids is None:

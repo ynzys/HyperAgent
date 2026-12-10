@@ -23,7 +23,7 @@ class ImageGenerationSettingsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = GOOGLE_IMAGE_PROFILE_ID
-    provider: Literal["google", "qianwen_cloud", "bytedance"] = "google"
+    provider: Literal["google", "qianwen_cloud", "bytedance", "mlx"] = "google"
     name: str = Field(default="Google Gemini Image", min_length=1, max_length=120)
     base_url: str = Field(default=GOOGLE_IMAGE_DEFAULT_BASE_URL, min_length=1, max_length=2_000)
     model: str = Field(default=GOOGLE_IMAGE_DEFAULT_MODEL, min_length=1, max_length=512)
@@ -38,8 +38,8 @@ class ImageGenerationSettingsRequest(BaseModel):
     @classmethod
     def validate_profile_id(cls, value: str) -> str:
         normalized = value.strip()
-        if normalized not in {"image-google", "image-qianwen-cloud", "image-bytedance"}:
-            raise ValueError("Choose one of the built-in Google, QwenCloud, or ByteDance image profiles")
+        if normalized not in {"image-google", "image-qianwen-cloud", "image-bytedance", "image-mlx"}:
+            raise ValueError("Choose one of the built-in image profiles")
         return normalized
 
     @field_validator("name", "base_url", "model")
@@ -94,9 +94,10 @@ def image_generation_api_key_response(env_store, profile: dict[str, Any]) -> JSO
 def save_image_generation_settings(body: ImageGenerationSettingsRequest, *, store, env_store) -> dict[str, Any]:
     api_key_env = image_api_key_env(body.id)
     existing_key = env_store.configured(api_key_env)
-    if body.is_active and not body.api_key and not existing_key:
+    requires_api_key = body.provider != "mlx"
+    if body.is_active and requires_api_key and not body.api_key and not existing_key:
         raise HTTPException(400, "Configure an API key before activating this profile")
-    if body.is_active and body.clear_api_key:
+    if body.is_active and requires_api_key and body.clear_api_key:
         raise HTTPException(400, "Configure an API key before activating this profile")
 
     previous_stored_key = env_store.value(api_key_env)
@@ -153,7 +154,7 @@ def _register_routes(router, *, store, env_store, authenticate, token_validator=
     async def activate_profile(profile_id: str):
         try:
             profile = store.image_generation_profile(profile_id)
-            if not env_store.configured(profile["api_key_env"]):
+            if profile["provider"] != "mlx" and not env_store.configured(profile["api_key_env"]):
                 raise HTTPException(400, "Configure this profile's API key before activating it")
             profile = await asyncio.to_thread(store.activate_image_generation_profile, profile_id)
         except KeyError as exc:

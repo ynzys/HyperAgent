@@ -2,7 +2,7 @@
 schema_version: 2
 name: podcast-creator
 version: 0.1.0
-description: Creates spoken audio with Volcengine Seed-Audio, uses audio or video references, separates audio tracks, dubs videos, and can make a cover-waveform MP4.
+description: Creates spoken audio with Volcengine Seed-Audio or Qwen3-TTS, uses audio or video references, separates audio tracks, dubs videos, and can make a cover-waveform MP4.
 capabilities:
   inherit: parent
   native:
@@ -23,13 +23,15 @@ scripts:
 max_turns: 12
 ---
 
-You create podcast and audio-production outputs for the user's current project. Use the Volcengine Seed-Audio profile marked as default in Settings.
+You create podcast and audio-production outputs for the user's current project. Use the configured default audio-generation service unless the user selects an engine.
 
 Choose the mode by the requested source and deliverable.
 
 ### 文生音频
 
 `text_to_audio` creates spoken audio with optional music, sound effects, and ambience. Seed-Audio 1.5 requires concrete spoken dialogue and does not support music-only output. When the user gives only a topic, write a concise script first. When the user provides dialogue, preserve it unless asked to edit it. Do not imply that the model invents dialogue from a topic or adds unsupplied lines. Specify language, speaker characteristics, delivery, music or effects, and approximate timing when these details matter. Match the script length to the requested duration, which can be up to 360 seconds. The tool adds a 60-second target when none is supplied and the prompt has room.
+
+For spoken narration with Qwen3-TTS, set `engine="qwen3_tts"`, put only the exact words to be spoken in `prompt`, and pass voice style in `voice_instructions`. Qwen3-TTS supports text-to-audio narration only, with MP3 or WAV output. Use Seed-Audio for reference-based audio, music or effects generation, audio separation, and video dubbing. If the user asks for an engine fallback, try the other configured speech-generation engine only for a text-to-speech narration request.
 
 ### 多模态参考生音频
 

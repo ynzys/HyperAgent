@@ -23,6 +23,21 @@ const profile: PodcastProfile = {
   created_at: "2026-12-05T00:00:00Z",
   updated_at: "2026-12-05T00:00:00Z",
 };
+const qwenProfile: PodcastProfile = {
+  ...profile,
+  id: "audio-qwen3-tts",
+  provider: "qwen3_tts",
+  name: "Qwen3-TTS local",
+  base_url: "https://strata.remindlog.com/v1",
+  model: "Qwen3-TTS-12Hz-1.7B-Base-8bit",
+  model_ids: ["Qwen3-TTS-12Hz-1.7B-Base-8bit"],
+  api_key_env: "HYPERAGENT_QWEN3_TTS_API_KEY",
+  tos_bucket: "",
+  tos_prefix: "",
+  is_active: false,
+  api_key_configured: false,
+  api_key_length: 0,
+};
 describe("PodcastGenerationSettings", () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -61,6 +76,21 @@ describe("PodcastGenerationSettings", () => {
     expect(screen.getByLabelText("Provider")).toHaveValue("Volcengine Seed-Audio");
     expect(screen.getByPlaceholderText("Saved. Leave blank to keep the current key.")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("Enter Ark endpoint ID, e.g. doubao-seed-audio-1-5-261128")).toBeInTheDocument();
+  });
+
+  it("configures Qwen3-TTS as an optional-key narration engine", async () => {
+    vi.spyOn(api, "podcastGenerationSettings").mockResolvedValue([profile, qwenProfile]);
+    const activate = vi.spyOn(api, "activatePodcastGenerationProfile").mockResolvedValue({ ...qwenProfile, is_active: true });
+    render(<PodcastGenerationSettings />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Qwen3-TTS local/ }));
+    expect(screen.getByLabelText("Provider")).toHaveValue("Qwen3-TTS (MLX Audio)");
+    expect(screen.getByDisplayValue("https://strata.remindlog.com/v1")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Usually not required for a local service")).toBeInTheDocument();
+    expect(screen.queryByLabelText("TOS bucket")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Set as default" }));
+    await waitFor(() => expect(activate).toHaveBeenCalledWith(qwenProfile.id));
   });
 
   it("explains TOS setup and opens the bucket and Ark authorization guides", async () => {

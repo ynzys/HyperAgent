@@ -37,6 +37,12 @@ PODCAST_GENERATION_API_KEY_ENV = "HYPERAGENT_VOLCENGINE_PODCAST_API_KEY"
 PODCAST_GENERATION_DEFAULT_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
 PODCAST_GENERATION_DEFAULT_MODEL = "doubao-seed-audio-1-5-261128"
 PODCAST_GENERATION_DEFAULT_MODELS = (PODCAST_GENERATION_DEFAULT_MODEL,)
+QWEN_TTS_PROFILE_ID = "audio-qwen3-tts"
+QWEN_TTS_API_KEY_ENV = "HYPERAGENT_QWEN3_TTS_API_KEY"
+QWEN_TTS_DEFAULT_BASE_URL = "https://strata.remindlog.com/v1"
+QWEN_TTS_DEFAULT_MODEL = "Qwen3-TTS-12Hz-1.7B-Base-8bit"
+QWEN_TTS_DEFAULT_MODELS = (QWEN_TTS_DEFAULT_MODEL,)
+QWEN_TTS_ENDPOINT_PATH = "/v1/audio/speech"
 VOLCENGINE_PODCAST_PROFILE_ID = "podcast-volcengine"
 VOLCENGINE_PODCAST_API_KEY_ENV = PODCAST_GENERATION_API_KEY_ENV
 VOLCENGINE_PODCAST_DEFAULT_BASE_URL = PODCAST_GENERATION_DEFAULT_BASE_URL
@@ -53,6 +59,7 @@ PODCAST_GENERATION_MAX_VIDEO_BYTES = MAX_VIDEO_FILE_BYTES
 PODCAST_GENERATION_TIMEOUT_SECONDS = 1_200.0
 PODCAST_GENERATION_FONT_PATH = Path(__file__).resolve().parent / "data" / "fonts" / "NotoSansSC[wght].ttf"
 PodcastMode = Literal["text_to_audio", "reference_to_audio", "audio_separation", "video_dubbing"]
+PodcastEngine = Literal["default", "volcengine_seed_audio", "qwen3_tts"]
 PodcastLocalVideo = Literal["none", "cover_waveform"]
 PodcastAspectRatio = Literal["9:16", "16:9"]
 PodcastAudioFormat = Literal["mp3", "wav", "pcm", "ogg_opus"]
@@ -69,7 +76,9 @@ class PodcastGenerationInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     mode: PodcastMode = "text_to_audio"
+    engine: PodcastEngine = "default"
     prompt: str | None = Field(default=None, max_length=PODCAST_GENERATION_MAX_PROMPT_CHARS)
+    voice_instructions: str | None = Field(default=None, max_length=2_000)
     title: str | None = Field(default=None, max_length=120)
     target_duration_seconds: int | None = Field(
         default=None,
@@ -167,6 +176,12 @@ class PodcastGenerationInput(BaseModel):
     @field_validator("cover_image")
     @classmethod
     def normalize_cover_image(cls, value: str | None) -> str | None:
+        normalized = value.strip() if value else None
+        return normalized or None
+
+    @field_validator("voice_instructions")
+    @classmethod
+    def normalize_voice_instructions(cls, value: str | None) -> str | None:
         normalized = value.strip() if value else None
         return normalized or None
 
@@ -638,6 +653,98 @@ def _validate_podcast_audio(
                 temporary_path.unlink(missing_ok=True)
             except OSError:
                 pass
+
+
+def qwen_tts_speech_endpoint(base_url: str) -> str:
+    try:
+        base = validate_podcast_generation_base_url(base_url)
+    except ValueError as exc:
+        raise PodcastGenerationError("invalid_configuration", str(exc)) from exc
+    if base.endswith(QWEN_TTS_ENDPOINT_PATH):
+        return base
+    if base.endswith("/v1"):
+        return base + "/audio/speech"
+    return base + QWEN_TTS_ENDPOINT_PATH
+
+
+class Qwen3TTSProvider:
+    def generate(
+        self,
+        *,
+        profile: dict[str, Any],
+        api_key: str,
+        request: PodcastGenerationInput,
+        cancel_event: Any = None,
+    ) -> GeneratedPodcast:
+        if request.mode != "text_to_audio":
+            raise PodcastGenerationError(
+                "unsupported_mode",
+                "Qwen3-TTS currently supports spoken text generation only. Use Seed-Audio for reference audio, separation, or video dubbing.",
+            )
+        if request.output_format not in {"mp3", "wav"}:
+            raise PodcastGenerationError(
+                "unsupported_format",
+                "Qwen3-TTS supports MP3 and WAV output in this integration.",
+            )
+        if request.sample_rate is not None or request.loudness_rate:
+            raise PodcastGenerationError(
+                "unsupported_audio_control",
+                "Qwen3-TTS does not accept a requested sample rate or loudness adjustment.",
+            )
+        if cancel_event is not None and cancel_event.is_set():
+            raise PodcastGenerationError("generation_cancelled", "Audio generation was canceled.")
+        if not request.prompt:
+            raise PodcastGenerationError("invalid_request", "Qwen3-TTS requires text to speak.")
+
+        request_body: dict[str, Any] = {
+            "model": profile["model"],
+            "input": request.prompt,
+            "response_format": request.output_format,
+            "speed": 1 + request.speech_rate / 100,
+            "pitch": 1 + request.pitch_rate / 100,
+            "stream": False,
+        }
+        if request.voice_instructions:
+            request_body["instruct"] = request.voice_instructions
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        endpoint = qwen_tts_speech_endpoint(profile["base_url"])
+        try:
+            with model_http_client(
+                profile.get("transport_mode", TransportMode.DIRECT.value),
+                profile.get("proxy_url", ""),
+                timeout=httpx.Timeout(PODCAST_GENERATION_TIMEOUT_SECONDS, connect=20.0),
+            ) as client:
+                response = client.post(endpoint, headers=headers, json=request_body)
+        except httpx.TimeoutException as exc:
+            raise PodcastGenerationError("provider_timeout", "Qwen3-TTS audio generation timed out.") from exc
+        except httpx.HTTPError as exc:
+            raise PodcastGenerationError("provider_unavailable", "Could not connect to the Qwen3-TTS service.") from exc
+
+        if response.is_error:
+            try:
+                payload = response.json()
+            except ValueError:
+                payload = None
+            detail = payload.get("detail") if isinstance(payload, dict) else None
+            if isinstance(detail, dict):
+                detail = detail.get("message") or detail.get("detail")
+            message = detail if isinstance(detail, str) and detail.strip() else f"Qwen3-TTS returned HTTP {response.status_code}."
+            raise PodcastGenerationError("provider_error", message[:500])
+
+        content = bytes(response.content or b"")
+        if not content:
+            raise PodcastGenerationError("invalid_response", "Qwen3-TTS returned an empty audio response.")
+        if len(content) > PODCAST_GENERATION_MAX_AUDIO_BYTES:
+            raise PodcastGenerationError("audio_too_large", "Generated audio exceeds the 100 MiB project file limit.")
+        suffix = ".wav" if request.output_format == "wav" else ".mp3"
+        duration_ms = _probe_podcast_audio_duration(content, suffix)
+        _validate_podcast_audio(content, duration_ms, suffix=suffix, provider_name="Qwen3-TTS")
+        media_type = "audio/wav" if suffix == ".wav" else "audio/mpeg"
+        artifact = GeneratedArtifact("audio", content, f"speech{suffix}", media_type, duration_ms)
+        request_id = response.headers.get("x-request-id")
+        return GeneratedPodcast((artifact,), duration_ms, request_id)
 
 
 class VolcenginePodcastProvider:
@@ -1412,11 +1519,11 @@ def create_podcast_generation_tool_bundle(
     if project is None:
         return ToolBundle.from_tools((), source=BUILTIN_TOOL_SOURCE, requires_approval=True)
 
-    provider = VolcenginePodcastProvider()
-
     def generate_podcast(
         mode: PodcastMode = "text_to_audio",
+        engine: PodcastEngine = "default",
         prompt: str | None = None,
+        voice_instructions: str | None = None,
         title: str | None = None,
         target_duration_seconds: int | None = None,
         aspect_ratio: PodcastAspectRatio = "9:16",
@@ -1447,7 +1554,9 @@ def create_podcast_generation_tool_bundle(
         try:
             request = PodcastGenerationInput(
                 mode=mode,
+                engine=engine,
                 prompt=prompt,
+                voice_instructions=voice_instructions,
                 title=title,
                 target_duration_seconds=target_duration_seconds,
                 aspect_ratio=aspect_ratio,
@@ -1473,17 +1582,23 @@ def create_podcast_generation_tool_bundle(
             )
         except Exception as exc:
             return {"ok": False, "error": {"code": "invalid_request", "message": str(exc)}}
+        profile_id = {
+            "volcengine_seed_audio": PODCAST_GENERATION_PROFILE_ID,
+            "qwen3_tts": QWEN_TTS_PROFILE_ID,
+        }.get(request.engine)
+        if request.engine == "default" and request.mode != "text_to_audio":
+            profile_id = PODCAST_GENERATION_PROFILE_ID
         try:
-            profile = store.active_podcast_generation_profile()
+            profile = store.podcast_generation_profile(profile_id) if profile_id else store.active_podcast_generation_profile()
         except KeyError:
             profile = None
         if profile is None:
-            return {"ok": False, "error": {"code": "configuration_required", "message": "Configure the Volcengine Seed-Audio API key in Settings and set it as default."}}
+            return {"ok": False, "error": {"code": "configuration_required", "message": "Configure an audio-generation service in Settings."}}
         api_key = os.environ.get(str(profile.get("api_key_env") or ""), "").strip()
-        if not api_key:
+        if profile["provider"] == "bytedance" and not api_key:
             return {"ok": False, "error": {"code": "api_key_required", "message": "Configure the Volcengine Ark API key in Settings."}}
-        if profile["provider"] != "bytedance":
-            return {"ok": False, "error": {"code": "unsupported_provider", "message": "The saved default profile is not a Volcengine Seed-Audio profile."}}
+        if profile["provider"] == "qwen3_tts" and request.mode != "text_to_audio":
+            return {"ok": False, "error": {"code": "unsupported_mode", "message": "Qwen3-TTS currently supports spoken text generation only. Use Seed-Audio for the other audio-generation modes."}}
 
         project_root = Path(project.canonical_path).resolve()
         created_paths: list[str] = []
@@ -1559,31 +1674,45 @@ def create_podcast_generation_tool_bundle(
                 return {"ok": False, "error": {"code": "billing_preflight_failed", "message": str(exc)}}
         generated: GeneratedPodcast | None = None
         try:
-            if request.prompt and request.mode in {"text_to_audio", "reference_to_audio"}:
+            if request.prompt and request.mode in {"text_to_audio", "reference_to_audio"} and profile["provider"] == "bytedance":
                 target_duration_seconds = request.target_duration_seconds or PODCAST_GENERATION_DEFAULT_DURATION_SECONDS
                 provider_prompt = request.prompt
+                if request.voice_instructions:
+                    provider_prompt += f"\n\n声音风格要求（无需朗读）：{request.voice_instructions}"
                 duration_instruction = f"\n\n整段音频目标时长约 {target_duration_seconds} 秒。"
                 if len(provider_prompt) + len(duration_instruction) <= PODCAST_GENERATION_MAX_PROMPT_CHARS:
                     request = request.model_copy(update={
                         "prompt": provider_prompt + duration_instruction,
                         "target_duration_seconds": target_duration_seconds,
                     })
-            generated = provider.generate(
-                profile=profile,
-                api_key=api_key,
-                request=request,
-                reference_audios=resolved_audios,
-                reference_image=resolved_image,
-                source_audio=resolved_source_audio,
-                local_video=resolved_local_video,
-                cancel_event=cancel_event,
-            )
+            if profile["provider"] == "qwen3_tts":
+                generated = Qwen3TTSProvider().generate(
+                    profile=profile,
+                    api_key=api_key,
+                    request=request,
+                    cancel_event=cancel_event,
+                )
+            else:
+                generated = VolcenginePodcastProvider().generate(
+                    profile=profile,
+                    api_key=api_key,
+                    request=request,
+                    reference_audios=resolved_audios,
+                    reference_image=resolved_image,
+                    source_audio=resolved_source_audio,
+                    local_video=resolved_local_video,
+                    cancel_event=cancel_event,
+                )
             if billing_meter is not None and reservation is not None:
                 try:
                     settled = billing_meter.settle_native(
                         reservation,
                         generated.duration_ms,
-                        note=f"Seed-Audio {request.mode} 用量",
+                        note=(
+                            f"Seed-Audio {request.mode} 用量"
+                            if profile["provider"] == "bytedance"
+                            else f"Qwen3-TTS {request.mode} 用量"
+                        ),
                     )
                 except Exception:
                     settled = False
@@ -1674,7 +1803,11 @@ def create_podcast_generation_tool_bundle(
             "model": profile["model"],
             "mode": request.mode,
             "output_format": request.output_format,
-            "sample_rate": request.sample_rate or (48_000 if request.output_format == "ogg_opus" else 44_100),
+            "sample_rate": (
+                request.sample_rate or (48_000 if request.output_format == "ogg_opus" else 44_100)
+                if profile["provider"] == "bytedance"
+                else None
+            ),
             "artifacts": artifact_results,
             "audio_paths": audio_paths,
             "video_paths": video_paths,
@@ -1688,7 +1821,7 @@ def create_podcast_generation_tool_bundle(
         func=generate_podcast,
         name=PODCAST_GENERATION_TOOL_NAME,
         args_schema=PodcastGenerationInput,
-        description="Run one of four Seed-Audio 1.5 tasks: text-to-audio, multimodal reference-to-audio, audio separation, or video dubbing. Audio defaults to MP3, with WAV, PCM, and OGG Opus available through output_format. Audio and image inputs accept attachment IDs and project-relative paths. Reference audio also accepts HTTP(S) URLs and speaker:// or file:// voice IDs. Video inputs accept attachment IDs and project-relative paths. Desktop Runtime accepts absolute local paths for audio, images, and videos. Local videos are streamed through Ark Files API to the configured authorized TOS bucket. Generated videos come from Volcengine when include_video is enabled. An optional cover-waveform MP4 is a separate local rendering choice for generated podcast audio.",
+        description="Generate spoken audio with the configured default service, Volcengine Seed-Audio, or Qwen3-TTS. Qwen3-TTS supports text-to-audio spoken narration only and can be selected with engine='qwen3_tts'. Seed-Audio also supports reference-to-audio, audio separation, and video dubbing. Put the exact text to be spoken in prompt and optional voice style in voice_instructions when using Qwen3-TTS.",
     )
     return ToolBundle.from_tools([tool], source=BUILTIN_TOOL_SOURCE, requires_approval=True)
 
@@ -1701,6 +1834,11 @@ __all__ = [
     "PODCAST_GENERATION_DEFAULT_BASE_URL",
     "PODCAST_GENERATION_DEFAULT_MODEL",
     "PODCAST_GENERATION_DEFAULT_MODELS",
+    "QWEN_TTS_PROFILE_ID",
+    "QWEN_TTS_API_KEY_ENV",
+    "QWEN_TTS_DEFAULT_BASE_URL",
+    "QWEN_TTS_DEFAULT_MODEL",
+    "QWEN_TTS_DEFAULT_MODELS",
     "VOLCENGINE_PODCAST_PROFILE_ID",
     "VOLCENGINE_PODCAST_API_KEY_ENV",
     "VOLCENGINE_PODCAST_DEFAULT_BASE_URL",
@@ -1709,6 +1847,8 @@ __all__ = [
     "PodcastGenerationInput",
     "PodcastGenerationError",
     "VolcenginePodcastProvider",
+    "Qwen3TTSProvider",
+    "qwen_tts_speech_endpoint",
     "create_podcast_generation_tool_bundle",
     "podcast_generation_endpoint",
     "validate_podcast_generation_base_url",

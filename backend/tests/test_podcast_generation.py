@@ -20,6 +20,10 @@ from app.podcast_generation import (
     PODCAST_GENERATION_DEFAULT_MODEL,
     PODCAST_GENERATION_FONT_PATH,
     PODCAST_GENERATION_PROFILE_ID,
+    QWEN_TTS_API_KEY_ENV,
+    QWEN_TTS_DEFAULT_BASE_URL,
+    QWEN_TTS_DEFAULT_MODEL,
+    QWEN_TTS_PROFILE_ID,
     VOLCENGINE_PODCAST_DEFAULT_BASE_URL,
     VOLCENGINE_PODCAST_DEFAULT_MODEL,
     VOLCENGINE_PODCAST_PROFILE_ID,
@@ -28,6 +32,7 @@ from app.podcast_generation import (
     LocalVideo,
     PodcastGenerationError,
     PodcastGenerationInput,
+    Qwen3TTSProvider,
     ReferenceAudio,
     VolcenginePodcastProvider,
     _delete_uploaded_video,
@@ -42,6 +47,7 @@ from app.podcast_generation import (
     podcast_generation_request,
     validate_podcast_generation_base_url,
 )
+from app import podcast_generation as podcast_generation_module
 from app.podcast_generation_settings import PodcastGenerationSettingsRequest, register_local_podcast_generation_routes
 
 
@@ -820,6 +826,7 @@ def test_store_migrates_legacy_qwen_default_to_seed_audio(tmp_path: Path):
         (timestamp, timestamp),
     )
     store.conn.execute("UPDATE podcast_generation_profiles SET is_active = 0 WHERE id = ?", (profile["id"],))
+    store.conn.execute("DELETE FROM podcast_generation_profiles WHERE id = ?", (QWEN_TTS_PROFILE_ID,))
     store.conn.commit()
     store.conn.execute("PRAGMA user_version = 48")
     store.conn.commit()
@@ -853,6 +860,23 @@ def test_store_migrates_existing_podcast_profile_with_tos_upload_settings(tmp_pa
     migrated.close()
 
 
+def test_store_migrates_default_qwen_tts_endpoint(tmp_path: Path):
+    database = tmp_path / "qwen-tts-endpoint-migration.sqlite3"
+    store = Store(database)
+    store.ensure_default_podcast_generation_profile()
+    store.conn.execute(
+        "UPDATE podcast_generation_profiles SET base_url = 'http://127.0.0.1:8000' WHERE id = ?",
+        (QWEN_TTS_PROFILE_ID,),
+    )
+    store.conn.execute("PRAGMA user_version = 59")
+    store.conn.commit()
+    store.close()
+
+    migrated = Store(database)
+    assert migrated.podcast_generation_profile(QWEN_TTS_PROFILE_ID)["base_url"] == QWEN_TTS_DEFAULT_BASE_URL
+    migrated.close()
+
+
 def test_store_updates_only_legacy_default_tos_prefix_to_hyperagent(tmp_path: Path):
     database = tmp_path / "podcast-tos-prefix-brand.sqlite3"
     store = Store(database)
@@ -877,7 +901,7 @@ def test_store_updates_only_legacy_default_tos_prefix_to_hyperagent(tmp_path: Pa
     reopened.close()
 
 
-def test_podcast_settings_are_volcengine_only_and_keep_api_key_protected(tmp_path: Path):
+def test_audio_generation_settings_support_qwen_and_keep_api_keys_protected(tmp_path: Path):
     store = Store(tmp_path / "podcast-settings.sqlite3")
     profile = store.ensure_default_podcast_generation_profile()
     assert profile["provider"] == "bytedance"
@@ -885,7 +909,7 @@ def test_podcast_settings_are_volcengine_only_and_keep_api_key_protected(tmp_pat
     assert profile["model_ids"] == [VOLCENGINE_PODCAST_DEFAULT_MODEL]
     assert profile["tos_bucket"] == ""
     assert profile["tos_prefix"] == "hyperagent/podcasts/"
-    with pytest.raises(ValueError, match="uses Volcengine Seed-Audio"):
+    with pytest.raises(ValueError, match="Choose Volcengine Seed-Audio or Qwen3-TTS"):
         PodcastGenerationSettingsRequest(provider="qianwen_cloud")
 
     env_store = LocalEnvStore(tmp_path / ".env")
@@ -926,6 +950,104 @@ def test_podcast_settings_are_volcengine_only_and_keep_api_key_protected(tmp_pat
         headers={"X-Runtime-Token": "runtime-token"},
     )
     assert key.json() == {"api_key": "secret-ark-key"}
+    qwen = client.put(
+        "/podcast-generation-settings",
+        headers={"X-Runtime-Token": "runtime-token"},
+        json={
+            "provider": "qwen3_tts",
+            "id": QWEN_TTS_PROFILE_ID,
+            "name": "Qwen3-TTS narration",
+            "base_url": QWEN_TTS_DEFAULT_BASE_URL,
+            "model": QWEN_TTS_DEFAULT_MODEL,
+            "model_ids": [QWEN_TTS_DEFAULT_MODEL],
+            "transport_mode": "direct",
+            "proxy_url": "",
+            "tos_bucket": "",
+            "tos_prefix": "",
+            "is_active": True,
+        },
+    )
+    assert qwen.status_code == 200
+    assert qwen.json()["api_key_configured"] is False
+    assert store.active_podcast_generation_profile()["provider"] == "qwen3_tts"
+    assert env_store.value(QWEN_TTS_API_KEY_ENV) == ""
+    assert client.post(
+        f"/podcast-generation-settings/{QWEN_TTS_PROFILE_ID}/activate",
+        headers={"X-Runtime-Token": "runtime-token"},
+    ).status_code == 200
+    store.close()
+
+
+def test_qwen_tts_provider_uses_openai_speech_endpoint_and_optional_auth(tmp_path: Path, monkeypatch):
+    client = FakeClient(response_content=MP3_BYTES, response_headers={"x-request-id": "qwen-request"})
+    monkeypatch.setattr(podcast_generation_module, "model_http_client", lambda *_args, **_kwargs: client)
+    monkeypatch.setattr(podcast_generation_module, "_probe_podcast_audio_duration", lambda _content, _suffix: 2_500)
+    monkeypatch.setattr(podcast_generation_module, "_validate_podcast_audio", lambda *_args, **_kwargs: None)
+    profile = {
+        "base_url": QWEN_TTS_DEFAULT_BASE_URL,
+        "model": QWEN_TTS_DEFAULT_MODEL,
+        "transport_mode": "direct",
+        "proxy_url": "",
+    }
+    result = Qwen3TTSProvider().generate(
+        profile=profile,
+        api_key="",
+        request=PodcastGenerationInput(
+            engine="qwen3_tts",
+            prompt="欢迎收听本期节目。",
+            voice_instructions="温和、自然，语速稍慢。",
+        ),
+    )
+
+    endpoint, arguments = client.post_calls[0]
+    assert endpoint == f"{QWEN_TTS_DEFAULT_BASE_URL}/audio/speech"
+    assert arguments["json"] == {
+        "model": QWEN_TTS_DEFAULT_MODEL,
+        "input": "欢迎收听本期节目。",
+        "response_format": "mp3",
+        "speed": 1,
+        "pitch": 1,
+        "stream": False,
+        "instruct": "温和、自然，语速稍慢。",
+    }
+    assert "Authorization" not in arguments["headers"]
+    assert result.duration_ms == 2_500
+    assert result.request_id == "qwen-request"
+    assert result.artifacts[0].content == MP3_BYTES
+
+
+def test_podcast_tool_can_select_qwen_for_spoken_narration(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "qwen-podcast-tool.sqlite3")
+    store.ensure_default_podcast_generation_profile()
+    observed = {}
+
+    def fake_generate(self, **arguments):
+        observed.update(arguments)
+        return GeneratedPodcast(
+            (GeneratedArtifact("audio", MP3_BYTES, "speech.mp3", "audio/mpeg", duration_ms=4_000),),
+            4_000,
+            "qwen-tool-request",
+        )
+
+    monkeypatch.setattr(Qwen3TTSProvider, "generate", fake_generate)
+    project = tmp_path / "project"
+    project.mkdir()
+    bundle = create_podcast_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(project)),
+    )
+    result = bundle.tools[0].invoke({
+        "engine": "qwen3_tts",
+        "prompt": "欢迎收听本期节目。",
+        "voice_instructions": "温和、自然。",
+    })
+
+    assert result["ok"] is True
+    assert result["provider"] == "qwen3_tts"
+    assert result["model"] == QWEN_TTS_DEFAULT_MODEL
+    assert observed["profile"]["provider"] == "qwen3_tts"
+    assert observed["request"].voice_instructions == "温和、自然。"
+    assert observed["request"].prompt == "欢迎收听本期节目。"
     store.close()
 
 

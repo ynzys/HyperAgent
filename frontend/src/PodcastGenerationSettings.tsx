@@ -37,7 +37,7 @@ export function PodcastGenerationSettings() {
       transport_mode: value.transport_mode,
       proxy_url: value.proxy_url,
       tos_bucket: value.tos_bucket || "",
-      tos_prefix: value.tos_prefix || "hyperagent/podcasts/",
+      tos_prefix: value.tos_prefix || (value.provider === "bytedance" ? "hyperagent/podcasts/" : ""),
       is_active: value.is_active,
     });
     setNewModelId("");
@@ -129,7 +129,7 @@ export function PodcastGenerationSettings() {
   }
 
   async function activate() {
-    if (!draft || !keyConfigured) return;
+    if (!draft || (draft.provider === "bytedance" && !keyConfigured)) return;
     setSaving(true);
     setError(null);
     try {
@@ -148,17 +148,17 @@ export function PodcastGenerationSettings() {
         <div className="profile-list-head"><span>{t("settings.podcastGenerationProfiles")}</span></div>
         {profiles.map((item) => <button key={item.id} type="button" className={`profile-item ${draft?.id === item.id ? "selected" : ""}`} onClick={() => applyProfile(item)}>
           <span className="profile-item-name">{item.name}</span>
-          <span className="profile-item-meta">{item.model} / {item.api_key_configured ? t("settings.keySaved") : t("settings.keyNeeded")}{item.is_active ? ` / ${t("settings.defaultProfile")}` : ""}</span>
+          <span className="profile-item-meta">{item.model} / {item.provider === "qwen3_tts" ? t("settings.podcastGenerationKeyOptional") : item.api_key_configured ? t("settings.keySaved") : t("settings.keyNeeded")}{item.is_active ? ` / ${t("settings.defaultProfile")}` : ""}</span>
         </button>)}
       </aside>
       {draft ? <form className="profile-form" onSubmit={(event) => void save(event)}>
         <div className="form-heading">
-          <div><span className="eyebrow">{t("settings.podcastGenerationVolcengine").toUpperCase()}</span><h2>{t("settings.podcastGenerationProfile")}</h2></div>
-          <div className="profile-actions">{profiles.length > 1 && <button type="button" onClick={() => void activate()} disabled={saving || loading || draft.is_active || !keyConfigured}>{t("settings.setAsDefault")}</button>}</div>
+          <div><span className="eyebrow">{(draft.provider === "qwen3_tts" ? t("settings.podcastGenerationQwen") : t("settings.podcastGenerationVolcengine")).toUpperCase()}</span><h2>{t("settings.podcastGenerationProfile")}</h2></div>
+          <div className="profile-actions">{profiles.length > 1 && <button type="button" onClick={() => void activate()} disabled={saving || loading || draft.is_active || (draft.provider === "bytedance" && !keyConfigured)}>{t("settings.setAsDefault")}</button>}</div>
         </div>
-        <label>{t("settings.podcastGenerationProvider")}<input value={t("settings.podcastGenerationVolcengine")} readOnly /></label>
+        <label>{t("settings.podcastGenerationProvider")}<input value={draft.provider === "qwen3_tts" ? t("settings.podcastGenerationQwen") : t("settings.podcastGenerationVolcengine")} readOnly /></label>
         <label>{t("settings.podcastGenerationName")}<input required maxLength={120} value={draft.name} onChange={(event) => updateDraft("name", event.target.value)} disabled={loading || saving} /></label>
-        <label>{t("settings.podcastGenerationEndpoint")}<input required type="url" value={draft.base_url} onChange={(event) => updateDraft("base_url", event.target.value)} disabled={loading || saving} /><small>{t("settings.podcastGenerationVolcengineEndpointHint")}</small></label>
+        <label>{t("settings.podcastGenerationEndpoint")}<input required type="url" value={draft.base_url} onChange={(event) => updateDraft("base_url", event.target.value)} disabled={loading || saving} /><small>{draft.provider === "qwen3_tts" ? t("settings.podcastGenerationQwenEndpointHint") : t("settings.podcastGenerationVolcengineEndpointHint")}</small></label>
         <div className="model-field">
           <label>{t("settings.podcastGenerationModel")}<select className="settings-select" value={draft.model} onChange={(event) => updateDraft("model", event.target.value)} disabled={loading || saving}>
             {draft.model_ids.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}
@@ -169,15 +169,16 @@ export function PodcastGenerationSettings() {
           <label>{t("settings.addModelManually")}<input maxLength={512} value={newModelId} onChange={(event) => setNewModelId(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addModelId(); } }} placeholder={t("settings.podcastGenerationVolcengineModelIdExample")} disabled={loading || saving} /></label>
           <button type="button" onClick={addModelId} disabled={loading || saving || draft.model_ids.length >= 100 || !newModelId.trim()}>{t("settings.add")}</button>
         </div>
-        <small className="model-add-field-note">{t("settings.podcastGenerationVolcengineModelListHint")}</small>
+        <small className="model-add-field-note">{draft.provider === "qwen3_tts" ? t("settings.podcastGenerationQwenModelListHint") : t("settings.podcastGenerationVolcengineModelListHint")}</small>
         <label>{t("settings.podcastGenerationApiKey")}
           <div className="api-key-control">
-            <input aria-label={t("settings.podcastGenerationApiKey")} type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); }} placeholder={keyConfigured ? t("settings.podcastGenerationKeySaved") : t("settings.podcastGenerationVolcengineKeyRequired")} disabled={loading || saving} />
+            <input aria-label={t("settings.podcastGenerationApiKey")} type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); }} placeholder={keyConfigured ? t("settings.podcastGenerationKeySaved") : draft.provider === "qwen3_tts" ? t("settings.podcastGenerationQwenKeyOptional") : t("settings.podcastGenerationVolcengineKeyRequired")} disabled={loading || saving} />
             <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={loading || saving || (!apiKey && !keyConfigured)}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button>
             <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} disabled={loading || saving || (!apiKey && !keyConfigured)}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button>
           </div>
-          <div className="video-generation-key-actions"><small>{t("settings.podcastGenerationApiKeyHint")}</small><button type="button" className="settings-inline-link" onClick={() => void openExternalPage(VOLCENGINE_SIGNUP_URL)} aria-label={t("settings.applyApiKey")} disabled={loading || saving}>{t("settings.applyApiKey")}<ExternalLink size={14} aria-hidden="true" /></button></div>
+          <div className="video-generation-key-actions"><small>{draft.provider === "qwen3_tts" ? t("settings.podcastGenerationQwenKeyHint") : t("settings.podcastGenerationApiKeyHint")}</small>{draft.provider === "bytedance" && <button type="button" className="settings-inline-link" onClick={() => void openExternalPage(VOLCENGINE_SIGNUP_URL)} aria-label={t("settings.applyApiKey")} disabled={loading || saving}>{t("settings.applyApiKey")}<ExternalLink size={14} aria-hidden="true" /></button>}</div>
         </label>
+        {draft.provider === "bytedance" && <>
         <label>{t("settings.podcastGenerationTosBucket")}<input maxLength={63} value={draft.tos_bucket} onChange={(event) => updateDraft("tos_bucket", event.target.value)} placeholder={t("settings.podcastGenerationTosBucketPlaceholder")} disabled={loading || saving} />
           <small>{t("settings.podcastGenerationTosHint")}</small>
           <div className="video-generation-key-actions">
@@ -186,6 +187,7 @@ export function PodcastGenerationSettings() {
           </div>
         </label>
         <label>{t("settings.podcastGenerationTosPrefix")}<input maxLength={512} value={draft.tos_prefix} onChange={(event) => updateDraft("tos_prefix", event.target.value)} placeholder="hyperagent/podcasts/" disabled={loading || saving} /><small>{t("settings.podcastGenerationTosPrefixHint")}</small></label>
+        </>}
         <label>{t("settings.podcastGenerationTransport")}<select className="settings-select" value={draft.transport_mode} onChange={(event) => updateDraft("transport_mode", event.target.value as TransportMode)} disabled={loading || saving}>
           <option value="system">{t("settings.imageGenerationTransportSystem")}</option>
           <option value="direct">{t("settings.imageGenerationTransportDirect")}</option>

@@ -304,7 +304,7 @@ export type VideoGenerationSettingsInput = {
 };
 export type PodcastGenerationSettings = {
   id: string;
-  provider: "bytedance";
+  provider: "bytedance" | "qwen3_tts";
   name: string;
   base_url: string;
   model: string;
@@ -322,7 +322,7 @@ export type PodcastGenerationSettings = {
 };
 export type PodcastGenerationSettingsInput = {
   id: string;
-  provider: "bytedance";
+  provider: "bytedance" | "qwen3_tts";
   name: string;
   base_url: string;
   model: string;

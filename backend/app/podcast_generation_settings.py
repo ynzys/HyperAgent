@@ -15,6 +15,8 @@ from .podcast_generation import (
     PODCAST_GENERATION_DEFAULT_BASE_URL,
     PODCAST_GENERATION_DEFAULT_MODEL,
     PODCAST_GENERATION_PROFILE_ID,
+    QWEN_TTS_API_KEY_ENV,
+    QWEN_TTS_PROFILE_ID,
     validate_podcast_generation_base_url,
 )
 
@@ -38,18 +40,20 @@ class PodcastGenerationSettingsRequest(BaseModel):
 
     @field_validator("id")
     @classmethod
-    def validate_profile_id(cls, value: str) -> str:
+    def validate_profile_id(cls, value: str, info) -> str:
         normalized = value.strip()
-        if normalized != PODCAST_GENERATION_PROFILE_ID:
-            raise ValueError("Choose the built-in Seed-Audio podcast profile")
+        expected_id = QWEN_TTS_PROFILE_ID if info.data.get("provider") == "qwen3_tts" else PODCAST_GENERATION_PROFILE_ID
+        if normalized != expected_id:
+            raise ValueError("Choose a supported audio-generation profile")
         return normalized
 
     @field_validator("provider")
     @classmethod
     def validate_provider(cls, value: str) -> str:
-        if value.strip() != "bytedance":
-            raise ValueError("Podcast generation uses Volcengine Seed-Audio")
-        return "bytedance"
+        normalized = value.strip()
+        if normalized not in {"bytedance", "qwen3_tts"}:
+            raise ValueError("Choose Volcengine Seed-Audio or Qwen3-TTS")
+        return normalized
 
     @field_validator("name", "base_url", "model")
     @classmethod
@@ -113,11 +117,12 @@ def podcast_generation_api_key_response(env_store, profile: dict[str, Any]) -> J
 
 
 def save_podcast_generation_settings(body: PodcastGenerationSettingsRequest, *, store, env_store) -> dict[str, Any]:
-    api_key_env = PODCAST_GENERATION_API_KEY_ENV
+    api_key_env = QWEN_TTS_API_KEY_ENV if body.provider == "qwen3_tts" else PODCAST_GENERATION_API_KEY_ENV
     existing_key = env_store.configured(api_key_env)
-    if body.is_active and not body.api_key and not existing_key:
+    requires_key = body.provider == "bytedance"
+    if body.is_active and requires_key and not body.api_key and not existing_key:
         raise HTTPException(400, "Configure the Volcengine Ark API key before setting this profile as default")
-    if body.is_active and body.clear_api_key:
+    if body.is_active and requires_key and body.clear_api_key:
         raise HTTPException(400, "Configure the Volcengine Ark API key before setting this profile as default")
     previous_key = env_store.value(api_key_env)
     previous_process_key = os.environ.get(api_key_env)
@@ -172,7 +177,7 @@ def _register_routes(router, *, store, env_store, authenticate, token_validator=
     async def activate_profile(profile_id: str):
         try:
             profile = store.podcast_generation_profile(profile_id)
-            if not env_store.configured(profile["api_key_env"]):
+            if profile["provider"] == "bytedance" and not env_store.configured(profile["api_key_env"]):
                 raise HTTPException(400, "Configure the Volcengine Ark API key before setting this profile as default")
             profile = await asyncio.to_thread(store.activate_podcast_generation_profile, profile_id)
         except KeyError as exc:

@@ -1,8 +1,10 @@
-# 播客与音频生成
+# 音频生成
 
 ## 范围
 
-播客和音频制作统一使用火山方舟 Seed-Audio 1.5 Content Generation API。工具覆盖文生音频、多模态参考生音频、音频分轨和视频翻配。配置只展示火山方舟模型接入点与 API Key。升级时旧千问播客配置会取消默认状态并保留在数据库中，运行时不再读取它。
+音频生成工具支持火山方舟 Seed-Audio 1.5 Content Generation API，以及面向口播的 Qwen3-TTS MLX Audio 服务。Seed-Audio 覆盖文生音频、多模态参考生音频、音频分轨和视频翻配。Qwen3-TTS 通过 OpenAI 风格的 `/v1/audio/speech` 端点生成口播，仅支持文字转语音。播客创作工具可通过 `engine` 选择 Qwen3-TTS 口播，其他音频制作任务继续使用 Seed-Audio。
+
+配置分别保存 Seed-Audio 和 Qwen3-TTS 服务基址、模型列表、网络路由和凭证。Qwen3-TTS 的 API Key 可选，默认服务基址为 `https://strata.remindlog.com/v1`。升级时旧千问播客配置会取消默认状态并保留在数据库中，运行时不再读取它。
 
 Seed-Audio API：
 
@@ -44,14 +46,14 @@ Seed-Audio 可为含视频的参考生成及视频翻配直接返回原生配音
 
 ## 配置与迁移
 
-设置页提供单一火山方舟 Seed-Audio 配置，字段沿用现有提供方配置模式：
+设置页提供 Seed-Audio 与 Qwen3-TTS 两个服务配置：
 
 - API 基址默认 `https://ark.cn-beijing.volces.com/api/v3`，请求时追加 `/contents/generations`。
 - 模型列表手动维护，默认 `doubao-seed-audio-1-5-261128`。
-- API Key 由 Runtime 的环境凭证存储保存，普通配置响应只返回状态和长度。
+- API Key 由 Runtime 的环境凭证存储保存，普通配置响应只返回状态和长度。Qwen3-TTS 服务默认按本地无鉴权部署，可选填写 API Key。
 - 本地视频上传配置 TOS Bucket 和对象前缀。通过相同 Ark API Key 调用 Files API 写入 Bucket，不需要单独的 TOS Access Key/Secret。Bucket 必须位于北京区域并已授权给 API Key 所属的方舟项目。
 - 默认对象前缀为 `hyperagent/podcasts/`，在 TOS 控制台中表现为虚拟目录。升级时只把旧默认 `hydroagent/podcasts/` 迁移为新前缀，用户自定义的前缀不变。
-- 当前只有一个播客生成端点，该配置自动作为默认配置，不提供独立的激活开关。配置缺失时工具返回结构化错误。多端点的默认选择规则见[模型配置默认端点选择](model-profile-default-selection.md)。
+- 两个服务配置保存在同一服务列表中，可设置默认服务。Qwen3-TTS 的 `engine` 为 `qwen3_tts`，只服务于文字口播。Seed-Audio 的 `engine` 为 `volcengine_seed_audio`，支持完整的多模态音频制作流程；不指定引擎时使用默认服务。配置缺失时工具返回结构化错误。
 - 旧千问播客行保留为非默认历史数据，播客设置和运行时 API 不再暴露或使用它。
 
 桌面 Runtime 与 Web 管理端共用安全配置接口。Web 浏览器不会收到明文 API Key。TOS Bucket 名和前缀是普通配置，不属于密钥。
@@ -66,7 +68,7 @@ Web 按估算时长预留，再按 API 返回的 `usage.duration_ms` 结算；�
 
 ## 验证范围
 
-自动测试覆盖四种模式的请求体、响应 artifact、音频/视频/字幕校验、单提供方配置、旧千问默认迁移、实际时长结算、取消处理和本地封面波形视频。
+自动测试覆盖 Seed-Audio 四种模式请求体、Qwen3-TTS 语音合成请求体、响应 artifact、音频/视频/字幕校验、双服务配置、旧千问默认迁移、实际时长结算、取消处理和本地封面波形视频。
 
 ## 官方资料
 

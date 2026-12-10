@@ -73,7 +73,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 58
+SCHEMA_VERSION = 60
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 _UNCHANGED = object()
 
@@ -667,6 +667,10 @@ class Store:
         if version < 44:
             self._migrate_bytedance_seedream_versioned_model_ids()
         self._migrate_podcast_generation_profiles_for_multiple_providers()
+        if version < 59:
+            self._migrate_podcast_generation_profiles_for_qwen_tts()
+        if version < 60:
+            self._migrate_qwen_tts_default_endpoint()
         if version < 47:
             self._migrate_volcengine_podcast_api_v3_base_url()
         if version < 48:
@@ -1456,7 +1460,7 @@ class Store:
         self.conn.execute(
             """CREATE TABLE IF NOT EXISTS podcast_generation_profiles (
               id TEXT PRIMARY KEY,
-              provider TEXT NOT NULL CHECK (provider IN ('qianwen_cloud', 'bytedance')),
+              provider TEXT NOT NULL CHECK (provider IN ('qianwen_cloud', 'bytedance', 'qwen3_tts')),
               name TEXT NOT NULL,
               base_url TEXT NOT NULL,
               model TEXT NOT NULL,
@@ -1501,6 +1505,38 @@ class Store:
                    FROM podcast_generation_profiles_legacy"""
             )
             conn.execute("DROP TABLE podcast_generation_profiles_legacy")
+
+    def _migrate_podcast_generation_profiles_for_qwen_tts(self) -> None:
+        row = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='podcast_generation_profiles'"
+        ).fetchone()
+        table_sql = str(row["sql"] or "") if row else ""
+        if "qwen3_tts" in table_sql:
+            return
+        with self.transaction() as conn:
+            conn.execute("ALTER TABLE podcast_generation_profiles RENAME TO podcast_generation_profiles_legacy")
+            self._ensure_podcast_generation_profiles_table()
+            conn.execute(
+                """INSERT INTO podcast_generation_profiles
+                   (id, provider, name, base_url, model, api_key_env, transport_mode, proxy_url, model_ids_json,
+                    tos_bucket, tos_prefix, is_active, created_at, updated_at)
+                   SELECT id, provider, name, base_url, model, api_key_env, transport_mode, proxy_url, model_ids_json,
+                          tos_bucket, tos_prefix, is_active, created_at, updated_at
+                   FROM podcast_generation_profiles_legacy"""
+            )
+            conn.execute("DROP TABLE podcast_generation_profiles_legacy")
+
+    def _migrate_qwen_tts_default_endpoint(self) -> None:
+        from .podcast_generation import QWEN_TTS_DEFAULT_BASE_URL
+
+        self.conn.execute(
+            """UPDATE podcast_generation_profiles
+               SET base_url = ?, updated_at = ?
+               WHERE id = 'audio-qwen3-tts'
+                 AND provider = 'qwen3_tts'
+                 AND base_url = 'http://127.0.0.1:8000'""",
+            (QWEN_TTS_DEFAULT_BASE_URL, now()),
+        )
 
     def _migrate_qianwen_native_api_endpoints(self) -> None:
         from .qianwen_cloud import normalize_qianwen_cloud_api_base_url
@@ -3534,6 +3570,11 @@ class Store:
             PODCAST_GENERATION_DEFAULT_MODEL,
             PODCAST_GENERATION_DEFAULT_MODELS,
             PODCAST_GENERATION_PROFILE_ID,
+            QWEN_TTS_API_KEY_ENV,
+            QWEN_TTS_DEFAULT_BASE_URL,
+            QWEN_TTS_DEFAULT_MODEL,
+            QWEN_TTS_DEFAULT_MODELS,
+            QWEN_TTS_PROFILE_ID,
         )
 
         try:
@@ -3558,6 +3599,23 @@ class Store:
             if profile["model"] not in model_ids:
                 model_ids.insert(0, profile["model"])
             profile = self.save_podcast_generation_profile({**profile, "model_ids": model_ids})
+        try:
+            self.podcast_generation_profile(QWEN_TTS_PROFILE_ID)
+        except KeyError:
+            self.save_podcast_generation_profile({
+                "id": QWEN_TTS_PROFILE_ID,
+                "provider": "qwen3_tts",
+                "name": "Qwen3-TTS 语音合成",
+                "base_url": QWEN_TTS_DEFAULT_BASE_URL,
+                "model": QWEN_TTS_DEFAULT_MODEL,
+                "model_ids": list(QWEN_TTS_DEFAULT_MODELS),
+                "api_key_env": QWEN_TTS_API_KEY_ENV,
+                "transport_mode": "direct",
+                "proxy_url": "",
+                "tos_bucket": "",
+                "tos_prefix": "",
+                "is_active": False,
+            })
         self._ensure_default_profile_selection("podcast_generation_profiles", (PODCAST_GENERATION_PROFILE_ID,))
         return self.podcast_generation_profile(PODCAST_GENERATION_PROFILE_ID)
 
@@ -3579,7 +3637,7 @@ class Store:
 
     def podcast_generation_profile(self, profile_id: str) -> dict[str, Any]:
         row = self.conn.execute(
-            "SELECT * FROM podcast_generation_profiles WHERE id = ? AND provider = 'bytedance'",
+            "SELECT * FROM podcast_generation_profiles WHERE id = ? AND provider IN ('bytedance', 'qwen3_tts')",
             (profile_id,),
         ).fetchone()
         if not row:
@@ -3588,13 +3646,13 @@ class Store:
 
     def podcast_generation_profiles(self) -> list[dict[str, Any]]:
         rows = self.conn.execute(
-            "SELECT * FROM podcast_generation_profiles WHERE provider = 'bytedance' ORDER BY is_active DESC, name, id"
+            "SELECT * FROM podcast_generation_profiles WHERE provider IN ('bytedance', 'qwen3_tts') ORDER BY is_active DESC, name, id"
         ).fetchall()
         return [self._podcast_generation_profile_from_row(row) for row in rows]
 
     def active_podcast_generation_profile(self) -> dict[str, Any] | None:
         row = self.conn.execute(
-            "SELECT * FROM podcast_generation_profiles WHERE provider = 'bytedance' AND is_active = 1 ORDER BY updated_at DESC LIMIT 1"
+            "SELECT * FROM podcast_generation_profiles WHERE provider IN ('bytedance', 'qwen3_tts') AND is_active = 1 ORDER BY updated_at DESC LIMIT 1"
         ).fetchone()
         return self._podcast_generation_profile_from_row(row) if row else None
 
@@ -3614,6 +3672,9 @@ class Store:
             PODCAST_GENERATION_API_KEY_ENV,
             PODCAST_GENERATION_DEFAULT_MODELS,
             PODCAST_GENERATION_PROFILE_ID,
+            QWEN_TTS_API_KEY_ENV,
+            QWEN_TTS_DEFAULT_MODELS,
+            QWEN_TTS_PROFILE_ID,
             validate_podcast_generation_base_url,
         )
 
@@ -3623,7 +3684,8 @@ class Store:
         base_url = str(data.get("base_url") or "").strip()
         model = str(data.get("model") or "").strip()
         tos_bucket = str(data.get("tos_bucket") or "").strip()
-        tos_prefix = str(data.get("tos_prefix") or "hyperagent/podcasts/").strip()
+        default_tos_prefix = "hyperagent/podcasts/" if provider == "bytedance" else ""
+        tos_prefix = str(data.get("tos_prefix") or default_tos_prefix).strip()
         if tos_bucket and (
             len(tos_bucket) < 3
             or len(tos_bucket) > 63
@@ -3637,8 +3699,13 @@ class Store:
             raise ValueError("TOS object prefix must be 512 characters or fewer")
         if tos_prefix and not tos_prefix.endswith("/"):
             tos_prefix += "/"
-        if provider != "bytedance" or profile_id != PODCAST_GENERATION_PROFILE_ID:
-            raise ValueError("Podcast generation uses the built-in Volcengine Seed-Audio profile")
+        allowed_profiles = {
+            "bytedance": (PODCAST_GENERATION_PROFILE_ID, PODCAST_GENERATION_DEFAULT_MODELS, PODCAST_GENERATION_API_KEY_ENV),
+            "qwen3_tts": (QWEN_TTS_PROFILE_ID, QWEN_TTS_DEFAULT_MODELS, QWEN_TTS_API_KEY_ENV),
+        }
+        provider_config = allowed_profiles.get(provider)
+        if provider_config is None or profile_id != provider_config[0]:
+            raise ValueError("Choose a supported audio-generation profile")
         if not name or not model:
             raise ValueError("Podcast-generation profile requires a name and model")
         base_url = validate_podcast_generation_base_url(base_url)
@@ -3654,9 +3721,9 @@ class Store:
                 row = self.conn.execute(
                     "SELECT model_ids_json FROM podcast_generation_profiles WHERE id = ?", (profile_id,)
                 ).fetchone()
-                model_ids = json.loads(row["model_ids_json"] or "[]") if row else list(PODCAST_GENERATION_DEFAULT_MODELS)
+                model_ids = json.loads(row["model_ids_json"] or "[]") if row else list(provider_config[1])
             except (TypeError, json.JSONDecodeError):
-                model_ids = list(PODCAST_GENERATION_DEFAULT_MODELS)
+                model_ids = list(provider_config[1])
         elif not isinstance(supplied_ids, list) or len(supplied_ids) > 100:
             raise ValueError("Podcast-generation model list must contain at most 100 model IDs")
         else:
@@ -3668,7 +3735,7 @@ class Store:
             raise ValueError("Podcast-generation model IDs must be 512 characters or fewer")
         if model not in model_ids:
             model_ids.insert(0, model)
-        api_key_env = str(data.get("api_key_env") or PODCAST_GENERATION_API_KEY_ENV).strip()
+        api_key_env = str(data.get("api_key_env") or provider_config[2]).strip()
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", api_key_env):
             raise ValueError("API key environment variable must be an environment-variable name")
         timestamp = now()

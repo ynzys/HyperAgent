@@ -6,6 +6,26 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.117] - 2026-12-10（HyperAgent Windows 桌面版 / Web）
+
+- 文生图新增 MLX-Serve（Strata）提供方，与 Google、千问云、字节并列配置；端点、模型列表与可选 API Key 按提供方分别保存，默认模型改为 `FLUX2-klein-9B-mlx-4bit`，已有的自定义模型选择保持不变。
+- 音频生成新增 Qwen3-TTS（MLX Audio）提供方，原「播客生成」设置并入「音频生成」：Seed-Audio 与 Qwen3-TTS 可分别配置端点、模型和密钥，本地 MLX 服务无需 API Key。
+- 修复数据库 schema 迁移期间复用旧连接事务导致的写入失败。
+- 桌面端 ClamAV 改用预构建发行包，freshclam 更新与 clamdscan 扫描复用随包证书目录。
+
+## [Android App 0.2.108] - 2026-12-10（HyperAgent Android App）
+
+- 附件菜单新增「选择视频」与「录视频」，与图片、文件、拍照共用同一套上传流程。
+- 会话内可直接开启联网搜索。
+- 同步共享 Runtime 新增的文生图 MLX-Serve 与音频生成 Qwen3-TTS 服务配置。
+
+## [iOS App 0.2.108] - 2026-12-10（HyperAgent iOS App）
+
+- 附件菜单新增「选择视频」与「录视频」，与图片、文件、拍照共用同一套上传流程。
+- 会话内可直接开启联网搜索。
+- 补充麦克风与相册用途说明，覆盖视频录制与视频选择。
+- 同步共享 Runtime 新增的文生图 MLX-Serve 与音频生成 Qwen3-TTS 服务配置。
+
 ## [Android App 0.2.107] - 2026-12-10（HyperAgent Android App）
 
 - 新增会话级 Agent、Skill、MCP 与 Web 能力配置，可在移动端按会话选择运行能力。

@@ -54,7 +54,7 @@ Windows、Apple Silicon 或 Intel 工作流成功发布后，官网刷新工作�
 
 - 普通提交和 PR 不启动 macOS runner。
 - Windows 标签只构建、签名、发布 Windows x64。
-- Apple Silicon 标签只启动 `macos-15`，Intel 标签只启动 `macos-15-intel`。
+- Apple Silicon 标签只启动 GitHub 托管 ARM `macos-15`，Intel 标签只启动自托管 `self-hosted-macos`。
 - Intel 日常验证只运行 Intel 入口的 `workflow_dispatch` 验证模式。
 - macOS 发布不要求 Windows `vX.Y.Z` 标签或 Release 已存在。
 - macOS 必须完成 Developer ID 签名、公证和 Gatekeeper 检查后才发布。

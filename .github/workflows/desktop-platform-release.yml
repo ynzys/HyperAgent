@@ -45,6 +45,23 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Verify macOS runner architecture
+        if: inputs.platform == 'macos'
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          case "$TARGET" in
+            aarch64-apple-darwin) expected=arm64 ;;
+            x86_64-apple-darwin) expected=x86_64 ;;
+            *) echo "::error::Unsupported macOS target: $TARGET"; exit 1 ;;
+          esac
+          actual="$(uname -m)"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Runner architecture $actual does not match target $TARGET ($expected)"
+            exit 1
+          fi
+
       - name: Set up Python with hosted cache
         if: ${{ !contains(inputs.runner, 'self-hosted') }}
         uses: actions/setup-python@v6
@@ -96,6 +113,12 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: "22"
+
+      - name: Set up Rust toolchain
+        if: inputs.platform == 'macos'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ inputs.target }}
 
       - name: Cache Rust dependencies and build outputs
         uses: actions/cache@v6

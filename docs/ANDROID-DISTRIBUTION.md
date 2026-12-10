@@ -48,7 +48,7 @@ The USB-installed package created during setup is debug-signed. It cannot be upg
 
 ## Release
 
-HyperAgent Android `0.2.95` is the current release. The signed APK, GitHub Release, and OSS download manifest were verified. Android Release uses the HTTPS WebView origin described above. See the release record and SHA-256 in [`VERSIONING.md`](VERSIONING.md).
+HyperAgent Android `0.2.107` is the current release. The signed APK, GitHub Release, and OSS download manifest were verified. Android Release uses the HTTPS WebView origin described above. See the release record and SHA-256 in [`VERSIONING.md`](VERSIONING.md).
 
 Android `0.2.94` was built and published successfully, but its Android WebView used the nonstandard `capacitor://localhost` scheme. Capacitor 8.6 warns that non-HTTP(S) schemes can break URL routing on Android WebView 117 and later. Use `0.2.95` or later for Android testing.
 

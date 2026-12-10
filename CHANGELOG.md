@@ -6,10 +6,15 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-## [0.2.118] - 2026-12-10（HyperAgent Windows 桌面版）
+## [0.2.119] - 2026-12-10（HyperAgent Windows 桌面版）
 
 - 功能内容与 `0.2.117` 相同：文生图 MLX-Serve、音频生成 Qwen3-TTS、schema 迁移事务修复与 ClamAV 预构建包。
-- 修复自托管 Windows Runner 的 Python 环境准备：该步骤误用 Homebrew 分支导致 `v0.2.117` 发布在环境准备阶段失败，标签已占用；Windows 恢复使用 `actions/setup-python`，macOS 保留 Homebrew 路径。
+- 修复自托管 Windows Runner 的 Python 环境准备，该步骤此前误用 Homebrew 分支并导致 `v0.2.117` 在环境准备阶段失败。
+- 更新清单版本校验增加传输重试；端点完全不可达时按源码版本放行，仍然拒绝低于源码版本的标签。
+
+## [0.2.118] - 2026-12-10（HyperAgent Windows 桌面版构建验证，未发布）
+
+- 版本校验在读取 OSS 更新清单失败时把源码版本当作已发布版本，`v0.2.118` 被判定为过旧而拒绝；标签已占用，正式发布改用 `0.2.119`。
 
 ## [0.2.117] - 2026-12-10（HyperAgent Web）
 

@@ -890,6 +890,9 @@ def test_packaged_clamav_scanner_uses_bundled_database(tmp_path: Path, monkeypat
     resource_root = tmp_path / "clamav"
     (resource_root / "bin").mkdir(parents=True)
     (resource_root / "db").mkdir()
+    certs_dir = resource_root / "etc" / "certs"
+    certs_dir.mkdir(parents=True)
+    (certs_dir / "clamav.crt").write_text("certificate", encoding="utf-8")
     (resource_root / "bin" / "clamscan").write_bytes(b"binary")
     (resource_root / "db" / "main.cvd").write_bytes(b"database")
     source = tmp_path / "notes.txt"
@@ -898,11 +901,55 @@ def test_packaged_clamav_scanner_uses_bundled_database(tmp_path: Path, monkeypat
     monkeypatch.setattr(file_validation, "os", SimpleNamespace(name="posix", environ=file_validation.os.environ))
     monkeypatch.setenv("HYPERAGENT_CLAMAV_DIR", str(resource_root))
     monkeypatch.delenv("HYPERAGENT_CLAMAV_DB_DIR", raising=False)
-    monkeypatch.setattr(file_validation.subprocess, "run", lambda command, **_kwargs: calls.append(command) or type("Result", (), {"returncode": 0})())
+    monkeypatch.delenv("CVD_CERTS_DIR", raising=False)
+    run_envs: list[dict[str, str] | None] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        run_envs.append(kwargs.get("env"))
+        return type("Result", (), {"returncode": 0})()
+
+    monkeypatch.setattr(file_validation.subprocess, "run", fake_run)
 
     file_validation.scan_file(source)
 
     assert calls == [[str(resource_root / "bin" / "clamscan"), "--no-summary", f"--database={resource_root / 'db'}", str(source)]]
+    assert run_envs[0] is None
+    assert file_validation.os.environ["CVD_CERTS_DIR"] == str(resource_root / "etc" / "certs")
+
+
+def test_packaged_clamav_database_update_uses_bundled_certificates(tmp_path: Path, monkeypatch):
+    from app.attachments import file_validation
+
+    resource_root = tmp_path / "clamav"
+    (resource_root / "bin").mkdir(parents=True)
+    (resource_root / "db").mkdir()
+    certs_dir = resource_root / "etc" / "certs"
+    certs_dir.mkdir(parents=True)
+    (certs_dir / "clamav.crt").write_text("certificate", encoding="utf-8")
+    (resource_root / "bin" / "freshclam").write_bytes(b"binary")
+    (resource_root / "db" / "main.cvd").write_bytes(b"database")
+    database_dir = tmp_path / "runtime-clamav-db"
+    calls: list[list[str]] = []
+    run_envs: list[dict[str, str] | None] = []
+    monkeypatch.setenv(file_validation.CLAMAV_DIR_ENV, str(resource_root))
+    monkeypatch.setenv(file_validation.CLAMAV_DB_DIR_ENV, str(database_dir))
+    monkeypatch.setattr(
+        file_validation.subprocess,
+        "run",
+        lambda command, **kwargs: (
+            calls.append(command),
+            run_envs.append(kwargs.get("env")),
+            SimpleNamespace(returncode=0, stderr=""),
+        )[-1],
+    )
+
+    assert file_validation.update_clamav_database()
+
+    config = database_dir / "freshclam.conf"
+    assert f"CVDCertsDirectory {resource_root / 'etc' / 'certs'}" in config.read_text(encoding="utf-8")
+    assert calls[0][-1] == f"--cvdcertsdir={resource_root / 'etc' / 'certs'}"
+    assert run_envs[0]["CVD_CERTS_DIR"] == str(resource_root / "etc" / "certs")
 
 
 def test_file_attachment_rejects_extension_content_mismatch(tmp_path: Path):

@@ -17,10 +17,11 @@ const mobileUpdaterMocks = vi.hoisted(() => ({
 const mobileCameraMocks = vi.hoisted(() => ({
   chooseFromGallery: vi.fn(),
   takePhoto: vi.fn(),
+  recordVideo: vi.fn(),
 }));
 const mobileFilesystemMocks = vi.hoisted(() => ({ readFile: vi.fn() }));
 vi.mock("../mobile-updater", () => mobileUpdaterMocks);
-vi.mock("@capacitor/camera", () => ({ Camera: mobileCameraMocks, MediaTypeSelection: { Photo: 0 } }));
+vi.mock("@capacitor/camera", () => ({ Camera: mobileCameraMocks, MediaTypeSelection: { Photo: 0, Video: 1 } }));
 vi.mock("@capacitor/filesystem", () => ({ Filesystem: mobileFilesystemMocks }));
 
 vi.mock("../realtime-speech", () => ({ startRealtimeSpeech: vi.fn() }));
@@ -34,6 +35,7 @@ beforeEach(() => {
   mobileUpdaterMocks.listenForAndroidUpdateProgress.mockResolvedValue({ remove: vi.fn() });
   mobileCameraMocks.chooseFromGallery.mockReset().mockResolvedValue({ results: [] });
   mobileCameraMocks.takePhoto.mockReset().mockResolvedValue({ uri: "file:///camera.jpg", metadata: { format: "jpeg" } });
+  mobileCameraMocks.recordVideo.mockReset().mockResolvedValue({ uri: "file:///camera.mov", metadata: { format: "mov" } });
   mobileFilesystemMocks.readFile.mockReset().mockResolvedValue({ data: "aGVsbG8=" });
 });
 
@@ -78,7 +80,7 @@ describe("MobileApp", () => {
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /writer/ }));
     fireEvent.change(within(dialog).getByRole("combobox", { name: "技能" }), { target: { value: "project/research" } });
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /sources/ }));
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: /网页搜索/ }));
+    expect(within(dialog).getByRole("checkbox", { name: /网页搜索/ })).toBeChecked();
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /深度研究/ }));
     fireEvent.click(dialog.querySelector(".mobile-capabilities-done")!);
 
@@ -98,6 +100,19 @@ describe("MobileApp", () => {
     expect(localStorage.getItem("hyperagent.mobile.session-capabilities.v1:chat-2")).toContain('"agentMode":"delegate"');
   });
 
+  it("enables web search by default for a new conversation", async () => {
+    prepareApi();
+    vi.spyOn(api, "send").mockResolvedValue({} as SendResult);
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
+    await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
+    fireEvent.click(screen.getByRole("button", { name: "能力" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "能力" });
+    expect(within(dialog).getByRole("checkbox", { name: /网页搜索/ })).toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: /深度研究/ })).not.toBeChecked();
+  });
+
   it("uses the in-app source menu and uploads photos selected from the gallery or camera", async () => {
     prepareApi();
     const upload = vi.spyOn(api, "uploadImageAttachment").mockResolvedValue({
@@ -114,8 +129,10 @@ describe("MobileApp", () => {
     fireEvent.click(screen.getByRole("button", { name: "上传文件" }));
     let menu = await screen.findByRole("menu", { name: "上传文件" });
     expect(within(menu).getByRole("menuitem", { name: "图片" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "选择视频" })).toBeInTheDocument();
     expect(within(menu).getByRole("menuitem", { name: "文件" })).toBeInTheDocument();
     expect(within(menu).getByRole("menuitem", { name: "拍照" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "录视频" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "添加附件" })).not.toBeInTheDocument();
     fireEvent.pointerDown(screen.getByRole("textbox", { name: "发送消息给HyperAgent" }));
     expect(screen.queryByRole("menu", { name: "上传文件" })).not.toBeInTheDocument();
@@ -138,7 +155,34 @@ describe("MobileApp", () => {
     expect(mobileCameraMocks.takePhoto).toHaveBeenCalledWith({ quality: 90, includeMetadata: true });
   });
 
-  it("opens the file picker without including image types that trigger the native camera menu", async () => {
+  it("selects and records video through direct mobile camera actions", async () => {
+    prepareApi();
+    const upload = vi.spyOn(api, "uploadFileAttachment").mockResolvedValue({
+      id: "video-draft", original_name: "video.mov", media_type: "video/quicktime", byte_size: 5,
+      width: null, height: null, kind: "video", created_at: "2026-12-09T00:00:00Z",
+    } as never);
+    mobileCameraMocks.chooseFromGallery.mockResolvedValueOnce({
+      results: [{ uri: "file:///gallery.mov", metadata: { format: "mov" } }],
+    });
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
+    await screen.findByRole("textbox", { name: "发送消息给HyperAgent" });
+
+    fireEvent.click(screen.getByRole("button", { name: "上传文件" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "选择视频" }));
+    await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+    expect(mobileCameraMocks.chooseFromGallery).toHaveBeenCalledWith({
+      mediaType: 1, allowMultipleSelection: true, limit: 8, includeMetadata: true,
+    });
+    expect(upload.mock.calls[0][1]).toMatchObject({ name: expect.stringMatching(/\.mov$/), type: "video/quicktime" });
+
+    fireEvent.click(screen.getByRole("button", { name: "上传文件" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "录视频" }));
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+    expect(mobileCameraMocks.recordVideo).toHaveBeenCalledWith({ includeMetadata: true, isPersistent: false });
+  });
+
+  it("opens the file picker without including video types that trigger the native camera menu", async () => {
     prepareApi();
     const { container } = render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
@@ -151,6 +195,7 @@ describe("MobileApp", () => {
 
     expect(openPicker).toHaveBeenCalledOnce();
     expect(fileInput.accept).not.toMatch(/image/i);
+    expect(fileInput.accept).not.toMatch(/video|\.mp4|\.mov/i);
   });
 
   it("requests a persistent login session and carries it through MFA", async () => {
@@ -555,7 +600,7 @@ describe("MobileApp", () => {
     fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
     expect(send).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(send).toHaveBeenCalledWith(secondConversation.id, "中文", [], [], undefined, undefined, undefined, false);
+    expect(send).toHaveBeenCalledWith(secondConversation.id, "中文", ["builtin:web-access"], [], undefined, undefined, undefined, false);
   });
 
   it("sends the selected reasoning level as a per-Run override", async () => {
@@ -608,7 +653,7 @@ describe("MobileApp", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "发送消息给HyperAgent" }), { target: { value: "Think carefully" } });
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
 
-    expect(send).toHaveBeenCalledWith(conversation.id, "Think carefully", [], [], undefined, undefined, "high", false);
+    expect(send).toHaveBeenCalledWith(conversation.id, "Think carefully", ["builtin:web-access"], [], undefined, undefined, "high", false);
   });
 
   it("keeps the reasoning selection with its conversation on mobile", async () => {
@@ -671,7 +716,7 @@ describe("MobileApp", () => {
     expect(currentReasoningPicker).toHaveDisplayValue("默认思考");
     fireEvent.change(screen.getByRole("textbox", { name: "发送消息给HyperAgent" }), { target: { value: "Use API default" } });
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
-    expect(send).toHaveBeenCalledWith(readyConversation.id, "Use API default", [], [], undefined, undefined, undefined, true);
+    expect(send).toHaveBeenCalledWith(readyConversation.id, "Use API default", ["builtin:web-access"], [], undefined, undefined, undefined, true);
   });
 
   it("keeps the previous folder and breadcrumb together when navigation fails", async () => {
@@ -763,7 +808,7 @@ describe("MobileApp", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("bad.txt");
     expect(screen.getByRole("alert")).toHaveTextContent("File rejected");
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
-    expect(api.send).toHaveBeenCalledWith(secondConversation.id, "", [], [attachment.id], undefined, undefined, undefined, false);
+    expect(api.send).toHaveBeenCalledWith(secondConversation.id, "", ["builtin:web-access"], [attachment.id], undefined, undefined, undefined, false);
   });
 
   it("pauses transcript following while reading history and resumes when scrolled to the bottom", async () => {

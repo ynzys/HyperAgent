@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Camera, MediaTypeSelection } from "@capacitor/camera";
 import { Filesystem } from "@capacitor/filesystem";
-import { ArrowLeft, Bot, CalendarClock, Camera as CameraIcon, Check, ChevronDown, ChevronRight, Code2, Download, Eye, File as FileIcon, FileText, Folder, FolderOpen, Globe, Grid2X2Plus, Hand, Image as ImageIcon, LoaderCircle, LogOut, MessageSquare, Mic, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Send, Settings2, ShieldAlert, SlidersHorizontal, Square, Trash2, Upload, X, Zap } from "lucide-react";
+import { ArrowLeft, Bot, CalendarClock, Camera as CameraIcon, Check, ChevronDown, ChevronRight, Code2, Download, Eye, File as FileIcon, FileText, Folder, FolderOpen, Globe, Grid2X2Plus, Hand, Image as ImageIcon, LoaderCircle, LogOut, MessageSquare, Mic, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Send, Settings2, ShieldAlert, SlidersHorizontal, Square, Trash2, Upload, Video, X, Zap } from "lucide-react";
 import { api, ApiError, type AgentDescriptor, type AgentMode, type Conversation, type McpServerDescriptor, type MessageAttachment, type ModelCatalog, type PermissionPolicy, type Profile, type Project, type ReasoningLevelOption, type ReasoningProtocol, type Schedule, type SkillDescriptor, type TreeItem, type VisionInputState, type WebAccount } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { CpuAiIcon } from "./CpuAiIcon";
@@ -36,8 +36,8 @@ type MobilePreferences = { agent: string; skill: string; mcpRefs: string[]; webS
 type MobileSessionCapabilities = { agentMode: AgentMode; selectedAgents: string[]; skill: string; mcpRefs: string[]; webSearch: boolean; webResearch: boolean };
 const MOBILE_THEME_KEY = `${THEME_STORAGE_KEY}:mobile-app`;
 type MobileTheme = "light" | "dark" | "system";
-const EMPTY_PREFERENCES: MobilePreferences = { agent: "", skill: "", mcpRefs: [], webSearch: false };
-const EMPTY_SESSION_CAPABILITIES: MobileSessionCapabilities = { agentMode: "direct", selectedAgents: [], skill: "", mcpRefs: [], webSearch: false, webResearch: false };
+const EMPTY_PREFERENCES: MobilePreferences = { agent: "", skill: "", mcpRefs: [], webSearch: true };
+const EMPTY_SESSION_CAPABILITIES: MobileSessionCapabilities = { agentMode: "direct", selectedAgents: [], skill: "", mcpRefs: [], webSearch: true, webResearch: false };
 const preferencesKey = (id: string) => `hyperagent.mobile.preferences.v1:${id}`;
 const sessionCapabilitiesKey = (id: string) => `hyperagent.mobile.session-capabilities.v1:${id}`;
 const visibleProjectTreeItems = (items: TreeItem[]) => items.filter((item) => item.name !== ".hyperagent");
@@ -869,6 +869,34 @@ export function MobileApp() {
     await addAttachments(files);
   }
 
+  async function attachNativeVideos(videos: Array<{ uri?: string; webPath?: string; format?: string }>) {
+    const files = await Promise.all(videos.map(async (video, index) => {
+      const format = (video.format || "mp4").toLowerCase().replace(/^\./, "");
+      const mimeType = format === "mov" ? "video/quicktime" : format === "mp4" ? "video/mp4" : `video/${format}`;
+      let blob: Blob;
+      if (video.uri) {
+        const result = await Filesystem.readFile({ path: video.uri });
+        if (typeof result.data === "string") {
+          const binary = atob(result.data);
+          const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+          blob = new Blob([bytes], { type: mimeType });
+        } else {
+          blob = result.data;
+        }
+      } else if (video.webPath) {
+        const response = await fetch(video.webPath);
+        if (!response.ok) throw new Error(t("mobile.videoCouldNotLoad"));
+        blob = await response.blob();
+      } else {
+        throw new Error(t("mobile.videoCouldNotLoad"));
+      }
+      return new File([blob], `video-${Date.now()}-${index + 1}.${format}`, {
+        type: blob.type || mimeType,
+      });
+    }));
+    await addAttachments(files);
+  }
+
   async function chooseImages() {
     const conversationId = detail?.conversation.id;
     setAttachmentMenuOpen(false);
@@ -891,6 +919,28 @@ export function MobileApp() {
     }
   }
 
+  async function chooseVideos() {
+    const conversationId = detail?.conversation.id;
+    setAttachmentMenuOpen(false);
+    if (!conversationId || uploading) return;
+    try {
+      const selection = await Camera.chooseFromGallery({
+        mediaType: MediaTypeSelection.Video,
+        allowMultipleSelection: true,
+        limit: 8,
+        includeMetadata: true,
+      });
+      if (!chat.isSelectedConversation(conversationId)) return;
+      await attachNativeVideos(selection.results.map((result) => ({
+        uri: result.uri,
+        webPath: result.webPath,
+        format: result.metadata?.format,
+      })));
+    } catch (reason) {
+      if (!(reason instanceof Error && /cancel/i.test(reason.message))) showError(reason);
+    }
+  }
+
   async function takePhoto() {
     const conversationId = detail?.conversation.id;
     setAttachmentMenuOpen(false);
@@ -902,6 +952,23 @@ export function MobileApp() {
         uri: photo.uri,
         webPath: photo.webPath,
         format: photo.metadata?.format,
+      }]);
+    } catch (reason) {
+      if (!(reason instanceof Error && /cancel/i.test(reason.message))) showError(reason);
+    }
+  }
+
+  async function recordVideo() {
+    const conversationId = detail?.conversation.id;
+    setAttachmentMenuOpen(false);
+    if (!conversationId || uploading) return;
+    try {
+      const video = await Camera.recordVideo({ includeMetadata: true, isPersistent: false });
+      if (!chat.isSelectedConversation(conversationId)) return;
+      await attachNativeVideos([{
+        uri: video.uri,
+        webPath: video.webPath,
+        format: video.metadata?.format,
       }]);
     } catch (reason) {
       if (!(reason instanceof Error && /cancel/i.test(reason.message))) showError(reason);
@@ -1103,7 +1170,7 @@ export function MobileApp() {
       {chat.connectionStatus && <div className="mobile-inline-status" role="status" aria-live="polite">{t(chat.connectionStatus === "offline" ? "mobile.networkDisconnected" : "mobile.networkSyncing")}</div>}
       {error && <div className="mobile-inline-error" role="alert">{error}<button type="button" aria-label="Dismiss" onClick={() => setError("")}><X size={16} /></button></div>}
       <form className="mobile-composer" onSubmit={(event) => void sendMessage(event)}>
-        <input ref={fileInputRef} className="mobile-file-input" type="file" multiple accept=".txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx,.pptx,.mp3,.wav,.mp4" onChange={(event) => void addAttachments(event.target.files)} />
+        <input ref={fileInputRef} className="mobile-file-input" type="file" multiple accept=".txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx,.pptx,.mp3,.wav" onChange={(event) => void addAttachments(event.target.files)} />
         <div className="mobile-composer-input" data-mobile-no-gesture>
           <textarea ref={mobileComposerTextareaRef} aria-label={t("mobile.messagePlaceholder")} placeholder={t(running ? "mobile.generating" : realtimeVoice.available ? "mobile.composerVoicePlaceholder" : "mobile.composerPlaceholder")} value={withRealtimeSpeechPreview(draft, realtimeVoice.interim)} onChange={(event) => setDraft(event.target.value)} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} disabled={running || !detail} readOnly={realtimeVoice.phase !== "idle"} rows={1} />
       {(attachments.length > 0 || uploading) && <div className="mobile-attachment-strip">{attachments.map((item) => <span key={item.id}>{(item.kind === "image" || item.media_type.startsWith("image/")) && <img src={api.attachmentBlobUrl(item.id)} alt={item.original_name} />}<span>{item.original_name}</span><button type="button" aria-label={t("mobile.removeAttachment", { name: item.original_name })} onClick={() => setAttachments((current) => current.filter((attachment) => attachment.id !== item.id))}><X size={14} /></button></span>)}{uploading && <span>{t("mobile.uploading")}</span>}</div>}
@@ -1129,8 +1196,10 @@ export function MobileApp() {
           <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} aria-haspopup="menu" aria-expanded={attachmentMenuOpen} aria-controls="mobile-attachment-menu" onClick={() => setAttachmentMenuOpen((open) => !open)} disabled={running || uploading || realtimeVoice.phase !== "idle" || !detail}><Plus size={19} /></button>
           {attachmentMenuOpen && <div id="mobile-attachment-menu" className="mobile-attachment-menu" role="menu" aria-label={t("mobile.uploadFiles")}>
             <button type="button" role="menuitem" className="mobile-attachment-menu-option" onClick={() => void chooseImages()} disabled={uploading}><ImageIcon size={17} aria-hidden="true" /><span>{t("mobile.chooseImages")}</span></button>
-            <button type="button" role="menuitem" className="mobile-attachment-menu-option" onClick={() => { setAttachmentMenuOpen(false); fileInputRef.current?.click(); }} disabled={uploading}><FileIcon size={17} aria-hidden="true" /><span>{t("mobile.chooseFile")}</span></button>
             <button type="button" role="menuitem" className="mobile-attachment-menu-option" onClick={() => void takePhoto()} disabled={uploading}><CameraIcon size={17} aria-hidden="true" /><span>{t("mobile.takePhoto")}</span></button>
+            <button type="button" role="menuitem" className="mobile-attachment-menu-option" onClick={() => void chooseVideos()} disabled={uploading}><Video size={17} aria-hidden="true" /><span>{t("mobile.chooseVideos")}</span></button>
+            <button type="button" role="menuitem" className="mobile-attachment-menu-option" onClick={() => void recordVideo()} disabled={uploading}><Video size={17} aria-hidden="true" /><span>{t("mobile.recordVideo")}</span></button>
+            <button type="button" role="menuitem" className="mobile-attachment-menu-option" onClick={() => { setAttachmentMenuOpen(false); fileInputRef.current?.click(); }} disabled={uploading}><FileIcon size={17} aria-hidden="true" /><span>{t("mobile.chooseFile")}</span></button>
           </div>}
         </div>
         <RealtimeVoiceButton phase={realtimeVoice.phase} className="mobile-icon-button" disabled={!realtimeVoice.available || running || uploading || !detail} unavailable={!realtimeVoice.available} holdToTalk start={realtimeVoice.start} stop={realtimeVoice.stop} />

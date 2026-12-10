@@ -23,9 +23,9 @@ def verify(ipa: str, version: str, api_origin: str) -> None:
     for key, value in expected.items():
         if info.get(key) != value:
             raise SystemExit(f"Invalid {key} in IPA: expected {value!r}, got {info.get(key)!r}")
-    for key in ("NSCameraUsageDescription", "NSPhotoLibraryUsageDescription"):
+    for key in ("NSCameraUsageDescription", "NSMicrophoneUsageDescription", "NSPhotoLibraryUsageDescription"):
         if not isinstance(info.get(key), str) or not info[key].strip():
-            raise SystemExit(f"The IPA is missing {key} for mobile photo attachments.")
+            raise SystemExit(f"The IPA is missing {key} for mobile media capture and attachments.")
     if config.get("plugins", {}).get("CapacitorHttp", {}).get("enabled") is not True:
         raise SystemExit("Capacitor HTTP is required by the iOS app.")
     if "HyperAgentTransfers" not in config.get("packageClassList", []):

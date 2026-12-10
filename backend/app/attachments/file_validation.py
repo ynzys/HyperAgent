@@ -300,18 +300,33 @@ def update_clamav_database() -> bool:
         if marker.is_file() and time.time() - marker.stat().st_mtime < CLAMAV_UPDATE_INTERVAL_SECONDS:
             return True
         config = database_dir / "freshclam.conf"
+        certs_file = resource_root / "etc" / "certs" / "clamav.crt"
         if not config.exists():
+            config_lines = [
+                f"DatabaseDirectory {database_dir}",
+                "DatabaseMirror database.clamav.net",
+                "Checks 24",
+                "Foreground yes",
+            ]
+            if certs_file.is_file():
+                config_lines.insert(1, f"CVDCertsDirectory {resource_root / 'etc' / 'certs'}")
             config.write_text(
-                f"DatabaseDirectory {database_dir}\nDatabaseMirror database.clamav.net\nChecks 24\nForeground yes\n",
+                "\n".join(config_lines) + "\n",
                 encoding="utf-8",
             )
         try:
+            command = [str(freshclam), f"--config-file={config}", f"--datadir={database_dir}"]
+            environment = os.environ.copy()
+            if certs_file.is_file():
+                command.append(f"--cvdcertsdir={resource_root / 'etc' / 'certs'}")
+                environment["CVD_CERTS_DIR"] = str(resource_root / "etc" / "certs")
             result = subprocess.run(
-                [str(freshclam), f"--config-file={config}", f"--datadir={database_dir}"],
+                command,
                 capture_output=True,
                 text=True,
                 timeout=CLAMAV_UPDATE_TIMEOUT_SECONDS,
                 check=False,
+                env=environment,
             )
         except (OSError, subprocess.TimeoutExpired):
             logger.warning("ClamAV signature update failed", exc_info=True)
@@ -331,6 +346,9 @@ def scan_file(path: Path) -> None:
         if defender.is_file():
             commands.append([str(defender), "-Scan", "-ScanType", "3", "-File", str(path), "-DisableRemediation"])
     else:
+        resource_root = _clamav_resource_root()
+        if resource_root is not None and (resource_root / "etc" / "certs" / "clamav.crt").is_file():
+            os.environ["CVD_CERTS_DIR"] = str(resource_root / "etc" / "certs")
         _ensure_clamd()
         clamdscan = _clamav_executable("clamdscan")
         config_file = _clamav_config_file()

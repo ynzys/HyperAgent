@@ -331,36 +331,6 @@ jobs:
             echo "::error::Developer ID Application identity was not imported into the keychain"
             exit 1
           fi
-          leaf_certificate="$RUNNER_TEMP/DeveloperID-leaf.pem"
-          chain_log="$RUNNER_TEMP/DeveloperID-chain-verification.log"
-          test_source="$RUNNER_TEMP/codesign-keychain-test.c"
-          test_binary="$RUNNER_TEMP/codesign-keychain-test"
-          trap 'rm -f "$leaf_certificate" "$chain_log" "$test_source" "$test_binary"' EXIT
-          security find-certificate -p -c "$identity" "$keychain" > "$leaf_certificate"
-          echo "Verifying Developer ID leaf certificate through the imported G2 intermediate:"
-          if security verify-cert -c "$leaf_certificate" -c "$RUNNER_TEMP/DeveloperIDG2CA.cer" -p codeSign -v -P > "$chain_log" 2>&1; then
-            cat "$chain_log"
-            echo "Developer ID certificate chain verification succeeded."
-          else
-            chain_status=$?
-            cat "$chain_log"
-            echo "::warning::Developer ID certificate chain verification failed with exit code $chain_status; continuing to isolate private-key signing access."
-          fi
-          printf 'int main(void) { return 0; }\n' > "$test_source"
-          /usr/bin/clang "$test_source" -o "$test_binary"
-          # Sign a throwaway binary with the exact flags used for the bundled
-          # resources. codesign obtains a secure timestamp over the network and
-          # honours the macOS system proxy, so this fails fast and explains
-          # itself instead of surfacing errSecInternalComponent mid-bundle.
-          echo "Signing a temporary Mach-O binary to check identity and Apple timestamp access:"
-          if ! codesign --verbose=4 --force --options runtime --timestamp --keychain "$keychain" --sign "$identity" "$test_binary"; then
-            echo "System proxy settings seen by codesign and notarytool:"
-            scutil --proxy || true
-            echo "::error::Developer ID signing failed. codesign needs Apple's timestamp server; this network refused the connection to timestamp.apple.com. macOS applies the system proxy automatically and ignores HTTP_PROXY/HTTPS_PROXY, so enable the system-proxy mode in the proxy client on this runner and rerun."
-            exit 1
-          fi
-          codesign --verify --strict --verbose=4 "$test_binary"
-          echo "Temporary Mach-O signing and verification succeeded."
           # The restored Cargo cache may not preserve readable/executable
           # modes for downloaded ClamAV files. Normalize them before Tauri
           # copies the resources into the app bundle.

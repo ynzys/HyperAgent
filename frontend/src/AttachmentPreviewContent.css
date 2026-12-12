@@ -5,7 +5,7 @@
 .attachment-zoom-toolbar button:disabled { opacity: .45; cursor: not-allowed; }
 .attachment-zoom-toolbar button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .attachment-zoom-toolbar > span { min-width: 42px; text-align: center; font-size: var(--font-size-meta); color: var(--text-secondary); }
-.attachment-image-viewport { width: 100%; height: clamp(200px, 45dvh, 480px); overflow: auto; touch-action: none; cursor: grab; overscroll-behavior: contain; }
+.attachment-image-viewport { width: 100%; height: clamp(200px, 45dvh, 480px); overflow: auto; overflow-anchor: none; scrollbar-gutter: stable; touch-action: none; cursor: grab; overscroll-behavior: contain; }
 .attachment-image-viewport:active { cursor: grabbing; }
 .attachment-image-wheel-hint { display: none; margin: 0 0 8px; font-size: var(--font-size-help); color: var(--text-secondary); }
 @media (hover: hover) and (pointer: fine) { .attachment-image-wheel-hint { display: block; } }

@@ -22,6 +22,15 @@ function pointer(node: Element, type: string, id: number, x: number, y: number) 
 }
 
 describe("attachment zoom", () => {
+  it("keeps an image inside the viewport while its natural dimensions load", () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(200);
+    render(<I18nProvider><AttachmentPreviewContent attachment={attachment} /></I18nProvider>);
+    const img = screen.getByRole("img");
+    expect(img.style.width).toBe("300px");
+    expect(img.style.height).toBe("200px");
+  });
+
   it("zooms at the pointer only with Ctrl and prevents page zoom", () => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(200);

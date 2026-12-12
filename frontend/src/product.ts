@@ -19,6 +19,7 @@ export const LEGACY_ATTACHMENT_MARKER_PREFIX = productConfig.migration.legacyAtt
 export const THEME_STORAGE_KEY = productConfig.storage.theme;
 export const ACCENT_STORAGE_KEY = productConfig.storage.accent;
 export const CHAT_DENSITY_STORAGE_KEY = productConfig.storage.chatDensity;
+export const IMAGE_PREVIEW_MODE_STORAGE_KEY = `${PRODUCT_SLUG}.imagePreviewMode.v1`;
 export const WEB_CAPABILITY_DEFAULTS_STORAGE_KEY = productConfig.storage.webCapabilityDefaults;
 export const LAYOUT_STORAGE_KEY = productConfig.storage.layout;
 export const LOCALE_STORAGE_KEY = productConfig.storage.locale;

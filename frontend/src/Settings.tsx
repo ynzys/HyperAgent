@@ -1,9 +1,9 @@
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Bot, Check, ChevronDown, ChevronRight, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, Info, KeyRound, ListCollapse, LockKeyhole, LogOut, MessageSquare, Mic, Monitor, Moon, Palette, Plus, Rows3, ScanText, Settings2, ShieldCheck, Sun, TicketCheck, Trash2, Undo2, Zap, Download, Video, UserRound, WalletCards, Image } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronRight, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, Info, KeyRound, ListCollapse, LockKeyhole, LogOut, MessageSquare, Mic, Monitor, Moon, Palette, PanelRightOpen, Plus, Rows3, ScanText, Settings2, ShieldCheck, Sun, TicketCheck, Trash2, Undo2, Zap, Download, Video, UserRound, WalletCards, Image } from "lucide-react";
 import { ADMIN_ACTION_FEEDBACK_EVENT, api, DEFAULT_MODEL_PARAMETER_CONFIG, type AdminActionFeedbackKind, type ModelConfigurationTemplateRecord, ModelCatalog, ModelParameterConfig, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider, WebAccount, WebPublicationSettings, PublisherServiceStatus } from "./api";
-import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
+import type { AccentPreference, ChatDensity, ImagePreviewMode, ThemePreference } from "./appearance-types";
 import type { WebCapabilityDefaults } from "./web-defaults";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
 import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
@@ -142,6 +142,7 @@ type SettingsProps = {
   resolvedTheme: Exclude<ThemePreference, "system">;
   accent: AccentPreference;
   chatDensity: ChatDensity;
+  imagePreviewMode?: ImagePreviewMode;
   webCapabilityDefaults: WebCapabilityDefaults;
   initialSection?: SettingsSection;
   onSectionChange?: (section: SettingsSection) => void;
@@ -152,6 +153,7 @@ type SettingsProps = {
   onThemeChange: (theme: ThemePreference) => void;
   onAccentChange: (accent: AccentPreference) => void;
   onChatDensityChange: (density: ChatDensity) => void;
+  onImagePreviewModeChange?: (mode: ImagePreviewMode) => void;
   onWebCapabilityDefaultsChange: (value: WebCapabilityDefaults) => void;
   onSaved: () => Promise<void>;
   onModelCapabilitySaved?: (profileId: string, capability: ModelCatalog["capabilities"][number]) => void;
@@ -161,7 +163,7 @@ type SettingsProps = {
   onWebAccountChange?: (account: WebAccount | null) => void;
 };
 
-export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, webCapabilityDefaults, initialSection, onSectionChange, startupUpdate = null, updateReady, onClose, onLogout, onThemeChange, onAccentChange, onChatDensityChange, onWebCapabilityDefaultsChange, onSaved, onModelCapabilitySaved, onPermissionSaved, onOpenConversation, webAccount = null, onWebAccountChange }: SettingsProps) {
+export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, imagePreviewMode = "modal", webCapabilityDefaults, initialSection, onSectionChange, startupUpdate = null, updateReady, onClose, onLogout, onThemeChange, onAccentChange, onChatDensityChange, onImagePreviewModeChange = () => undefined, onWebCapabilityDefaultsChange, onSaved, onModelCapabilitySaved, onPermissionSaved, onOpenConversation, webAccount = null, onWebAccountChange }: SettingsProps) {
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => IS_WEB_MODE
@@ -1832,6 +1834,10 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         <section className="appearance-section" aria-labelledby="density-heading"><h2 id="density-heading">{t("settings.chatDensity")}</h2><div className="appearance-options appearance-options-density" role="radiogroup" aria-label={t("settings.chatDensityPreference")}>
           <button type="button" className={chatDensity === "standard" ? "selected" : ""} onClick={() => onChatDensityChange("standard")} role="radio" aria-checked={chatDensity === "standard"}><Rows3 size={18} /><span>{t("settings.chatDensityStandard")}<small>{t("settings.chatDensityStandardHint")}</small></span></button>
           <button type="button" className={chatDensity === "compact" ? "selected" : ""} onClick={() => onChatDensityChange("compact")} role="radio" aria-checked={chatDensity === "compact"}><ListCollapse size={18} /><span>{t("settings.chatDensityCompact")}<small>{t("settings.chatDensityCompactHint")}</small></span></button>
+        </div></section>
+        <section className="appearance-section" aria-labelledby="image-preview-mode-heading"><h2 id="image-preview-mode-heading">{t("settings.imagePreviewMode")}</h2><div className="appearance-options appearance-options-density" role="radiogroup" aria-label={t("settings.imagePreviewMode")}>
+          <button type="button" className={imagePreviewMode === "modal" ? "selected" : ""} onClick={() => onImagePreviewModeChange("modal")} role="radio" aria-checked={imagePreviewMode === "modal"}><Image size={18} /><span>{t("settings.imagePreviewModal")}<small>{t("settings.imagePreviewModalHint")}</small></span></button>
+          <button type="button" className={imagePreviewMode === "panel" ? "selected" : ""} onClick={() => onImagePreviewModeChange("panel")} role="radio" aria-checked={imagePreviewMode === "panel"}><PanelRightOpen size={18} /><span>{t("settings.imagePreviewPanel")}<small>{t("settings.imagePreviewPanelHint")}</small></span></button>
         </div></section>
         {!IS_WEB_MODE && isTauri() && desktopTraySupported && <section className="appearance-section" aria-labelledby="close-behavior-heading">
           <h2 id="close-behavior-heading">{t("settings.closeBehaviorTitle")}</h2>

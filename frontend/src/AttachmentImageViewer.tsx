@@ -21,7 +21,11 @@ export function AttachmentImageViewer({ url, name, onError }: { url: string; nam
   useLayoutEffect(() => {
     const node = viewportRef.current;
     if (!node) return;
-    const update = () => setViewport({ width: node.clientWidth, height: node.clientHeight });
+    const update = () => {
+      const width = node.clientWidth;
+      const height = node.clientHeight;
+      setViewport((current) => current.width === width && current.height === height ? current : { width, height });
+    };
     update();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(update);
@@ -116,7 +120,9 @@ export function AttachmentImageViewer({ url, name, onError }: { url: string; nam
     <p className="attachment-image-wheel-hint">{t("chat.imageWheelHint")}</p>
     <div className="attachment-image-viewport" ref={viewportRef} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd}>
       <div className="attachment-image-stage" style={{ width: Math.max(viewport.width, natural.width * scale), height: Math.max(viewport.height, natural.height * scale) }}>
-        <img src={url} alt={name} draggable={false} style={natural.width ? { width: natural.width * scale, height: natural.height * scale } : undefined} onLoad={(event) => setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} onError={onError} />
+        <img src={url} alt={name} draggable={false} style={natural.width
+          ? { width: natural.width * scale, height: natural.height * scale }
+          : { width: viewport.width || "100%", height: viewport.height || "100%" }} onLoad={(event) => setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} onError={onError} />
       </div>
     </div>
   </div>;

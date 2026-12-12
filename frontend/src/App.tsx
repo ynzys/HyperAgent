@@ -21,12 +21,12 @@ import type { ModelDirectorySnapshot } from "./ModelPicker";
 import { modelCapabilityVersionKey } from "./model-capability-key";
 import { canRecognizeImages } from "./vision-state";
 import { PreviewRail, type MessageImagePreview } from "./preview/PreviewRail";
-import { isProjectRootChatPath, type PreviewOpenRequest } from "./preview/preview-target";
+import { chatPreviewPathCandidates, isAbsoluteChatPath, isProjectRootChatPath, type PreviewOpenRequest } from "./preview/preview-target";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { WorkspaceProjectList } from "./WorkspaceProjectList";
 import { shouldSuppressWorkspaceContextMenu } from "./workspace-context-menu";
 import { appReducer, createInitialState, previewWorkspaceKey, THEME_STORAGE_KEY, ACCENT_STORAGE_KEY, CHAT_DENSITY_STORAGE_KEY } from "./app-state";
-import { viteEnvName, IS_WEB_MODE, LAYOUT_STORAGE_KEY, LEGACY_LAYOUT_STORAGE_KEY, readStorageItem } from "./product";
+import { viteEnvName, IS_WEB_MODE, LAYOUT_STORAGE_KEY, LEGACY_LAYOUT_STORAGE_KEY, IMAGE_PREVIEW_MODE_STORAGE_KEY, readStorageItem } from "./product";
 import { writeWebCapabilityDefaults } from "./web-defaults";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { LatestOrderWriteQueue } from "./order-write-queue";
@@ -40,6 +40,9 @@ import type { ChatReference, ChatReferenceAnchor } from "./ChatLinkedText";
 import { WebAuthGate } from "./WebAuthGate";
 import { MobileApp } from "./MobileApp";
 import { readWorkspaceSnapshot, useWorkspaceSync } from "./useWorkspaceSync";
+import { MessageImagePreviewDialog } from "./MessageImagePreviewDialog";
+import type { ImagePreviewMode } from "./appearance-types";
+import { resourceKind } from "./preview/resource-types";
 
 const IS_MOBILE_APP = import.meta.env[viteEnvName("MOBILE_APP")] === "true";
 
@@ -66,6 +69,14 @@ function conversationTitleFromFirstMessage(firstMessage: string, fallback: strin
 
 function lastConversationStorageKey(accountId?: string) {
   return `${LAST_CONVERSATION_STORAGE_KEY}:${IS_WEB_MODE ? `web:${accountId || "anonymous"}` : "desktop"}`;
+}
+
+function readImagePreviewMode(): ImagePreviewMode {
+  try {
+    return window.localStorage.getItem(IMAGE_PREVIEW_MODE_STORAGE_KEY) === "panel" ? "panel" : "modal";
+  } catch {
+    return "modal";
+  }
 }
 
 function readLastConversation(accountId?: string): { projectId: string; conversationId: string } | null {
@@ -376,6 +387,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const [mcpServers, setMcpServers] = useState<McpServerDescriptor[]>([]);
   const [mcpCatalogRevision, setMcpCatalogRevision] = useState(0);
   const [messageImagePreview, setMessageImagePreview] = useState<(MessageImagePreview & { conversationId: string }) | null>(null);
+  const [imagePreviewMode, setImagePreviewMode] = useState<ImagePreviewMode>(readImagePreviewMode);
+  const [imagePreviewDialog, setImagePreviewDialog] = useState<({ conversationId: string; attachment: MessageAttachment } | { conversationId: string; projectImage: { projectId: string; path: string; name: string } }) | null>(null);
   const [previewOpenRequest, setPreviewOpenRequest] = useState<(PreviewOpenRequest & { conversationId: string }) | null>(null);
   const [runtimeReady, setRuntimeReady] = useState(false);
   const [startupComplete, setStartupComplete] = useState(false);
@@ -694,6 +707,10 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     }
     const conversationId = state.conversation?.conversation.id;
     if (!conversationId || !activePreviewWorkspaceKey) return;
+    if (imagePreviewMode === "modal" && (attachment.kind === "image" || attachment.media_type.startsWith("image/"))) {
+      setImagePreviewDialog({ conversationId, attachment });
+      return;
+    }
     dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: true });
     setMessageImagePreview({
       id: attachment.id,
@@ -731,7 +748,12 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         }
       }
       if (matches.size === 1) {
-        window.open(attachmentOpenUrl(matches.values().next().value!), "_blank", "noopener,noreferrer");
+        const attachment = matches.values().next().value!;
+        if (imagePreviewMode === "modal" && (attachment.kind === "image" || attachment.media_type.startsWith("image/"))) {
+          setImagePreviewDialog({ conversationId, attachment });
+          return;
+        }
+        window.open(attachmentOpenUrl(attachment), "_blank", "noopener,noreferrer");
         return;
       }
       if (matches.size > 1) {
@@ -740,6 +762,14 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       }
     }
     const project = state.project;
+    if (imagePreviewMode === "modal" && project && resourceKind(reference.value) === "image") {
+      const path = chatPreviewPathCandidates(reference.value, project.canonical_path)
+        .find((candidate) => candidate !== "." && !isAbsoluteChatPath(candidate))
+        ?? reference.value;
+      const name = path.split(/[\\/]/).filter(Boolean).at(-1) || path;
+      setImagePreviewDialog({ conversationId, projectImage: { projectId: project.id, path, name } });
+      return;
+    }
     // The project root has no preview of its own, so it opens in the file manager
     // instead of the rail: one effect, not an empty tab plus an external window.
     if (project && isProjectRootChatPath(reference.value, project.canonical_path)) {
@@ -949,6 +979,19 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       // localStorage is unavailable in some test or private contexts.
     }
   }, [state.chatDensity]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(IMAGE_PREVIEW_MODE_STORAGE_KEY, imagePreviewMode);
+    } catch {
+      // localStorage is unavailable in some test or private contexts.
+    }
+  }, [imagePreviewMode]);
+
+  useEffect(() => {
+    const conversationId = state.conversation?.conversation.id ?? null;
+    setImagePreviewDialog((current) => current && current.conversationId !== conversationId ? null : current);
+  }, [state.conversation?.conversation.id]);
 
   useEffect(() => {
     writeWebCapabilityDefaults(window.localStorage, state.webCapabilityDefaults);
@@ -1687,6 +1730,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     }
   }
 
+  const activeImagePreviewDialog = imagePreviewDialog?.conversationId === state.conversation?.conversation.id ? imagePreviewDialog : null;
+
   return <>
     {closeChoiceOpen && <div className="shell desktop-close-choice-backdrop" data-theme={resolvedTheme} data-accent={state.accent} role="presentation">
       <section className="desktop-close-choice" role="dialog" aria-modal="true" aria-labelledby="desktop-close-choice-title">
@@ -1848,6 +1893,11 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       onFileTabsCleared={clearFilePreviewAutoExpansion}
       workspaceRevision={state.workspaceRevision}
     />
+    {activeImagePreviewDialog && <MessageImagePreviewDialog
+      key={"attachment" in activeImagePreviewDialog ? activeImagePreviewDialog.attachment.id : activeImagePreviewDialog.projectImage.path}
+      onClose={() => setImagePreviewDialog(null)}
+      {...("attachment" in activeImagePreviewDialog ? { attachment: activeImagePreviewDialog.attachment } : { projectImage: activeImagePreviewDialog.projectImage })}
+    />}
     {previewOpen && !previewMaximized && <div className="pane-resizer preview-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizePreview")} tabIndex={0} onPointerDown={beginPaneResize("preview")} onKeyDown={handlePaneResizeKey("preview")} />}
     {updateReady.ready.ready && !(state.showSettings && settingsSection === "updates") && <div className="app-update-ready" role="alert">
       <div>
@@ -1919,6 +1969,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       resolvedTheme={resolvedTheme}
       accent={state.accent}
       chatDensity={state.chatDensity}
+      imagePreviewMode={imagePreviewMode}
       webCapabilityDefaults={state.webCapabilityDefaults}
       startupUpdate={startupUpdate}
       updateReady={updateReady}
@@ -1929,6 +1980,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       onThemeChange={(theme) => dispatch({ type: "SET_THEME", value: theme })}
       onAccentChange={(accent) => dispatch({ type: "SET_ACCENT", value: accent })}
       onChatDensityChange={(density) => dispatch({ type: "SET_CHAT_DENSITY", value: density })}
+      onImagePreviewModeChange={setImagePreviewMode}
       onWebCapabilityDefaultsChange={(value) => dispatch({ type: "SET_WEB_CAPABILITY_DEFAULTS", value })}
       onSaved={async () => { await refreshProfiles(); setModelSetupPromptOpen(false); setMcpCatalogRevision((current) => current + 1); }}
       onModelCapabilitySaved={applyModelCapability}

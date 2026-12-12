@@ -1,0 +1,62 @@
+.message-image-preview-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(1080px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.message-image-preview-dialog:focus { outline: none; }
+
+.message-image-preview-dialog > header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.message-image-preview-dialog h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-control);
+  font-weight: 550;
+}
+
+.message-image-preview-dialog > header button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+  color: var(--text-control);
+  cursor: pointer;
+}
+
+.message-image-preview-dialog > header button:hover { background: var(--surface-hover); }
+.message-image-preview-dialog > header button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.message-image-preview-content {
+  min-width: 0;
+  min-height: 0;
+  max-height: calc(100dvh - 100px);
+  padding-top: 12px;
+  overflow: auto;
+}
+
+.message-image-preview-content .attachment-image-viewport { height: min(68dvh, 760px); }
+
+@media (max-width: 600px) {
+  .message-image-preview-dialog { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); padding: 12px; }
+  .message-image-preview-content .attachment-image-viewport { height: min(55dvh, 480px); }
+}

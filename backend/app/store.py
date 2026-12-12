@@ -30,6 +30,8 @@ from .models import (
     DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN,
     DEFAULT_PROJECT_PERMISSION_PRESET,
     DEFAULT_WEB_HOME_URL,
+    DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_EN,
+    DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_ZH,
     DEFAULT_ENABLE_GENERAL_PURPOSE_SUBAGENT,
     ImMessageSource,
     Message,
@@ -284,6 +286,9 @@ class Store:
               web_search_provider TEXT NOT NULL DEFAULT 'deepseek' CHECK (web_search_provider IN ('duckduckgo', 'tavily', 'deepseek')),
               enable_general_purpose_subagent INTEGER NOT NULL DEFAULT 0 CHECK (enable_general_purpose_subagent IN (0, 1)),
               persist_im_bindings INTEGER NOT NULL DEFAULT 0 CHECK (persist_im_bindings IN (0, 1)),
+              enable_run_completion_voice_reminder INTEGER NOT NULL DEFAULT 1 CHECK (enable_run_completion_voice_reminder IN (0, 1)),
+              run_completion_voice_reminder_text_zh TEXT NOT NULL DEFAULT 'HyperAgent 任务已经{status}',
+              run_completion_voice_reminder_text_en TEXT NOT NULL DEFAULT 'HyperAgent task {status}',
               updated_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS reasoning_templates (
@@ -657,6 +662,10 @@ class Store:
             self._migrate_image_generation_profiles_for_mlx()
         if version < 62:
             self._migrate_mlx_image_generation_default_model()
+        if version < 63:
+            self._migrate_application_settings_run_completion_voice_reminder()
+        if version < 64:
+            self._migrate_application_settings_run_completion_voice_texts()
         self._ensure_video_generation_profiles_table()
         self._ensure_podcast_generation_profiles_table()
         self._ensure_podcast_generation_profile_tos_columns()
@@ -1334,6 +1343,23 @@ class Store:
             self.conn.execute(
                 "ALTER TABLE application_settings ADD COLUMN persist_im_bindings INTEGER NOT NULL DEFAULT 0"
             )
+
+    def _migrate_application_settings_run_completion_voice_reminder(self) -> None:
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(application_settings)")}
+        if "enable_run_completion_voice_reminder" not in columns:
+            self.conn.execute(
+                "ALTER TABLE application_settings ADD COLUMN enable_run_completion_voice_reminder INTEGER NOT NULL DEFAULT 1"
+            )
+
+    def _migrate_application_settings_run_completion_voice_texts(self) -> None:
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(application_settings)")}
+        additions = {
+            "run_completion_voice_reminder_text_zh": f"TEXT NOT NULL DEFAULT '{DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_ZH}'",
+            "run_completion_voice_reminder_text_en": f"TEXT NOT NULL DEFAULT '{DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_EN}'",
+        }
+        for name, definition in additions.items():
+            if name not in columns:
+                self.conn.execute(f"ALTER TABLE application_settings ADD COLUMN {name} {definition}")
 
     def _migrate_office_document_max_size(self) -> None:
         columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(context_settings)")}
@@ -2025,7 +2051,9 @@ class Store:
             "application_settings": {
                 "singleton", "default_web_url", "default_project_permission_preset",
                 "web_search_max_calls_per_run", "web_search_provider",
-                "enable_general_purpose_subagent", "persist_im_bindings", "updated_at",
+                "enable_general_purpose_subagent", "persist_im_bindings",
+                "enable_run_completion_voice_reminder", "run_completion_voice_reminder_text_zh",
+                "run_completion_voice_reminder_text_en", "updated_at",
             },
             "reasoning_templates": {
                 "id", "name", "provider", "request_protocol", "levels_json", "shared_parameters_json",
@@ -5659,7 +5687,8 @@ class Store:
     def application_settings(self) -> ApplicationSettings:
         row = self.conn.execute(
             "SELECT default_web_url, web_search_max_calls_per_run, web_search_provider, "
-            "enable_general_purpose_subagent, persist_im_bindings "
+            "enable_general_purpose_subagent, enable_run_completion_voice_reminder, "
+            "run_completion_voice_reminder_text_zh, run_completion_voice_reminder_text_en, persist_im_bindings "
             "FROM application_settings WHERE singleton = 1"
         ).fetchone()
         if not row:
@@ -5669,6 +5698,9 @@ class Store:
             web_search_max_calls_per_run=row["web_search_max_calls_per_run"],
             web_search_provider=row["web_search_provider"],
             enable_general_purpose_subagent=bool(row["enable_general_purpose_subagent"]),
+            enable_run_completion_voice_reminder=bool(row["enable_run_completion_voice_reminder"]),
+            run_completion_voice_reminder_text_zh=row["run_completion_voice_reminder_text_zh"],
+            run_completion_voice_reminder_text_en=row["run_completion_voice_reminder_text_en"],
             persist_im_bindings=bool(row["persist_im_bindings"]),
         )
         return settings
@@ -5967,6 +5999,9 @@ class Store:
         web_search_max_calls_per_run: int | None = None,
         web_search_provider: WebSearchProvider | str | None = None,
         enable_general_purpose_subagent: bool | None = None,
+        enable_run_completion_voice_reminder: bool | None = None,
+        run_completion_voice_reminder_text_zh: str | None = None,
+        run_completion_voice_reminder_text_en: str | None = None,
         persist_im_bindings: bool | None = None,
     ) -> ApplicationSettings:
         current = self.application_settings()
@@ -5983,6 +6018,21 @@ class Store:
                 if enable_general_purpose_subagent is None
                 else enable_general_purpose_subagent
             ),
+            enable_run_completion_voice_reminder=(
+                current.enable_run_completion_voice_reminder
+                if enable_run_completion_voice_reminder is None
+                else enable_run_completion_voice_reminder
+            ),
+            run_completion_voice_reminder_text_zh=(
+                current.run_completion_voice_reminder_text_zh
+                if run_completion_voice_reminder_text_zh is None
+                else run_completion_voice_reminder_text_zh
+            ),
+            run_completion_voice_reminder_text_en=(
+                current.run_completion_voice_reminder_text_en
+                if run_completion_voice_reminder_text_en is None
+                else run_completion_voice_reminder_text_en
+            ),
             persist_im_bindings=(
                 current.persist_im_bindings
                 if persist_im_bindings is None
@@ -5992,14 +6042,17 @@ class Store:
         with self.transaction() as conn:
             conn.execute(
                 """INSERT INTO application_settings
-                   (singleton, default_web_url, default_project_permission_preset, web_search_max_calls_per_run, web_search_provider, enable_general_purpose_subagent, persist_im_bindings, updated_at)
-                   VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+                   (singleton, default_web_url, default_project_permission_preset, web_search_max_calls_per_run, web_search_provider, enable_general_purpose_subagent, persist_im_bindings, enable_run_completion_voice_reminder, run_completion_voice_reminder_text_zh, run_completion_voice_reminder_text_en, updated_at)
+                   VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(singleton) DO UPDATE SET
                       default_web_url = excluded.default_web_url,
                       web_search_max_calls_per_run = excluded.web_search_max_calls_per_run,
                       web_search_provider = excluded.web_search_provider,
                       enable_general_purpose_subagent = excluded.enable_general_purpose_subagent,
                       persist_im_bindings = excluded.persist_im_bindings,
+                      enable_run_completion_voice_reminder = excluded.enable_run_completion_voice_reminder,
+                      run_completion_voice_reminder_text_zh = excluded.run_completion_voice_reminder_text_zh,
+                      run_completion_voice_reminder_text_en = excluded.run_completion_voice_reminder_text_en,
                       updated_at = excluded.updated_at""",
                 (
                     settings.default_web_url,
@@ -6008,6 +6061,9 @@ class Store:
                     settings.web_search_provider,
                     int(settings.enable_general_purpose_subagent),
                     int(settings.persist_im_bindings),
+                    int(settings.enable_run_completion_voice_reminder),
+                    settings.run_completion_voice_reminder_text_zh,
+                    settings.run_completion_voice_reminder_text_en,
                     now(),
                 ),
             )

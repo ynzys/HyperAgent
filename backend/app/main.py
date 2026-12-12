@@ -1955,6 +1955,9 @@ class ApplicationSettingsRequest(BaseModel):
     default_web_url: str | None = None
     web_search_max_calls_per_run: int | None = Field(default=None, ge=1, le=MAX_WEB_SEARCH_MAX_CALLS_PER_RUN)
     enable_general_purpose_subagent: bool | None = None
+    enable_run_completion_voice_reminder: bool | None = None
+    run_completion_voice_reminder_text_zh: str | None = Field(default=None, min_length=1, max_length=200)
+    run_completion_voice_reminder_text_en: str | None = Field(default=None, min_length=1, max_length=200)
     persist_im_bindings: bool | None = None
 
     @field_validator("default_web_url")
@@ -1963,6 +1966,15 @@ class ApplicationSettingsRequest(BaseModel):
         if value is None:
             return None
         return normalize_default_web_url(value)
+
+    @field_validator("run_completion_voice_reminder_text_zh", "run_completion_voice_reminder_text_en", mode="before")
+    @classmethod
+    def normalize_run_completion_voice_reminder_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Run completion reminder text must not be empty")
+        return value.strip()
 
 
 class WebSettingsRequest(BaseModel):
@@ -2466,6 +2478,9 @@ async def save_application_settings(body: ApplicationSettingsRequest):
         body.default_web_url,
         body.web_search_max_calls_per_run,
         enable_general_purpose_subagent=body.enable_general_purpose_subagent,
+        enable_run_completion_voice_reminder=body.enable_run_completion_voice_reminder,
+        run_completion_voice_reminder_text_zh=body.run_completion_voice_reminder_text_zh,
+        run_completion_voice_reminder_text_en=body.run_completion_voice_reminder_text_en,
         persist_im_bindings=body.persist_im_bindings,
     )
     if body.persist_im_bindings is False:

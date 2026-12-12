@@ -31,7 +31,7 @@ import { writeWebCapabilityDefaults } from "./web-defaults";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { LatestOrderWriteQueue } from "./order-write-queue";
 import { addUnreadRunReminder, clearConversationRunReminders, latestRunReminderByConversation, readUnreadRunReminders, RUN_REMINDERS_STORAGE_KEY, taskbarReminderLabel, unreadRunCountsByConversation, type RunReminderStatus, type UnreadRunReminder } from "./run-reminders";
-import { speakRunCompletion } from "./run-completion-speech";
+import { DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_EN, DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_ZH, speakRunCompletion, type RunCompletionVoiceReminderTexts } from "./run-completion-speech";
 import { activeRun, activeRunId, mergePendingConversationResults, useRunLifecycle, type PendingConversationResult } from "./useRunLifecycle";
 import { useManualCompaction } from "./useManualCompaction";
 import { useI18n } from "./i18n";
@@ -231,10 +231,51 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const [projectNavigationPending, setProjectNavigationPending] = useState(false);
   const focusReadTimerRef = useRef<number | null>(null);
   const selectedConversationViewRef = useRef<{ conversationId: string | null; settingsOpen: boolean }>({ conversationId: null, settingsOpen: false });
+  const runCompletionVoiceReminderEnabledRef = useRef(true);
+  const runCompletionVoiceReminderTextsRef = useRef<RunCompletionVoiceReminderTexts>({
+    zh: DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_ZH,
+    en: DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_EN,
+  });
   selectedConversationViewRef.current = {
     conversationId: state.conversation?.conversation.id === state.selectedConversationId ? state.selectedConversationId : null,
     settingsOpen: state.showSettings,
   };
+
+  useEffect(() => {
+    if (IS_WEB_MODE) return;
+    let disposed = false;
+    let receivedSettingsUpdate = false;
+    const applySettings = (enabled: boolean) => { runCompletionVoiceReminderEnabledRef.current = enabled; };
+    const applyReminderTexts = (settings: { run_completion_voice_reminder_text_zh?: string; run_completion_voice_reminder_text_en?: string }) => {
+      runCompletionVoiceReminderTextsRef.current = {
+        zh: settings.run_completion_voice_reminder_text_zh || DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_ZH,
+        en: settings.run_completion_voice_reminder_text_en || DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_EN,
+      };
+    };
+    const handleSettingsUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        enable_run_completion_voice_reminder?: boolean;
+        run_completion_voice_reminder_text_zh?: string;
+        run_completion_voice_reminder_text_en?: string;
+      }>).detail;
+      receivedSettingsUpdate = true;
+      if (typeof detail?.enable_run_completion_voice_reminder === "boolean") {
+        applySettings(detail.enable_run_completion_voice_reminder);
+      }
+      if (detail) applyReminderTexts(detail);
+    };
+    window.addEventListener("application-settings-updated", handleSettingsUpdated);
+    void api.applicationSettings().then((settings) => {
+      if (!disposed && !receivedSettingsUpdate) {
+        applySettings(settings.enable_run_completion_voice_reminder ?? true);
+        applyReminderTexts(settings);
+      }
+    }).catch(() => undefined);
+    return () => {
+      disposed = true;
+      window.removeEventListener("application-settings-updated", handleSettingsUpdated);
+    };
+  }, []);
   const unreadRunCounts = useMemo(() => unreadRunCountsByConversation(unreadRunReminders), [unreadRunReminders]);
   const unreadRunStatuses = useMemo(() => latestRunReminderByConversation(unreadRunReminders), [unreadRunReminders]);
   const unreadRunCount = unreadRunReminders.length;
@@ -367,8 +408,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       runId,
       status: status as RunReminderStatus,
     }));
-    if (!IS_WEB_MODE && isTauri() && "__TAURI_INTERNALS__" in window) {
-      speakRunCompletion(status as RunReminderStatus, locale);
+    if (!IS_WEB_MODE && isTauri() && "__TAURI_INTERNALS__" in window && runCompletionVoiceReminderEnabledRef.current) {
+      speakRunCompletion(status as RunReminderStatus, locale, runCompletionVoiceReminderTextsRef.current);
     }
   }, [locale]);
   const projectNavigationRequestRef = useRef(0);

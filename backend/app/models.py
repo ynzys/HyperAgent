@@ -16,6 +16,8 @@ DEFAULT_OFFICE_DOCUMENT_MAX_SIZE_MIB = 100
 MIN_OFFICE_DOCUMENT_MAX_SIZE_MIB = 20
 MAX_OFFICE_DOCUMENT_MAX_SIZE_MIB = 100
 DEFAULT_WEB_HOME_URL = "https://www.deepseek.com/"
+DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_ZH = "HyperAgent 任务已经{status}"
+DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_EN = "HyperAgent task {status}"
 DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN = 8
 MAX_WEB_SEARCH_MAX_CALLS_PER_RUN = 50
 DEFAULT_ENABLE_GENERAL_PURPOSE_SUBAGENT = False
@@ -418,6 +420,9 @@ class ApplicationSettings(BaseModel):
     default_web_url: str = DEFAULT_WEB_HOME_URL
     web_search_max_calls_per_run: int = Field(default=DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN, ge=1, le=MAX_WEB_SEARCH_MAX_CALLS_PER_RUN)
     enable_general_purpose_subagent: bool = DEFAULT_ENABLE_GENERAL_PURPOSE_SUBAGENT
+    enable_run_completion_voice_reminder: bool = True
+    run_completion_voice_reminder_text_zh: str = Field(default=DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_ZH, min_length=1, max_length=200)
+    run_completion_voice_reminder_text_en: str = Field(default=DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_EN, min_length=1, max_length=200)
     persist_im_bindings: bool = Field(default=False, exclude=True)
     # Kept on the internal settings model for Run snapshots; the legacy
     # /application-settings response remains unchanged and /web-settings owns
@@ -428,6 +433,13 @@ class ApplicationSettings(BaseModel):
     @classmethod
     def validate_default_web_url(cls, value: str) -> str:
         return normalize_default_web_url(value)
+
+    @field_validator("run_completion_voice_reminder_text_zh", "run_completion_voice_reminder_text_en", mode="before")
+    @classmethod
+    def normalize_run_completion_voice_reminder_text(cls, value: str) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Run completion reminder text must not be empty")
+        return value.strip()
 
 def normalize_transport_settings(
     transport_mode: TransportMode | str | None,

@@ -21,6 +21,12 @@ describe("Run completion speech", () => {
     expect(runCompletionSpeechText("interrupted", "zh-CN")).toBe("HyperAgent 任务已经失败");
   });
 
+  it("substitutes the localized result into customized reminder text", () => {
+    const texts = { zh: "任务{status}了", en: "Your task {status}" };
+    expect(runCompletionSpeechText("succeeded", "zh-CN", texts)).toBe("任务完成了");
+    expect(runCompletionSpeechText("failed", "en-US", texts)).toBe("Your task failed");
+  });
+
   it("speaks the localized phrase using the matching system voice language", () => {
     class MockSpeechSynthesisUtterance {
       lang = "";

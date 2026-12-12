@@ -316,6 +316,9 @@ def test_runtime_origin_writes_require_the_instance_request_token(tmp_path: Path
         "web_search_max_calls_per_run": 8,
         "enable_general_purpose_subagent": False,
         "persist_im_bindings": False,
+        "enable_run_completion_voice_reminder": True,
+        "run_completion_voice_reminder_text_zh": "HyperAgent 任务已经{status}",
+        "run_completion_voice_reminder_text_en": "HyperAgent task {status}",
     }
 
 
@@ -445,6 +448,9 @@ def test_application_settings_persist_the_default_web_address(tmp_path: Path, mo
         "web_search_max_calls_per_run": 8,
         "enable_general_purpose_subagent": False,
         "persist_im_bindings": False,
+        "enable_run_completion_voice_reminder": True,
+        "run_completion_voice_reminder_text_zh": "HyperAgent 任务已经{status}",
+        "run_completion_voice_reminder_text_en": "HyperAgent task {status}",
     }
     saved = client.put(
         "/application-settings",
@@ -457,6 +463,9 @@ def test_application_settings_persist_the_default_web_address(tmp_path: Path, mo
         "web_search_max_calls_per_run": 3,
         "enable_general_purpose_subagent": False,
         "persist_im_bindings": False,
+        "enable_run_completion_voice_reminder": True,
+        "run_completion_voice_reminder_text_zh": "HyperAgent 任务已经{status}",
+        "run_completion_voice_reminder_text_en": "HyperAgent task {status}",
     }
     assert client.put("/application-settings", json={"default_web_url": "file:///C:/secret.txt"}).status_code == 422
     assert client.put("/application-settings", json={"web_search_max_calls_per_run": 0}).status_code == 422
@@ -464,6 +473,17 @@ def test_application_settings_persist_the_default_web_address(tmp_path: Path, mo
     assert enabled.status_code == 200
     assert enabled.json()["enable_general_purpose_subagent"] is True
     assert client.get("/application-settings").json()["enable_general_purpose_subagent"] is True
+    disabled_voice = client.put("/application-settings", json={
+        "enable_run_completion_voice_reminder": False,
+        "run_completion_voice_reminder_text_zh": "任务{status}",
+        "run_completion_voice_reminder_text_en": "Job {status}",
+    })
+    assert disabled_voice.status_code == 200
+    assert disabled_voice.json()["enable_run_completion_voice_reminder"] is False
+    assert disabled_voice.json()["run_completion_voice_reminder_text_zh"] == "任务{status}"
+    assert disabled_voice.json()["run_completion_voice_reminder_text_en"] == "Job {status}"
+    assert client.put("/application-settings", json={"run_completion_voice_reminder_text_zh": "   "}).status_code == 422
+    assert client.get("/application-settings").json()["enable_run_completion_voice_reminder"] is False
 
 
 def test_web_settings_write_tavily_key_to_runtime_env_without_exposing_it(tmp_path: Path, monkeypatch):

@@ -32,6 +32,7 @@ import { toModelConfigurationTemplate, toModelConfigurationTemplateRecord, type 
 import { IS_WEB_MODE } from "./product";
 import { writeClipboardText } from "./clipboard";
 import { localeLabels, type LocalePreference, type MessageKey, SUPPORTED_LOCALES, useI18n } from "./i18n";
+import { DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_EN, DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_ZH } from "./run-completion-speech";
 import type { UpdateCheckInfo } from "./useStartupUpdateCheck";
 import "./Settings.css";
 
@@ -288,13 +289,12 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [contextSettingsSaving, setContextSettingsSaving] = useState(false);
   const [contextSettingsError, setContextSettingsError] = useState<string | null>(null);
   const [defaultWebUrl, setDefaultWebUrl] = useState("https://www.deepseek.com/");
+  const [enableRunCompletionVoiceReminder, setEnableRunCompletionVoiceReminder] = useState(true);
+  const [runCompletionVoiceReminderTextZh, setRunCompletionVoiceReminderTextZh] = useState(DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_ZH);
+  const [runCompletionVoiceReminderTextEn, setRunCompletionVoiceReminderTextEn] = useState(DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_EN);
   const [applicationSettingsLoading, setApplicationSettingsLoading] = useState(false);
   const [applicationSettingsSaving, setApplicationSettingsSaving] = useState(false);
   const [applicationSettingsError, setApplicationSettingsError] = useState<string | null>(null);
-  const [desktopCloseBehavior, setDesktopCloseBehavior] = useState<"ask" | "minimize_to_tray" | "quit">("ask");
-  const [desktopTraySupported, setDesktopTraySupported] = useState(false);
-  const [desktopCloseBehaviorSaving, setDesktopCloseBehaviorSaving] = useState(false);
-  const [desktopCloseBehaviorError, setDesktopCloseBehaviorError] = useState<string | null>(null);
   const [webSearchMaxCalls, setWebSearchMaxCalls] = useState("8");
   const [webSettingsLoading, setWebSettingsLoading] = useState(false);
   const [webSettingsSaving, setWebSettingsSaving] = useState(false);
@@ -344,34 +344,6 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const modelCatalogDraftNeedsSaveRef = useRef(false);
   const protocolRequestGeneration = useRef(0);
   const protocolSaveGeneration = useRef(0);
-
-  useEffect(() => {
-    if (section !== "appearance" || IS_WEB_MODE || !isTauri() || !("__TAURI_INTERNALS__" in window)) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void invoke<boolean>("is_tray_supported").then(async (supported) => {
-      if (disposed) return;
-      setDesktopTraySupported(supported);
-      if (supported) setDesktopCloseBehavior(await invoke<"ask" | "minimize_to_tray" | "quit">("get_close_behavior"));
-    }).catch((reason) => setDesktopCloseBehaviorError((reason as Error).message));
-    void listen<"ask" | "minimize_to_tray" | "quit">("desktop-close-behavior-changed", (event) => {
-      setDesktopCloseBehavior(event.payload);
-    }).then((stopListening) => { if (disposed) stopListening(); else unlisten = stopListening; });
-    return () => { disposed = true; unlisten?.(); };
-  }, [section]);
-
-  async function updateDesktopCloseBehavior(behavior: "ask" | "minimize_to_tray" | "quit") {
-    setDesktopCloseBehaviorSaving(true);
-    setDesktopCloseBehaviorError(null);
-    try {
-      await invoke("set_close_behavior", { behavior });
-      setDesktopCloseBehavior(behavior);
-    } catch (reason) {
-      setDesktopCloseBehaviorError((reason as Error).message);
-    } finally {
-      setDesktopCloseBehaviorSaving(false);
-    }
-  }
 
   useLayoutEffect(() => {
     setDetectingProtocol(false);
@@ -541,13 +513,16 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   }, [section]);
 
   useEffect(() => {
-    if (!canManageServiceSettings || (section !== "web" && section !== "permissions")) return;
+    if (!canManageServiceSettings || (section !== "web" && section !== "permissions" && section !== "appearance")) return;
     let disposed = false;
     setApplicationSettingsLoading(true);
     void api.applicationSettings()
       .then((settings) => {
         if (disposed) return;
         setDefaultWebUrl(settings.default_web_url);
+        setEnableRunCompletionVoiceReminder(settings.enable_run_completion_voice_reminder ?? true);
+        setRunCompletionVoiceReminderTextZh(settings.run_completion_voice_reminder_text_zh || DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_ZH);
+        setRunCompletionVoiceReminderTextEn(settings.run_completion_voice_reminder_text_en || DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_EN);
         setWebSearchMaxCalls(String(settings.web_search_max_calls_per_run || 8));
         setApplicationSettingsError(null);
       })
@@ -1043,6 +1018,37 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         default_web_url: defaultWebUrl.trim(),
       });
       setDefaultWebUrl(saved.default_web_url);
+    } catch (reason) {
+      setApplicationSettingsError((reason as Error).message);
+    } finally {
+      setApplicationSettingsSaving(false);
+    }
+  }
+
+  async function saveRunCompletionVoiceReminder(event: FormEvent) {
+    event.preventDefault();
+    if (!runCompletionVoiceReminderTextZh.trim() || !runCompletionVoiceReminderTextEn.trim()) {
+      setApplicationSettingsError(t("settings.runCompletionVoiceReminderTextRequired"));
+      return;
+    }
+    setApplicationSettingsSaving(true);
+    setApplicationSettingsError(null);
+    try {
+      const saved = await api.saveApplicationSettings({
+        enable_run_completion_voice_reminder: enableRunCompletionVoiceReminder,
+        run_completion_voice_reminder_text_zh: runCompletionVoiceReminderTextZh.trim(),
+        run_completion_voice_reminder_text_en: runCompletionVoiceReminderTextEn.trim(),
+      });
+      setEnableRunCompletionVoiceReminder(saved.enable_run_completion_voice_reminder ?? true);
+      setRunCompletionVoiceReminderTextZh(saved.run_completion_voice_reminder_text_zh || DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_ZH);
+      setRunCompletionVoiceReminderTextEn(saved.run_completion_voice_reminder_text_en || DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_EN);
+      window.dispatchEvent(new CustomEvent("application-settings-updated", {
+        detail: {
+          enable_run_completion_voice_reminder: saved.enable_run_completion_voice_reminder ?? true,
+          run_completion_voice_reminder_text_zh: saved.run_completion_voice_reminder_text_zh || DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_ZH,
+          run_completion_voice_reminder_text_en: saved.run_completion_voice_reminder_text_en || DEFAULT_RUN_COMPLETION_VOICE_REMINDER_TEXT_EN,
+        },
+      }));
     } catch (reason) {
       setApplicationSettingsError((reason as Error).message);
     } finally {
@@ -1839,16 +1845,6 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           <button type="button" className={imagePreviewMode === "modal" ? "selected" : ""} onClick={() => onImagePreviewModeChange("modal")} role="radio" aria-checked={imagePreviewMode === "modal"}><Image size={18} /><span>{t("settings.imagePreviewModal")}<small>{t("settings.imagePreviewModalHint")}</small></span></button>
           <button type="button" className={imagePreviewMode === "panel" ? "selected" : ""} onClick={() => onImagePreviewModeChange("panel")} role="radio" aria-checked={imagePreviewMode === "panel"}><PanelRightOpen size={18} /><span>{t("settings.imagePreviewPanel")}<small>{t("settings.imagePreviewPanelHint")}</small></span></button>
         </div></section>
-        {!IS_WEB_MODE && isTauri() && desktopTraySupported && <section className="appearance-section" aria-labelledby="close-behavior-heading">
-          <h2 id="close-behavior-heading">{t("settings.closeBehaviorTitle")}</h2>
-          <p className="web-settings-section-description">{t("settings.closeBehaviorDescription")}</p>
-          <select className="settings-select" aria-label={t("settings.closeBehaviorTitle")} value={desktopCloseBehavior} disabled={desktopCloseBehaviorSaving} onChange={(event) => void updateDesktopCloseBehavior(event.target.value as "ask" | "minimize_to_tray" | "quit")}>
-            <option value="ask">{t("settings.closeBehaviorAsk")}</option>
-            <option value="minimize_to_tray">{t("settings.closeBehaviorMinimize")}</option>
-            <option value="quit">{t("settings.closeBehaviorQuit")}</option>
-          </select>
-          {desktopCloseBehaviorError && <div className="form-error" role="alert">{desktopCloseBehaviorError}</div>}
-        </section>}
         <section className="appearance-section accent-section" aria-labelledby="accent-heading">
           <h2 id="accent-heading">{t("settings.accentColor")}</h2>
           <div className="accent-swatches" role="radiogroup" aria-label={t("settings.accentColor")}>
@@ -1886,6 +1882,20 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             </button>
           </div>
         </section>
+        {!IS_WEB_MODE && canManageServiceSettings && <section className="appearance-section" aria-labelledby="run-completion-voice-reminder-heading">
+          <h2 id="run-completion-voice-reminder-heading">{t("settings.runCompletionVoiceReminderHeading")}</h2>
+          <p className="web-settings-section-description">{t("settings.runCompletionVoiceReminderDescription")}</p>
+          <form noValidate onSubmit={saveRunCompletionVoiceReminder}>
+            <div className="run-completion-reminder-setting"><span>{t("settings.runCompletionVoiceReminder")}</span><button type="button" className={`settings-toggle${enableRunCompletionVoiceReminder ? " enabled" : ""}`} role="switch" aria-checked={enableRunCompletionVoiceReminder} aria-label={t("settings.runCompletionVoiceReminder")} onClick={() => setEnableRunCompletionVoiceReminder((enabled) => !enabled)} disabled={applicationSettingsLoading || applicationSettingsSaving}><span /></button></div>
+            <label htmlFor="run-completion-voice-reminder-text-zh">{t("settings.runCompletionVoiceReminderTextZh")}</label>
+            <textarea id="run-completion-voice-reminder-text-zh" className="run-completion-voice-text" rows={2} maxLength={200} required aria-describedby="run-completion-voice-reminder-text-hint" value={runCompletionVoiceReminderTextZh} onChange={(event) => setRunCompletionVoiceReminderTextZh(event.target.value)} disabled={applicationSettingsLoading || applicationSettingsSaving} />
+            <label htmlFor="run-completion-voice-reminder-text-en">{t("settings.runCompletionVoiceReminderTextEn")}</label>
+            <textarea id="run-completion-voice-reminder-text-en" className="run-completion-voice-text" rows={2} maxLength={200} required aria-describedby="run-completion-voice-reminder-text-hint" value={runCompletionVoiceReminderTextEn} onChange={(event) => setRunCompletionVoiceReminderTextEn(event.target.value)} disabled={applicationSettingsLoading || applicationSettingsSaving} />
+            <small id="run-completion-voice-reminder-text-hint">{t("settings.runCompletionVoiceReminderTextHint")}</small>
+            {applicationSettingsError && <div className="form-error" role="alert">{applicationSettingsError}</div>}
+            <footer className="settings-save-footer"><button className="primary" disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? t("common.saving") : t("settings.saveRunCompletionVoiceReminder")}</button></footer>
+          </form>
+        </section>}
       </section>}
     </section>
   </main>;

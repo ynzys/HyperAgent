@@ -457,7 +457,19 @@ class WebApplicationSettingsBody(BaseModel):
     default_web_url: str | None = None
     web_search_max_calls_per_run: int | None = Field(default=None, ge=1, le=MAX_WEB_SEARCH_MAX_CALLS_PER_RUN)
     enable_general_purpose_subagent: bool | None = None
+    enable_run_completion_voice_reminder: bool | None = None
+    run_completion_voice_reminder_text_zh: str | None = Field(default=None, min_length=1, max_length=200)
+    run_completion_voice_reminder_text_en: str | None = Field(default=None, min_length=1, max_length=200)
     persist_im_bindings: bool | None = None
+
+    @field_validator("run_completion_voice_reminder_text_zh", "run_completion_voice_reminder_text_en", mode="before")
+    @classmethod
+    def normalize_run_completion_voice_reminder_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Run completion reminder text must not be empty")
+        return value.strip()
 
 
 class WebSettingsBody(BaseModel):
@@ -2737,6 +2749,9 @@ def create_web_auth_router(
             values.get("web_search_max_calls_per_run"),
             enable_general_purpose_subagent=values.get("enable_general_purpose_subagent"),
             persist_im_bindings=values.get("persist_im_bindings"),
+            enable_run_completion_voice_reminder=values.get("enable_run_completion_voice_reminder"),
+            run_completion_voice_reminder_text_zh=values.get("run_completion_voice_reminder_text_zh"),
+            run_completion_voice_reminder_text_en=values.get("run_completion_voice_reminder_text_en"),
         )
         if values.get("persist_im_bindings") is False and persist_im_bindings_callback is not None:
             await asyncio.to_thread(runtime_store.clear_im_persisted_bindings)

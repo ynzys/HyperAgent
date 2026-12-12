@@ -1769,6 +1769,42 @@ describe("Settings model capabilities", () => {
     }));
   });
 
+  it("saves the background run voice reminder from Appearance settings", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({
+      default_web_url: "https://www.deepseek.com/",
+      web_search_max_calls_per_run: 8,
+      enable_run_completion_voice_reminder: true,
+      run_completion_voice_reminder_text_zh: "HyperAgent 任务已经{status}",
+      run_completion_voice_reminder_text_en: "HyperAgent task {status}",
+    });
+    const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({
+      default_web_url: "https://www.deepseek.com/",
+      web_search_max_calls_per_run: 8,
+      enable_run_completion_voice_reminder: false,
+      run_completion_voice_reminder_text_zh: "任务{status}",
+      run_completion_voice_reminder_text_en: "Job {status}",
+    });
+    renderSettings();
+
+    fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+    expect(await screen.findByRole("heading", { name: "Run completion reminders" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "When closing the window" })).not.toBeInTheDocument();
+    const reminderSwitch = await screen.findByRole("switch", { name: "Speak when a background task finishes" });
+    expect(reminderSwitch).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(reminderSwitch);
+    expect(reminderSwitch).toHaveAttribute("aria-checked", "false");
+    fireEvent.change(screen.getByLabelText("Chinese announcement text"), { target: { value: "任务{status}" } });
+    fireEvent.change(screen.getByLabelText("English announcement text"), { target: { value: "Job {status}" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save reminder settings" }));
+
+    await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({
+      enable_run_completion_voice_reminder: false,
+      run_completion_voice_reminder_text_zh: "任务{status}",
+      run_completion_voice_reminder_text_en: "Job {status}",
+    }));
+  });
+
   it("saves a bounded per-Run Web search limit and keeps invalid values local", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 8 });

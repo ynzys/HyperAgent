@@ -537,6 +537,9 @@ export type ApplicationSettings = {
   default_web_url: string;
   web_search_max_calls_per_run?: number;
   enable_general_purpose_subagent?: boolean;
+  enable_run_completion_voice_reminder?: boolean;
+  run_completion_voice_reminder_text_zh?: string;
+  run_completion_voice_reminder_text_en?: string;
   persist_im_bindings?: boolean;
 };
 export type WebSettings = {

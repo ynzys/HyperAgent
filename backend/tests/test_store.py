@@ -1275,6 +1275,39 @@ def test_application_settings_persist_the_general_purpose_toggle(tmp_path: Path)
     assert store.application_settings().enable_general_purpose_subagent is False
 
 
+def test_application_settings_persist_bilingual_run_completion_reminder_text(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+
+    defaults = store.application_settings()
+    assert defaults.run_completion_voice_reminder_text_zh == "HyperAgent 任务已经{status}"
+    assert defaults.run_completion_voice_reminder_text_en == "HyperAgent task {status}"
+    saved = store.save_application_settings(
+        run_completion_voice_reminder_text_zh="任务{status}",
+        run_completion_voice_reminder_text_en="Job {status}",
+    )
+
+    assert saved.run_completion_voice_reminder_text_zh == "任务{status}"
+    assert saved.run_completion_voice_reminder_text_en == "Job {status}"
+    assert store.application_settings().run_completion_voice_reminder_text_zh == "任务{status}"
+    assert store.application_settings().run_completion_voice_reminder_text_en == "Job {status}"
+
+
+def test_migration_adds_bilingual_run_completion_reminder_texts(tmp_path: Path):
+    database = tmp_path / "foundation.sqlite3"
+    store = Store(database)
+    store.conn.execute("ALTER TABLE application_settings DROP COLUMN run_completion_voice_reminder_text_zh")
+    store.conn.execute("ALTER TABLE application_settings DROP COLUMN run_completion_voice_reminder_text_en")
+    store.conn.execute("PRAGMA user_version = 63")
+    store.conn.commit()
+    store.close()
+
+    migrated = Store(database)
+    assert migrated.application_settings().run_completion_voice_reminder_text_zh == "HyperAgent 任务已经{status}"
+    assert migrated.application_settings().run_completion_voice_reminder_text_en == "HyperAgent task {status}"
+    assert migrated.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    migrated.close()
+
+
 def test_im_persisted_bindings_replace_and_follow_conversation_lifecycle(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

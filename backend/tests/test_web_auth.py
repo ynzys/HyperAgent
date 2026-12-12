@@ -793,6 +793,21 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         assert saved_application.status_code == 200
         assert saved_application.json()["default_web_url"] == "https://example.test"
 
+        saved_voice_reminder = client.put(
+            "/api/web/v1/admin/settings/application",
+            headers=_csrf(client), json={
+                "enable_run_completion_voice_reminder": False,
+                "run_completion_voice_reminder_text_zh": "任务{status}",
+                "run_completion_voice_reminder_text_en": "Job {status}",
+            },
+        )
+        assert saved_voice_reminder.status_code == 200
+        assert saved_voice_reminder.json()["enable_run_completion_voice_reminder"] is False
+        persisted_voice_reminder = client.get("/api/web/v1/admin/settings/application").json()
+        assert persisted_voice_reminder["enable_run_completion_voice_reminder"] is False
+        assert persisted_voice_reminder["run_completion_voice_reminder_text_zh"] == "任务{status}"
+        assert persisted_voice_reminder["run_completion_voice_reminder_text_en"] == "Job {status}"
+
         saved_web = client.put(
             "/api/web/v1/admin/settings/web",
             headers=_csrf(client), json={"provider": "duckduckgo", "max_search_calls_per_run": 9},

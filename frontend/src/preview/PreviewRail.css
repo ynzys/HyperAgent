@@ -1,5 +1,5 @@
 .preview-rail {
-  --preview-control-safe-area: 92px;
+  --preview-control-safe-area: 120px;
   position: relative;
   min-width: 0;
   min-height: 0;

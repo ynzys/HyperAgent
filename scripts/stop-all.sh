@@ -67,9 +67,9 @@ else
   printf "  ${C_GRAY}后端未在运行${C_NC}\n"
 fi
 
-# 2. 停止 Tauri App（mac 上 dev 模式二进制名为 app）+ tauri dev 进程链
+# 2. 停止 Tauri hyperagent + tauri dev 进程链
 printf "${C_YELLOW}[2/3] 停止 Tauri App...${C_NC}\n"
-APP_PIDS="$(pgrep -x app 2>/dev/null || true)"
+APP_PIDS="$(pgrep -x hyperagent 2>/dev/null || true)"
 TAURI_DEV_PIDS="$(pgrep -f 'tauri dev' 2>/dev/null || true)"
 if [ -n "$APP_PIDS" ] || [ -n "$TAURI_DEV_PIDS" ]; then
   for pid in $TAURI_DEV_PIDS; do
@@ -81,7 +81,7 @@ if [ -n "$APP_PIDS" ] || [ -n "$TAURI_DEV_PIDS" ]; then
     printf "  ${C_GRAY}停止 PID %s (Tauri App)${C_NC}\n" "$pid"
   done
   sleep 0.5
-  REMAIN="$(pgrep -x app 2>/dev/null || true)"
+  REMAIN="$(pgrep -x hyperagent 2>/dev/null || true)"
   if [ -n "$REMAIN" ]; then
     printf "  ${C_RED}Tauri App 仍有进程残留${C_NC}\n"
     STOP_FAILED=1

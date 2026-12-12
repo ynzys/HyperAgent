@@ -8,6 +8,7 @@
   "permissions": [
     "core:default",
     "core:window:allow-set-badge-count",
+    "core:window:allow-set-badge-label",
     "core:window:allow-set-overlay-icon",
     "clipboard-manager:allow-write-text",
     "dialog:allow-open",

@@ -15,6 +15,7 @@
 - 一键启动会拉起后端与前端服务，属长时进程：以后台方式启动，然后验证服务已就绪并向用户报告访问地址。
 - 一键关闭会终止上述服务，执行后确认进程已退出。
 - 若脚本报错，输出关键错误行并定位原因，不要反复重试。
+- 桌面开发版使用 `npm run tauri:dev` 和独立标识 `com.hyperagent.desktop.dev`；安装版使用 `com.hyperagent.desktop`。同一通道只运行一个实例，开发版与安装版可以并行。Windows 主程序名为 `hyperagent.exe`。
 
 ## 版本与发布口令
 
@@ -85,7 +86,7 @@ HyperAgent 的 UI 以“中正、清晰、克制、可扫描”为基准。后�
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **HyperAgent** (9313 symbols, 46890 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **HyperAgent** (9341 symbols, 46941 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > If any GitNexus tool warns the index is stale, run `npx gitnexus analyze` in terminal first.
 

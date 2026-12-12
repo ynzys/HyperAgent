@@ -9,7 +9,8 @@
     "build:web": "tsc -b && vite build --mode web",
     "test": "vitest run",
     "smoke:tauri": "node scripts/tauri-smoke.mjs",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev --config src-tauri/tauri.dev.conf.json"
   },
   "dependencies": {
     "@capacitor/camera": "8.2.7",

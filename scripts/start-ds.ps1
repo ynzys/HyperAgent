@@ -99,7 +99,7 @@ function Update-SidecarIfNeeded {
 
 function Clear-StaleTauriTarget {
     $srcTauri = Join-Path $root "frontend\src-tauri"
-    $depFile = Join-Path $srcTauri "target\debug\app.d"
+    $depFile = Join-Path $srcTauri "target\debug\hyperagent.d"
     if (-not (Test-Path -LiteralPath $depFile)) { return }
     $expected = [IO.Path]::GetFullPath($srcTauri)
     $line = Get-Content -LiteralPath $depFile -TotalCount 1 -ErrorAction SilentlyContinue
@@ -247,7 +247,7 @@ try {
     Clear-StaleTauriTarget
     Push-Location (Join-Path $root "frontend")
     try {
-        npm.cmd run tauri dev
+        npm.cmd run tauri:dev
         if ($LASTEXITCODE -ne 0) {
             throw "Tauri App 退出，代码: $LASTEXITCODE"
         }

@@ -31,6 +31,7 @@ import { writeWebCapabilityDefaults } from "./web-defaults";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { LatestOrderWriteQueue } from "./order-write-queue";
 import { addUnreadRunReminder, clearConversationRunReminders, latestRunReminderByConversation, readUnreadRunReminders, RUN_REMINDERS_STORAGE_KEY, taskbarReminderLabel, unreadRunCountsByConversation, type RunReminderStatus, type UnreadRunReminder } from "./run-reminders";
+import { speakRunCompletion } from "./run-completion-speech";
 import { activeRun, activeRunId, mergePendingConversationResults, useRunLifecycle, type PendingConversationResult } from "./useRunLifecycle";
 import { useManualCompaction } from "./useManualCompaction";
 import { useI18n } from "./i18n";
@@ -168,7 +169,7 @@ export function App() {
 }
 
 function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccount | null; onWebAccountChange?: (account: WebAccount | null) => void } = {}) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [closeChoiceOpen, setCloseChoiceOpen] = useState(false);
   const [closeChoiceSaving, setCloseChoiceSaving] = useState(false);
   const [closeChoiceError, setCloseChoiceError] = useState<string | null>(null);
@@ -192,7 +193,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       await invoke("set_close_behavior", { behavior });
       setCloseChoiceSaving(false);
       setCloseChoiceOpen(false);
-      if (behavior === "minimize_to_tray") await getCurrentWindow().hide();
+      if (behavior === "minimize_to_tray") await getCurrentWindow().minimize();
       else await getCurrentWindow().close();
     } catch (reason) {
       setCloseChoiceError((reason as Error).message);
@@ -355,7 +356,10 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       runId,
       status: status as RunReminderStatus,
     }));
-  }, []);
+    if (!IS_WEB_MODE && isTauri() && "__TAURI_INTERNALS__" in window) {
+      speakRunCompletion(status as RunReminderStatus, locale);
+    }
+  }, [locale]);
   const projectNavigationRequestRef = useRef(0);
   const [conversationTransition, setConversationTransition] = useState<{
     project: Project | null;

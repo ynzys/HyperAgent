@@ -225,7 +225,7 @@ wait_for_port() {
 
 clear_stale_tauri_target() {
   local src_tauri="$ROOT/frontend/src-tauri"
-  local dep_file="$src_tauri/target/debug/app.d"
+  local dep_file="$src_tauri/target/debug/hyperagent.d"
   [ -f "$dep_file" ] || return 0
   if grep -F "$src_tauri" "$dep_file" >/dev/null 2>&1; then
     return 0
@@ -325,7 +325,7 @@ printf "${C_YELLOW}[3/3] 启动 Tauri App...${C_NC}\n"
 clear_stale_tauri_target
 (
   cd "$ROOT/frontend" || exit 1
-  "$NPM" run tauri dev
+  "$NPM" run tauri:dev
 )
 TAURI_EXIT=$?
 if [ "$TAURI_EXIT" -ne 0 ]; then

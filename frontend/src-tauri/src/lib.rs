@@ -1110,7 +1110,13 @@ fn kill_sidecar_tree(child: tauri_plugin_shell::process::CommandChild) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     configure_webview2_loopback_resolution();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        show_main_window(app);
+    }));
+
+    builder
         .manage(PreviewWebviewRegistry::default())
         .manage(RuntimeSidecar::default())
         .manage(DownloadedUpdate::default())
@@ -1156,7 +1162,7 @@ pub fn run() {
                     }
                     CloseBehavior::MinimizeToTray => {
                         api.prevent_close();
-                        let _ = window.hide();
+                        let _ = window.minimize();
                     }
                     CloseBehavior::Quit => request_app_exit(window.app_handle()),
                 }

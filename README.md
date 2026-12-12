@@ -45,8 +45,10 @@ npm run dev -- --host 127.0.0.1 --port 7273
 Open [http://127.0.0.1:7273](http://127.0.0.1:7273). Browser development uses the local Runtime's folder-picker fallback. To run the development desktop shell, keep the Runtime running and execute from `frontend/`:
 
 ```powershell
-npm run tauri dev
+npm run tauri:dev
 ```
+
+The `tauri:dev` script applies the development-only application identifier `com.hyperagent.desktop.dev`; installed builds use `com.hyperagent.desktop`. Each channel allows one running instance, and a second launch brings that channel's existing window forward. Development and installed builds can run side by side. On Windows, the desktop executable is named `hyperagent.exe` in both development and release builds.
 
 The Tauri development shell uses the native local dialog contract. Cross-platform release packaging is available through `python scripts/build-release.py` (or `powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1` on Windows). The first signing and automatic-update delivery phase is complete; further release hardening and cross-version migration work remain follow-up items.
 
@@ -57,7 +59,7 @@ powershell -ExecutionPolicy Bypass -File scripts\start-ds.ps1
 powershell -ExecutionPolicy Bypass -File scripts\stop-ds.ps1
 ```
 
-`start-ds.ps1` starts the Runtime, Vite, and the Tauri shell, waits on `/health`, and prints the data and log directories. It only builds the Runtime sidecar when the binary is missing, so normal development startup does not run the multi-minute PyInstaller build. When backend changes need to be packaged into the sidecar, run `powershell -ExecutionPolicy Bypass -File scripts\start-ds.ps1 -RebuildSidecar`. Development launchers always use `%USERPROFILE%\.hyperagent-dev` and `%USERPROFILE%\.hyperagent-dev\logs`; installed releases continue to use `%USERPROFILE%\.hyperagent`. This separation prevents development migrations from changing the installed profile.
+`start-ds.ps1` starts the Runtime, Vite, and the Tauri shell through `npm run tauri:dev`, waits on `/health`, and prints the data and log directories. It only builds the Runtime sidecar when the binary is missing, so normal development startup does not run the multi-minute PyInstaller build. When backend changes need to be packaged into the sidecar, run `powershell -ExecutionPolicy Bypass -File scripts\start-ds.ps1 -RebuildSidecar`. Development launchers always use `%USERPROFILE%\.hyperagent-dev` and `%USERPROFILE%\.hyperagent-dev\logs`; installed releases continue to use `%USERPROFILE%\.hyperagent`. This separation prevents development migrations from changing the installed profile.
 
 In Model settings, add an OpenAI-compatible, Anthropic, or Gemini API URL, choose or enter a model ID, and save its API key. The key is written only to the active data root's `.env` (`%USERPROFILE%\.hyperagent\.env` for installed releases and `%USERPROFILE%\.hyperagent-dev\.env` for development); SQLite retains profile metadata and key-configured state, not the key itself. A saved model key may be explicitly revealed in the local settings UI.
 

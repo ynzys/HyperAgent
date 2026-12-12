@@ -24,7 +24,7 @@
 | 无人值守会被审批卡住 | `PermissionPolicy` 两档预设；`runtime._native_interrupts` | 必须显式定义"任务用什么策略跑"，否则 Controlled 项目下任务永远停在 `waiting_approval` |
 | 应用不运行就不触发 | 调度器是后端进程内组件 | 必须公开"漏跑"语义（§4） |
 | 运行中退出会留痕 | `store.interrupt_incomplete_runs()`（启动时） | 中断轮的助手消息会写"本地运行时重启"说明，任务侧不需要重复解释 |
-| 单实例只靠端口占用 | `src-tauri/src/lib.rs`（端口被占则启动失败） | 数据库层没有互斥：dev 服务 + 打包应用可同时开同一库 → 调度必须自己做抢占（§4.5） |
+| 桌面实例按应用标识互斥 | `src-tauri/src/lib.rs`（Tauri single-instance 插件）；开发版 `com.hyperagent.desktop.dev`、安装版 `com.hyperagent.desktop` | 同一通道第二次启动会唤回已有主窗口；开发版和安装版可并行，并使用不同数据根与 Runtime 端口。若其他启动方式将多个 Runtime 指向同一数据库，调度仍必须用条件更新抢占（§4.5） |
 | 没有系统通知能力 | `src-tauri/Cargo.toml` 仅 dialog/log/process/shell/updater | "结果出口"必须显式设计（§7）；OS 通知要新增 `tauri-plugin-notification` |
 | 设置页分区固定 | `Settings.tsx`（models/context/web/environment/permissions/skills/agents/mcp/appearance/updates） | 任务管理放这里，不新造顶级导航 |
 
@@ -124,7 +124,7 @@ Devin（ACU 预算 + 默认 50 次/小时限流 + 网络策略白名单）、Git
 
 ### 4.5 抢占与"至多一次"
 
-- 单实例只靠端口占用、数据库层没有互斥（§2），因此触发必须是一次**条件更新**：以读到的 `next_run_at` 作为期望值做比较交换，抢占成功才发起 Run，抢占失败直接跳过。
+- 桌面单实例限制只覆盖相同应用标识的桌面进程，不提供数据库级互斥（§2）。因此若多个 Runtime 通过自定义启动方式指向同一数据库，调度触发仍必须使用**条件更新**：以读到的 `next_run_at` 作为期望值做比较交换，抢占成功才发起 Run，抢占失败直接跳过。
 - 端到端 exactly-once 没有任何平台承诺（K8s：CronJob "approximately once"，并明确要求 Job 幂等；SQS 标准队列："at-least-once"）。我们的承诺是 **at-least-once + 抢占**，且任务体天然可重复（每次只是一条会话消息）。
 - **不引入"每次触发一行 occurrence 表"**（Airflow/anacron/systemd 状态文件的写法）**[判断]**。理由：任务默认单飞（§4.6 的 Skip），而每轮运行的完整历史已经落在任务会话里，任务行上的 `last_*` 足以回答"上次发生了什么"。代价明确：看不到"过去 N 次触发的清单"；如果将来需要，加一张 occurrence 表即可，不改变现有语义。
 - 崩溃恢复：抢占后、发起 Run 之前进程退出，会在任务上留下 `starting`；启动时由恢复逻辑改写为 `interrupted`（对齐现有 `interrupt_incomplete_runs` 的做法），而不是永远停在"正在启动"。

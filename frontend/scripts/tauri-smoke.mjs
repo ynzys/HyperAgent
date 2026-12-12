@@ -183,8 +183,8 @@ try {
   };
   const buildCommand = process.platform === "win32" ? process.env.ComSpec || "cmd.exe" : "npm";
   const buildArgs = process.platform === "win32"
-    ? ["/d", "/s", "/c", "npm.cmd run tauri -- build --debug --no-bundle"]
-    : ["run", "tauri", "--", "build", "--debug", "--no-bundle"];
+    ? ["/d", "/s", "/c", "npm.cmd run tauri -- build --debug --no-bundle --config src-tauri/tauri.dev.conf.json"]
+    : ["run", "tauri", "--", "build", "--debug", "--no-bundle", "--config", "src-tauri/tauri.dev.conf.json"];
   const build = start(buildCommand, buildArgs, {
     cwd: frontendDir,
     env: smokeEnv,

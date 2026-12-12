@@ -3,13 +3,17 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
     time::Instant,
 };
 
-use serde::Serialize;
 use serde::Deserialize;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
+#[cfg(desktop)]
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+#[cfg(desktop)]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     webview::PageLoadEvent, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, State,
     WebviewBuilder, WebviewUrl,
@@ -26,6 +30,191 @@ use product::{env_name, home_data_dir, product};
 const PREVIEW_WEBVIEW_PREFIX: &str = "preview-";
 const MAX_PREVIEW_WEBVIEWS: usize = 16;
 const PARKED_PREVIEW_COORDINATE: f64 = -10_000.0;
+static IS_QUITTING: AtomicBool = AtomicBool::new(false);
+
+fn request_app_exit(app: &AppHandle) {
+    IS_QUITTING.store(true, Ordering::SeqCst);
+    stop_runtime_sidecar(app);
+    app.cleanup_before_exit();
+    std::process::exit(0);
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum CloseBehavior {
+    Ask,
+    MinimizeToTray,
+    Quit,
+}
+
+impl Default for CloseBehavior {
+    fn default() -> Self {
+        Self::Ask
+    }
+}
+
+fn desktop_preferences_path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|directory| directory.join("desktop-preferences.json"))
+        .map_err(|error| error.to_string())
+}
+
+fn read_close_behavior(app: &AppHandle) -> CloseBehavior {
+    desktop_preferences_path(app)
+        .ok()
+        .and_then(|path| fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice::<CloseBehavior>(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn write_close_behavior(app: &AppHandle, behavior: CloseBehavior) -> Result<(), String> {
+    let path = desktop_preferences_path(app)?;
+    if let Some(directory) = path.parent() {
+        fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    }
+    let bytes = serde_json::to_vec(&behavior).map_err(|error| error.to_string())?;
+    fs::write(path, bytes).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn get_close_behavior(app: AppHandle) -> CloseBehavior {
+    read_close_behavior(&app)
+}
+
+#[tauri::command]
+fn set_close_behavior(app: AppHandle, behavior: CloseBehavior) -> Result<(), String> {
+    write_close_behavior(&app, behavior)?;
+    #[cfg(desktop)]
+    update_close_behavior_menu(&app, behavior);
+    Ok(())
+}
+
+#[tauri::command]
+fn is_tray_supported() -> bool {
+    cfg!(any(target_os = "windows", target_os = "macos"))
+}
+
+#[cfg(desktop)]
+struct CloseBehaviorMenuItems {
+    ask: CheckMenuItem<tauri::Wry>,
+    minimize: CheckMenuItem<tauri::Wry>,
+    quit: CheckMenuItem<tauri::Wry>,
+}
+
+#[cfg(desktop)]
+fn update_close_behavior_menu(app: &AppHandle, behavior: CloseBehavior) {
+    if let Some(items) = app.try_state::<CloseBehaviorMenuItems>() {
+        let _ = items.ask.set_checked(behavior == CloseBehavior::Ask);
+        let _ = items
+            .minimize
+            .set_checked(behavior == CloseBehavior::MinimizeToTray);
+        let _ = items.quit.set_checked(behavior == CloseBehavior::Quit);
+    }
+}
+
+#[cfg(desktop)]
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+#[cfg(desktop)]
+fn build_system_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
+    let close_behavior = read_close_behavior(&app.handle());
+    let ask = CheckMenuItem::with_id(
+        app,
+        "close_ask",
+        "每次询问",
+        true,
+        close_behavior == CloseBehavior::Ask,
+        None::<&str>,
+    )?;
+    let minimize = CheckMenuItem::with_id(
+        app,
+        "close_minimize",
+        "最小化到托盘",
+        true,
+        close_behavior == CloseBehavior::MinimizeToTray,
+        None::<&str>,
+    )?;
+    let quit_on_close = CheckMenuItem::with_id(
+        app,
+        "close_quit",
+        "退出应用",
+        true,
+        close_behavior == CloseBehavior::Quit,
+        None::<&str>,
+    )?;
+    let close_behavior_menu = Submenu::with_id_and_items(
+        app,
+        "close_behavior",
+        "关闭窗口时",
+        true,
+        &[&ask, &minimize, &quit_on_close],
+    )?;
+    let quit = MenuItem::with_id(app, "quit", "退出 HyperAgent", true, None::<&str>)?;
+    let first_separator = PredefinedMenuItem::separator(app)?;
+    let second_separator = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &show,
+            &first_separator,
+            &close_behavior_menu,
+            &second_separator,
+            &quit,
+        ],
+    )?;
+    let _ = app.manage(CloseBehaviorMenuItems {
+        ask: ask.clone(),
+        minimize: minimize.clone(),
+        quit: quit_on_close.clone(),
+    });
+
+    let update_close_behavior = move |app: &AppHandle, behavior| {
+        let saved = write_close_behavior(app, behavior).is_ok();
+        update_close_behavior_menu(
+            app,
+            if saved { behavior } else { read_close_behavior(app) },
+        );
+        if saved {
+            let _ = app.emit("desktop-close-behavior-changed", behavior);
+        }
+    };
+
+    TrayIconBuilder::new()
+        .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?)
+        .tooltip("HyperAgent")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                show_main_window(tray.app_handle());
+            }
+        })
+        .on_menu_event(move |app, event| match event.id().as_ref() {
+            "show" => show_main_window(app),
+            "close_ask" => update_close_behavior(app, CloseBehavior::Ask),
+            "close_minimize" => update_close_behavior(app, CloseBehavior::MinimizeToTray),
+            "close_quit" => update_close_behavior(app, CloseBehavior::Quit),
+            "quit" => request_app_exit(app),
+            _ => {}
+        })
+        .build(app)?;
+    Ok(())
+}
 
 #[cfg(target_os = "windows")]
 fn configure_webview2_loopback_resolution() {
@@ -950,8 +1139,33 @@ pub fn run() {
             install_downloaded,
             export_json_file,
             save_preview_file,
+            get_close_behavior,
+            set_close_behavior,
+            is_tray_supported,
         ])
+        .on_window_event(|window, event| {
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if IS_QUITTING.load(Ordering::SeqCst) {
+                    return;
+                }
+                match read_close_behavior(window.app_handle()) {
+                    CloseBehavior::Ask => {
+                        api.prevent_close();
+                        let _ = window.emit("desktop-close-requested", ());
+                    }
+                    CloseBehavior::MinimizeToTray => {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                    CloseBehavior::Quit => request_app_exit(window.app_handle()),
+                }
+            }
+        })
         .setup(|app| {
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            build_system_tray(app)?;
+
             #[cfg(not(debug_assertions))]
             {
                 let data_root = runtime_data_root()?;

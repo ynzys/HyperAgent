@@ -1,4 +1,6 @@
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Bot, Check, ChevronDown, ChevronRight, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, Info, KeyRound, ListCollapse, LockKeyhole, LogOut, MessageSquare, Mic, Monitor, Moon, Palette, Plus, Rows3, ScanText, Settings2, ShieldCheck, Sun, TicketCheck, Trash2, Undo2, Zap, Download, Video, UserRound, WalletCards, Image } from "lucide-react";
 import { ADMIN_ACTION_FEEDBACK_EVENT, api, DEFAULT_MODEL_PARAMETER_CONFIG, type AdminActionFeedbackKind, type ModelConfigurationTemplateRecord, ModelCatalog, ModelParameterConfig, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider, WebAccount, WebPublicationSettings, PublisherServiceStatus } from "./api";
 import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
@@ -287,6 +289,10 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [applicationSettingsLoading, setApplicationSettingsLoading] = useState(false);
   const [applicationSettingsSaving, setApplicationSettingsSaving] = useState(false);
   const [applicationSettingsError, setApplicationSettingsError] = useState<string | null>(null);
+  const [desktopCloseBehavior, setDesktopCloseBehavior] = useState<"ask" | "minimize_to_tray" | "quit">("ask");
+  const [desktopTraySupported, setDesktopTraySupported] = useState(false);
+  const [desktopCloseBehaviorSaving, setDesktopCloseBehaviorSaving] = useState(false);
+  const [desktopCloseBehaviorError, setDesktopCloseBehaviorError] = useState<string | null>(null);
   const [webSearchMaxCalls, setWebSearchMaxCalls] = useState("8");
   const [webSettingsLoading, setWebSettingsLoading] = useState(false);
   const [webSettingsSaving, setWebSettingsSaving] = useState(false);
@@ -336,6 +342,34 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const modelCatalogDraftNeedsSaveRef = useRef(false);
   const protocolRequestGeneration = useRef(0);
   const protocolSaveGeneration = useRef(0);
+
+  useEffect(() => {
+    if (section !== "appearance" || IS_WEB_MODE || !isTauri() || !("__TAURI_INTERNALS__" in window)) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void invoke<boolean>("is_tray_supported").then(async (supported) => {
+      if (disposed) return;
+      setDesktopTraySupported(supported);
+      if (supported) setDesktopCloseBehavior(await invoke<"ask" | "minimize_to_tray" | "quit">("get_close_behavior"));
+    }).catch((reason) => setDesktopCloseBehaviorError((reason as Error).message));
+    void listen<"ask" | "minimize_to_tray" | "quit">("desktop-close-behavior-changed", (event) => {
+      setDesktopCloseBehavior(event.payload);
+    }).then((stopListening) => { if (disposed) stopListening(); else unlisten = stopListening; });
+    return () => { disposed = true; unlisten?.(); };
+  }, [section]);
+
+  async function updateDesktopCloseBehavior(behavior: "ask" | "minimize_to_tray" | "quit") {
+    setDesktopCloseBehaviorSaving(true);
+    setDesktopCloseBehaviorError(null);
+    try {
+      await invoke("set_close_behavior", { behavior });
+      setDesktopCloseBehavior(behavior);
+    } catch (reason) {
+      setDesktopCloseBehaviorError((reason as Error).message);
+    } finally {
+      setDesktopCloseBehaviorSaving(false);
+    }
+  }
 
   useLayoutEffect(() => {
     setDetectingProtocol(false);
@@ -1799,6 +1833,16 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           <button type="button" className={chatDensity === "standard" ? "selected" : ""} onClick={() => onChatDensityChange("standard")} role="radio" aria-checked={chatDensity === "standard"}><Rows3 size={18} /><span>{t("settings.chatDensityStandard")}<small>{t("settings.chatDensityStandardHint")}</small></span></button>
           <button type="button" className={chatDensity === "compact" ? "selected" : ""} onClick={() => onChatDensityChange("compact")} role="radio" aria-checked={chatDensity === "compact"}><ListCollapse size={18} /><span>{t("settings.chatDensityCompact")}<small>{t("settings.chatDensityCompactHint")}</small></span></button>
         </div></section>
+        {!IS_WEB_MODE && isTauri() && desktopTraySupported && <section className="appearance-section" aria-labelledby="close-behavior-heading">
+          <h2 id="close-behavior-heading">{t("settings.closeBehaviorTitle")}</h2>
+          <p className="web-settings-section-description">{t("settings.closeBehaviorDescription")}</p>
+          <select className="settings-select" aria-label={t("settings.closeBehaviorTitle")} value={desktopCloseBehavior} disabled={desktopCloseBehaviorSaving} onChange={(event) => void updateDesktopCloseBehavior(event.target.value as "ask" | "minimize_to_tray" | "quit")}>
+            <option value="ask">{t("settings.closeBehaviorAsk")}</option>
+            <option value="minimize_to_tray">{t("settings.closeBehaviorMinimize")}</option>
+            <option value="quit">{t("settings.closeBehaviorQuit")}</option>
+          </select>
+          {desktopCloseBehaviorError && <div className="form-error" role="alert">{desktopCloseBehaviorError}</div>}
+        </section>}
         <section className="appearance-section accent-section" aria-labelledby="accent-heading">
           <h2 id="accent-heading">{t("settings.accentColor")}</h2>
           <div className="accent-swatches" role="radiogroup" aria-label={t("settings.accentColor")}>

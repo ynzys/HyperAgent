@@ -52,6 +52,15 @@
 }
 
 .conversation-status.awaiting-approval { color: var(--context-warning); }
+.conversation-status.failed { color: var(--danger-accent); }
+
+.conversation-unread-completion {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-pill);
+  background: var(--brand-mark-gradient);
+}
 
 .conversation-im-status {
   flex: 0 1 auto;

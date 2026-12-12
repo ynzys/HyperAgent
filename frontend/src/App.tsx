@@ -1,6 +1,8 @@
 import { WebPasswordRecovery } from "./WebPasswordRecovery";
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type AgentMode, type ApprovalDecision, type Conversation, type Detail, type ImBinding, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type ProjectPermissionPreset, type ReasoningLevelOption, type ReasoningProtocol, type RuntimeRunEvent, type Schedule, type VisionInputState, type WebAccount } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import { CreateProjectDialog } from "./CreateProjectDialog";
@@ -28,6 +30,7 @@ import { viteEnvName, IS_WEB_MODE, LAYOUT_STORAGE_KEY, LEGACY_LAYOUT_STORAGE_KEY
 import { writeWebCapabilityDefaults } from "./web-defaults";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { LatestOrderWriteQueue } from "./order-write-queue";
+import { addUnreadRunReminder, clearConversationRunReminders, latestRunReminderByConversation, readUnreadRunReminders, RUN_REMINDERS_STORAGE_KEY, taskbarReminderLabel, unreadRunCountsByConversation, type RunReminderStatus, type UnreadRunReminder } from "./run-reminders";
 import { activeRun, activeRunId, mergePendingConversationResults, useRunLifecycle, type PendingConversationResult } from "./useRunLifecycle";
 import { useManualCompaction } from "./useManualCompaction";
 import { useI18n } from "./i18n";
@@ -166,7 +169,40 @@ export function App() {
 
 function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccount | null; onWebAccountChange?: (account: WebAccount | null) => void } = {}) {
   const { t } = useI18n();
+  const [closeChoiceOpen, setCloseChoiceOpen] = useState(false);
+  const [closeChoiceSaving, setCloseChoiceSaving] = useState(false);
+  const [closeChoiceError, setCloseChoiceError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isTauri() || IS_WEB_MODE || !("__TAURI_INTERNALS__" in window)) return;
+    let unlisten: (() => void) | undefined;
+    void listen("desktop-close-requested", () => {
+      setCloseChoiceError(null);
+      setCloseChoiceSaving(false);
+      setCloseChoiceOpen(true);
+    }).then((stopListening) => { if (unmounted) stopListening(); else unlisten = stopListening; });
+    let unmounted = false;
+    return () => { unmounted = true; unlisten?.(); };
+  }, []);
+
+  async function chooseCloseBehavior(behavior: "minimize_to_tray" | "quit") {
+    setCloseChoiceSaving(true);
+    setCloseChoiceError(null);
+    try {
+      await invoke("set_close_behavior", { behavior });
+      setCloseChoiceSaving(false);
+      setCloseChoiceOpen(false);
+      if (behavior === "minimize_to_tray") await getCurrentWindow().hide();
+      else await getCurrentWindow().close();
+    } catch (reason) {
+      setCloseChoiceError((reason as Error).message);
+      setCloseChoiceSaving(false);
+    }
+  }
   const [state, dispatch] = useReducer(appReducer, null, createInitialState);
+  const [unreadRunReminders, setUnreadRunReminders] = useState<UnreadRunReminder[]>(() => (
+    IS_WEB_MODE ? [] : readUnreadRunReminders(window.localStorage)
+  ));
   const [workspaceInitialized, setWorkspaceInitialized] = useState(!IS_WEB_MODE);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(IS_WEB_MODE ? "account" : "models");
   const [systemTheme, setSystemTheme] = useState<"dark" | "light">(() => typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
@@ -181,6 +217,145 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const [createProjectDialogOpen, setCreateProjectDialogOpen] = useState(false);
   const [creatingProject, setCreatingProject] = useState(false);
   const [projectNavigationPending, setProjectNavigationPending] = useState(false);
+  const focusReadTimerRef = useRef<number | null>(null);
+  const selectedConversationViewRef = useRef<{ conversationId: string | null; settingsOpen: boolean }>({ conversationId: null, settingsOpen: false });
+  selectedConversationViewRef.current = {
+    conversationId: state.conversation?.conversation.id === state.selectedConversationId ? state.selectedConversationId : null,
+    settingsOpen: state.showSettings,
+  };
+  const unreadRunCounts = useMemo(() => unreadRunCountsByConversation(unreadRunReminders), [unreadRunReminders]);
+  const unreadRunStatuses = useMemo(() => latestRunReminderByConversation(unreadRunReminders), [unreadRunReminders]);
+  const unreadRunCount = unreadRunReminders.length;
+
+  useEffect(() => {
+    if (IS_WEB_MODE) return;
+    try {
+      window.localStorage.setItem(RUN_REMINDERS_STORAGE_KEY, JSON.stringify(unreadRunReminders));
+    } catch {
+      // The in-memory reminder still works when local storage is unavailable.
+    }
+  }, [unreadRunReminders]);
+
+  useEffect(() => {
+    if (IS_WEB_MODE || !isTauri() || !("__TAURI_INTERNALS__" in window)) return;
+    const windowHandle = getCurrentWindow();
+    if (navigator.platform.toLowerCase().includes("mac")) {
+      let current = true;
+      const label = taskbarReminderLabel(unreadRunCount);
+      void (async () => {
+        if (label === "…") {
+          await windowHandle.setBadgeCount(undefined).catch(() => undefined);
+          if (current) await windowHandle.setBadgeLabel(label).catch(() => undefined);
+        } else {
+          await windowHandle.setBadgeLabel(undefined).catch(() => undefined);
+          if (current) await windowHandle.setBadgeCount(label ? Number(label) : undefined).catch(() => undefined);
+        }
+      })();
+      return () => { current = false; };
+    }
+    if (!navigator.platform.toLowerCase().includes("win")) return;
+    if (unreadRunCount === 0) {
+      void windowHandle.setOverlayIcon(undefined).catch(() => undefined);
+      return;
+    }
+
+    let disposed = false;
+    const canvas = document.createElement("canvas");
+    canvas.width = 32;
+    canvas.height = 32;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.beginPath();
+    context.arc(16, 16, 15, 0, Math.PI * 2);
+    context.fillStyle = "#c43d32";
+    context.fill();
+    context.lineWidth = 2;
+    context.strokeStyle = "#ffffff";
+    context.stroke();
+    const label = taskbarReminderLabel(unreadRunCount);
+    if (!label) return;
+    context.fillStyle = "#ffffff";
+    context.font = `700 ${label === "…" ? 18 : label.length > 1 ? 13 : 18}px Arial, sans-serif`;
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(label, 16, 17);
+    void new Promise<Uint8Array | undefined>((resolve) => {
+      canvas.toBlob((blob) => {
+        if (!blob) return resolve(undefined);
+        void blob.arrayBuffer().then((buffer) => resolve(new Uint8Array(buffer)));
+      }, "image/png");
+    }).then((icon) => {
+      if (!disposed && icon) return windowHandle.setOverlayIcon(icon);
+      return undefined;
+    }).catch((error) => console.error("Unable to update the Windows taskbar reminder icon", error));
+    return () => { disposed = true; };
+  }, [unreadRunCount]);
+
+  const markConversationRunRemindersRead = useCallback((conversationId: string) => {
+    setUnreadRunReminders((current) => clearConversationRunReminders(current, conversationId));
+  }, []);
+
+  useEffect(() => {
+    const visibleConversation = selectedConversationViewRef.current;
+    if (!visibleConversation.settingsOpen
+      && visibleConversation.conversationId
+      && document.visibilityState === "visible"
+      && document.hasFocus()) {
+      markConversationRunRemindersRead(visibleConversation.conversationId);
+    }
+  }, [state.selectedConversationId, state.conversation?.conversation.id, state.showSettings, markConversationRunRemindersRead]);
+
+  useEffect(() => {
+    if (IS_WEB_MODE) return;
+    const deferVisibleConversationRead = () => {
+      if (focusReadTimerRef.current !== null) window.clearTimeout(focusReadTimerRef.current);
+      focusReadTimerRef.current = window.setTimeout(() => {
+        focusReadTimerRef.current = null;
+        const visibleConversation = selectedConversationViewRef.current;
+        if (document.visibilityState === "visible"
+          && document.hasFocus()
+          && !visibleConversation.settingsOpen
+          && visibleConversation.conversationId) {
+          markConversationRunRemindersRead(visibleConversation.conversationId);
+        }
+      }, 200);
+    };
+    const cancelDeferredRead = () => {
+      if (focusReadTimerRef.current === null) return;
+      window.clearTimeout(focusReadTimerRef.current);
+      focusReadTimerRef.current = null;
+    };
+    const markVisibleConversationRead = () => {
+      cancelDeferredRead();
+      deferVisibleConversationRead();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") deferVisibleConversationRead();
+      else cancelDeferredRead();
+    };
+    window.addEventListener("focus", markVisibleConversationRead);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      cancelDeferredRead();
+      window.removeEventListener("focus", markVisibleConversationRead);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [markConversationRunRemindersRead]);
+
+  const onRunFinished = useCallback((conversationId: string, runId: string, status: string) => {
+    if (status !== "succeeded" && status !== "failed" && status !== "interrupted") return;
+    const currentView = selectedConversationViewRef.current;
+    const isForeground = currentView.conversationId === conversationId
+      && !currentView.settingsOpen
+      && document.visibilityState === "visible"
+      && document.hasFocus();
+    if (isForeground) return;
+    setUnreadRunReminders((current) => addUnreadRunReminder(current, {
+      conversationId,
+      runId,
+      status: status as RunReminderStatus,
+    }));
+  }, []);
   const projectNavigationRequestRef = useRef(0);
   const [conversationTransition, setConversationTransition] = useState<{
     project: Project | null;
@@ -1146,6 +1321,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     dispatch({ type: "SET", key: "conversationActionId", value: target.id });
     try {
       await api.deleteConversation(target.id);
+      markConversationRunRemindersRead(target.id);
       if (selectedConversationIdRef.current === target.id) {
         selectedConversationIdRef.current = null;
         selectionRequestIdRef.current++;
@@ -1192,6 +1368,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     isArchivedConversation: Boolean(isArchivedConversation),
     selectedConversationActiveRunId,
     isCancellingSelectedRun,
+    onRunFinished,
   });
 
   async function sendComposerMessage(
@@ -1206,6 +1383,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     permissionPreset?: ProjectPermissionPreset,
   ) {
     if (state.conversation) {
+      markConversationRunRemindersRead(state.conversation.conversation.id);
       await send(content, capabilityRefs, attachments, agentMode, explicitAgent, reasoningLevel, useModelDefault);
       return;
     }
@@ -1506,6 +1684,17 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   }
 
   return <>
+    {closeChoiceOpen && <div className="shell desktop-close-choice-backdrop" data-theme={resolvedTheme} data-accent={state.accent} role="presentation">
+      <section className="desktop-close-choice" role="dialog" aria-modal="true" aria-labelledby="desktop-close-choice-title">
+        <h2 id="desktop-close-choice-title">{t("settings.closeBehaviorPromptTitle")}</h2>
+        <p>{t("settings.closeBehaviorPromptDescription")}</p>
+        {closeChoiceError && <div className="form-error" role="alert">{closeChoiceError}</div>}
+        <div className="desktop-close-choice-actions">
+          <button type="button" className="secondary" disabled={closeChoiceSaving} onClick={() => void chooseCloseBehavior("minimize_to_tray")}>{t("settings.closeBehaviorMinimizeRemember")}</button>
+          <button type="button" className="primary" disabled={closeChoiceSaving} onClick={() => void chooseCloseBehavior("quit")}>{t("settings.closeBehaviorQuitRemember")}</button>
+        </div>
+      </section>
+    </div>}
     {((IS_WEB_MODE && !workspaceInitialized) || (isTauri() && !startupComplete)) && <div className={`runtime-startup shell${IS_WEB_MODE ? " workspace-restoring" : ""}`} data-theme={resolvedTheme} data-accent={state.accent} role={startupError ? "alert" : "status"} aria-live="polite" aria-busy={!startupError}><div className={`runtime-startup-card${startupError ? " runtime-startup-error" : ""}`}>{!startupError && <><span className="runtime-startup-spinner" aria-hidden="true" /><strong>{t(IS_WEB_MODE ? "chat.restoringWorkspace" : "chat.startingRuntime")}</strong><div className="runtime-startup-progress" aria-hidden="true"><span /></div></>}{startupError && <><strong>{t("chat.localRuntimeUnavailable", { message: startupError })}</strong><button type="button" className="primary" onClick={() => void bootstrap()}>{t("mobile.retryConnection")}</button></>}</div></div>}
     <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings || (isTauri() && !startupComplete) ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} data-accent={state.accent} hidden={state.showSettings || (isTauri() && !startupComplete)} aria-hidden={state.showSettings || (IS_WEB_MODE && !workspaceInitialized) || (isTauri() && !startupComplete) || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
@@ -1521,6 +1710,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         loadingConversationProjectIds={state.loadingConversationProjectIds}
         selectedConversationId={state.selectedConversationId}
         runningConversationIds={state.runningConversationIds}
+        unreadRunCounts={unreadRunCounts}
+        unreadRunStatuses={unreadRunStatuses}
         schedulesByConversation={schedulesByConversation}
         busyScheduleIds={scheduleIndex.busyIds}
         imBindingsByConversation={imBindingsByConversation}

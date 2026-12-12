@@ -179,6 +179,7 @@ type RunLifecycleOptions = {
   isCancellingSelectedRun: boolean;
   sendMessage?: typeof api.send;
   sessionKey?: string | null;
+  onRunFinished?: (conversationId: string, runId: string, status: string) => void;
 };
 
 export function useRunLifecycle({
@@ -194,6 +195,7 @@ export function useRunLifecycle({
   isCancellingSelectedRun,
   sendMessage = api.send,
   sessionKey,
+  onRunFinished,
 }: RunLifecycleOptions) {
   const { t } = useI18n();
   const connection = useChatConnectionStatus(state.selectedConversationId, Boolean(
@@ -345,6 +347,7 @@ export function useRunLifecycle({
     let finished = false;
     let terminalEventReceived = false;
     let terminalRunStatus: string | undefined;
+    let runFinishedReported = false;
     let rewatched = false;
     let assistantText = "";
     const finishRun = async (snapshot?: Detail) => {
@@ -352,6 +355,10 @@ export function useRunLifecycle({
       const connectionVersion = connection.version();
       finished = true;
       if (terminalEventReceived) dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: false, runId });
+      if (terminalRunStatus) {
+        onRunFinished?.(conversationId, runId, terminalRunStatus);
+        runFinishedReported = true;
+      }
       const pollTimer = activeWebPollTimersRef.current.get(runId);
       if (pollTimer !== undefined) window.clearTimeout(pollTimer);
       activeWebPollTimersRef.current.delete(runId);
@@ -371,6 +378,8 @@ export function useRunLifecycle({
           throw error;
         });
         if (!isCurrent()) return;
+        const finishedStatus = terminalRunStatus || refreshed.runs.find((run) => run.id === runId)?.status;
+        if (finishedStatus && !runFinishedReported) onRunFinished?.(conversationId, runId, finishedStatus);
         if (selectedConversationIdRef.current === conversationId) {
           dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {
             if (current.conversation.id !== conversationId) return current;

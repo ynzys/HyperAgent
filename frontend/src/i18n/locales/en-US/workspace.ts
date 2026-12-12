@@ -55,6 +55,8 @@ export const workspace = {
   "workspace.chatName": "Chat name",
   "workspace.running": "Running",
   "workspace.awaitingToolApproval": "Awaiting tool approval",
+  "workspace.justCompleted": "Completed · {count}",
+  "workspace.runFailed": "Failed · {count}",
   "workspace.chatUpdatedAt": "{name}, updated {time}",
   "workspace.chatActionsFor": "Chat actions for {name}",
   "workspace.blockedChatAction": "Cancel the active Run before archiving or deleting this chat.",

@@ -22,6 +22,7 @@
   --toggle-height: 16px;
   --toggle-thumb-size: 12px;
   --toggle-inset: 1px;
+  --brand-mark-gradient: linear-gradient(135deg, #2a9eee 0%, #2dc4c8 48%, #8bdc9a 100%);
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -422,6 +423,42 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   border-color: var(--accent-hover);
   background: var(--accent-hover);
 }
+
+.desktop-close-choice-backdrop {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 24px;
+  background: rgb(0 0 0 / 45%);
+}
+
+.desktop-close-choice {
+  width: min(100%, 440px);
+  padding: 24px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+  color: var(--text-strong);
+  box-shadow: 0 16px 48px var(--shadow);
+}
+
+.desktop-close-choice h2 { margin: 0; font-size: var(--font-size-section-title); }
+.desktop-close-choice p { margin: 8px 0 20px; color: var(--text-secondary); font-size: var(--font-size-body); }
+.desktop-close-choice-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.desktop-close-choice-actions button { width: 100%; min-height: var(--control-height); padding: 6px 10px; }
+.desktop-close-choice-actions .secondary {
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+  color: var(--text-control);
+  font-size: var(--font-size-control);
+}
+.desktop-close-choice-actions .secondary:hover:not(:disabled) { border-color: var(--border-hover); background: var(--surface-hover); }
+.desktop-close-choice-actions button:focus-visible { outline: 2px solid var(--accent-muted); outline-offset: 2px; }
+.desktop-close-choice-actions button:disabled { cursor: not-allowed; opacity: .5; }
 
 .start-copy {
   max-width: 610px;

@@ -55,6 +55,8 @@ export const workspace = {
   "workspace.chatName": "聊天名称",
   "workspace.running": "运行中",
   "workspace.awaitingToolApproval": "等待工具批准",
+  "workspace.justCompleted": "刚完成 · {count}",
+  "workspace.runFailed": "运行失败 · {count}",
   "workspace.chatUpdatedAt": "{name}，更新于{time}",
   "workspace.chatActionsFor": "{name}的聊天操作",
   "workspace.blockedChatAction": "请先取消正在运行的任务，然后再归档或删除此聊天。",

@@ -5,6 +5,7 @@ import { App, mergePendingConversationResults } from "../App";
 import { ACCENT_STORAGE_KEY, LAYOUT_STORAGE_KEY, THEME_STORAGE_KEY } from "../product";
 import { api, ApiError, type Conversation, type Detail, type ImStatusEvent, type Project, type McpServerDescriptor, type RuntimeRunEvent, type Schedule, type SendResult } from "../api";
 import { createInitialState } from "../app-state";
+import { RUN_REMINDERS_STORAGE_KEY, type UnreadRunReminder } from "../run-reminders";
 
 const nativeRuntime = vi.hoisted(() => ({ enabled: false }));
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
@@ -201,6 +202,40 @@ describe("App transcript scrolling", () => {
     expect(await screen.findByText("Next response")).toBeInTheDocument();
     expect(screen.queryByText("Existing response")).not.toBeInTheDocument();
     expect(document.querySelector(".conversation-content")).not.toHaveAttribute("inert");
+  });
+
+  it("keeps another conversation's unread completion dot when one chat is opened and the list refreshes", async () => {
+    const firstUnread: Conversation = { ...conversation, id: "conversation-unread-1", title: "First unread" };
+    const reminders: UnreadRunReminder[] = [
+      { conversationId: conversation.id, runId: "run-current-unread", status: "succeeded" },
+      { conversationId: firstUnread.id, runId: "run-unread-1", status: "succeeded" },
+    ];
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    window.localStorage.setItem(RUN_REMINDERS_STORAGE_KEY, JSON.stringify(reminders));
+    window.localStorage.setItem("hyperagent.lastConversation.v1:desktop", JSON.stringify({ projectId: project.id, conversationId: conversation.id }));
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation, firstUnread]);
+    vi.spyOn(api, "conversation").mockImplementation(async (conversationId) => ({
+      ...detail,
+      conversation: [conversation, firstUnread].find((item) => item.id === conversationId) || conversation,
+    }));
+
+    render(<App />);
+
+    const firstRow = await screen.findByRole("button", { name: /First unread.*Completed · 1/ });
+    expect(screen.getByRole("button", { name: /Existing chat.*Completed · 1/ })).toBeInTheDocument();
+    vi.mocked(document.hasFocus).mockReturnValue(true);
+    fireEvent.focus(window);
+    fireEvent.click(firstRow);
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: /First unread.*Completed · 1/ })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: /Existing chat.*Completed · 1/ })).toBeInTheDocument();
+    const refreshCount = vi.mocked(api.conversations).mock.calls.length;
+    fireEvent.click(screen.getByRole("switch", { name: "Conversation state" }));
+    await waitFor(() => expect(api.conversations).toHaveBeenCalledTimes(refreshCount + 1));
+    fireEvent.click(screen.getByRole("switch", { name: "Conversation state" }));
+    expect(await screen.findByRole("button", { name: /Existing chat.*Completed · 1/ })).toBeInTheDocument();
   });
 
   it("keeps the previous project transcript visible until a cross-project chat is ready", async () => {

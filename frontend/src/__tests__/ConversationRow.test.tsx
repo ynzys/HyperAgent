@@ -112,6 +112,25 @@ describe("ConversationRow saved title", () => {
   });
 });
 
+describe("ConversationRow unread run reminder", () => {
+  it("shows a brand-colored completion dot and keeps the count available to the user", () => {
+    renderRow({ unreadRunCount: 2, unreadRunStatus: "succeeded" });
+
+    const row = screen.getByRole("button", { name: /Completed · 2/ });
+    expect(row.querySelector(".conversation-unread-completion")).toBeInTheDocument();
+    expect(row.querySelector(".conversation-unread-completion")).toHaveAttribute("title", "Completed · 2");
+  });
+
+  it("shows failed runs distinctly and keeps an active state in front", () => {
+    const { rerender, props } = renderRow({ unreadRunCount: 1, unreadRunStatus: "failed" });
+    expect(screen.getByText("Failed · 1")).toHaveClass("failed");
+
+    rerender(<I18nProvider><ConversationRow {...props} runActive unreadRunCount={1} unreadRunStatus="failed" /></I18nProvider>);
+    expect(screen.getByText("Running")).toBeInTheDocument();
+    expect(screen.queryByText("Failed · 1")).not.toBeInTheDocument();
+  });
+});
+
 describe("ConversationRow rename input", () => {
   it("focuses and selects the current conversation name", () => {
     renderRow({ renaming: true, renameValue: conversation.title });

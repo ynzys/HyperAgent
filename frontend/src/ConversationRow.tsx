@@ -13,6 +13,8 @@ export type ConversationRowProps = {
   selected: boolean;
   runActive: boolean;
   runStatus?: string | null;
+  unreadRunCount?: number;
+  unreadRunStatus?: "succeeded" | "failed" | "interrupted";
   schedule?: Schedule | null;
   imBindings?: ImBinding[];
   scheduleBusy?: boolean;
@@ -42,7 +44,7 @@ function conversationUpdatedAt(value: string) {
 }
 
 export function ConversationRow({
-  item, selected, runActive, runStatus, schedule = null, imBindings = [], scheduleBusy = false, onOpenSchedule, onManageImBindings, onAddSchedule, onToggleSchedule, menuOpen, renaming, renameValue, busy,
+  item, selected, runActive, runStatus, unreadRunCount = 0, unreadRunStatus, schedule = null, imBindings = [], scheduleBusy = false, onOpenSchedule, onManageImBindings, onAddSchedule, onToggleSchedule, menuOpen, renaming, renameValue, busy,
   onSelect, onToggleMenu, onOpenMenu, onBeginRename, onRename, onRenameValueChange,
   onCancelRename, onArchive, onRestore, onDelete, onPinToTop,
 }: ConversationRowProps) {
@@ -53,6 +55,9 @@ export function ConversationRow({
   const waitingForToolApproval = runStatus === "waiting_approval";
   const blockedActionMessage = t("workspace.blockedChatAction");
   const updatedAt = conversationUpdatedAt(item.updated_at);
+  const unreadRunLabel = unreadRunCount > 0 && unreadRunStatus
+    ? t(unreadRunStatus === "succeeded" ? "workspace.justCompleted" : "workspace.runFailed", { count: unreadRunCount })
+    : null;
   const markerState = schedule ? scheduleMarkerState(schedule) : null;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -92,6 +97,7 @@ export function ConversationRow({
     : null;
   const markerLabel = markerTitle && markerAction ? `${markerTitle} · ${markerAction}` : null;
   const chatLabel = t("workspace.chatUpdatedAt", { name: displayTitle, time: updatedAt });
+  const rowLabel = unreadRunLabel ? `${chatLabel} · ${unreadRunLabel}` : chatLabel;
   const imProviderLabel = (provider: ImBinding["endpoint"]["provider"]) => t(
     provider === "feishu" ? "chat.imProviderFeishu" : provider === "dingtalk" ? "chat.imProviderDingtalk" : "chat.imProviderWecom",
   );
@@ -112,10 +118,14 @@ export function ConversationRow({
               <button type="button" onClick={onCancelRename} disabled={busy}>{t("common.cancel")}</button>
             </div>
           </form>
-        : <button type="button" className="conversation-select" onClick={() => void onSelect(item.id)} title={chatLabel} aria-label={chatLabel}>
+        : <button type="button" className="conversation-select" onClick={() => void onSelect(item.id)} title={rowLabel} aria-label={rowLabel}>
             <span className="conversation-title">{displayTitle}</span>
             {!IS_WEB_MODE && imBindings.length > 0 && <span className="conversation-im-status" title={imBindingLabel} aria-label={imBindingLabel}><MessageCircle size={12} aria-hidden="true" /></span>}
-            {runIsActive && <span className={`conversation-status${waitingForToolApproval ? " awaiting-approval" : ""}`}>{waitingForToolApproval ? t("workspace.awaitingToolApproval") : t("workspace.running")}</span>}
+            {runIsActive
+              ? <span className={`conversation-status${waitingForToolApproval ? " awaiting-approval" : ""}`}>{waitingForToolApproval ? t("workspace.awaitingToolApproval") : t("workspace.running")}</span>
+              : unreadRunCount > 0 && unreadRunStatus && (unreadRunStatus === "succeeded"
+                ? <span className="conversation-unread-completion" aria-hidden="true" title={unreadRunLabel || undefined} />
+                : <span className="conversation-status unread-run-status failed" aria-hidden="true">{unreadRunLabel}</span>)}
           </button>}
       <div className="conversation-actions" data-action-menu="conversation">
         {schedule && onToggleSchedule && markerState && markerLabel && <button type="button" className={`conversation-schedule ${markerState}`} title={markerLabel} aria-label={markerLabel} aria-pressed={schedule.enabled} disabled={scheduleBusy || !schedule.chat_active} onClick={() => onToggleSchedule(item, schedule)}><Clock size={15} aria-hidden="true" /></button>}

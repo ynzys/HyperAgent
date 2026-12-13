@@ -114,7 +114,7 @@ def test_bundled_tool_receives_agent_and_project_roots(tmp_path: Path) -> None:
         source=(
             "import json, os, sys\n"
             "json.load(sys.stdin)\n"
-            f"print(json.dumps({{'agent_root': os.environ.get('{product.env_name('AGENT_ROOT')}'), "
+            f"print(json.dumps({{'cwd': os.getcwd(), 'agent_root': os.environ.get('{product.env_name('AGENT_ROOT')}'), "
             f"'project_root': os.environ.get('{product.env_name('PROJECT_ROOT')}')}}))\n"
         ),
     )
@@ -122,10 +122,7 @@ def test_bundled_tool_receives_agent_and_project_roots(tmp_path: Path) -> None:
     agent_root = tmp_path / "installed-agent"
     agent_root.mkdir()
     (agent_root / "frozen-marker.txt").write_text("frozen", encoding="utf-8")
-    from app.skills import _tree_fingerprint
-
-    agent_hash, _ = _tree_fingerprint(agent_root)
-    descriptor, _package_data = parse_tool_package(source, "project")
+    descriptor, package_data = parse_tool_package(source, "project")
     resources = [{
         "root": str(source),
         "content_hash": descriptor.content_hash,
@@ -133,15 +130,16 @@ def test_bundled_tool_receives_agent_and_project_roots(tmp_path: Path) -> None:
         "id": "echo-tools",
         "scope": "agent",
         "agent_root": str(agent_root),
-        "agent_package_hash": agent_hash,
         "tool_prefix": "agent_video_echo_tools",
+        "tools": package_data["tools"],
     }]
 
     bundle = ToolManager(tmp_path / "state").create_bundle(resources, project_root=project_root)
     result = json.loads(bundle.tools[0].invoke({"message": "hello"}))
 
     assert result["ok"] is True
-    assert Path(result["result"]["agent_root"]) != agent_root.resolve()
+    assert result["result"]["cwd"] == str(source.resolve())
+    assert Path(result["result"]["agent_root"]) == agent_root.resolve()
     assert (Path(result["result"]["agent_root"]) / "frozen-marker.txt").read_text(encoding="utf-8") == "frozen"
     assert result["result"]["project_root"] == str(project_root.resolve())
     bundle.close()
@@ -160,7 +158,7 @@ def test_tool_package_rejects_remote_schema_references_and_path_traversal(tmp_pa
         parse_tool_package(source, "project")
 
 
-def test_replacement_enables_new_content_and_invalidates_queued_resource_hash(tmp_path: Path) -> None:
+def test_run_bundle_uses_the_installed_package_after_an_update(tmp_path: Path) -> None:
     manager = ToolManager(tmp_path / "state")
     source = _package(tmp_path / "source")
     project = _project(tmp_path / "workspace")
@@ -168,17 +166,21 @@ def test_replacement_enables_new_content_and_invalidates_queued_resource_hash(tm
     snapshot = manager.resolve(["project/echo-tools"], project)
 
     replacement = _package(tmp_path / "replacement")
-    (replacement / "scripts" / "echo.py").write_text("print('{}')\n", encoding="utf-8")
+    (replacement / "scripts" / "echo.py").write_text(
+        "import json\nprint(json.dumps({'version': 2}))\n",
+        encoding="utf-8",
+    )
     manager.install_local("project", str(replacement), project=project, replace=True)
 
-    assert manager.catalog("project", project)[0].trusted
-    assert manager.catalog("project", project)[0].enabled
-    assert len(manager.resolve(["project/echo-tools"], project)) == 1
-    with pytest.raises(ValueError, match="changed after the Run was queued"):
-        manager.create_bundle(snapshot)
+    bundle = manager.create_bundle(snapshot)
+    assert json.loads(bundle.tools[0].invoke({"message": "from the current package"})) == {
+        "ok": True,
+        "result": {"version": 2},
+    }
+    bundle.close()
 
 
-def test_run_bundle_executes_a_private_snapshot_after_package_update(tmp_path: Path) -> None:
+def test_run_bundle_executes_from_the_installed_package_after_package_update(tmp_path: Path) -> None:
     manager = ToolManager(tmp_path / "state")
     source = _package(tmp_path / "source")
     project = _project(tmp_path / "workspace")
@@ -192,9 +194,9 @@ def test_run_bundle_executes_a_private_snapshot_after_package_update(tmp_path: P
     )
     manager.install_local("project", str(replacement), project=project, replace=True)
 
-    assert json.loads(bundle.tools[0].invoke({"message": "from the run snapshot"})) == {
+    assert json.loads(bundle.tools[0].invoke({"message": "from the installed package"})) == {
         "ok": True,
-        "result": {"message": "from the run snapshot"},
+        "result": {"version": 2},
     }
     bundle.close()
 

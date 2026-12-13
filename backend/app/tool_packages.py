@@ -432,156 +432,130 @@ class ToolManager:
 
         bindings = []
         seen: set[str] = set()
-        snapshots = tempfile.TemporaryDirectory(prefix=f"{PRODUCT_NAME.lower()}-tool-run-")
-        try:
-            snapshot_root = Path(snapshots.name)
-            agent_snapshots: dict[str, Path] = {}
-            for index, resource in enumerate(resources):
-                source_root = Path(str(resource.get("root", ""))).resolve()
-                if not source_root.is_dir():
-                    raise ValueError("Frozen Tool package is no longer available")
-                _assert_tree_is_safe(source_root)
-                scope = str(resource.get("scope", "project"))
-                parse_scope = scope if scope in {"global", "project"} else "project"
-                snapshot_parent = snapshot_root / str(index)
-                snapshot_parent.mkdir()
-                snapshot_path = snapshot_parent / str(resource.get("id", "tool"))
-                shutil.copytree(source_root, snapshot_path, symlinks=False)
-                content_hash, _ = _tree_fingerprint(snapshot_path)
-                if content_hash != resource.get("content_hash"):
-                    raise ValueError("Frozen Tool package changed after the Run was queued")
-                _descriptor, package = parse_tool_package(
-                    snapshot_path,
-                    parse_scope,
-                    require_directory_name_match=scope != "agent",
-                )
-                package_id = str(resource.get("id", ""))
-                frozen_agent_root: Path | None = None
-                source_agent_root = resource.get("agent_root")
-                if scope == "agent" and isinstance(source_agent_root, str) and source_agent_root:
-                    source_agent_path = Path(source_agent_root).resolve()
-                    agent_key = str(source_agent_path)
-                    frozen_agent_root = agent_snapshots.get(agent_key)
-                    if frozen_agent_root is None:
-                        _assert_tree_is_safe(source_agent_path)
-                        agent_snapshot_parent = snapshot_root / f"agent-{index}"
-                        shutil.copytree(source_agent_path, agent_snapshot_parent, symlinks=False)
-                        agent_hash, _ = _tree_fingerprint(agent_snapshot_parent)
-                        if agent_hash != resource.get("agent_package_hash"):
-                            raise ValueError("Agent package changed after the Run was queued")
-                        frozen_agent_root = agent_snapshot_parent
-                        agent_snapshots[agent_key] = frozen_agent_root
-                tool_prefix = str(resource.get("tool_prefix") or f"{scope}_{package_id}").replace("-", "_")
-                for definition in package["tools"]:
-                    name = str(definition["name"])
-                    tool_name = f"tool__{tool_prefix}__{name}"
-                    if tool_name in seen:
-                        raise ValueError(f"Duplicate local Tool name '{tool_name}'")
-                    seen.add(tool_name)
-                    handler = _safe_relative_file(snapshot_path, str(definition["handler"]), "Tool handler")
-                    schema = _validate_schema(definition["input_schema"])
-                    validator = Draft202012Validator(schema)
-                    timeout_seconds = int(definition.get("timeout_seconds", _MAX_TIMEOUT_SECONDS))
-                    handler_environment = {}
-                    if scope == "agent" and project_root is not None:
-                        handler_environment[env_name("PROJECT_ROOT")] = str(Path(project_root).resolve())
-                    if frozen_agent_root is not None:
-                        handler_environment[env_name("AGENT_ROOT")] = str(frozen_agent_root)
+        for resource in resources:
+            tool_root = Path(str(resource.get("root", ""))).resolve()
+            if not tool_root.is_dir():
+                raise ValueError("Frozen Tool package is no longer available")
+            definitions = resource.get("tools")
+            if not isinstance(definitions, list):
+                raise ValueError("Frozen Tool definitions are unavailable")
+            scope = str(resource.get("scope", "project"))
+            package_id = str(resource.get("id", ""))
+            agent_root: Path | None = None
+            source_agent_root = resource.get("agent_root")
+            if scope == "agent" and isinstance(source_agent_root, str) and source_agent_root:
+                source_agent_path = Path(source_agent_root).resolve()
+                if not source_agent_path.is_dir():
+                    raise ValueError("Installed Agent package is no longer available")
+                agent_root = source_agent_path
 
-                    def invoke(
-                        _handler=handler,
-                        _validator=validator,
-                        _tool_name=name,
-                        _root=snapshot_path,
-                        _timeout_seconds=timeout_seconds,
-                        _handler_environment=handler_environment,
-                        **arguments: Any,
-                    ) -> str:
-                        errors = sorted(_validator.iter_errors(arguments), key=lambda error: list(error.absolute_path))
-                        if errors:
-                            first = errors[0]
-                            location = ".".join(str(part) for part in first.absolute_path) or "arguments"
-                            return json.dumps({"ok": False, "error": {"code": "invalid_arguments", "message": f"{location}: {first.message}"}}, ensure_ascii=False)
-                        payload = json.dumps({"tool": _tool_name, "arguments": arguments}, ensure_ascii=False).encode("utf-8")
-                        if len(payload) > _MAX_INPUT_BYTES:
-                            return json.dumps({"ok": False, "error": {"code": "input_too_large", "message": "Tool input exceeds the 1 MiB limit."}})
-                        process = None
-                        try:
-                            with tempfile.TemporaryFile() as input_file, tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
-                                input_file.write(payload)
-                                input_file.seek(0)
-                                process = subprocess.Popen(
-                                    [sys.executable, str(_handler)],
-                                    cwd=str(_root),
-                                    stdin=input_file,
-                                    stdout=stdout_file,
-                                    stderr=stderr_file,
-                                    shell=False,
-                                    env={
-                                        **os.environ,
-                                        **_handler_environment,
-                                        "PYTHONUTF8": "1",
-                                        "PYTHONNOUSERSITE": "1",
-                                        "PYTHONDONTWRITEBYTECODE": "1",
-                                    },
-                                    creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)) if os.name == "nt" else 0,
-                                    start_new_session=os.name != "nt",
-                                )
-                                started = time.monotonic()
-                                while process.poll() is None:
-                                    if cancel_event is not None and cancel_event.is_set():
-                                        _terminate_process_tree(process)
-                                        return json.dumps({"ok": False, "error": {"code": "tool_cancelled", "message": "Tool call was cancelled."}})
-                                    if time.monotonic() - started >= _timeout_seconds:
-                                        _terminate_process_tree(process)
-                                        return json.dumps({"ok": False, "error": {"code": "tool_timeout", "message": f"Tool timed out after {_timeout_seconds} seconds."}})
-                                    if (
-                                        os.fstat(stdout_file.fileno()).st_size > _MAX_OUTPUT_BYTES
-                                        or os.fstat(stderr_file.fileno()).st_size > _MAX_OUTPUT_BYTES
-                                    ):
-                                        _terminate_process_tree(process)
-                                        return json.dumps({"ok": False, "error": {"code": "output_too_large", "message": "Tool output exceeds the 256 KiB limit."}})
-                                    time.sleep(0.025)
-                                stdout_size = os.fstat(stdout_file.fileno()).st_size
-                                stderr_size = os.fstat(stderr_file.fileno()).st_size
-                                if stdout_size > _MAX_OUTPUT_BYTES or stderr_size > _MAX_OUTPUT_BYTES:
+            tool_prefix = str(resource.get("tool_prefix") or f"{scope}_{package_id}").replace("-", "_")
+            for definition in definitions:
+                name = str(definition["name"])
+                tool_name = f"tool__{tool_prefix}__{name}"
+                if tool_name in seen:
+                    raise ValueError(f"Duplicate local Tool name '{tool_name}'")
+                seen.add(tool_name)
+                handler = _safe_relative_file(tool_root, str(definition["handler"]), "Tool handler")
+                schema = _validate_schema(definition["input_schema"])
+                validator = Draft202012Validator(schema)
+                timeout_seconds = int(definition.get("timeout_seconds", _MAX_TIMEOUT_SECONDS))
+                handler_environment = {}
+                if scope == "agent" and project_root is not None:
+                    handler_environment[env_name("PROJECT_ROOT")] = str(Path(project_root).resolve())
+                if agent_root is not None:
+                    handler_environment[env_name("AGENT_ROOT")] = str(agent_root)
+
+                def invoke(
+                    _handler=handler,
+                    _validator=validator,
+                    _tool_name=name,
+                    _root=tool_root,
+                    _timeout_seconds=timeout_seconds,
+                    _handler_environment=handler_environment,
+                    **arguments: Any,
+                ) -> str:
+                    errors = sorted(_validator.iter_errors(arguments), key=lambda error: list(error.absolute_path))
+                    if errors:
+                        first = errors[0]
+                        location = ".".join(str(part) for part in first.absolute_path) or "arguments"
+                        return json.dumps({"ok": False, "error": {"code": "invalid_arguments", "message": f"{location}: {first.message}"}}, ensure_ascii=False)
+                    payload = json.dumps({"tool": _tool_name, "arguments": arguments}, ensure_ascii=False).encode("utf-8")
+                    if len(payload) > _MAX_INPUT_BYTES:
+                        return json.dumps({"ok": False, "error": {"code": "input_too_large", "message": "Tool input exceeds the 1 MiB limit."}})
+                    process = None
+                    try:
+                        with tempfile.TemporaryFile() as input_file, tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+                            input_file.write(payload)
+                            input_file.seek(0)
+                            process = subprocess.Popen(
+                                [sys.executable, str(_handler)],
+                                cwd=str(_root),
+                                stdin=input_file,
+                                stdout=stdout_file,
+                                stderr=stderr_file,
+                                shell=False,
+                                env={
+                                    **os.environ,
+                                    **_handler_environment,
+                                    "PYTHONUTF8": "1",
+                                    "PYTHONNOUSERSITE": "1",
+                                    "PYTHONDONTWRITEBYTECODE": "1",
+                                },
+                                creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)) if os.name == "nt" else 0,
+                                start_new_session=os.name != "nt",
+                            )
+                            started = time.monotonic()
+                            while process.poll() is None:
+                                if cancel_event is not None and cancel_event.is_set():
+                                    _terminate_process_tree(process)
+                                    return json.dumps({"ok": False, "error": {"code": "tool_cancelled", "message": "Tool call was cancelled."}})
+                                if time.monotonic() - started >= _timeout_seconds:
+                                    _terminate_process_tree(process)
+                                    return json.dumps({"ok": False, "error": {"code": "tool_timeout", "message": f"Tool timed out after {_timeout_seconds} seconds."}})
+                                if (
+                                    os.fstat(stdout_file.fileno()).st_size > _MAX_OUTPUT_BYTES
+                                    or os.fstat(stderr_file.fileno()).st_size > _MAX_OUTPUT_BYTES
+                                ):
+                                    _terminate_process_tree(process)
                                     return json.dumps({"ok": False, "error": {"code": "output_too_large", "message": "Tool output exceeds the 256 KiB limit."}})
-                                stdout_file.seek(0)
-                                stdout = stdout_file.read(_MAX_OUTPUT_BYTES + 1)
-                                stderr_file.seek(0)
-                                stderr = stderr_file.read(2000)
-                            if process.returncode:
-                                message = stderr.decode("utf-8", "replace") or f"Tool exited with code {process.returncode}."
-                                return json.dumps({"ok": False, "error": {"code": "tool_failed", "message": message}}, ensure_ascii=False)
-                            try:
-                                decoded_stdout = stdout.decode("utf-8")
-                                _check_json_depth(decoded_stdout)
-                                result = json.loads(decoded_stdout)
-                            except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
-                                return json.dumps({"ok": False, "error": {"code": "invalid_tool_output", "message": "Tool handler must return one JSON value within the supported nesting depth."}})
-                            return json.dumps({"ok": True, "result": result}, ensure_ascii=False)
-                        except OSError as exc:
-                            return json.dumps({"ok": False, "error": {"code": "tool_unavailable", "message": str(exc)}})
-                        finally:
-                            if process is not None and process.poll() is None:
-                                _terminate_process_tree(process)
+                                time.sleep(0.025)
+                            stdout_size = os.fstat(stdout_file.fileno()).st_size
+                            stderr_size = os.fstat(stderr_file.fileno()).st_size
+                            if stdout_size > _MAX_OUTPUT_BYTES or stderr_size > _MAX_OUTPUT_BYTES:
+                                return json.dumps({"ok": False, "error": {"code": "output_too_large", "message": "Tool output exceeds the 256 KiB limit."}})
+                            stdout_file.seek(0)
+                            stdout = stdout_file.read(_MAX_OUTPUT_BYTES + 1)
+                            stderr = stderr_file.read(2000)
+                        if process.returncode:
+                            message = stderr.decode("utf-8", "replace") or f"Tool exited with code {process.returncode}."
+                            return json.dumps({"ok": False, "error": {"code": "tool_failed", "message": message}}, ensure_ascii=False)
+                        try:
+                            decoded_stdout = stdout.decode("utf-8")
+                            _check_json_depth(decoded_stdout)
+                            result = json.loads(decoded_stdout)
+                        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
+                            return json.dumps({"ok": False, "error": {"code": "invalid_tool_output", "message": "Tool handler must return one JSON value within the supported nesting depth."}})
+                        return json.dumps({"ok": True, "result": result}, ensure_ascii=False)
+                    except OSError as exc:
+                        return json.dumps({"ok": False, "error": {"code": "tool_unavailable", "message": str(exc)}}, ensure_ascii=False)
+                    finally:
+                        if process is not None and process.poll() is None:
+                            _terminate_process_tree(process)
 
-                    tool = StructuredTool.from_function(
-                        func=invoke,
-                        name=tool_name,
-                        args_schema=schema,
-                        description=str(definition["description"]),
-                    )
-                    bindings.append(ToolBinding(
-                        tool=tool,
-                        source="local_tool",
-                        requires_approval=True,
-                        capability_ref=f"{capability_prefix}:{scope}:{package_id}",
-                    ))
-            return ToolBundle(bindings=tuple(bindings), close_callback=snapshots.cleanup)
-        except Exception:
-            snapshots.cleanup()
-            raise
+                tool = StructuredTool.from_function(
+                    func=invoke,
+                    name=tool_name,
+                    args_schema=schema,
+                    description=str(definition["description"]),
+                )
+                bindings.append(ToolBinding(
+                    tool=tool,
+                    source="local_tool",
+                    requires_approval=True,
+                    capability_ref=f"{capability_prefix}:{scope}:{package_id}",
+                ))
+        return ToolBundle(bindings=tuple(bindings))
 
 
 def _check_json_depth(value: str) -> None:

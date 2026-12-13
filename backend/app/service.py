@@ -333,7 +333,6 @@ class RuntimeService:
             raise ValueError(f"Agent '{profile.name}' has missing or unavailable dependencies: {', '.join(missing)}")
 
         agent_directory = self.agent_manager.agent_directory(profile.scope, profile.name, project)
-        agent_package_hash, _ = _tree_fingerprint(agent_directory)
         bundled_tool_resources: list[dict[str, Any]] = []
         for raw_path in profile.bundled_tool_paths:
             if self.billing_store is not None:
@@ -358,7 +357,6 @@ class RuntimeService:
                     "id": descriptor.id,
                     "scope": "agent",
                     "agent_root": str(agent_directory),
-                    "agent_package_hash": agent_package_hash,
                     "tool_prefix": f"agent_{profile.name.replace('-', '_')}_{descriptor.id.replace('-', '_')}",
                     "capability_ref": f"agent-tool:{profile.name}:{descriptor.id}",
                     "tools": package["tools"],

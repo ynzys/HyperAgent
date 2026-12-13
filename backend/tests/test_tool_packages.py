@@ -12,7 +12,14 @@ from app.models import Project
 from app.tool_packages import ToolManager, parse_tool_package
 
 
-def _package(root: Path, *, handler: str = "scripts/echo.py", schema: dict | None = None, source: str | None = None) -> Path:
+def _package(
+    root: Path,
+    *,
+    handler: str = "scripts/echo.py",
+    schema: dict | None = None,
+    source: str | None = None,
+    timeout_seconds: int | None = None,
+) -> Path:
     package = root / "echo-tools"
     (package / "scripts").mkdir(parents=True)
     (package / handler).parent.mkdir(parents=True, exist_ok=True)
@@ -37,6 +44,8 @@ def _package(root: Path, *, handler: str = "scripts/echo.py", schema: dict | Non
             "handler": handler,
         }],
     }
+    if timeout_seconds is not None:
+        manifest["tools"][0]["timeout_seconds"] = timeout_seconds
     (package / "tool.json").write_text(json.dumps(manifest), encoding="utf-8")
     return package
 
@@ -83,6 +92,47 @@ def test_tool_schema_is_exposed_and_handler_runs_through_shared_bundle(tmp_path:
     assert json.loads(tool.invoke({"message": "hello"})) == {"ok": True, "result": {"message": "hello"}}
     assert bundle.approval_tool_names == {tool.name}
     assert bundle.tool_sources == {tool.name: "local_tool"}
+    bundle.close()
+
+
+def test_bundled_tool_receives_agent_and_project_roots(tmp_path: Path) -> None:
+    import app.product as product
+
+    source = _package(
+        tmp_path / "source",
+        source=(
+            "import json, os, sys\n"
+            "json.load(sys.stdin)\n"
+            f"print(json.dumps({{'agent_root': os.environ.get('{product.env_name('AGENT_ROOT')}'), "
+            f"'project_root': os.environ.get('{product.env_name('PROJECT_ROOT')}')}}))\n"
+        ),
+    )
+    project_root = tmp_path / "workspace"
+    agent_root = tmp_path / "installed-agent"
+    agent_root.mkdir()
+    (agent_root / "frozen-marker.txt").write_text("frozen", encoding="utf-8")
+    from app.skills import _tree_fingerprint
+
+    agent_hash, _ = _tree_fingerprint(agent_root)
+    descriptor, _package_data = parse_tool_package(source, "project")
+    resources = [{
+        "root": str(source),
+        "content_hash": descriptor.content_hash,
+        "version": descriptor.version,
+        "id": "echo-tools",
+        "scope": "agent",
+        "agent_root": str(agent_root),
+        "agent_package_hash": agent_hash,
+        "tool_prefix": "agent_video_echo_tools",
+    }]
+
+    bundle = ToolManager(tmp_path / "state").create_bundle(resources, project_root=project_root)
+    result = json.loads(bundle.tools[0].invoke({"message": "hello"}))
+
+    assert result["ok"] is True
+    assert Path(result["result"]["agent_root"]) != agent_root.resolve()
+    assert (Path(result["result"]["agent_root"]) / "frozen-marker.txt").read_text(encoding="utf-8") == "frozen"
+    assert result["result"]["project_root"] == str(project_root.resolve())
     bundle.close()
 
 
@@ -138,12 +188,13 @@ def test_run_bundle_executes_a_private_snapshot_after_package_update(tmp_path: P
     bundle.close()
 
 
-def test_unread_tool_input_obeys_hard_timeout(tmp_path: Path, monkeypatch) -> None:
-    import app.tool_packages as tool_packages
-
-    monkeypatch.setattr(tool_packages, "_MAX_TIMEOUT_SECONDS", 0.25)
+def test_unread_tool_input_obeys_hard_timeout(tmp_path: Path) -> None:
     manager = ToolManager(tmp_path / "state")
-    source = _package(tmp_path / "source", source="import time\ntime.sleep(3)\n")
+    source = _package(
+        tmp_path / "source",
+        source="import time\ntime.sleep(3)\n",
+        timeout_seconds=1,
+    )
     project = _project(tmp_path / "workspace")
     manager.install_local("project", str(source), project=project)
     bundle = manager.create_bundle(manager.resolve(["project/echo-tools"], project))

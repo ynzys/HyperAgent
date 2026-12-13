@@ -34,7 +34,7 @@ media-tools/
 }
 ```
 
-Use lowercase kebab-case package IDs and Python-style tool names. Each package may define up to 32 tools. Inputs must use a valid JSON Schema Draft 2020-12 object schema. Remote `$ref` values are rejected. Handler paths must be package-relative `.py` files and cannot traverse outside the package.
+Use lowercase kebab-case package IDs and Python-style tool names. Each package may define up to 32 tools. Inputs must use a valid JSON Schema Draft 2020-12 object schema. Remote `$ref` values are rejected. Handler paths must be package-relative `.py` files and cannot traverse outside the package. Optional `timeout_seconds` defaults to 120 and may be set up to 1800 seconds for long-running media or project tools.
 
 ## Handler contract
 
@@ -44,7 +44,7 @@ The runtime starts the declared file with the current Python interpreter. It sen
 {"tool":"search_media","arguments":{"query":"river delta"}}
 ```
 
-The handler writes exactly one JSON value to stdout. Write diagnostics to stderr and exit nonzero on failure. Do not write credentials or other secrets into the package. Tool calls have a 120-second timeout, a 1 MiB input limit, a 256 KiB stdout/stderr limit, and a 64-level JSON nesting limit. Cancellation terminates the handler process tree.
+The handler writes exactly one JSON value to stdout. Write diagnostics to stderr and exit nonzero on failure. Do not write credentials or other secrets into the package. Tool calls use their declared timeout, with a default of 120 seconds and a maximum of 1800 seconds, a 1 MiB input limit, a 256 KiB stdout/stderr limit, and a 64-level JSON nesting limit. Cancellation terminates the handler process tree. Agent-bundled tools also receive the active project root and their installed Agent package root through the product-prefixed `PROJECT_ROOT` and `AGENT_ROOT` environment variables.
 
 ## Agent declaration
 

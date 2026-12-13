@@ -35,7 +35,7 @@ McpAdapter ───────────────────────
 
 `tool.json` 使用 `schema_version: 1`，包含稳定 ID、版本、描述和工具列表。每个工具定义名称、描述、`input_schema` 与包内 `.py` handler 路径。Schema 使用 JSON Schema Draft 2020-12，运行时拒绝远程 `$ref`、未知字段、重复名称和无效 schema。内部工具名使用包命名空间，传给模型时映射为不超过 64 个字符的稳定名称。
 
-Handler 通过 stdin 接收 `{ "tool": "<name>", "arguments": { ... } }`，stdout 返回一个 JSON 值。诊断信息写入 stderr。Runner 使用参数数组和 `shell=False`，为每次调用设置硬超时、取消、1 MiB 输入限制、256 KiB stdout/stderr 限制和 64 层 JSON 嵌套限制，并在 Run 结束时清理子进程。
+Handler 通过 stdin 接收 `{ "tool": "<name>", "arguments": { ... } }`，stdout 返回一个 JSON 值。诊断信息写入 stderr。Runner 使用参数数组和 `shell=False`，支持每个工具单独设置 1 至 1800 秒硬超时（默认 120 秒）、取消、1 MiB 输入限制、256 KiB stdout/stderr 限制和 64 层 JSON 嵌套限制，并在 Run 结束时清理子进程。Agent 随包工具的 handler 可通过产品前缀的 `PROJECT_ROOT` 和 `AGENT_ROOT` 环境变量读取本次项目工作区与冻结后的 Agent 包目录。
 
 ## 4. Agent 清单扩展
 

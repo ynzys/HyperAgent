@@ -19,7 +19,7 @@ from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ConfigDict, Field
 
 from .models import Project
-from .product import PRODUCT_NAME, project_state_dir
+from .product import PRODUCT_NAME, env_name, project_state_dir
 from .project_scripts import _terminate_process_tree
 from .skills import _assert_tree_is_safe, _copy_skill_tree, _tree_fingerprint, _validated_git_repository_url, _safe_subdirectory
 from .tooling import ToolBinding, ToolBundle
@@ -31,6 +31,8 @@ _TOOL_VERSION = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-
 _MAX_INPUT_BYTES = 1024 * 1024
 _MAX_OUTPUT_BYTES = 256 * 1024
 _MAX_TIMEOUT_SECONDS = 120
+_DEFAULT_TIMEOUT_SECONDS = 120
+_MAX_DECLARED_TIMEOUT_SECONDS = 1800
 _MAX_JSON_DEPTH = 64
 
 
@@ -126,7 +128,9 @@ def parse_tool_package(directory: Path, scope: ToolScope, *, require_directory_n
     names: set[str] = set()
     parsed_tools = []
     for index, entry in enumerate(entries):
-        if not isinstance(entry, dict) or set(entry) != {"name", "description", "input_schema", "handler"}:
+        if not isinstance(entry, dict) or set(entry) - {"name", "description", "input_schema", "handler", "timeout_seconds"}:
+            raise ValueError(f"Tool definition {index + 1} contains unsupported fields")
+        if not {"name", "description", "input_schema", "handler"}.issubset(entry):
             raise ValueError(f"Tool definition {index + 1} must contain name, description, input_schema, and handler")
         name = entry.get("name")
         tool_description = entry.get("description")
@@ -139,12 +143,16 @@ def parse_tool_package(directory: Path, scope: ToolScope, *, require_directory_n
             raise ValueError(f"Tool '{name}' handler must be a Python file")
         _safe_relative_file(root, handler, f"Tool '{name}' handler")
         schema = _validate_schema(entry.get("input_schema"))
+        timeout_seconds = entry.get("timeout_seconds", _DEFAULT_TIMEOUT_SECONDS)
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 1 <= timeout_seconds <= _MAX_DECLARED_TIMEOUT_SECONDS:
+            raise ValueError(f"Tool '{name}' timeout_seconds must be an integer from 1 to 1800")
         names.add(name)
         parsed_tools.append({
             "name": name,
             "description": tool_description.strip(),
             "input_schema": schema,
             "handler": handler.replace("\\", "/"),
+            "timeout_seconds": timeout_seconds,
         })
     content_hash, resource_count = _tree_fingerprint(root)
     descriptor = ToolPackageDescriptor(
@@ -412,7 +420,14 @@ class ToolManager:
             resolved.append(found)
         return resolved
 
-    def create_bundle(self, resources: list[dict[str, Any]], *, cancel_event: threading.Event | None = None, capability_prefix: str = "local-tool") -> ToolBundle:
+    def create_bundle(
+        self,
+        resources: list[dict[str, Any]],
+        *,
+        cancel_event: threading.Event | None = None,
+        capability_prefix: str = "local-tool",
+        project_root: str | Path | None = None,
+    ) -> ToolBundle:
         from langchain_core.tools import StructuredTool
 
         bindings = []
@@ -420,6 +435,7 @@ class ToolManager:
         snapshots = tempfile.TemporaryDirectory(prefix=f"{PRODUCT_NAME.lower()}-tool-run-")
         try:
             snapshot_root = Path(snapshots.name)
+            agent_snapshots: dict[str, Path] = {}
             for index, resource in enumerate(resources):
                 source_root = Path(str(resource.get("root", ""))).resolve()
                 if not source_root.is_dir():
@@ -440,6 +456,21 @@ class ToolManager:
                     require_directory_name_match=scope != "agent",
                 )
                 package_id = str(resource.get("id", ""))
+                frozen_agent_root: Path | None = None
+                source_agent_root = resource.get("agent_root")
+                if scope == "agent" and isinstance(source_agent_root, str) and source_agent_root:
+                    source_agent_path = Path(source_agent_root).resolve()
+                    agent_key = str(source_agent_path)
+                    frozen_agent_root = agent_snapshots.get(agent_key)
+                    if frozen_agent_root is None:
+                        _assert_tree_is_safe(source_agent_path)
+                        agent_snapshot_parent = snapshot_root / f"agent-{index}"
+                        shutil.copytree(source_agent_path, agent_snapshot_parent, symlinks=False)
+                        agent_hash, _ = _tree_fingerprint(agent_snapshot_parent)
+                        if agent_hash != resource.get("agent_package_hash"):
+                            raise ValueError("Agent package changed after the Run was queued")
+                        frozen_agent_root = agent_snapshot_parent
+                        agent_snapshots[agent_key] = frozen_agent_root
                 tool_prefix = str(resource.get("tool_prefix") or f"{scope}_{package_id}").replace("-", "_")
                 for definition in package["tools"]:
                     name = str(definition["name"])
@@ -450,8 +481,22 @@ class ToolManager:
                     handler = _safe_relative_file(snapshot_path, str(definition["handler"]), "Tool handler")
                     schema = _validate_schema(definition["input_schema"])
                     validator = Draft202012Validator(schema)
+                    timeout_seconds = int(definition.get("timeout_seconds", _MAX_TIMEOUT_SECONDS))
+                    handler_environment = {}
+                    if scope == "agent" and project_root is not None:
+                        handler_environment[env_name("PROJECT_ROOT")] = str(Path(project_root).resolve())
+                    if frozen_agent_root is not None:
+                        handler_environment[env_name("AGENT_ROOT")] = str(frozen_agent_root)
 
-                    def invoke(_handler=handler, _validator=validator, _tool_name=name, _root=snapshot_path, **arguments: Any) -> str:
+                    def invoke(
+                        _handler=handler,
+                        _validator=validator,
+                        _tool_name=name,
+                        _root=snapshot_path,
+                        _timeout_seconds=timeout_seconds,
+                        _handler_environment=handler_environment,
+                        **arguments: Any,
+                    ) -> str:
                         errors = sorted(_validator.iter_errors(arguments), key=lambda error: list(error.absolute_path))
                         if errors:
                             first = errors[0]
@@ -472,7 +517,12 @@ class ToolManager:
                                     stdout=stdout_file,
                                     stderr=stderr_file,
                                     shell=False,
-                                    env={**os.environ, "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+                                    env={
+                                        **os.environ,
+                                        **_handler_environment,
+                                        "PYTHONNOUSERSITE": "1",
+                                        "PYTHONDONTWRITEBYTECODE": "1",
+                                    },
                                     creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)) if os.name == "nt" else 0,
                                     start_new_session=os.name != "nt",
                                 )
@@ -481,9 +531,9 @@ class ToolManager:
                                     if cancel_event is not None and cancel_event.is_set():
                                         _terminate_process_tree(process)
                                         return json.dumps({"ok": False, "error": {"code": "tool_cancelled", "message": "Tool call was cancelled."}})
-                                    if time.monotonic() - started >= _MAX_TIMEOUT_SECONDS:
+                                    if time.monotonic() - started >= _timeout_seconds:
                                         _terminate_process_tree(process)
-                                        return json.dumps({"ok": False, "error": {"code": "tool_timeout", "message": f"Tool timed out after {_MAX_TIMEOUT_SECONDS} seconds."}})
+                                        return json.dumps({"ok": False, "error": {"code": "tool_timeout", "message": f"Tool timed out after {_timeout_seconds} seconds."}})
                                     if (
                                         os.fstat(stdout_file.fileno()).st_size > _MAX_OUTPUT_BYTES
                                         or os.fstat(stderr_file.fileno()).st_size > _MAX_OUTPUT_BYTES

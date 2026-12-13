@@ -15,7 +15,7 @@ import psutil
 from fastapi.testclient import TestClient
 
 import app.runtime as runtime
-from app.skills import SkillManager, _run_git_clone
+from app.skills import SkillManager, _run_git_clone, _validated_git_repository_url
 from app.product import env_name
 
 
@@ -394,6 +394,27 @@ def test_git_install_rejects_http_credentials_and_redacts_legacy_provenance(tmp_
     assert descriptor.git_url == "https://example.test/skills.git"
     assert "secret" not in provenance_path.read_text(encoding="utf-8")
     assert persisted["skills"]["release-notes"]["url"] == "https://example.test/skills.git"
+
+
+@pytest.mark.parametrize(
+    "repository",
+    [
+        "https://example.test/repo.git",
+        "ssh://git@example.test/repo.git",
+        "git://example.test/repo.git",
+        "git@example.test:repo.git",
+        "C:\\workspace\\repo",
+        "../repo",
+    ],
+)
+def test_git_repository_validation_preserves_supported_sources(repository: str) -> None:
+    assert _validated_git_repository_url(repository) == repository
+
+
+@pytest.mark.parametrize("repository", ["--upload-pack=calc", "ext::sh -c calc", "ftp://example.test/repo.git"])
+def test_git_repository_validation_rejects_option_and_unsupported_protocols(repository: str) -> None:
+    with pytest.raises(ValueError):
+        _validated_git_repository_url(repository)
 
 
 def test_runtime_sources_use_live_global_and_project_skill_roots(tmp_path: Path):

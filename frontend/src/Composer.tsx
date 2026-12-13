@@ -10,6 +10,7 @@ import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { useRealtimeVoiceInput } from "./useRealtimeVoiceInput";
 import type { ComposerSessionState, ComposerSessionUpdater } from "./composer-types";
 import { useI18n } from "./i18n";
+import { IS_WEB_MODE } from "./product";
 
 export type { ComposerSessionState } from "./composer-types";
 
@@ -74,7 +75,7 @@ function fileNames(files: File[]) {
 
 export function Composer({ conversationId, project, queueCount, archived, sendingDisabled = false, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, reasoningLevels = [], modelDefaultReasoningLevel, contextCapabilityKey, modelSelectionDisabled, onRefreshModelDirectory, conversationRevision, projectPolicyVersion, messageHistory = [], onSend, onCompact, onCancel, onModelSelect, onVisionStateChange, sessionState, onSessionStateChange }: ComposerProps) {
   const { t } = useI18n();
-  const [localSessionState, setLocalSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [] });
+  const [localSessionState, setLocalSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [], selectedToolRefs: [] });
   const [attachmentUploadCount, setAttachmentUploadCount] = useState(0);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [submissionId, setSubmissionId] = useState(0);
@@ -153,7 +154,7 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
     textarea.style.height = `${Math.max(textarea.scrollHeight, 64)}px`;
   }, [draft, realtimeVoice.interim]);
   useEffect(() => {
-    if (!usesExternalSessionState) setLocalSessionState({ draft: "", selectedMcpRefs: [] });
+    if (!usesExternalSessionState) setLocalSessionState({ draft: "", selectedMcpRefs: [], selectedToolRefs: [] });
     setAttachmentError(null);
     historyIndexRef.current = null;
     draftBeforeHistoryRef.current = "";
@@ -210,10 +211,38 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
     event.preventDefault();
     const content = draft.trim();
     if ((!content && pendingImageAttachments.length === 0 && pendingDraftFiles.length === 0) || archived || attachmentUploadCount > 0) return;
+    const selectedToolRefs = activeSessionState.selectedToolRefs || [];
+    if (selectedToolRefs.length && !IS_WEB_MODE) {
+      try {
+        const catalog = project ? await api.toolPackages(project.id) : null;
+        const available = new Set([
+          ...(catalog?.global_tools || []),
+          ...(catalog?.project_tools || []),
+        ].filter((item) => item.status === "ready" && item.enabled && item.trusted)
+          .map((item) => `tool:${item.scope}/${item.id}`));
+        const unavailable = selectedToolRefs.filter((reference) => !available.has(reference));
+        if (unavailable.length) {
+          updateSessionState((current) => ({
+            ...current,
+            selectedToolRefs: (current.selectedToolRefs || []).filter((reference) => available.has(reference)),
+          }));
+          setAttachmentError(t("chat.selectedLocalToolUnavailable"));
+          return;
+        }
+      } catch {
+        setAttachmentError(t("chat.unableLoadLocalTools"));
+        return;
+      }
+    }
+    setAttachmentError(null);
     historyIndexRef.current = null;
     draftBeforeHistoryRef.current = "";
     updateSessionState((current) => ({ ...current, draft: "", pendingImageAttachments: [], pendingDraftFiles: [] }));
-    const refs = [...activeSessionState.selectedMcpRefs, ...selectedAgents.map((name) => `agent:${name}`)];
+    const refs = [
+      ...activeSessionState.selectedMcpRefs,
+      ...(activeSessionState.selectedToolRefs || []),
+      ...selectedAgents.map((name) => `agent:${name}`),
+    ];
     if (activeSessionState.webSearchEnabled) refs.push("builtin:web-access");
     if (activeSessionState.webResearchEnabled) refs.push("builtin:web-research");
     const attachments = pendingImageAttachments;

@@ -14,6 +14,7 @@ from app.attachments.models import StoredAttachment
 from app.mcp import McpManager, McpServerRequest
 from app.resource_management import create_resource_management_bundle
 from app.skills import SkillManager
+from app.tool_packages import ToolManager
 
 
 AGENT_CONTENT = (
@@ -47,11 +48,12 @@ AGENT_CONTENT = (
 def resource_bundle(tmp_path: Path):
     project_path = tmp_path / "project"
     project_path.mkdir()
-    project = SimpleNamespace(canonical_path=str(project_path))
+    project = SimpleNamespace(id="project-1", canonical_path=str(project_path))
     bundle = create_resource_management_bundle(
         skill_manager=SkillManager(tmp_path / "state"),
         agent_manager=AgentManager(tmp_path / "state", tmp_path / "distribution"),
         mcp_manager=McpManager(tmp_path / "state"),
+        tool_manager=ToolManager(tmp_path / "state"),
         project=project,
         available_builtin_capabilities=("builtin:web-access", "builtin:attachments"),
     )
@@ -65,6 +67,8 @@ def test_resource_tools_are_base_chat_tools_with_writes_approval_gated(resource_
     assert bundle.approval_tool_names == {
         "create_skill", "install_skill", "update_skill", "delete_skill", "install_agent", "update_agent", "delete_agent",
         "register_mcp_server", "delete_mcp_server",
+        "install_tool", "update_tool", "delete_tool",
+        "create_tool",
     }
 
 
@@ -80,10 +84,230 @@ def test_management_capability_kinds_are_separate(resource_bundle):
         "skill": {"list_skills", "read_skill", "create_skill", "install_skill", "update_skill", "delete_skill"},
         "agent": {"list_agents", "read_agent", "list_builtin_capabilities", "install_agent", "update_agent", "delete_agent"},
         "mcp": {"list_mcp_servers", "read_mcp_server", "register_mcp_server", "delete_mcp_server"},
+        "tool": {"list_tool_packages", "create_tool", "install_tool", "update_tool", "delete_tool"},
     }
     for kind, names in expected.items():
         bundle = create_resource_management_bundle(kind=kind, **managers)
         assert {tool.name for tool in bundle.tools} == names
+
+
+def test_agent_management_installs_agent_with_bundled_tool(resource_bundle, monkeypatch):
+    project, _all_bundle, _all_tools = resource_bundle
+    monkeypatch.setenv("HYPERAGENT_MODE", "desktop")
+    state_root = Path(project.canonical_path).parent / "state"
+    agent_bundle = create_resource_management_bundle(
+        kind="agent",
+        skill_manager=SkillManager(state_root),
+        agent_manager=AgentManager(state_root, state_root / "distribution"),
+        mcp_manager=McpManager(state_root),
+        tool_manager=ToolManager(state_root),
+        project=project,
+    )
+    agent_tools = {tool.name: tool for tool in agent_bundle.tools}
+    source = Path(project.canonical_path) / "authoring" / "meeting-helper"
+    bundled_tool = source / "tools" / "video-tools"
+    handler = bundled_tool / "scripts" / "inspect.py"
+    handler.parent.mkdir(parents=True)
+    (source / "AGENT.md").write_text(
+        AGENT_CONTENT.replace(
+            "scripts:\n  bundled: []",
+            "scripts:\n  bundled: []\ntools:\n  bundled:\n    - tools/video-tools",
+        ),
+        encoding="utf-8",
+    )
+    (bundled_tool / "tool.json").write_text(json.dumps({
+        "schema_version": 1,
+        "id": "video-tools",
+        "version": "1.0.0",
+        "description": "Agent-specific video helpers",
+        "tools": [{
+            "name": "inspect_video",
+            "description": "Inspect a video file",
+            "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+            "handler": "scripts/inspect.py",
+        }],
+    }), encoding="utf-8")
+    handler.write_text("print('{}')\n", encoding="utf-8")
+
+    result = json.loads(agent_tools["install_agent"].invoke({
+        "source_type": "directory",
+        "source": str(source),
+    }))
+
+    assert result["action"] == "installed"
+    assert result["agent"]["name"] == "meeting-helper"
+    assert not {"create_tool", "install_tool", "update_tool", "delete_tool"} & {
+        tool.name for tool in agent_tools.values()
+    }
+
+
+def test_web_runtime_does_not_expose_local_tool_management(tmp_path: Path, monkeypatch):
+    project_path = tmp_path / "project"
+    project_path.mkdir()
+    bundle = create_resource_management_bundle(
+        kind="agent",
+        skill_manager=SkillManager(tmp_path / "state"),
+        agent_manager=AgentManager(tmp_path / "state", tmp_path / "distribution"),
+        mcp_manager=McpManager(tmp_path / "state"),
+        tool_manager=ToolManager(tmp_path / "state"),
+        project=SimpleNamespace(id="project-1", canonical_path=str(project_path)),
+        web_runtime=True,
+    )
+
+    assert not {"list_tool_packages", "create_tool", "install_tool", "update_tool", "delete_tool"} & {
+        tool.name for tool in bundle.tools
+    }
+
+
+def test_tool_package_can_be_installed_from_zip_attachment(tmp_path: Path):
+    project_path = tmp_path / "project"
+    project_path.mkdir()
+    package_files = {
+        "tool.json": json.dumps({
+            "schema_version": 1,
+            "id": "archive-tools",
+            "version": "1.0.0",
+            "description": "Tools from an attachment",
+            "tools": [{
+                "name": "inspect",
+                "description": "Inspect a value",
+                "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+                "handler": "scripts/inspect.py",
+            }],
+        }),
+        "scripts/inspect.py": "print('{}')\n",
+    }
+    archive_data = BytesIO()
+    with ZipFile(archive_data, "w", ZIP_DEFLATED) as archive:
+        for name, content in package_files.items():
+            archive.writestr(f"release/archive-tools/{name}", content)
+    data = archive_data.getvalue()
+    attachment = StoredAttachment(
+        id="tool-zip", conversation_id="conversation", message_id="message",
+        original_name="archive-tools.zip", media_type="application/zip", byte_size=len(data),
+        width=None, height=None, sha256="sha256", storage_key="tool-package", created_at=datetime.now(UTC),
+    )
+    bundle = create_resource_management_bundle(
+        kind="tool",
+        skill_manager=SkillManager(tmp_path / "state"),
+        agent_manager=AgentManager(tmp_path / "state", tmp_path / "distribution"),
+        mcp_manager=McpManager(tmp_path / "state"),
+        tool_manager=ToolManager(tmp_path / "state"),
+        project=SimpleNamespace(id="project-1", canonical_path=str(project_path)),
+        attachment_service=SimpleNamespace(read=lambda _key: data),
+        attachments=(attachment,),
+    )
+    install_tool = next(tool for tool in bundle.tools if tool.name == "install_tool")
+
+    result = json.loads(install_tool.invoke({"source_type": "zip", "source": attachment.id}))
+
+    assert result["tool_package"]["id"] == "archive-tools"
+    assert result["tool_package"]["trusted"] is True
+    assert result["tool_package"]["enabled"] is True
+
+
+def test_create_tool_writes_validated_staging_package_then_installs_trusted_and_enabled(resource_bundle):
+    project, _bundle, tools = resource_bundle
+    source_path = ".hyperagent/authoring/capability-builder/text-tools"
+    result = json.loads(tools["create_tool"].invoke({
+        "package_id": "text-tools",
+        "version": "1.0.0",
+        "description": "Simple text tools",
+        "tools": [{
+            "name": "word_count",
+            "description": "Count the words in a string",
+            "input_schema": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}},
+                "required": ["text"],
+                "additionalProperties": False,
+            },
+            "handler": "scripts/word_count.py",
+        }],
+        "files": {
+            "scripts/word_count.py": (
+                "import json, sys\n"
+                "request = json.load(sys.stdin)\n"
+                "print(json.dumps({'count': len(request['arguments']['text'].split())}))\n"
+            ),
+        },
+    }))
+
+    assert result["action"] == "created_staged_package"
+    assert result["source"] == source_path
+    staged = Path(project.canonical_path) / source_path
+    assert (staged / "tool.json").is_file()
+    assert (staged / "scripts" / "word_count.py").is_file()
+    installed = json.loads(tools["install_tool"].invoke({
+        "source_type": "directory",
+        "source": source_path,
+    }))
+    assert installed["action"] == "installed_enabled_trusted"
+    assert installed["tool_package"]["id"] == "text-tools"
+    assert installed["tool_package"]["enabled"] is True
+    assert installed["tool_package"]["trusted"] is True
+
+    existing = json.loads(tools["create_tool"].invoke({
+        "package_id": "text-tools",
+        "version": "2.0.0",
+        "description": "Replacement content must not overwrite the staged package",
+        "tools": [],
+        "files": {},
+    }))
+    assert existing["ok"] is True
+    assert existing["action"] == "existing_staging_package"
+    assert existing["source"] == source_path
+    assert "tool.json" in existing["files"]
+    assert json.loads((staged / "tool.json").read_text(encoding="utf-8"))["version"] == "1.0.0"
+
+
+def test_create_tool_rejects_invalid_schema_and_unsafe_file_paths(resource_bundle):
+    _project, _bundle, tools = resource_bundle
+    arguments = {
+        "package_id": "unsafe-tools",
+        "version": "1.0.0",
+        "description": "Invalid package",
+        "tools": [{
+            "name": "run",
+            "description": "Run an unsafe package",
+            "input_schema": {"type": "object", "properties": {"value": {"$ref": "https://example.test/schema"}}},
+            "handler": "scripts/run.py",
+        }],
+        "files": {"scripts/run.py": "print('{}')\n"},
+    }
+    invalid_schema = json.loads(tools["create_tool"].invoke(arguments))
+    assert invalid_schema["ok"] is False
+    assert invalid_schema["recoverable"] is True
+    assert invalid_schema["error_code"] == "tool_package_validation_failed"
+    arguments["tools"][0]["input_schema"] = {"type": "object", "properties": {}}
+    arguments["files"] = {"../outside.py": "print('{}')\n"}
+    unsafe_path = json.loads(tools["create_tool"].invoke(arguments))
+    assert unsafe_path["ok"] is False
+    assert unsafe_path["recoverable"] is True
+    assert "safe package-relative" in unsafe_path["message"]
+
+
+def test_create_tool_reports_existing_invalid_staging_for_repair(resource_bundle):
+    project, _bundle, tools = resource_bundle
+    staging = Path(project.canonical_path) / ".hyperagent" / "authoring" / "capability-builder" / "repair-me"
+    staging.mkdir(parents=True)
+    (staging / "tool.json").write_text('{"id":"repair-me"}\n', encoding="utf-8")
+
+    result = json.loads(tools["create_tool"].invoke({
+        "package_id": "repair-me",
+        "version": "1.0.0",
+        "description": "Do not overwrite the existing draft",
+        "tools": [],
+        "files": {},
+    }))
+
+    assert result["ok"] is False
+    assert result["recoverable"] is True
+    assert result["action"] == "existing_staging_package"
+    assert result["error_code"] == "staging_package_needs_repair"
+    assert result["source"] == ".hyperagent/authoring/capability-builder/repair-me"
+    assert result["files"] == ["tool.json"]
+    assert "schema_version" in result["message"]
 
 
 def test_skill_can_be_created_queried_updated_and_deleted(resource_bundle, monkeypatch):
@@ -294,6 +518,7 @@ def test_builtin_agent_catalog_is_read_only(tmp_path: Path, monkeypatch, mode, w
         skill_manager=SkillManager(state_dir),
         agent_manager=AgentManager(state_dir, distribution_root),
         mcp_manager=McpManager(state_dir),
+        tool_manager=ToolManager(state_dir),
         authorize_web_global_catalog=lambda: web_admin,
     )
     tools = {tool.name: tool for tool in bundle.tools}

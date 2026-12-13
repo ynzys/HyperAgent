@@ -60,6 +60,8 @@ from .attachments.file_validation import (
 )
 from .attachments.audio_video_validation import media_kind_for_name
 from .catalog_archive import MAX_CATALOG_ARCHIVE_BYTES, install_catalog_archive
+from .catalog_archive import extract_catalog_archive
+from .tool_packages import ToolManager
 from .im import BindingRegistry, BindingWizardRegistry, FakeImTransport, ImBinding, ImEndpoint, ImStatusHub
 from .im.binding_wizard import ImBindingWizard
 from .im.approval_interactions import parse_feishu_card_callback
@@ -243,6 +245,33 @@ class AgentServiceAppBillingRequest(BaseModel):
     billing_account_id: str = Field(min_length=1, max_length=128)
 
 
+class LocalToolInstallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["global", "project"]
+    source_path: str = Field(min_length=1, max_length=4_096)
+    project_id: str | None = None
+    replace: bool = False
+
+
+class GitToolInstallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["global", "project"]
+    url: str = Field(min_length=1, max_length=2_000)
+    ref: str | None = Field(default=None, max_length=255)
+    subdirectory: str | None = Field(default=None, max_length=1_000)
+    project_id: str | None = None
+    replace: bool = False
+
+
+class ToolPackageStateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    value: bool
+    project_id: str | None = None
+
+
 class AgentServiceProjectVisibilityRequest(BaseModel):
     visible: bool
 
@@ -280,10 +309,11 @@ def _migrate_attachment_profile_key_envs() -> None:
 _migrate_attachment_profile_key_envs()
 skill_manager = SkillManager(STATE_ROOT)
 agent_manager = AgentManager(STATE_ROOT)
+tool_manager = ToolManager(STATE_ROOT)
 app_integration_manager = AppIntegrationManager(STATE_ROOT)
 mcp_manager = McpManager(STATE_ROOT)
 mcp_adapter = McpAdapter(mcp_manager)
-service = RuntimeService(store, skill_manager, mcp_manager, agent_manager=agent_manager, billing_store=WEB_IDENTITY_STORE)
+service = RuntimeService(store, skill_manager, mcp_manager, agent_manager=agent_manager, billing_store=WEB_IDENTITY_STORE, tool_manager=tool_manager)
 im_status_hub = ImStatusHub()
 _im_persistence_lock = asyncio.Lock()
 
@@ -3014,6 +3044,127 @@ def refresh_git_agent(scope: Literal["global", "project"], name: str, body: Agen
         raise _agent_http_error(exc) from exc
     except OSError as exc:
         raise _agent_installation_io_error(exc) from exc
+
+
+def _tool_http_error(exc: ValueError) -> HTTPException:
+    return HTTPException(status_code=422, detail=api_error("tool_package_invalid", str(exc)))
+
+
+if not WEB_MODE:
+    @app.get("/tools")
+    def list_tool_packages(project_id: str | None = None):
+        project = _skill_project(project_id)
+        return {
+            "global_tools": [item.model_dump(mode="json") for item in tool_manager.catalog("global")],
+            "project_tools": [item.model_dump(mode="json") for item in tool_manager.catalog("project", project)] if project else [],
+        }
+
+    @app.post("/tools/choose-directory")
+    def choose_tool_package_directory():
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+
+            root = tk.Tk()
+            root.withdraw()
+            root.attributes("-topmost", True)
+            try:
+                selected_path = filedialog.askdirectory(parent=root, title="Select Tool package directory")
+            finally:
+                root.destroy()
+        except Exception as exc:
+            raise HTTPException(501, "The local folder picker is unavailable in this Runtime") from exc
+        return {"path": selected_path or None}
+
+    @app.post("/tools/install/local")
+    def install_local_tool_package(body: LocalToolInstallRequest):
+        project = _skill_project(body.project_id)
+        if body.scope == "project" and project is None:
+            raise HTTPException(422, "Project scope requires a project_id")
+        try:
+            descriptor = tool_manager.install_local(body.scope, body.source_path, project=project, replace=body.replace)
+            return descriptor.model_dump(mode="json")
+        except (OSError, ValueError) as exc:
+            raise _tool_http_error(exc if isinstance(exc, ValueError) else ValueError(str(exc))) from exc
+
+    @app.post("/tools/install/git")
+    def install_git_tool_package(body: GitToolInstallRequest):
+        project = _skill_project(body.project_id)
+        if body.scope == "project" and project is None:
+            raise HTTPException(422, "Project scope requires a project_id")
+        try:
+            descriptor = tool_manager.install_git(body.scope, body.url, ref=body.ref, subdirectory=body.subdirectory, project=project, replace=body.replace)
+            return descriptor.model_dump(mode="json")
+        except (OSError, ValueError) as exc:
+            raise _tool_http_error(exc if isinstance(exc, ValueError) else ValueError(str(exc))) from exc
+
+    @app.post("/tools/install/upload")
+    async def upload_tool_package(
+        scope: Literal["global", "project"] = Form(...),
+        file: UploadFile = File(...),
+        project_id: str | None = Form(default=None),
+        replace: bool = Form(default=False),
+    ):
+        project = _skill_project(project_id)
+        if scope == "project" and project is None:
+            raise HTTPException(422, "Project scope requires a project_id")
+        if file.size is not None and file.size > MAX_CATALOG_ARCHIVE_BYTES:
+            raise HTTPException(413, "Archive exceeds the 20 MiB upload limit")
+        data = await file.read(MAX_CATALOG_ARCHIVE_BYTES + 1)
+        try:
+            with tempfile.TemporaryDirectory(prefix="hyperagent-tool-upload-") as temporary:
+                source = extract_catalog_archive(data, Path(temporary) / "extracted", "tool.json")
+                descriptor = tool_manager.install_local(scope, str(source), project=project, replace=replace)
+            return descriptor.model_dump(mode="json")
+        except (OSError, ValueError) as exc:
+            raise _tool_http_error(exc if isinstance(exc, ValueError) else ValueError(str(exc))) from exc
+        finally:
+            await file.close()
+
+    @app.post("/tools/{scope}/{package_id}/trust")
+    def trust_tool_package(scope: Literal["global", "project"], package_id: str, body: ToolPackageStateRequest):
+        try:
+            descriptor = tool_manager.set_trust(scope, package_id, trusted=body.value, project=_skill_project(body.project_id))
+            return descriptor.model_dump(mode="json")
+        except (OSError, ValueError) as exc:
+            raise _tool_http_error(exc if isinstance(exc, ValueError) else ValueError(str(exc))) from exc
+
+    @app.post("/tools/{scope}/{package_id}/enabled")
+    def enable_tool_package(scope: Literal["global", "project"], package_id: str, body: ToolPackageStateRequest):
+        try:
+            descriptor = tool_manager.set_enabled(scope, package_id, enabled=body.value, project=_skill_project(body.project_id))
+            return descriptor.model_dump(mode="json")
+        except (OSError, ValueError) as exc:
+            raise _tool_http_error(exc if isinstance(exc, ValueError) else ValueError(str(exc))) from exc
+
+    @app.post("/tools/{scope}/{package_id}/refresh")
+    def refresh_git_tool_package(scope: Literal["global", "project"], package_id: str, body: ToolPackageStateRequest):
+        try:
+            descriptor = tool_manager.refresh_git(scope, package_id, _skill_project(body.project_id))
+            return descriptor.model_dump(mode="json")
+        except (OSError, ValueError) as exc:
+            raise _tool_http_error(exc if isinstance(exc, ValueError) else ValueError(str(exc))) from exc
+
+    @app.post("/tools/{scope}/{package_id}/open-directory")
+    def open_tool_package_directory(scope: Literal["global", "project"], package_id: str, project_id: str | None = None):
+        try:
+            directory = tool_manager.tool_directory(scope, package_id, _skill_project(project_id))
+        except (OSError, ValueError) as exc:
+            raise _tool_http_error(exc if isinstance(exc, ValueError) else ValueError(str(exc))) from exc
+        command = ["explorer.exe", str(directory)] if sys.platform == "win32" else ["open", str(directory)] if sys.platform == "darwin" else ["xdg-open", str(directory)]
+        try:
+            subprocess.Popen(command)
+        except OSError as exc:
+            raise HTTPException(503, "Unable to open the Tool package directory") from exc
+        return {"ok": True}
+
+    @app.delete("/tools/{scope}/{package_id}")
+    def delete_tool_package(scope: Literal["global", "project"], package_id: str, project_id: str | None = None):
+        try:
+            tool_manager.delete(scope, package_id, _skill_project(project_id))
+            return {"ok": True}
+        except (OSError, ValueError) as exc:
+            raise _tool_http_error(exc if isinstance(exc, ValueError) else ValueError(str(exc))) from exc
 
 
 def _mcp_project(project_id: str | None):

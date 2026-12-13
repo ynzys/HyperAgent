@@ -3,6 +3,7 @@ import type { AgentMode, MessageAttachment, ProjectPermissionPreset } from "./ap
 export type ComposerSessionState = {
   draft: string;
   selectedMcpRefs: string[];
+  selectedToolRefs?: string[];
   pendingDraftFiles?: File[];
   selectedAgent?: string | null;
   selectedAgents?: string[];

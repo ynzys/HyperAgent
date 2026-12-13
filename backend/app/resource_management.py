@@ -6,6 +6,7 @@ import json
 import os
 import re
 from pathlib import Path
+import tempfile
 from typing import Callable, Iterable, Literal
 from urllib.parse import unquote, urlsplit, urlunsplit
 
@@ -18,13 +19,15 @@ from .attachments.models import StoredAttachment
 from .catalog_archive import MAX_CATALOG_ARCHIVE_BYTES, install_catalog_archive
 from .mcp import McpManager, McpServerRequest
 from .models import Project
-from .skills import SkillManager
+from .skills import SkillManager, _UNSAFE_LINK_ERROR, _assert_path_is_safe, _assert_tree_is_safe
+from .tool_packages import ToolManager, parse_tool_package
 from .tooling import BUILTIN_TOOL_SOURCE, ToolBinding, ToolBundle
 
 
 SKILL_MANAGEMENT_CAPABILITY = "builtin:skill-management"
 MCP_MANAGEMENT_CAPABILITY = "builtin:mcp-management"
 AGENT_MANAGEMENT_CAPABILITY = "builtin:agent-management"
+TOOL_MANAGEMENT_CAPABILITY = "builtin:tool-management"
 _SENSITIVE_ARGUMENT = re.compile(r"(?i)(?:--?)(?:api[-_]?key|authorization|password|passwd|secret|token)(?:\b|=)")
 ResourceScope = Literal["project", "global"]
 
@@ -79,6 +82,35 @@ class _AgentUpdateInput(_ResourceScopeInput):
         max_length=10_000,
         description="Use a project-relative package directory on Web or Desktop, or an absolute directory path on Desktop. ZIP updates use an attachment ID.",
     )
+
+
+class _ToolUpdateInput(_ResourceScopeInput):
+    package_id: str = Field(min_length=1, max_length=128)
+    source_type: Literal["zip", "directory"]
+    source: str = Field(min_length=1, max_length=10_000)
+
+
+class _ToolPackageInput(_ResourceScopeInput):
+    package_id: str = Field(min_length=1, max_length=128)
+
+
+class _ToolPackageToolDefinition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str
+    input_schema: dict[str, object]
+    handler: str
+
+
+class _CreateToolPackageInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    package_id: str = Field(description="Lowercase kebab-case package ID. It selects a project-relative staging folder.")
+    version: str = Field(description="Semantic version such as 1.0.0.")
+    description: str
+    tools: list[_ToolPackageToolDefinition]
+    files: dict[str, str]
 
 
 class _AgentScopeInput(_ResourceScopeInput):
@@ -195,12 +227,28 @@ def _agent_git_source(
     return _github_package_source(url, ref, subdirectory, "AGENT.md", "Agent")
 
 
+def _authored_tool_file_path(value: str) -> Path:
+    normalized = value.replace("\\", "/")
+    parts = normalized.split("/")
+    if (
+        not normalized
+        or normalized.startswith("/")
+        or ":" in normalized
+        or "\x00" in normalized
+        or any(part in {"", ".", ".."} for part in parts)
+        or normalized.casefold() == "tool.json"
+    ):
+        raise ValueError("Tool package files must use safe package-relative paths")
+    return Path(*parts)
+
+
 def create_resource_management_bundle(
     *,
-    kind: Literal["skill", "mcp", "agent", "all"] = "all",
+    kind: Literal["skill", "mcp", "agent", "tool", "all"] = "all",
     skill_manager: SkillManager,
     agent_manager: AgentManager,
     mcp_manager: McpManager,
+    tool_manager: ToolManager | None = None,
     attachment_service=None,
     attachments: Iterable[StoredAttachment] = (),
     project: Project | None = None,
@@ -236,6 +284,13 @@ def create_resource_management_bundle(
     def mcp_project_path(scope: ResourceScope) -> Path | None:
         current = project_for_scope(scope)
         return Path(current.canonical_path) if current is not None else None
+
+    def required_tool_manager() -> ToolManager:
+        if is_web:
+            raise ValueError("Local Tool packages are unavailable in Web Runtime")
+        if tool_manager is None:
+            raise ValueError("Structured local Tool management is unavailable")
+        return tool_manager
 
     def list_scope(scope: ResourceScope) -> ResourceScope:
         if scope == "global" and is_web and not (authorize_web_global_catalog and authorize_web_global_catalog()):
@@ -276,7 +331,7 @@ def create_resource_management_bundle(
         return _json({"action": "installed", "skill": descriptor})
 
     def install_local_package(
-        manager: SkillManager | AgentManager,
+        manager: SkillManager | AgentManager | ToolManager,
         manifest_name: str,
         resource_name: str,
         source_type: str,
@@ -287,6 +342,7 @@ def create_resource_management_bundle(
         *,
         allow_desktop_zip_path: bool = False,
         require_existing: bool = False,
+        expected_resource_id: str | None = None,
     ):
         if source_type == "zip":
             attachment = next((item for item in attachments if item.id == source), None)
@@ -309,7 +365,9 @@ def create_resource_management_bundle(
             else:
                 raise ValueError("ZIP source must be an attachment from the active conversation; use its attachment_id")
             return install_catalog_archive(
-                manager, scope, data, manifest_name, current, replace_existing, require_existing=require_existing,
+                manager, scope, data, manifest_name, current, replace_existing,
+                require_existing=require_existing,
+                expected_resource_id=expected_resource_id,
             )
         if source_type == "directory":
             if is_web:
@@ -332,6 +390,14 @@ def create_resource_management_bundle(
                         raise ValueError(f"Desktop relative {resource_name} paths require an active project")
                     local_directory = Path(project.canonical_path) / local_directory
             install_options = {"require_existing": True} if require_existing else {}
+            if expected_resource_id is not None:
+                if not isinstance(manager, ToolManager):
+                    raise ValueError("Expected resource ID checks are only supported for Tool packages")
+                from .tool_packages import parse_tool_package
+
+                descriptor, _package = parse_tool_package(local_directory, scope, require_directory_name_match=False)
+                if descriptor.id != expected_resource_id:
+                    raise ValueError("tool.json id must match the installed Tool package ID")
             return manager.install_local(scope, str(local_directory), project=current, replace=replace_existing, **install_options)
         raise ValueError("Expected a ZIP attachment or Desktop directory")
 
@@ -353,6 +419,193 @@ def create_resource_management_bundle(
 
     def read_agent(name: str, scope: AgentScope = "project") -> str:
         return agent_manager.read_agent(scope, name, agent_project_for_read(scope))
+
+    def list_tools(scope: ResourceScope = "project") -> str:
+        scope = list_scope(scope)
+        manager = required_tool_manager()
+        project_scope = project_for_scope(scope)
+        return _json(manager.catalog(scope, project_scope))
+
+    def create_tool(
+        package_id: str,
+        version: str,
+        description: str,
+        tools: list[_ToolPackageToolDefinition],
+        files: dict[str, str],
+    ) -> str:
+        try:
+            required_tool_manager()
+            current = project_for_scope("project")
+            if current is None:
+                return _json({
+                    "ok": False,
+                    "recoverable": False,
+                    "error_code": "project_required",
+                    "message": "Select a project before creating a Tool package.",
+                })
+            if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", package_id):
+                return _json({
+                    "ok": False,
+                    "recoverable": True,
+                    "error_code": "invalid_package_id",
+                    "message": "Use a lowercase kebab-case package ID, then retry create_tool.",
+                })
+
+            project_root = Path(current.canonical_path).resolve()
+            authoring_root = project_root / ".hyperagent" / "authoring" / "capability-builder"
+            destination = authoring_root / package_id
+            path_chain = (
+                project_root / ".hyperagent",
+                project_root / ".hyperagent" / "authoring",
+                authoring_root,
+                destination,
+            )
+            for path in path_chain:
+                _assert_path_is_safe(path)
+
+            source = f".hyperagent/authoring/capability-builder/{package_id}"
+            if destination.exists():
+                return existing_tool_staging_result(destination, package_id, source)
+
+            if not tools or len(tools) > 32:
+                raise ValueError("A Tool package must define between 1 and 32 tools.")
+            if not files or len(files) > 128:
+                raise ValueError("A Tool package must include between 1 and 128 files.")
+
+            normalized_files: dict[str, tuple[Path, str]] = {}
+            total_bytes = 0
+            for raw_path, content in files.items():
+                relative_path = _authored_tool_file_path(raw_path)
+                normalized_name = relative_path.as_posix().casefold()
+                if normalized_name in normalized_files:
+                    raise ValueError(f"Tool package contains a duplicate path '{raw_path}'.")
+                encoded = content.encode("utf-8")
+                if len(encoded) > 1_048_576:
+                    raise ValueError(f"Tool package file '{raw_path}' exceeds the 1 MiB limit.")
+                total_bytes += len(encoded)
+                normalized_files[normalized_name] = (relative_path, content)
+            if total_bytes > 5 * 1_048_576:
+                raise ValueError("Tool package files exceed the 5 MiB total limit.")
+
+            manifest = {
+                "schema_version": 1,
+                "id": package_id,
+                "version": version,
+                "description": description.strip(),
+                "tools": [item.model_dump(mode="json") for item in tools],
+            }
+            authoring_root.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix="hyperagent-tool-authoring-", dir=authoring_root) as temporary:
+                staged = Path(temporary) / package_id
+                staged.mkdir()
+                (staged / "tool.json").write_text(
+                    json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                for relative_path, content in normalized_files.values():
+                    target = staged / relative_path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(content, encoding="utf-8", newline="\n")
+
+                descriptor, _package = parse_tool_package(staged, "project")
+                _assert_path_is_safe(destination)
+                if destination.exists():
+                    return existing_tool_staging_result(destination, package_id, source)
+                try:
+                    os.rename(staged, destination)
+                except FileExistsError:
+                    return existing_tool_staging_result(destination, package_id, source)
+
+            return _json({
+                "ok": True,
+                "action": "created_staged_package",
+                "package": descriptor.model_dump(mode="json"),
+                "source_type": "directory",
+                "source": source,
+                "next_step": "Review the generated files, then call install_tool with source_type='directory' and the returned source path.",
+            })
+        except (ValueError, OSError, UnicodeEncodeError) as exc:
+            recoverable = isinstance(exc, ValueError) and str(exc) != _UNSAFE_LINK_ERROR
+            return _json({
+                "ok": False,
+                "recoverable": recoverable,
+                "error_code": "tool_package_validation_failed" if recoverable else "tool_package_write_failed",
+                "message": str(exc),
+                "next_step": "Correct the reported inputs and retry. If an existing staging package is reported, inspect and edit that package instead of calling create_tool again." if recoverable else "Do not retry against this path. Resolve the filesystem or safety issue first.",
+            })
+
+    def existing_tool_staging_result(destination: Path, package_id: str, source: str) -> str:
+        try:
+            _assert_tree_is_safe(destination)
+            file_paths = sorted(
+                item.relative_to(destination).as_posix()
+                for item in destination.rglob("*")
+                if item.is_file()
+            )
+            descriptor, _package = parse_tool_package(destination, "project")
+        except (OSError, RuntimeError, ValueError) as exc:
+            recoverable = str(exc) != _UNSAFE_LINK_ERROR
+            return _json({
+                "ok": False,
+                "recoverable": recoverable,
+                "action": "existing_staging_package",
+                "error_code": "staging_package_needs_repair",
+                "message": str(exc),
+                "package_id": package_id,
+                "source": source,
+                "files": file_paths if "file_paths" in locals() else [],
+                "next_step": "Read the listed existing files with read_file, repair them in place, then call install_tool. Do not call create_tool again for this package ID." if recoverable else "Do not read or modify this path. Resolve the filesystem safety issue first.",
+            })
+        return _json({
+            "ok": True,
+            "action": "existing_staging_package",
+            "package": descriptor.model_dump(mode="json"),
+            "source": source,
+            "files": file_paths,
+            "next_step": "Read the existing files and reuse or edit this package. Do not call create_tool again for this package ID. Call install_tool after review.",
+        })
+
+    def install_tool(
+        source_type: str,
+        source: str,
+        ref: str | None = None,
+        subdirectory: str | None = None,
+        replace_existing: bool = False,
+        scope: ResourceScope = "project",
+    ) -> str:
+        manager = required_tool_manager()
+        current = project_for_scope(scope)
+        if source_type in {"github", "git"}:
+            url, normalized_ref, normalized_subdirectory = _github_package_source(source, ref, subdirectory, "tool.json", "Tool")
+            descriptor = manager.install_git(scope, url, ref=normalized_ref, subdirectory=normalized_subdirectory, project=current, replace=replace_existing)
+        else:
+            descriptor = install_local_package(
+                manager, "tool.json", "Tool", source_type, source, scope, current, replace_existing,
+                allow_desktop_zip_path=True,
+            )
+        return _json({"action": "installed_enabled_trusted", "tool_package": descriptor})
+
+    def update_tool(
+        package_id: str,
+        source_type: str,
+        source: str,
+        scope: ResourceScope = "project",
+    ) -> str:
+        manager = required_tool_manager()
+        current = project_for_scope(scope)
+        descriptor = install_local_package(
+            manager, "tool.json", "Tool", source_type, source, scope, current, True,
+            allow_desktop_zip_path=True,
+            require_existing=True,
+            expected_resource_id=package_id,
+        )
+        return _json({"action": "updated_enabled_trusted", "tool_package": descriptor})
+
+    def delete_tool(package_id: str, scope: ResourceScope = "project") -> str:
+        manager = required_tool_manager()
+        manager.delete(scope, package_id, project_for_scope(scope))
+        return _json({"action": "deleted", "scope": scope, "package_id": package_id})
 
     def list_builtin_capabilities() -> str:
         return _json(sorted(set(available_builtin_capabilities)))
@@ -450,6 +703,9 @@ def create_resource_management_bundle(
         StructuredTool.from_function(func=read_agent, name="read_agent", args_schema=_AgentReadInput, description="Read an Agent's AGENT.md in the selected scope. On Web, distribution Agents are readable only by administrators."),
         StructuredTool.from_function(func=list_builtin_capabilities, name="list_builtin_capabilities", description="List valid builtin:* capability IDs that Agent manifests may declare."),
     )
+    tool_read_tools = () if is_web else (
+        StructuredTool.from_function(func=list_tools, name="list_tool_packages", args_schema=_ResourceScopeInput, description="List local structured Tool packages, their JSON Schemas, and install/trust/enabled state."),
+    )
     mcp_read_tools = (
         StructuredTool.from_function(func=list_mcp_servers, name="list_mcp_servers", args_schema=_ResourceScopeInput, description="List safe, non-secret metadata for MCP servers in the selected scope. Web non-administrators should omit scope; global is treated as project."),
         StructuredTool.from_function(
@@ -506,6 +762,25 @@ def create_resource_management_bundle(
         ),
         StructuredTool.from_function(func=delete_agent, name="delete_agent", args_schema=_NamedResourceInput, description="Delete an Agent from the project or global scope. Built-in Agents are read-only."),
     )
+    tool_mutation_tools = () if is_web else (
+        StructuredTool.from_function(
+            func=create_tool,
+            name="create_tool",
+            args_schema=_CreateToolPackageInput,
+            description=(
+                "Create and validate a complete structured local Tool package in the active project's "
+                "authoring staging directory. Provide tool.json fields through package_id, version, "
+                "description, and tools. The files map supplies package-relative handler and support-file "
+                "contents. This writes only a staging package. Existing directories are inspected and reported "
+                "without being overwritten. Recoverable validation errors are returned as JSON with ok=false, "
+                "so inspect or repair the reported staging package and continue. Review it, then call "
+                "install_tool with the returned source path. Staged code is never executed or installed automatically."
+            ),
+        ),
+        StructuredTool.from_function(func=install_tool, name="install_tool", args_schema=_SkillInstallInput, description="Install a local structured Tool package from GitHub, ZIP, or directory. New or replaced packages are trusted and enabled by default. The user can revoke trust or disable it in Tool Settings."),
+        StructuredTool.from_function(func=update_tool, name="update_tool", args_schema=_ToolUpdateInput, description="Replace an installed local Tool package. Its ID must remain unchanged. New code is trusted and enabled by default, and can be revoked or disabled in Tool Settings."),
+        StructuredTool.from_function(func=delete_tool, name="delete_tool", args_schema=_ToolPackageInput, description="Delete a local Tool package from the selected scope."),
+    )
     mcp_mutation_tools = (
         StructuredTool.from_function(
             func=register_mcp_server,
@@ -524,10 +799,11 @@ def create_resource_management_bundle(
         "skill": (skill_read_tools, skill_mutation_tools),
         "agent": (agent_read_tools, agent_mutation_tools),
         "mcp": (mcp_read_tools, mcp_mutation_tools),
+        "tool": (tool_read_tools, tool_mutation_tools),
     }
     if kind == "all":
-        read_tools = (*skill_read_tools, *agent_read_tools, *mcp_read_tools)
-        mutation_tools = (*skill_mutation_tools, *agent_mutation_tools, *mcp_mutation_tools)
+        read_tools = (*skill_read_tools, *agent_read_tools, *mcp_read_tools, *tool_read_tools)
+        mutation_tools = (*skill_mutation_tools, *agent_mutation_tools, *mcp_mutation_tools, *tool_mutation_tools)
     else:
         read_tools, mutation_tools = tool_groups[kind]
     return ToolBundle(

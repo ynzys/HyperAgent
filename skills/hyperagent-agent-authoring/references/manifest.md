@@ -64,12 +64,20 @@ skills:
 scripts:
   bundled:
     - scripts/
+tools:
+  external:
+    requires: [project/media-tools]
+    prefers: []
+  bundled:
+    - tools/video-tools
 ```
 
 - `skills.bundled` 必须是 Agent 目录内的相对路径，且该目录含 `SKILL.md`。
 - `skills.external` 引用格式为 `global/<name>` 或 `project/<name>`，并且引用的 Skill 必须已安装在对应作用域。
 - `scripts.bundled` 必须是 Agent 目录内真实存在且包含资源文件的脚本目录。
-- 包内 Skill/脚本只挂到该 Agent，不污染全局目录。
+- `tools.external` 引用格式为 `global/<id>` 或 `project/<id>`。required 工具必须已安装、信任并启用，preferred 工具缺失时降级。
+- `tools.bundled` 必须引用 Agent 目录内有效的结构化工具包目录。工具包包含 `tool.json`、JSON Schema 和 Python handler。
+- 包内 Skill、脚本和工具只挂到该 Agent，不污染独立的工具目录。
 
 创建 Agent 时保留模板中的所有映射组。`skills` 必须包含 `external.requires`、`external.prefers` 和 `bundled`；`scripts` 必须包含 `bundled`。无条目时写空列表。内置能力必须从 `list_builtin_capabilities` 返回的 ID 中选择。安装前检查 MCP 是否存在、启用且可信，并检查外部 Skill 作用域引用是否能解析。缺失 required 依赖会阻止 Agent 启动，必须在安装前告知用户并在结果中列明。
 

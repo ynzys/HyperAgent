@@ -74,6 +74,7 @@ _AGENT_MANIFEST_FIELDS = frozenset(
         "capabilities",
         "skills",
         "scripts",
+        "tools",
         "max_turns",
     }
 )
@@ -126,6 +127,9 @@ class AgentProfile(AgentDescriptor):
     native_tool_allowlist: tuple[str, ...] = ()
     native_tool_denylist: tuple[str, ...] = ()
     bundled_skill_paths: tuple[str, ...] = ()
+    required_tool_refs: tuple[str, ...] = ()
+    optional_tool_refs: tuple[str, ...] = ()
+    bundled_tool_paths: tuple[str, ...] = ()
     mcp_requirements: tuple[AgentMcpRequirement, ...] = ()
     optional_mcp_requirements: tuple[AgentMcpRequirement, ...] = ()
     max_turns: int | None = None
@@ -282,7 +286,7 @@ class AgentManager:
                 command = ["git", "clone", "--depth", "1"]
                 if ref and ref.strip():
                     command.extend(["--branch", ref.strip()])
-                command.extend([normalized_url, str(checkout)])
+                command.extend(["--", normalized_url, str(checkout)])
                 try:
                     result = subprocess.run(command, capture_output=True, text=True, timeout=90, check=False)
                 except FileNotFoundError as exc:
@@ -494,6 +498,7 @@ class AgentManager:
             mcp_requirements,
             optional_mcp_requirements,
         ) = _parse_v2_resources(metadata, directory)
+        required_tool_refs, optional_tool_refs, bundled_tool_paths = _parse_v2_tools(metadata.get("tools"), directory)
         max_turns = metadata.get("max_turns")
         if max_turns is not None and (isinstance(max_turns, bool) or not isinstance(max_turns, int) or not 1 <= max_turns <= _MAX_AGENT_TURNS):
             raise ValueError(f"AGENT.md frontmatter max_turns must be an integer from 1 to {_MAX_AGENT_TURNS}")
@@ -508,6 +513,9 @@ class AgentManager:
                     "optional_skills": optional_skills,
                     "native": {"allow": native_allow, "deny": native_deny},
                     "bundled_skills": bundled_skills,
+                    "required_tools": required_tool_refs,
+                    "optional_tools": optional_tool_refs,
+                    "bundled_tools": bundled_tool_paths,
                     "mcp_requirements": [item.model_dump(mode="json") for item in mcp_requirements],
                     "optional_mcp_requirements": [item.model_dump(mode="json") for item in optional_mcp_requirements],
                 },
@@ -538,6 +546,9 @@ class AgentManager:
             native_tool_allowlist=tuple(native_allow),
             native_tool_denylist=tuple(native_deny),
             bundled_skill_paths=tuple(bundled_skills),
+            required_tool_refs=tuple(required_tool_refs),
+            optional_tool_refs=tuple(optional_tool_refs),
+            bundled_tool_paths=tuple(bundled_tool_paths),
             mcp_requirements=tuple(mcp_requirements),
             optional_mcp_requirements=tuple(optional_mcp_requirements),
             max_turns=max_turns,
@@ -815,6 +826,47 @@ def _v2_scripts(value: object, directory: Path) -> list[str]:
         raise ValueError("AGENT.md frontmatter scripts.bundled must be a list")
     _validate_script_paths(directory, bundled, "scripts.bundled")
     return bundled
+
+
+def _parse_v2_tools(value: object, directory: Path) -> tuple[list[str], list[str], list[str]]:
+    if value is None:
+        return [], [], []
+    if not isinstance(value, dict) or set(value) - {"external", "bundled"}:
+        raise ValueError("AGENT.md schema_version 2 tools only contain: external, bundled")
+    external = value.get("external", {})
+    if not isinstance(external, dict) or set(external) - {"requires", "prefers"}:
+        raise ValueError("AGENT.md frontmatter tools.external only contains: requires, prefers")
+    required = _string_list(external.get("requires"), "tools.external.requires")
+    preferred = _string_list(external.get("prefers"), "tools.external.prefers")
+    for reference in (*required, *preferred):
+        scope, separator, package_id = reference.partition("/")
+        if not separator or scope not in {"global", "project"} or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", package_id):
+            raise ValueError("AGENT.md external Tool references must use global/<id> or project/<id>")
+    overlap = set(required).intersection(preferred)
+    if overlap:
+        raise ValueError(f"AGENT.md external Tools cannot be both required and preferred: {', '.join(sorted(overlap))}")
+    bundled_value = value.get("bundled")
+    if bundled_value is None and "bundled" in value:
+        raise ValueError("AGENT.md frontmatter tools.bundled must be a list")
+    bundled = _string_list(bundled_value, "tools.bundled")
+    _validate_bundled_tool_paths(directory, bundled)
+    return required, preferred, bundled
+
+
+def _validate_bundled_tool_paths(directory: Path, paths: list[str]) -> None:
+    from .tool_packages import parse_tool_package
+
+    root = directory.resolve()
+    for raw_path in paths:
+        candidate = Path(raw_path)
+        if candidate.is_absolute() or ".." in candidate.parts or raw_path.replace("\\", "/").startswith("/"):
+            raise ValueError("AGENT.md frontmatter tools.bundled must contain safe relative directories")
+        target = (root / candidate).resolve()
+        try:
+            target.relative_to(root)
+            parse_tool_package(target, "project", require_directory_name_match=False)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ValueError(f"Bundled Tool package '{raw_path}' is invalid: {exc}") from exc
 
 
 def _validate_bundled_skill_paths(directory: Path, paths: list[str]) -> None:

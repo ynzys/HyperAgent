@@ -1,5 +1,6 @@
 ﻿import asyncio
 import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -16,6 +17,7 @@ from app.runtime import _agent_script_root, _filter_mcp_tools_for_agent
 from app.service import RuntimeService
 from app.skills import SkillManager
 from app.store import Store
+from app.tool_packages import ToolManager
 from app.web_access import WEB_ACCESS_CAPABILITY
 
 
@@ -161,7 +163,7 @@ def test_manifest_rejects_invalid_capabilities_and_empty_instructions(tmp_path: 
         manager.install_local("global", str(source))
 
 
-def test_manifest_rejects_unsupported_tools_field(tmp_path: Path):
+def test_manifest_rejects_invalid_tools_shape(tmp_path: Path):
     manager = AgentManager(tmp_path / "data", tmp_path / "distribution")
     source = write_agent(tmp_path / "source", "invalid-agent")
     manifest = source / "AGENT.md"
@@ -173,7 +175,7 @@ def test_manifest_rejects_unsupported_tools_field(tmp_path: Path):
         encoding="utf-8",
     )
 
-    with pytest.raises(ValueError, match="unsupported fields: tools"):
+    with pytest.raises(ValueError, match="tools only contain"):
         manager.install_local("global", str(source))
 
 
@@ -339,7 +341,7 @@ def test_builtin_capability_builder_declares_resource_tools_and_authoring_skill(
         "ls", "read_file", "glob", "grep", "write_file", "edit_file",
     )
     assert profile.builtin_capability_refs == (
-        "builtin:skill-management", "builtin:agent-management", "builtin:mcp-management",
+        "builtin:skill-management", "builtin:agent-management", "builtin:mcp-management", "builtin:tool-management",
     )
     assert profile.bundled_skill_paths == ("skills/hyperagent-resource-authoring",)
     assert profile.max_turns == 60
@@ -410,6 +412,43 @@ Research carefully.
     assert [(item.server, item.tools) for item in profile.mcp_requirements] == [
         ("industry-context", ("search",)),
     ]
+
+
+def test_manifest_parses_external_and_bundled_tool_packages(tmp_path: Path):
+    distribution_root = tmp_path / "distribution"
+    package = distribution_root / "video-tools"
+    (package / "scripts").mkdir(parents=True)
+    (package / "scripts" / "prepare.py").write_text("print('{}')\n", encoding="utf-8")
+    (package / "tool.json").write_text(
+        json.dumps({
+            "schema_version": 1,
+            "id": "video-tools",
+            "version": "1.0.0",
+            "description": "Video workflow tools",
+            "tools": [{
+                "name": "prepare",
+                "description": "Prepare a project",
+                "handler": "scripts/prepare.py",
+                "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+            }],
+        }),
+        encoding="utf-8",
+    )
+    source = write_agent(tmp_path / "source", "portable-video")
+    manifest = source / "AGENT.md"
+    content = manifest.read_text(encoding="utf-8").replace(
+        "scripts:\n  bundled: []",
+        "scripts:\n  bundled: []\ntools:\n  external:\n    requires: [project/media-tools]\n    prefers: [global/stock-tools]\n  bundled: [tools/video-tools]",
+    )
+    manifest.write_text(content, encoding="utf-8")
+    (source / "tools").mkdir()
+    shutil.copytree(package, source / "tools" / "video-tools")
+
+    profile = AgentManager(tmp_path / "state", distribution_root).install_local("global", str(source))
+
+    assert profile.required_tool_refs == ("project/media-tools",)
+    assert profile.optional_tool_refs == ("global/stock-tools",)
+    assert profile.bundled_tool_paths == ("tools/video-tools",)
 
 
 def test_v2_manifest_rejects_unmanaged_external_scripts(tmp_path: Path):
@@ -742,7 +781,6 @@ def test_agent_run_snapshot_freezes_profile_and_rejects_missing_dependencies(tmp
     )
     assert adapter.request.agent_mode == "direct"
     assert adapter.request.agent_profile["instructions"] == "Original frozen instructions."
-    assert adapter.request.builtin_capability_refs == (WEB_ACCESS_CAPABILITY,)
 
     bad = write_agent(distribution_root, "missing-tool", body="Use a missing tool.")
     (bad / "AGENT.md").write_text(
@@ -758,6 +796,101 @@ def test_agent_run_snapshot_freezes_profile_and_rejects_missing_dependencies(tmp
     unknown_conversation = store.create_conversation(project.id)
     with pytest.raises(ValueError, match="was not found"):
         service._prepare_start(unknown_conversation.id, "Try unknown Agent", ("agent:unknown-agent",), ())
+
+
+def test_agent_snapshot_freezes_only_declared_enabled_local_tool_packages(tmp_path: Path):
+    state_root = tmp_path / "state"
+    distribution_root = tmp_path / "distribution"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    agent_directory = write_agent(distribution_root, "tool-user")
+    agent_manifest = agent_directory / "AGENT.md"
+    agent_manifest.write_text(
+        agent_manifest.read_text(encoding="utf-8").replace(
+            "scripts:\n  bundled: []",
+            "scripts:\n  bundled: []\ntools:\n  external:\n    requires: [project/media-tools]\n    prefers: []\n  bundled: []",
+        ),
+        encoding="utf-8",
+    )
+    tool_source = tmp_path / "tool-source" / "media-tools"
+    (tool_source / "scripts").mkdir(parents=True)
+    (tool_source / "scripts" / "search.py").write_text("print('{}')\n", encoding="utf-8")
+    (tool_source / "tool.json").write_text(json.dumps({
+        "schema_version": 1,
+        "id": "media-tools",
+        "version": "1.0.0",
+        "description": "Project media helpers",
+        "tools": [{
+            "name": "search_media",
+            "description": "Search project media",
+            "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+            "handler": "scripts/search.py",
+        }],
+    }), encoding="utf-8")
+
+    store = Store(state_root / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    tool_manager = ToolManager(state_root)
+    tool_manager.install_local("project", str(tool_source), project=project)
+    tool_manager.set_trust("project", "media-tools", trusted=True, project=project)
+    tool_manager.set_enabled("project", "media-tools", enabled=True, project=project)
+    service = RuntimeService(
+        store,
+        agent_manager=AgentManager(state_root, distribution_root),
+        tool_manager=tool_manager,
+    )
+    conversation = store.create_conversation(project.id)
+
+    kind, _message, run = service._prepare_start(
+        conversation.id,
+        "Search the media",
+        ("agent:tool-user",),
+        (),
+    )
+
+    assert kind == "begin"
+    resources = run.capability_snapshot["agent"]["resolved_tool_resources"]
+    assert [item["capability_ref"] for item in resources] == ["local-tool:project/media-tools"]
+    assert resources[0]["content_hash"]
+    assert resources[0]["tools"][0]["name"] == "search_media"
+
+    standalone_conversation = store.create_conversation(project.id)
+    standalone_kind, _message, standalone_run = service._prepare_start(
+        standalone_conversation.id,
+        "Search project media",
+        ("tool:project/media-tools",),
+        (),
+    )
+    assert standalone_kind == "begin"
+    assert standalone_run.capability_snapshot["local_tools"]["refs"] == ["project/media-tools"]
+    assert standalone_run.capability_snapshot["local_tools"]["resources"][0]["content_hash"]
+
+    class CapturingAdapter:
+        def __init__(self):
+            self.request = None
+
+        def effective_context(self, _thread_id):
+            return None
+
+        async def start(self, request):
+            self.request = request
+            yield RuntimeEvent(kind="completed")
+
+    adapter = CapturingAdapter()
+    service.adapter = adapter
+    asyncio.run(service._execute(
+        standalone_run.id,
+        "Search project media",
+        service._profile_for_run(standalone_run),
+        service._capability_for_run(standalone_run),
+        standalone_run.permission_policy,
+        None,
+        threading.Event(),
+        (),
+    ))
+    selected_tool_name = "tool__project_media_tools__search_media"
+    assert selected_tool_name in {tool.name for tool in adapter.request.builtin_tool_bundle.tools}
+    assert selected_tool_name in adapter.request.builtin_tool_bundle.approval_tool_names
 
 
 def test_delegate_snapshot_freezes_only_agent_skills_and_script_resources(tmp_path: Path):

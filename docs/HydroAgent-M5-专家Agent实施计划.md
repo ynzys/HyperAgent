@@ -39,7 +39,7 @@ M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的�
 - `industry-intelligence` 的真实外部网络 direct/delegate 多轮手测尚未形成稳定验收记录。
 - 委派模式下 Deep Agents 的默认 `general-purpose` 工人可通过 Settings → Agents 开关控制，默认关闭；打开后才会插入通用工人。
 - Agent 独立 child Run、独立历史、暂停/恢复/重试、长期状态和递归委派不属于当前 M5a 首版。
-- M5b 的静态自定义 Tool、信任/签名/沙箱、市场分发和 `coding-workspace` 尚未开始。
+- 结构化本地 Tool 已按 [HydroAgent 结构化本地工具设计](HydroAgent-结构化本地工具设计.md) 开始增量实现；签名、OS 沙箱、Web 执行和工具市场仍未实现。
 
 ## 3. 下一阶段可执行顺序
 
@@ -49,7 +49,7 @@ M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的�
 2. **补齐 Agent 管理 UI**：完善依赖状态、覆盖关系和恢复发行版本提示；本地目录/Git 安装（URL/ref/子目录）、replace 确认和安装错误已交付。
 3. **收敛单 Agent 运行合同**：补齐模型覆盖、Skill/MCP/Builtin 快照可视化、脚本资源错误、最大轮数、取消、审批和失败清理的测试与 Timeline 展示。
 4. **保持默认关闭 general-purpose**：该开关已经交付；回归验证应确保委派名单只保留用户勾选的专家，且仅在 Settings → Agents 主动打开后才插入 Deep Agents 默认工人。
-5. **进入 M5b 评估**：仅在上述 M5a 真实验收稳定后评估静态自定义 Tool、信任/签名/沙箱、市场分发、版本升级和 `coding-workspace`。
+5. **结构化本地工具**：复用 `ToolBinding`、`ToolBundle`、AgentManager 和现有资源管理入口，避免自建运行时；后续再评估签名、OS 沙箱、市场分发、版本升级和 `coding-workspace`。
 
 近期不要继续扩展子 Agent 框架、独立 child Run 或 Agent 市场；先用现有 direct / 多选 delegate 做真实任务验收。
 

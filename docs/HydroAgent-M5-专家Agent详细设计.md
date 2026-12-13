@@ -129,9 +129,9 @@ class CapabilityRef(BaseModel):
 |------|------|---------|------|
 | **L1 引用现有工具** | manifest `capabilities`（builtin / mcp 白名单） | 无新代码，信任链完整 | M5a |
 | **L2 自带目录脚本** | 专家目录 `scripts/`；显式运行时挂载专家根目录环境变量并经 `execute` 运行，委派时由受限 `run_agent_script` 工具执行内建 Agent 的冻结 Python 脚本 | 显式运行和委派均复用 `execute` 的拒绝/审批/完全访问策略；不开放宿主 Shell | M5a |
-| **L4 静态注册工具** | manifest 定义工具 schema + 实现，编译进 agent loop | 第三方代码成为一等工具，需独立 trust 评级 | M5b |
+| **L4 结构化本地工具** | manifest 的 `tools.external` 引用已安装工具包，`tools.bundled` 引用 Agent 包内工具目录 | 独立包显式信任/启用；运行时复用 ToolBundle、审批、取消和超时 | schema_version 2 |
 
-L2 是"自带工具"的 M5a 形态——复用 Skill 已验证的目录脚本机制（`runtime.py` 已实现 Skill 根目录挂载 + `execute` Policy 守卫），专家目录同样支持 `scripts/`。显式运行会挂载 Agent 脚本根并按现有执行权限运行；委派运行使用预编译的独立后端，内建 Agent 可通过受限 `run_agent_script` 执行冻结的 `.py` 脚本，且复用同一 `execute` 权限：受控访问触发审批，完全访问直接执行，拒绝时不暴露 Runner；其他来源仍只读。该 Runner 不开放宿主 Shell，但第一阶段仍与宿主 Python 进程共享操作系统权限，完整 OS 沙箱后续再补。
+L2 保留用于需要文件形式脚本资源的工作流。L4 通过固定 JSON Schema 包格式注册专用结构化工具，并由受限的包内 Python handler 执行。两者复用 Agent 安装/快照、ToolBundle 审批和取消生命周期。L4 handler 与 HyperAgent 进程共享当前用户操作系统权限，不构成沙箱。Web Runtime 不执行本地工具包。
 
 **覆盖与回退（用户已确认）**：
 - 解析优先级：**project > global > builtin**（同 source 内按安装顺序，后装者优先）。
@@ -385,9 +385,9 @@ Composer：专家选择器只展示名称，右侧用单选表示直接运行、
 7. **测试与手测**：目录发现、来源优先级、依赖缺失、工具隔离、显式运行、自动委派、审批、取消、脚本资源、安全边界。
 8. **提交与索引**：完成必要提交、tag 和 GitNexus 索引刷新。
 
-## 10. 后续（M5b，另行设计）
+## 10. 后续
 
-- L4 静态注册工具：专家 manifest 定义工具 schema + 实现，编译进 agent loop；需独立 trust 评级、代码加载与生命周期设计。
+- 为本地工具包增加独立 Settings 管理入口、安装/更新/启用/信任状态与 ToolBundle 装配。工具包文件格式和 Agent manifest 声明见 [结构化本地工具设计](HydroAgent-结构化本地工具设计.md)。
 - 资源预算（token / 调用次数 / 时长上限）。
 - 跨 Run 有状态专家（依赖 R1 Conversation 级热运行时）。
 - 专家市场（source=market 分发与信任管控）。

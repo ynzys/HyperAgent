@@ -75,6 +75,24 @@ export type AgentCatalog = {
 export type AgentMode = "direct" | "delegate";
 export type LocalAgentInstall = { scope: MutableAgentScope; source_path: string; project_id?: string; replace?: boolean };
 export type GitAgentInstall = { scope: MutableAgentScope; url: string; ref?: string; subdirectory?: string; project_id?: string; replace?: boolean };
+export type ToolScope = "global" | "project";
+export type ToolPackageDescriptor = {
+  id: string;
+  version: string;
+  description: string;
+  scope: ToolScope;
+  source: string;
+  status: "ready" | "invalid";
+  content_hash: string;
+  resource_count: number;
+  enabled: boolean;
+  trusted: boolean;
+  tools: Array<{ name: string; description: string; input_schema: Record<string, unknown> }>;
+  error?: string | null;
+};
+export type ToolPackageCatalog = { global_tools: ToolPackageDescriptor[]; project_tools: ToolPackageDescriptor[] };
+export type LocalToolInstall = { scope: ToolScope; source_path: string; project_id?: string; replace?: boolean };
+export type GitToolInstall = { scope: ToolScope; url: string; ref?: string; subdirectory?: string; project_id?: string; replace?: boolean };
 export type McpScope = "global" | "project";
 export type McpSource = "managed" | "external";
 export type McpStatus = "ready" | "invalid";
@@ -1606,6 +1624,17 @@ async function chooseSkillDirectory(): Promise<string | null> {
   return typeof selectedPath === "string" ? selectedPath : null;
 }
 
+async function chooseToolPackageDirectory(): Promise<string | null> {
+  if (IS_WEB_MODE) throw new Error("Local directory selection is unavailable in Web mode");
+  if (!("__TAURI_INTERNALS__" in window)) {
+    const result = await request<{ path: string | null }>("/tools/choose-directory", { method: "POST" });
+    return typeof result.path === "string" ? result.path : null;
+  }
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const selectedPath = await open({ directory: true, multiple: false, title: "Select Tool package directory" });
+  return typeof selectedPath === "string" ? selectedPath : null;
+}
+
 async function chooseMcpFile(): Promise<string | null> {
   if (IS_WEB_MODE) throw new Error("Local file selection is unavailable in Web mode");
   if (!("__TAURI_INTERNALS__" in window)) {
@@ -1928,6 +1957,7 @@ export const api = {
     return request<CreateWebProjectResult>("/web/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }, false, false, validateOpenProjectResponse);
   },
   chooseSkillDirectory,
+  chooseToolPackageDirectory,
   chooseMcpFile,
   openProject: (path: string) => IS_WEB_MODE
     ? Promise.reject(new Error("Opening local project folders is unavailable in Web mode"))
@@ -2335,6 +2365,37 @@ export const api = {
   refreshGitAgent: (scope: MutableAgentScope, name: string, projectId?: string) => IS_WEB_MODE
     ? webCatalogRequest<AgentDescriptor>(`/admin/catalog/agents/${scope}/${encodeURIComponent(name)}/refresh${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" })
     : request<AgentDescriptor>(`/agents/${scope}/${encodeURIComponent(name)}/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId }) }),
+  toolPackages: (projectId?: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Local Tool packages are unavailable in Web mode"))
+    : request<ToolPackageCatalog>(`/tools${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  installLocalToolPackage: (input: LocalToolInstall) => IS_WEB_MODE
+    ? Promise.reject(new Error("Local Tool package installation is unavailable in Web mode"))
+    : request<ToolPackageDescriptor>("/tools/install/local", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  installGitToolPackage: (input: GitToolInstall) => IS_WEB_MODE
+    ? Promise.reject(new Error("Local Tool package installation is unavailable in Web mode"))
+    : request<ToolPackageDescriptor>("/tools/install/git", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  uploadToolPackage: (input: { scope: ToolScope; file: File; project_id?: string; replace?: boolean }) => {
+    if (IS_WEB_MODE) return Promise.reject(new Error("Local Tool package installation is unavailable in Web mode"));
+    const body = new FormData(); body.set("scope", input.scope); body.set("file", input.file);
+    if (input.project_id) body.set("project_id", input.project_id);
+    if (input.replace) body.set("replace", "true");
+    return request<ToolPackageDescriptor>("/tools/install/upload", { method: "POST", body });
+  },
+  setToolPackageTrust: (scope: ToolScope, packageId: string, value: boolean, projectId?: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Local Tool packages are unavailable in Web mode"))
+    : request<ToolPackageDescriptor>(`/tools/${scope}/${encodeURIComponent(packageId)}/trust`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value, project_id: projectId }) }),
+  setToolPackageEnabled: (scope: ToolScope, packageId: string, value: boolean, projectId?: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Local Tool packages are unavailable in Web mode"))
+    : request<ToolPackageDescriptor>(`/tools/${scope}/${encodeURIComponent(packageId)}/enabled`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value, project_id: projectId }) }),
+  refreshGitToolPackage: (scope: ToolScope, packageId: string, projectId?: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Local Tool packages are unavailable in Web mode"))
+    : request<ToolPackageDescriptor>(`/tools/${scope}/${encodeURIComponent(packageId)}/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value: true, project_id: projectId }) }),
+  openToolPackageDirectory: (scope: ToolScope, packageId: string, projectId?: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Opening local directories is unavailable in Web mode"))
+    : request<{ ok: boolean }>(`/tools/${scope}/${encodeURIComponent(packageId)}/open-directory${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
+  deleteToolPackage: (scope: ToolScope, packageId: string, projectId?: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Local Tool packages are unavailable in Web mode"))
+    : request<{ ok: boolean }>(`/tools/${scope}/${encodeURIComponent(packageId)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" }),
   availableMcpServers: (projectId?: string) => IS_WEB_MODE
     ? webCatalogRequest<McpCatalog>(`/mcp/servers${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`)
     : request<McpCatalog>(`/mcp/servers${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),

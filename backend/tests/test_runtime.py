@@ -3002,6 +3002,18 @@ def test_tool_name_compatibility_is_a_noop_for_pattern_safe_names():
     assert result is response
 
 
+def test_tool_name_compatibility_maps_long_names_within_provider_limit():
+    names = ["tool__" + "a" * 80, "tool__" + "a" * 79 + "b"]
+    tools = [SimpleNamespace(name=name) for name in names]
+
+    mapping = runtime._tool_name_mapping(tools)
+
+    mapped_names = list(mapping.values())
+    assert all(len(name) <= 64 for name in mapped_names)
+    assert len(set(mapped_names)) == len(names)
+    assert runtime._tool_name_mapping(tools) == mapping
+
+
 def test_attachment_hydration_retries_once_with_text_details_after_endpoint_rejects_images():
     from app.attachments.models import StoredAttachment
     from app.attachments.vision import attachment_marker
@@ -3348,6 +3360,27 @@ def test_available_tools_reports_effective_external_approval_state():
         bundle, native_tool_names=frozenset(), approval_names=controlled_approvals,
     ).invoke({}))["tools"]
     assert controlled_list[0]["requires_approval"] is True
+
+
+def test_delegated_profile_receives_only_its_declared_local_tools():
+    media_tool = SimpleNamespace(name="tool__project_media_tools__search_media")
+    other_tool = SimpleNamespace(name="tool__global_other_tools__lookup")
+    bundle = ToolBundle(bindings=(
+        ToolBinding(media_tool, source="local_tool", capability_ref="local-tool:project/media-tools"),
+        ToolBinding(other_tool, source="local_tool", capability_ref="local-tool:global/other-tools"),
+    ))
+    profile = {
+        "resolved_builtin_refs": [],
+        "tool_resources": [{"capability_ref": "local-tool:project/media-tools"}],
+    }
+
+    selected = runtime._tools_for_delegated_profile(
+        profile,
+        agent_tool_bundle=bundle,
+        agent_mcp_tools=[],
+    )
+
+    assert [tool.name for tool in selected] == [media_tool.name]
 
 
 def test_agent_script_approval_tracks_the_independent_script_policy():

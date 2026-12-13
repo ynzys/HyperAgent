@@ -55,11 +55,13 @@ from .store import Store
 from .product import PRODUCT_NAME, env_name
 from .project_memory import project_memory_instructions
 from .tooling import BuiltinToolCatalog, ToolBundle
+from .tool_packages import ToolManager, parse_tool_package
 from .publishing import create_publishing_bundle, get_local_publisher
 from .resource_management import (
     AGENT_MANAGEMENT_CAPABILITY,
     MCP_MANAGEMENT_CAPABILITY,
     SKILL_MANAGEMENT_CAPABILITY,
+    TOOL_MANAGEMENT_CAPABILITY,
     create_resource_management_bundle,
 )
 from .web_access import WEB_ACCESS_CAPABILITY, create_web_access_bundle
@@ -114,12 +116,13 @@ _TERMINAL_FROM_STATUSES = tuple(_ACTIVE_RUN_STATUSES)
 
 
 class RuntimeService:
-    def __init__(self, store: Store, skill_manager: SkillManager | None = None, mcp_manager: McpManager | None = None, attachment_service: AttachmentService | None = None, builtin_tool_catalog: BuiltinToolCatalog | None = None, agent_manager: AgentManager | None = None, billing_store: WebIdentityStore | None = None) -> None:
+    def __init__(self, store: Store, skill_manager: SkillManager | None = None, mcp_manager: McpManager | None = None, attachment_service: AttachmentService | None = None, builtin_tool_catalog: BuiltinToolCatalog | None = None, agent_manager: AgentManager | None = None, billing_store: WebIdentityStore | None = None, tool_manager: ToolManager | None = None) -> None:
         self.store = store
         self.billing_store = billing_store
         self.skill_manager = skill_manager or SkillManager(store.path.parent)
         self.mcp_manager = mcp_manager or McpManager(store.path.parent)
         self.agent_manager = agent_manager or AgentManager(store.path.parent)
+        self.tool_manager = tool_manager or ToolManager(store.path.parent)
         self.builtin_tool_catalog = builtin_tool_catalog or BuiltinToolCatalog()
         if CONVERSATION_HISTORY_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(CONVERSATION_HISTORY_CAPABILITY, create_conversation_history_bundle)
@@ -131,6 +134,7 @@ class RuntimeService:
             (SKILL_MANAGEMENT_CAPABILITY, "skill"),
             (MCP_MANAGEMENT_CAPABILITY, "mcp"),
             (AGENT_MANAGEMENT_CAPABILITY, "agent"),
+            (TOOL_MANAGEMENT_CAPABILITY, "tool"),
         ):
             if capability not in self.builtin_tool_catalog.capabilities:
                 self.builtin_tool_catalog.register(
@@ -141,6 +145,7 @@ class RuntimeService:
                         skill_manager=self.skill_manager,
                         agent_manager=self.agent_manager,
                         mcp_manager=self.mcp_manager,
+                        tool_manager=self.tool_manager,
                         available_builtin_capabilities=self.builtin_tool_catalog.capabilities,
                     ),
                 )
@@ -203,12 +208,16 @@ class RuntimeService:
         self._locks.clear()
         self._lifecycle_locks.clear()
 
-    def _partition_capability_refs(self, capability_refs: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    def _partition_capability_refs(
+        self,
+        capability_refs: tuple[str, ...],
+    ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
         """Validate the shared capability input while keeping each capability type separate."""
 
         mcp_refs: list[str] = []
         builtin_refs: list[str] = []
         agent_refs: list[str] = []
+        local_tool_refs: list[str] = []
         for ref in dict.fromkeys(ref.strip() for ref in capability_refs if ref.strip()):
             if ref.startswith("mcp:"):
                 if ref.count(":") != 2:
@@ -226,8 +235,21 @@ class RuntimeService:
                     raise ValueError(f"Invalid Agent capability reference '{ref}'")
                 agent_refs.append(ref)
                 continue
+            if ref.startswith("tool:"):
+                package_ref = ref.removeprefix("tool:")
+                scope, separator, package_id = package_ref.partition("/")
+                if (
+                    not separator
+                    or scope not in {"global", "project"}
+                    or not package_id
+                    or ":" in package_id
+                    or "/" in package_id
+                ):
+                    raise ValueError(f"Invalid local Tool capability reference '{ref}'")
+                local_tool_refs.append(package_ref)
+                continue
             raise ValueError(f"Invalid capability reference '{ref}'")
-        return tuple(mcp_refs), tuple(builtin_refs), tuple(agent_refs)
+        return tuple(mcp_refs), tuple(builtin_refs), tuple(agent_refs), tuple(local_tool_refs)
 
     def _agent_snapshot(
         self,
@@ -261,6 +283,7 @@ class RuntimeService:
         ]
         resolved_mcp: list[str] = []
         resolved_mcp_tool_filters: dict[str, list[str]] = {}
+        resolved_tool_resources: list[dict[str, Any]] = []
 
         def resolve_v2_mcp(requirement, *, optional: bool) -> None:
             scopes = (requirement.scope,) if requirement.scope else ("project", "global")
@@ -293,10 +316,50 @@ class RuntimeService:
             descriptor = available_skills.get(ref)
             if resolve(ref, optional=ref in profile.optional_skill_refs, available=descriptor is not None):
                 resolved_skill_descriptors.append(descriptor)
+
+        for reference in (*profile.required_tool_refs, *profile.optional_tool_refs):
+            if self.billing_store is not None:
+                resolve(reference, optional=reference in profile.optional_tool_refs, available=False)
+                continue
+            try:
+                resource = self.tool_manager.resolve([reference], project)[0]
+            except (OSError, RuntimeError, ValueError):
+                resolve(reference, optional=reference in profile.optional_tool_refs, available=False)
+                continue
+            resolve(reference, optional=reference in profile.optional_tool_refs, available=True)
+            resource["capability_ref"] = f"local-tool:{resource['scope']}/{resource['id']}"
+            resolved_tool_resources.append(resource)
         if missing:
             raise ValueError(f"Agent '{profile.name}' has missing or unavailable dependencies: {', '.join(missing)}")
 
         agent_directory = self.agent_manager.agent_directory(profile.scope, profile.name, project)
+        bundled_tool_resources: list[dict[str, Any]] = []
+        for raw_path in profile.bundled_tool_paths:
+            if self.billing_store is not None:
+                resolve(raw_path, optional=False, available=False)
+                continue
+            target = (agent_directory / raw_path).resolve()
+            try:
+                target.relative_to(agent_directory.resolve())
+                descriptor, package = parse_tool_package(target, "project", require_directory_name_match=False)
+                available = target.is_dir()
+            except (OSError, RuntimeError, ValueError):
+                available = False
+                descriptor = None
+                package = None
+            if not resolve(raw_path, optional=False, available=available):
+                continue
+            if descriptor is not None and package is not None:
+                bundled_tool_resources.append({
+                    "root": str(target),
+                    "content_hash": descriptor.content_hash,
+                    "version": descriptor.version,
+                    "id": descriptor.id,
+                    "scope": "agent",
+                    "tool_prefix": f"agent_{profile.name.replace('-', '_')}_{descriptor.id.replace('-', '_')}",
+                    "capability_ref": f"agent-tool:{profile.name}:{descriptor.id}",
+                    "tools": package["tools"],
+                })
         script_resources: list[dict[str, Any]] = []
         for raw_path in profile.script_paths:
             target = (agent_directory / raw_path).resolve()
@@ -344,6 +407,7 @@ class RuntimeService:
         frozen_profile["script_root"] = str(agent_directory)
         frozen_profile["script_resources"] = script_resources
         frozen_profile["bundled_skill_resources"] = bundled_skill_resources
+        frozen_profile["tool_resources"] = [*resolved_tool_resources, *bundled_tool_resources]
         declared = {
             "native": {
                 "allow": list(profile.native_tool_allowlist),
@@ -362,6 +426,13 @@ class RuntimeService:
                 "bundled": list(profile.bundled_skill_paths),
             },
             "scripts": {"bundled": list(profile.script_paths)},
+            "tools": {
+                "external": {
+                    "requires": list(profile.required_tool_refs),
+                    "prefers": list(profile.optional_tool_refs),
+                },
+                "bundled": list(profile.bundled_tool_paths),
+            },
         }
         return {
             "version": "agent_capability_refs.v2",
@@ -378,10 +449,12 @@ class RuntimeService:
                 *profile.builtin_capability_refs,
                 *(f"mcp:{item.scope or 'auto'}:{item.server}" for item in profile.mcp_requirements),
                 *profile.skill_refs,
+                *profile.required_tool_refs,
             ],
             "resolved_builtin_refs": resolved_builtin,
             "resolved_mcp_refs": resolved_mcp,
             "resolved_mcp_tool_filters": resolved_mcp_tool_filters,
+            "resolved_tool_resources": [*resolved_tool_resources, *bundled_tool_resources],
             "resolved_skills": [
                 descriptor.model_dump(mode="json")
                 for descriptor in resolved_skill_descriptors
@@ -406,6 +479,7 @@ class RuntimeService:
             else {}
         )
         profile["resolved_skills"] = [item for item in snapshot.get("resolved_skills", []) if isinstance(item, dict)]
+        profile["tool_resources"] = [item for item in snapshot.get("resolved_tool_resources", []) if isinstance(item, dict)]
         profile["optional_missing"] = [item for item in snapshot.get("optional_missing", []) if isinstance(item, str)]
         return profile
 
@@ -437,6 +511,17 @@ class RuntimeService:
         merged = dict(snapshots[0])
         merged["refs"] = [ref for snapshot in snapshots for ref in snapshot.get("refs", []) if isinstance(ref, str)]
         merged["profiles"] = [self._profile_with_resolved_capabilities(snapshot) for snapshot in snapshots]
+        tool_resources: list[dict[str, Any]] = []
+        seen_tool_refs: set[str] = set()
+        for snapshot in snapshots:
+            for resource in snapshot.get("resolved_tool_resources", []):
+                if not isinstance(resource, dict):
+                    continue
+                reference = resource.get("capability_ref")
+                if isinstance(reference, str) and reference not in seen_tool_refs:
+                    seen_tool_refs.add(reference)
+                    tool_resources.append(resource)
+        merged["resolved_tool_resources"] = tool_resources
         if len(snapshots) == 1:
             return merged
 
@@ -634,7 +719,17 @@ class RuntimeService:
         conversation = self.store.conversation_summary(conversation_id)
         project = self.store.project(conversation.project_id)
         permission_policy = self.store.conversation_permission_policy(conversation_id)
-        mcp_refs, builtin_refs, agent_refs = self._partition_capability_refs(capability_refs)
+        mcp_refs, builtin_refs, agent_refs, local_tool_refs = self._partition_capability_refs(capability_refs)
+        resolved_local_tool_resources: list[dict[str, Any]] = []
+        if local_tool_refs:
+            if self.billing_store is not None:
+                raise ValueError("Local Tool packages are unavailable in Web Runtime")
+            if permission_policy is None or permission_policy.run_agent_script is PermissionDecision.DENY:
+                raise ValueError("The project permission policy does not allow local Tool execution")
+            for reference in local_tool_refs:
+                resource = self.tool_manager.resolve([reference], project)[0]
+                resource["capability_ref"] = f"local-tool:{reference}"
+                resolved_local_tool_resources.append(resource)
         if agent_mode is not None and agent_mode not in {"direct", "delegate"}:
             raise ValueError("Agent mode must be 'direct' or 'delegate'")
         if agent_mode is not None and not agent_refs:
@@ -685,7 +780,7 @@ class RuntimeService:
                 existing_explicit_agent = existing_agent.get("explicit_agent") if isinstance(existing_agent, dict) else None
                 if explicit_agent != existing_explicit_agent:
                     raise ValueError("The explicit Agent cannot be changed after a Run is queued")
-            if (mcp_refs or builtin_refs or billing_account_id
+            if (mcp_refs or builtin_refs or local_tool_refs or billing_account_id
                     or "web_catalog_admin_id" in queued_run.capability_snapshot
                     or "conversation_history_scope" in queued_run.capability_snapshot):
                 capability_snapshot = dict(queued_run.capability_snapshot)
@@ -719,6 +814,25 @@ class RuntimeService:
                         capability_snapshot["web_access"] = self._web_access_snapshot()
                     if WEB_RESEARCH_CAPABILITY in merged_refs:
                         capability_snapshot["web_research"] = self._web_research_snapshot()
+                if local_tool_refs:
+                    existing_local_tools = capability_snapshot.get("local_tools")
+                    local_tool_snapshot = dict(existing_local_tools) if isinstance(existing_local_tools, dict) else {}
+                    existing_refs = tuple(ref for ref in local_tool_snapshot.get("refs", []) if isinstance(ref, str))
+                    merged_refs = tuple(dict.fromkeys((*existing_refs, *local_tool_refs)))
+                    existing_resources = [
+                        item for item in local_tool_snapshot.get("resources", []) if isinstance(item, dict)
+                    ]
+                    resources_by_ref = {
+                        item.get("capability_ref"): item
+                        for item in existing_resources
+                        if isinstance(item.get("capability_ref"), str)
+                    }
+                    for item in resolved_local_tool_resources:
+                        resources_by_ref.setdefault(item["capability_ref"], item)
+                    local_tool_snapshot.setdefault("version", "local_tool_refs.v1")
+                    local_tool_snapshot["refs"] = list(merged_refs)
+                    local_tool_snapshot["resources"] = list(resources_by_ref.values())
+                    capability_snapshot["local_tools"] = local_tool_snapshot
                 if capability_snapshot != queued_run.capability_snapshot:
                     queued_run = self.store.update_run_capability_snapshot(queued_run.id, capability_snapshot)
             user_message = self.store.append_queued_run_input(queued_run.id, content, attachment_ids, im_source)
@@ -760,6 +874,12 @@ class RuntimeService:
             capability_snapshot["mcp"] = {"version": "mcp_capability_refs.v1", "refs": list(mcp_refs)}
         if builtin_refs:
             capability_snapshot["builtin"] = {"version": "builtin_capability_refs.v1", "refs": list(builtin_refs)}
+        if local_tool_refs:
+            capability_snapshot["local_tools"] = {
+                "version": "local_tool_refs.v1",
+                "refs": list(local_tool_refs),
+                "resources": resolved_local_tool_resources,
+            }
         if WEB_ACCESS_CAPABILITY in builtin_refs:
             capability_snapshot["web_access"] = self._web_access_snapshot()
         if WEB_RESEARCH_CAPABILITY in builtin_refs:
@@ -1680,6 +1800,17 @@ class RuntimeService:
                         agent_profile_snapshots = (agent_snapshot["profile"],)
                 agent_profile_snapshot = agent_profile_snapshots[0] if agent_profile_snapshots else None
                 explicit_agent = agent_snapshot.get("explicit_agent") if isinstance(agent_snapshot, dict) else None
+                agent_tool_resources = [
+                    resource
+                    for resource in agent_snapshot.get("resolved_tool_resources", [])
+                    if isinstance(resource, dict)
+                ] if isinstance(agent_snapshot, dict) else []
+                local_tool_snapshot = run.capability_snapshot.get("local_tools")
+                selected_tool_resources = [
+                    resource
+                    for resource in local_tool_snapshot.get("resources", [])
+                    if isinstance(resource, dict)
+                ] if isinstance(local_tool_snapshot, dict) else []
                 builtin_capability_refs = tuple(
                     ref for ref in (run.capability_snapshot.get("builtin", {}).get("refs", []) if isinstance(run.capability_snapshot.get("builtin"), dict) else [])
                     if isinstance(ref, str)
@@ -1890,9 +2021,52 @@ class RuntimeService:
                     permission_policy=permission_policy,
                 ) if agent_mode == "delegate" and agent_builtin_capability_refs else None
                 log_execute_duration("agent_builtin_bundle_built", stage_started)
+                local_tool_bundle = ToolBundle()
+                agent_local_tool_bundle = ToolBundle()
+                if (
+                    (agent_tool_resources or selected_tool_resources)
+                    and permission_policy is not None
+                    and permission_policy.run_agent_script is not PermissionDecision.DENY
+                ):
+                    if agent_mode == "delegate":
+                        if agent_tool_resources:
+                            agent_local_tool_bundle = self.tool_manager.create_bundle(
+                                agent_tool_resources,
+                                cancel_event=cancel_event,
+                            )
+                        declared_refs = {
+                            resource.get("capability_ref")
+                            for resource in agent_tool_resources
+                            if isinstance(resource.get("capability_ref"), str)
+                        }
+                        parent_resources = [
+                            resource for resource in selected_tool_resources
+                            if resource.get("capability_ref") not in declared_refs
+                        ]
+                        if parent_resources:
+                            local_tool_bundle = self.tool_manager.create_bundle(
+                                parent_resources,
+                                cancel_event=cancel_event,
+                            )
+                    else:
+                        selected_refs = {
+                            resource["capability_ref"]
+                            for resource in selected_tool_resources
+                            if isinstance(resource.get("capability_ref"), str)
+                        }
+                        combined_resources = list(selected_tool_resources)
+                        combined_resources.extend(
+                            resource for resource in agent_tool_resources
+                            if resource.get("capability_ref") not in selected_refs
+                        )
+                        local_tool_bundle = self.tool_manager.create_bundle(
+                            combined_resources,
+                            cancel_event=cancel_event,
+                        )
                 stage_started = time.perf_counter() if timing_enabled else 0.0
                 combined_builtin_bundle = ToolBundle.combine(
                     publishing_bundle, attachment_bundle, builtin_bundle,
+                    local_tool_bundle,
                 )
                 log_execute_duration("builtin_bundles_combined", stage_started)
                 request = RunRequest(
@@ -1915,7 +2089,10 @@ class RuntimeService:
                     mcp_tool_filters=mcp_tool_filters,
                     builtin_capability_refs=builtin_capability_refs,
                     builtin_tool_bundle=combined_builtin_bundle,
-                    agent_builtin_tool_bundle=agent_builtin_bundle,
+                    agent_builtin_tool_bundle=ToolBundle.combine(
+                        agent_builtin_bundle or ToolBundle(),
+                        agent_local_tool_bundle,
+                    ) if agent_mode == "delegate" else agent_builtin_bundle,
                     agent_mcp_capability_refs=agent_mcp_capability_refs if agent_mode == "delegate" else (),
                     agent_mcp_tool_filters=agent_mcp_tool_filters if agent_mode == "delegate" else {},
                     agent_skill_sources=agent_skill_sources,

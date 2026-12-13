@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Composer, type ComposerSessionState } from "../Composer";
-import { api, type AgentCatalog, type AgentMode, type MessageAttachment, type PermissionPolicy, type SkillCatalog } from "../api";
+import { api, type AgentCatalog, type AgentMode, type MessageAttachment, type PermissionPolicy, type SkillCatalog, type ToolPackageCatalog } from "../api";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -1311,6 +1311,99 @@ describe("Composer MCP selection", () => {
     expect(document.querySelector(".composer-mcp-count")).toHaveTextContent("(1)");
     fireEvent.click(screen.getByRole("button", { name: "Select trusted MCP servers" }));
     expect(await screen.findByRole("menuitemcheckbox", { name: /HydroOntology/i, checked: true })).toBeInTheDocument();
+  });
+});
+
+describe("Composer local Tool selection", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("filters enabled trusted packages and sends the selected package with this Run", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue({
+      execution_backend: "filesystem", filesystem_read: "interrupt", filesystem_write: "interrupt",
+      execute: "deny", run_agent_script: "interrupt",
+    });
+    const catalog: ToolPackageCatalog = {
+      global_tools: [],
+      project_tools: [{
+        id: "export-tools", version: "1.0.0", description: "Export project reports", scope: "project",
+        source: "local", status: "ready", content_hash: "hash", resource_count: 2,
+        enabled: true, trusted: true,
+        tools: [{ name: "export_report", description: "Export a report", input_schema: { type: "object" } }],
+      }],
+    };
+    vi.spyOn(api, "toolPackages").mockResolvedValue(catalog);
+    const onSend = vi.fn().mockResolvedValue(undefined);
+
+    render(<Composer
+      conversationId="conversation-1"
+      project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+      queueCount={0}
+      archived={false}
+      runActive={false}
+      compacting={false}
+      cancelling={false}
+      canStop={false}
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId=""
+      selectedModelId=""
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      onSend={onSend}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    const selector = await screen.findByRole("button", { name: "Select local tools for this chat" });
+    expect(selector).toBeEnabled();
+    fireEvent.click(selector);
+    expect(await screen.findByRole("menuitemcheckbox", { name: /export-tools/i })).toHaveTextContent("1 tools in package");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter packages and tool names" }), { target: { value: "export_report" } });
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /export-tools/i }));
+    expect(selector).toHaveClass("selected");
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Export the report" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Export the report", ["tool:project/export-tools"]));
+  });
+
+  it("keeps the draft and removes a selected package that was disabled before sending", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue({
+      execution_backend: "filesystem", filesystem_read: "interrupt", filesystem_write: "interrupt",
+      execute: "deny", run_agent_script: "interrupt",
+    });
+    vi.spyOn(api, "toolPackages").mockResolvedValue({ global_tools: [], project_tools: [] });
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    let currentState: ComposerSessionState = {
+      draft: "Use the selected tool",
+      selectedMcpRefs: [],
+      selectedToolRefs: ["tool:project/export-tools"],
+    };
+    const setState = (update: ComposerSessionState | ((current: ComposerSessionState) => ComposerSessionState)) => {
+      currentState = typeof update === "function" ? update(currentState) : update;
+    };
+
+    render(<Composer
+      conversationId="conversation-1"
+      project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+      queueCount={0} archived={false} runActive={false} compacting={false} cancelling={false} canStop={false}
+      profiles={[]} modelIdsByProfile={{}} selectedProfileId="" selectedModelId="" contextCapabilityKey=""
+      modelSelectionDisabled={false} conversationRevision="0" projectPolicyVersion={0} sessionState={currentState}
+      onSessionStateChange={setState} onSend={onSend} onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()} onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("A selected local Tool is disabled or was deleted");
+    expect(onSend).not.toHaveBeenCalled();
+    expect(currentState.draft).toBe("Use the selected tool");
+    expect(currentState.selectedToolRefs).toEqual([]);
   });
 });
 

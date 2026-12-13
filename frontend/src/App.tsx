@@ -51,7 +51,7 @@ const DEFAULT_PREVIEW_WIDTH = 420;
 const PANE_RESIZER_WIDTH = 8;
 const DESKTOP_LAYOUT_FALLBACK_WIDTH = 1440;
 const MAX_RECENT_LOCAL_DRAFT_CONVERSATIONS = 64;
-const EMPTY_COMPOSER_SESSION_STATE: ComposerSessionState = { draft: "", selectedMcpRefs: [] };
+const EMPTY_COMPOSER_SESSION_STATE: ComposerSessionState = { draft: "", selectedMcpRefs: [], selectedToolRefs: [] };
 const LAST_CONVERSATION_STORAGE_KEY = "hyperagent.lastConversation.v1";
 const INLINE_ATTACHMENT_TYPES = new Set(["application/pdf", "text/plain", "text/markdown", "text/csv", "application/json"]);
 

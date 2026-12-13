@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Bot, Check, ChevronDown, FileText, Globe, Grid2X2Plus, Hand, Paperclip, Search, Shield, ShieldAlert, Zap } from "lucide-react";
-import { api, type AgentCatalog, type AgentDescriptor, type AgentMode, type McpCatalog, type McpServerDescriptor, type PermissionPolicy, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor } from "./api";
+import { Bot, Check, ChevronDown, FileText, Globe, Grid2X2Plus, Hand, Paperclip, Search, Shield, ShieldAlert, Wrench, Zap } from "lucide-react";
+import { api, type AgentCatalog, type AgentDescriptor, type AgentMode, type McpCatalog, type McpServerDescriptor, type PermissionPolicy, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor, type ToolPackageCatalog, type ToolPackageDescriptor } from "./api";
 import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
 import { IS_WEB_MODE } from "./product";
 import type { ComposerSessionState, ComposerSessionUpdater } from "./composer-types";
@@ -41,25 +41,33 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
   const [mcpCatalogLoading, setMcpCatalogLoading] = useState(false);
   const [mcpCatalogError, setMcpCatalogError] = useState<string | null>(null);
   const [mcpMenuOpen, setMcpMenuOpen] = useState(false);
+  const [localToolCatalog, setLocalToolCatalog] = useState<ToolPackageCatalog | null>(null);
+  const [localToolCatalogLoading, setLocalToolCatalogLoading] = useState(false);
+  const [localToolCatalogError, setLocalToolCatalogError] = useState<string | null>(null);
+  const [localToolMenuOpen, setLocalToolMenuOpen] = useState(false);
+  const [localToolSearch, setLocalToolSearch] = useState("");
   const [webMenuOpen, setWebMenuOpen] = useState(false);
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
   const toolMenuRef = useRef<HTMLDivElement>(null);
   const skillMenuRef = useRef<HTMLDivElement>(null);
   const mcpMenuRef = useRef<HTMLDivElement>(null);
+  const localToolMenuRef = useRef<HTMLDivElement>(null);
   const webMenuRef = useRef<HTMLDivElement>(null);
   const agentMenuRef = useRef<HTMLDivElement>(null);
   const policyRequestVersionRef = useRef(0);
   const skillCatalogRequestVersionRef = useRef(0);
   const selectedMcpRefs = sessionState.selectedMcpRefs;
+  const selectedToolRefs = sessionState.selectedToolRefs || [];
   const selectedAgents = sessionState.selectedAgents?.length ? sessionState.selectedAgents : (sessionState.selectedAgent ? [sessionState.selectedAgent] : []);
   const agentMode = sessionState.agentMode || "direct";
   const webSearchEnabled = Boolean(sessionState.webSearchEnabled);
   const webResearchEnabled = Boolean(sessionState.webResearchEnabled);
 
-  function closeOtherMenus(next: "tool" | "skill" | "mcp" | "web" | "agent") {
+  function closeOtherMenus(next: "tool" | "skill" | "mcp" | "local-tool" | "web" | "agent") {
     if (next !== "tool") setToolMenuOpen(false);
     if (next !== "skill") setSkillMenuOpen(false);
     if (next !== "mcp") setMcpMenuOpen(false);
+    if (next !== "local-tool") setLocalToolMenuOpen(false);
     if (next !== "web") setWebMenuOpen(false);
     if (next !== "agent") setAgentMenuOpen(false);
   }
@@ -91,6 +99,31 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
     setMcpCatalogLoading(true); setMcpCatalogError(null);
     void api.availableMcpServers(project.id).then((catalog) => { setMcpCatalog(catalog); }).catch(() => { setMcpCatalog(null); setMcpCatalogError(t("chat.unableLoadMcp")); }).finally(() => setMcpCatalogLoading(false));
   }, [project?.id, mcpMenuOpen]);
+  useEffect(() => {
+    if (!localToolMenuOpen) return;
+    if (!project?.id || IS_WEB_MODE) { setLocalToolCatalog(null); setLocalToolCatalogError(null); return; }
+    let cancelled = false;
+    setLocalToolCatalogLoading(true);
+    setLocalToolCatalogError(null);
+    void api.toolPackages(project.id).then((catalog) => {
+      if (cancelled) return;
+      setLocalToolCatalog(catalog);
+      const selectableRefs = new Set([
+        ...catalog.global_tools.filter((item) => item.status === "ready" && item.enabled && item.trusted),
+        ...catalog.project_tools.filter((item) => item.status === "ready" && item.enabled && item.trusted),
+      ].map((item) => `tool:${item.scope}/${item.id}`));
+      onSessionStateChange((current) => {
+        const selected = current.selectedToolRefs || [];
+        const next = selected.filter((reference) => selectableRefs.has(reference));
+        return next.length === selected.length ? current : { ...current, selectedToolRefs: next };
+      });
+    }).catch(() => {
+      if (!cancelled) { setLocalToolCatalog(null); setLocalToolCatalogError(t("chat.unableLoadLocalTools")); }
+    }).finally(() => {
+      if (!cancelled) setLocalToolCatalogLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [project?.id, localToolMenuOpen]);
   useEffect(() => {
     const requestVersion = ++policyRequestVersionRef.current;
     if (!conversationId) { setConversationPermissionPolicy(null); setToolPolicyLoading(false); setToolPolicyError(null); return; }
@@ -139,31 +172,43 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
     return () => controller.abort();
   }, [conversationId, toolMenuOpen, toolPolicySaving]);
   useEffect(() => {
-    setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen(false); setWebMenuOpen(false); setAgentMenuOpen(false);
+    setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen(false); setLocalToolMenuOpen(false); setWebMenuOpen(false); setAgentMenuOpen(false);
     setToolPolicyError(null);
   }, [conversationId]);
-  useEffect(() => { setMcpMenuOpen(false); }, [submissionId]);
+  useEffect(() => { setMcpMenuOpen(false); setLocalToolMenuOpen(false); }, [submissionId]);
   const draftProjectPolicy = draftProjectPermission
     && draftProjectPermission.projectId === project?.id
     ? draftProjectPermission.policy
     : null;
   const draftDefaultPermissionPreset = draftProjectPolicy ? presetForPolicy(draftProjectPolicy) : null;
   useEffect(() => {
-    if (!toolMenuOpen && !skillMenuOpen && !mcpMenuOpen && !webMenuOpen && !agentMenuOpen) return;
+    if (!toolMenuOpen && !skillMenuOpen && !mcpMenuOpen && !localToolMenuOpen && !webMenuOpen && !agentMenuOpen) return;
     const closeOnOutsidePointer = (event: PointerEvent) => {
       if (!(event.target instanceof Node)) return;
       if (!toolMenuRef.current?.contains(event.target)) setToolMenuOpen(false);
       if (!skillMenuRef.current?.contains(event.target)) setSkillMenuOpen(false);
       if (!mcpMenuRef.current?.contains(event.target)) setMcpMenuOpen(false);
+      if (!localToolMenuRef.current?.contains(event.target)) setLocalToolMenuOpen(false);
       if (!webMenuRef.current?.contains(event.target)) setWebMenuOpen(false);
       if (!agentMenuRef.current?.contains(event.target)) setAgentMenuOpen(false);
     };
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") { setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen(false); setWebMenuOpen(false); setAgentMenuOpen(false); } };
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") { setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen(false); setLocalToolMenuOpen(false); setWebMenuOpen(false); setAgentMenuOpen(false); } };
     document.addEventListener("pointerdown", closeOnOutsidePointer); document.addEventListener("keydown", closeOnEscape);
     return () => { document.removeEventListener("pointerdown", closeOnOutsidePointer); document.removeEventListener("keydown", closeOnEscape); };
-  }, [toolMenuOpen, skillMenuOpen, mcpMenuOpen, webMenuOpen, agentMenuOpen]);
+  }, [toolMenuOpen, skillMenuOpen, mcpMenuOpen, localToolMenuOpen, webMenuOpen, agentMenuOpen]);
 
   function updateSelectedMcpRefs(next: string[] | ((current: string[]) => string[])) { onSessionStateChange((current) => ({ ...current, selectedMcpRefs: typeof next === "function" ? next(current.selectedMcpRefs) : next })); }
+  function toggleLocalTool(reference: string) {
+    onSessionStateChange((current) => {
+      const refs = current.selectedToolRefs || [];
+      return {
+        ...current,
+        selectedToolRefs: refs.includes(reference)
+          ? refs.filter((item) => item !== reference)
+          : [...refs, reference],
+      };
+    });
+  }
   function updateWebCapability(key: "webSearchEnabled" | "webResearchEnabled", enabled: boolean) { onSessionStateChange((current) => ({ ...current, [key]: enabled })); }
   function activateSkill(skill: SkillDescriptor) { onSessionStateChange((current) => ({ ...current, draft: `/skill ${skill.scope}/${skill.name}\n${current.draft.replace(/^\/skill\s+(?:(?:global|project)\/)?[a-z0-9]+(?:-[a-z0-9]+)*\s*\n?/, "")}` })); setSkillMenuOpen(false); requestAnimationFrame(onFocusDraft); }
   function selectAgent(agent: AgentDescriptor | null, mode: AgentMode = "direct", enabled = true) {
@@ -215,9 +260,22 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
           : t("chat.permissionUnavailable");
   const effectiveSkills = skillCatalog?.effective_skills || [];
   const availableMcpServers = (mcpCatalog?.servers || []).filter((server) => server.status === "ready" && server.enabled && server.trusted);
+  const availableLocalToolPackages = [
+    ...(localToolCatalog?.global_tools || []),
+    ...(localToolCatalog?.project_tools || []),
+  ].filter((item) => item.status === "ready" && item.enabled && item.trusted);
+  const normalizedToolSearch = localToolSearch.trim().toLocaleLowerCase();
+  const filteredLocalToolPackages = availableLocalToolPackages.filter((item) => {
+    if (!normalizedToolSearch) return true;
+    const searchable = [item.id, item.description, ...item.tools.flatMap((tool) => [tool.name, tool.description])]
+      .join(" ")
+      .toLocaleLowerCase();
+    return searchable.includes(normalizedToolSearch);
+  });
   const scopeLabel = (scope: SkillDescriptor["scope"] | McpServerDescriptor["scope"]) => scope === "global" ? t("chat.globalScope") : t("chat.projectScope");
   const hasToolPermissionPolicy = Boolean(conversationPermissionPolicy || (!conversationId && draftProjectPolicy));
   const mcpSelectionDisabled = archived || !project || !hasToolPermissionPolicy || toolPolicyLoading || toolPolicySaving || draftProjectPermissionLoading;
+  const localToolSelectionDisabled = IS_WEB_MODE || archived || !project || !hasToolPermissionPolicy || toolPolicyLoading || toolPolicySaving || draftProjectPermissionLoading || conversationPermissionPolicy?.run_agent_script === "deny" || draftProjectPolicy?.run_agent_script === "deny";
   const activeWebModeLabels = [webSearchEnabled ? t("chat.networkModeSearch") : null, webResearchEnabled ? t("chat.networkModeResearch") : null].filter((label): label is string => label !== null);
   const webCapabilitiesSelected = activeWebModeLabels.length > 0;
   const effectiveAgents = agentCatalog?.effective_agents || [];
@@ -241,6 +299,21 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
       <button type="button" className={`composer-skill-selector${selectedMcpRefs.length ? " selected" : ""}`} onClick={() => { closeOtherMenus("mcp"); setMcpMenuOpen((current) => !current); }} disabled={mcpSelectionDisabled} title={t("chat.selectTrustedMcp")} aria-label={t("chat.selectTrustedMcp")} aria-expanded={mcpMenuOpen} aria-haspopup="menu" aria-controls="installed-mcp-menu"><Grid2X2Plus size={17} aria-hidden="true" />{selectedMcpRefs.length > 0 && <span className="composer-selection-count composer-mcp-count">({selectedMcpRefs.length})</span>}</button>
       {mcpMenuOpen && <div id="installed-mcp-menu" className="composer-skill-menu" role="menu" aria-label={t("chat.trustedMcpServers")}>{mcpCatalogLoading && <div className="composer-skill-menu-status" role="status">{t("chat.loadingMcp")}</div>}{!mcpCatalogLoading && mcpCatalogError && <div className="composer-skill-menu-status error" role="alert">{mcpCatalogError}</div>}{!mcpCatalogLoading && !mcpCatalogError && availableMcpServers.length === 0 && <div className="composer-skill-menu-status">{t("chat.noEnabledMcp")}</div>}{!mcpCatalogLoading && availableMcpServers.map((server) => { const ref = `mcp:${server.scope}:${server.server_id}`; const selectedRef = selectedMcpRefs.includes(ref); return <button type="button" className={`composer-skill-option${selectedRef ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={selectedRef} key={ref} onClick={() => updateSelectedMcpRefs((current) => selectedRef ? current.filter((item) => item !== ref) : [...current, ref])}><Grid2X2Plus size={16} aria-hidden="true" /><span><strong>{server.server_id}</strong><small>{server.transport}</small></span><span className="composer-mcp-option-meta"><em>{scopeLabel(server.scope)}</em>{selectedRef && <Check size={16} aria-hidden="true" />}</span></button>; })}</div>}
     </div>
+    {!IS_WEB_MODE && <div className="composer-skill-menu-anchor" ref={localToolMenuRef}>
+      <button type="button" className={`composer-skill-selector${selectedToolRefs.length ? " selected" : ""}`} onClick={() => { closeOtherMenus("local-tool"); setLocalToolMenuOpen((current) => !current); }} disabled={localToolSelectionDisabled} title={t("chat.selectLocalTools")} aria-label={t("chat.selectLocalTools")} aria-expanded={localToolMenuOpen} aria-haspopup="menu" aria-controls="installed-local-tools-menu"><Wrench size={17} aria-hidden="true" />{selectedToolRefs.length > 0 && <span className="composer-selection-count">({selectedToolRefs.length})</span>}</button>
+      {localToolMenuOpen && <div id="installed-local-tools-menu" className="composer-skill-menu composer-local-tool-menu" role="menu" aria-label={t("chat.localTools")}>
+        <label className="composer-local-tool-search" role="none"><Search size={15} aria-hidden="true" /><input type="search" value={localToolSearch} onChange={(event) => setLocalToolSearch(event.target.value)} placeholder={t("chat.filterLocalTools")} aria-label={t("chat.filterLocalTools")} /></label>
+        {localToolCatalogLoading && <div className="composer-skill-menu-status" role="status">{t("chat.loadingLocalTools")}</div>}
+        {!localToolCatalogLoading && localToolCatalogError && <div className="composer-skill-menu-status error" role="alert">{localToolCatalogError}</div>}
+        {!localToolCatalogLoading && !localToolCatalogError && availableLocalToolPackages.length === 0 && <div className="composer-skill-menu-status">{t("chat.noEnabledLocalTools")}</div>}
+        {!localToolCatalogLoading && !localToolCatalogError && availableLocalToolPackages.length > 0 && filteredLocalToolPackages.length === 0 && <div className="composer-skill-menu-status">{t("chat.noMatchingLocalTools")}</div>}
+        {!localToolCatalogLoading && filteredLocalToolPackages.map((item: ToolPackageDescriptor) => {
+          const reference = `tool:${item.scope}/${item.id}`;
+          const selected = selectedToolRefs.includes(reference);
+          return <button type="button" className={`composer-skill-option${selected ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={selected} key={reference} onClick={() => toggleLocalTool(reference)}><Wrench size={16} aria-hidden="true" /><span><strong>{item.id}</strong><small>{t("chat.localToolCount", { count: item.tools.length })}</small></span><span className="composer-mcp-option-meta"><em>{scopeLabel(item.scope)}</em>{selected && <Check size={16} aria-hidden="true" />}</span></button>;
+        })}
+      </div>}
+    </div>}
     <div className="composer-skill-menu-anchor" ref={webMenuRef}>
       <button type="button" className={`composer-skill-selector${webCapabilitiesSelected ? " selected" : ""}`} onClick={() => { closeOtherMenus("web"); setWebMenuOpen((current) => !current); }} disabled={archived} title={t("chat.networkCapabilities")} aria-label={t("chat.networkCapabilitySelection", { mode: webCapabilitiesSelected ? activeWebModeLabels.join(" + ") : t("chat.networkModeOff") })} aria-pressed={webCapabilitiesSelected} aria-expanded={webMenuOpen} aria-haspopup="menu" aria-controls="network-capabilities-menu"><Globe size={17} aria-hidden="true" /></button>
       {webMenuOpen && <div id="network-capabilities-menu" className="composer-skill-menu composer-network-menu" role="menu" aria-label={t("chat.networkCapabilities")}><button type="button" className={`composer-skill-option composer-network-option${webSearchEnabled ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={webSearchEnabled} onClick={() => updateWebCapability("webSearchEnabled", !webSearchEnabled)}><Search size={16} aria-hidden="true" /><span><strong>{t("chat.networkModeSearch")}</strong><small>{t("chat.networkModeSearchDescription")}</small></span>{webSearchEnabled && <Check size={16} aria-hidden="true" />}</button><button type="button" className={`composer-skill-option composer-network-option${webResearchEnabled ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={webResearchEnabled} onClick={() => updateWebCapability("webResearchEnabled", !webResearchEnabled)}><FileText size={16} aria-hidden="true" /><span><strong>{t("chat.networkModeResearch")}</strong><small>{t("chat.networkModeResearchDescription")}</small></span>{webResearchEnabled && <Check size={16} aria-hidden="true" />}</button></div>}

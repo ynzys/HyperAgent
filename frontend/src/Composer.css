@@ -204,6 +204,8 @@
 .composer-skill-selector:hover:not(:disabled),
 .composer-skill-selector[aria-expanded="true"] { color: var(--text-strong); background: var(--surface-hover); }
 .composer-skill-selector.selected { color: var(--text-link); background: var(--surface-hover); }
+.composer-skill-selector:focus-visible,
+.composer-skill-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .composer-skill-selector:disabled { cursor: not-allowed; opacity: .35; }
 .composer-selection-count { color: currentColor; font-size: var(--font-size-meta); font-variant-numeric: tabular-nums; line-height: 1; }
 
@@ -244,6 +246,11 @@
 .composer-mcp-option-meta > svg { margin-top: 1px; color: var(--text-link); }
 .composer-skill-menu-status { padding: 11px 12px; color: var(--text-muted); font-size: var(--font-size-control); line-height: 1.4; }
 .composer-skill-menu-status.error { color: var(--danger-accent); }
+.composer-local-tool-menu { max-height: min(420px, 60vh); overflow: auto; overscroll-behavior: contain; }
+.composer-local-tool-search { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--border-subtle); background: var(--surface); color: var(--text-muted); }
+.composer-local-tool-search input { width: 100%; min-width: 0; height: var(--control-height-compact); border: 0; outline: 0; background: transparent; color: var(--text-strong); font: inherit; font-size: var(--font-size-control); }
+.composer-local-tool-search:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+.composer-local-tool-search input::placeholder { color: var(--text-subtle); }
 .composer-agent-menu {
   width: min(280px, calc(100vw - 32px));
   max-height: min(360px, 52vh);

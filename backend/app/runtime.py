@@ -1697,6 +1697,11 @@ def _tools_for_delegated_profile(
 
     allowed_builtin = set(resolved_builtin) if isinstance(resolved_builtin, list) else None
     allowed_mcp = set(resolved_mcp) if isinstance(resolved_mcp, list) else None
+    allowed_agent_tools = {
+        resource.get("capability_ref")
+        for resource in profile.get("tool_resources", [])
+        if isinstance(resource, dict) and isinstance(resource.get("capability_ref"), str)
+    }
     tools: list[Any] = []
     seen: set[str] = set()
 
@@ -1721,7 +1726,12 @@ def _tools_for_delegated_profile(
             if include_mcp(binding.tool):
                 add(binding.tool)
             continue
-        if allowed_builtin is None or binding.capability_ref is None or binding.capability_ref in allowed_builtin:
+        if (
+            allowed_builtin is None
+            or binding.capability_ref is None
+            or binding.capability_ref in allowed_builtin
+            or binding.capability_ref in allowed_agent_tools
+        ):
             add(binding.tool)
 
     for tool in agent_mcp_tools:
@@ -3611,14 +3621,19 @@ def _tool_argument_repair_policy(AgentMiddleware: Any) -> Any:
 
 
 _TOOL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
+_MAX_PROVIDER_TOOL_NAME_LENGTH = 64
 
 
 def _sanitize_tool_name(name: str, taken: set[str]) -> str:
     base = re.sub(r"[^A-Za-z0-9_-]", "_", name) or "tool"
+    if len(base) > _MAX_PROVIDER_TOOL_NAME_LENGTH:
+        suffix = "_" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:10]
+        base = base[:_MAX_PROVIDER_TOOL_NAME_LENGTH - len(suffix)] + suffix
     candidate = base
     counter = 2
     while candidate in taken:
-        candidate = f"{base}_{counter}"
+        suffix = f"_{counter}"
+        candidate = f"{base[:_MAX_PROVIDER_TOOL_NAME_LENGTH - len(suffix)]}{suffix}"
         counter += 1
     taken.add(candidate)
     return candidate
@@ -3632,7 +3647,7 @@ def _tool_name_mapping(tools: Any) -> dict[str, str]:
         name = getattr(tool, "name", None)
         if not isinstance(name, str) or name in mapping:
             continue
-        if _TOOL_NAME_PATTERN.fullmatch(name) and name not in taken:
+        if len(name) <= _MAX_PROVIDER_TOOL_NAME_LENGTH and _TOOL_NAME_PATTERN.fullmatch(name) and name not in taken:
             taken.add(name)
             continue
         mapping[name] = _sanitize_tool_name(name, taken)

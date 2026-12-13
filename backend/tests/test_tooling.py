@@ -12,6 +12,7 @@ from app.resource_management import (
     AGENT_MANAGEMENT_CAPABILITY,
     MCP_MANAGEMENT_CAPABILITY,
     SKILL_MANAGEMENT_CAPABILITY,
+    TOOL_MANAGEMENT_CAPABILITY,
 )
 
 
@@ -183,18 +184,19 @@ def test_runtime_service_keeps_core_web_capability_when_catalog_is_injected(tmp_
 
     assert WEB_ACCESS_CAPABILITY in catalog.capabilities
     assert WEB_RESEARCH_CAPABILITY in catalog.capabilities
-    assert {SKILL_MANAGEMENT_CAPABILITY, MCP_MANAGEMENT_CAPABILITY, AGENT_MANAGEMENT_CAPABILITY} <= set(catalog.capabilities)
+    assert {SKILL_MANAGEMENT_CAPABILITY, MCP_MANAGEMENT_CAPABILITY, AGENT_MANAGEMENT_CAPABILITY, TOOL_MANAGEMENT_CAPABILITY} <= set(catalog.capabilities)
 
     project_path = tmp_path / "project"
     project_path.mkdir()
     resolved = catalog.resolve(
-        (SKILL_MANAGEMENT_CAPABILITY, MCP_MANAGEMENT_CAPABILITY, AGENT_MANAGEMENT_CAPABILITY),
+        (SKILL_MANAGEMENT_CAPABILITY, MCP_MANAGEMENT_CAPABILITY, AGENT_MANAGEMENT_CAPABILITY, TOOL_MANAGEMENT_CAPABILITY),
         project=SimpleNamespace(canonical_path=str(project_path)),
     )
     assert {tool.name for tool in resolved.tools} == {
         "list_skills", "read_skill", "create_skill", "install_skill", "update_skill", "delete_skill",
         "list_mcp_servers", "read_mcp_server", "register_mcp_server", "delete_mcp_server",
         "list_agents", "read_agent", "list_builtin_capabilities", "install_agent", "update_agent", "delete_agent",
+        "list_tool_packages", "create_tool", "install_tool", "update_tool", "delete_tool",
     }
     builtin_tool = next(tool for tool in resolved.tools if tool.name == "list_builtin_capabilities")
     assert set(json.loads(builtin_tool.invoke({}))) == set(catalog.capabilities)

@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from .agents import AgentManager
     from .models import Project
     from .skills import SkillManager
+    from .tool_packages import ToolManager
 
 
 MAX_CATALOG_ARCHIVE_BYTES = 20 * 1024 * 1024
@@ -104,7 +105,7 @@ def extract_catalog_archive(data: bytes, root: Path, manifest_name: str) -> Path
 
 
 def install_catalog_archive(
-    manager: SkillManager | AgentManager,
+    manager: SkillManager | AgentManager | ToolManager,
     scope: Literal["global", "project"],
     data: bytes,
     manifest_name: str,
@@ -112,12 +113,19 @@ def install_catalog_archive(
     replace: bool,
     *,
     require_existing: bool = False,
+    expected_resource_id: str | None = None,
 ):
     with tempfile.TemporaryDirectory(prefix="hyperagent-catalog-upload-") as temporary:
         staging = Path(temporary)
         source = extract_catalog_archive(data, staging / "extracted", manifest_name)
         descriptor = manager._parse_directory(source, scope, require_directory_name_match=False)
-        normalized_source = staging / "normalized" / descriptor.name
+        resource_id = getattr(descriptor, "id", getattr(descriptor, "name", None))
+        if expected_resource_id is not None and resource_id != expected_resource_id:
+            raise ValueError("Package manifest ID must match the installed resource ID")
+        resource_name = getattr(descriptor, "name", getattr(descriptor, "id", None))
+        if not isinstance(resource_name, str):
+            raise ValueError("Package manager returned a descriptor without a resource ID")
+        normalized_source = staging / "normalized" / resource_name
         normalized_source.parent.mkdir()
         shutil.copytree(source, normalized_source)
         install_options = {"require_existing": True} if require_existing else {}

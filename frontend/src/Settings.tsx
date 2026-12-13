@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Bot, Check, ChevronDown, ChevronRight, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, Info, KeyRound, ListCollapse, LockKeyhole, LogOut, MessageSquare, Mic, Monitor, Moon, Palette, PanelRightOpen, Plus, Rows3, ScanText, Settings2, ShieldCheck, Sun, TicketCheck, Trash2, Undo2, Zap, Download, Video, UserRound, WalletCards, Image } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronRight, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, FileCode2, Gauge, Globe, Grid2X2Plus, Info, KeyRound, ListCollapse, LockKeyhole, LogOut, MessageSquare, Mic, Monitor, Moon, Palette, PanelRightOpen, Plus, Rows3, ScanText, Settings2, ShieldCheck, Sun, TicketCheck, Trash2, Undo2, Zap, Download, Video, UserRound, WalletCards, Image } from "lucide-react";
 import { ADMIN_ACTION_FEEDBACK_EVENT, api, DEFAULT_MODEL_PARAMETER_CONFIG, type AdminActionFeedbackKind, type ModelConfigurationTemplateRecord, ModelCatalog, ModelParameterConfig, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider, WebAccount, WebPublicationSettings, PublisherServiceStatus } from "./api";
 import type { AccentPreference, ChatDensity, ImagePreviewMode, ThemePreference } from "./appearance-types";
 import type { WebCapabilityDefaults } from "./web-defaults";
@@ -10,6 +10,7 @@ import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
 import { SkillSettings } from "./SkillSettings";
 import { McpSettings } from "./McpSettings";
 import { AgentSettings } from "./AgentSettings";
+import { ToolSettings } from "./ToolSettings";
 import { UpdateSettings } from "./UpdateSettings";
 import type { UpdateReadyController } from "./useUpdateReadyReload";
 import { WebVersionSettings } from "./WebVersionSettings";
@@ -133,7 +134,7 @@ function catalogWithProfileDefault(profile: Profile | undefined, catalog: ModelC
   };
 }
 
-export type SettingsSection = "models" | "context" | "web" | "im" | "audio" | "video" | "ocr" | "imageGeneration" | "videoGeneration" | "podcastGeneration" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "account" | "accessKeys" | "password" | "users" | "invitations" | "configManagement" | "billing" | "myBilling";
+export type SettingsSection = "models" | "context" | "web" | "im" | "audio" | "video" | "ocr" | "imageGeneration" | "videoGeneration" | "podcastGeneration" | "environment" | "permissions" | "skills" | "agents" | "tools" | "mcp" | "schedules" | "appearance" | "updates" | "account" | "accessKeys" | "password" | "users" | "invitations" | "configManagement" | "billing" | "myBilling";
 
 type SettingsProps = {
   profiles: Profile[];
@@ -176,7 +177,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     account: ["account", "myBilling", "accessKeys"].includes(initialSettingsSection),
     administration: ["users", "invitations", "billing", "configManagement"].includes(initialSettingsSection),
     service: ["models", "context", "permissions", "web", "im", "audio", "video", "ocr", "imageGeneration", "videoGeneration", "podcastGeneration", "environment"].includes(initialSettingsSection),
-    extensions: ["skills", "agents", "mcp", "schedules", "appearance", "updates"].includes(initialSettingsSection),
+    extensions: ["skills", "agents", "tools", "mcp", "schedules", "appearance", "updates"].includes(initialSettingsSection),
   }));
   const [managedAccountId, setManagedAccountId] = useState("");
   const [actionFeedback, setActionFeedback] = useState<AdminActionFeedbackKind | null>(null);
@@ -1488,6 +1489,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
               <div hidden={!expandedAdminNavGroups.extensions} className="settings-navigation-group-items" id="settings-nav-extensions">
                 <button type="button" className={section === "skills" ? "selected" : ""} onClick={() => setSection("skills")} aria-current={section === "skills" ? "page" : undefined}><Zap size={16} /><span>{t("settings.skills")}</span></button>
                 <button type="button" className={section === "agents" ? "selected" : ""} onClick={() => setSection("agents")} aria-current={section === "agents" ? "page" : undefined}><Bot size={16} /><span>{t("settings.agents")}</span></button>
+                {!IS_WEB_MODE && <button type="button" className={section === "tools" ? "selected" : ""} onClick={() => setSection("tools")} aria-current={section === "tools" ? "page" : undefined}><FileCode2 size={16} /><span>{t("settings.tools")}</span></button>}
                 <button type="button" className={section === "mcp" ? "selected" : ""} onClick={() => setSection("mcp")} aria-current={section === "mcp" ? "page" : undefined}><Grid2X2Plus size={16} /><span>{t("settings.mcp")}</span></button>
                 <button type="button" className={section === "schedules" ? "selected" : ""} onClick={() => setSection("schedules")} aria-current={section === "schedules" ? "page" : undefined}><Clock size={16} /><span>{t("settings.schedules")}</span></button>
                 {!IS_WEB_MODE && <button type="button" className={section === "im" ? "selected" : ""} onClick={() => setSection("im")} aria-current={section === "im" ? "page" : undefined}><MessageSquare size={16} /><span>{t("settings.im")}</span></button>}
@@ -1512,6 +1514,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             {canManageServiceSettings && <button type="button" className={section === "podcastGeneration" ? "selected" : ""} onClick={() => setSection("podcastGeneration")} aria-current={section === "podcastGeneration" ? "page" : undefined}><Mic size={16} /><span>{t("settings.podcastGeneration")}</span></button>}
             <button type="button" className={section === "skills" ? "selected" : ""} onClick={() => setSection("skills")} aria-current={section === "skills" ? "page" : undefined}><Zap size={16} /><span>{t("settings.skills")}</span></button>
             <button type="button" className={section === "agents" ? "selected" : ""} onClick={() => setSection("agents")} aria-current={section === "agents" ? "page" : undefined}><Bot size={16} /><span>{t("settings.agents")}</span></button>
+            {!IS_WEB_MODE && <button type="button" className={section === "tools" ? "selected" : ""} onClick={() => setSection("tools")} aria-current={section === "tools" ? "page" : undefined}><FileCode2 size={16} /><span>{t("settings.tools")}</span></button>}
             <button type="button" className={section === "mcp" ? "selected" : ""} onClick={() => setSection("mcp")} aria-current={section === "mcp" ? "page" : undefined}><Grid2X2Plus size={16} /><span>{t("settings.mcp")}</span></button>
             <button type="button" className={section === "schedules" ? "selected" : ""} onClick={() => setSection("schedules")} aria-current={section === "schedules" ? "page" : undefined}><Clock size={16} /><span>{t("settings.schedules")}</span></button>
             {canManageServiceSettings && !IS_WEB_MODE && <button type="button" className={section === "im" ? "selected" : ""} onClick={() => setSection("im")} aria-current={section === "im" ? "page" : undefined}><MessageSquare size={16} /><span>{t("settings.im")}</span></button>}
@@ -1674,7 +1677,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             {selected && <><label>{t("settings.connectionName")}<input value={selected.name} readOnly /></label><label>{t("settings.modelList")}<select className="settings-select" value={model} disabled={!catalogModelIds.length} onChange={(event) => setModel(event.target.value)}>{catalogModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select></label></>}
           </section>}
         </div>
-      </section> : section === "skills" ? <SkillSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "agents" ? <AgentSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "schedules" ? <ScheduleSettings project={project} onOpenConversation={onOpenConversation} /> : section === "mcp" ? <McpSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "updates" ? (IS_WEB_MODE ? <WebVersionSettings admin={isWebAdmin} /> : <UpdateSettings initialUpdate={startupUpdate} updateReady={updateReady} />) : section === "audio" ? <AudioTranscriptionSettings /> : section === "video" ? <VideoUnderstandingSettings /> : section === "ocr" ? <OcrSettings /> : section === "imageGeneration" ? <ImageGenerationSettings /> : section === "videoGeneration" ? <VideoGenerationAdminSettings /> : section === "podcastGeneration" ? <PodcastGenerationSettings /> : section === "context" ? <section className="settings-page context-settings-page">
+      </section> : section === "skills" ? <SkillSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "agents" ? <AgentSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "tools" && !IS_WEB_MODE ? <ToolSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "schedules" ? <ScheduleSettings project={project} onOpenConversation={onOpenConversation} /> : section === "mcp" ? <McpSettings project={project} canManageGlobal={canManageServiceSettings} /> : section === "updates" ? (IS_WEB_MODE ? <WebVersionSettings admin={isWebAdmin} /> : <UpdateSettings initialUpdate={startupUpdate} updateReady={updateReady} />) : section === "audio" ? <AudioTranscriptionSettings /> : section === "video" ? <VideoUnderstandingSettings /> : section === "ocr" ? <OcrSettings /> : section === "imageGeneration" ? <ImageGenerationSettings /> : section === "videoGeneration" ? <VideoGenerationAdminSettings /> : section === "podcastGeneration" ? <PodcastGenerationSettings /> : section === "context" ? <section className="settings-page context-settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.context")}</h1><p>{t("settings.contextDescription")}</p></div></header>
         <form className="context-settings-form" onSubmit={saveContextSettings}>
           <label>{t("settings.autoCompactThreshold")}<input type="number" min="1" max="99" step="1" inputMode="numeric" value={autoCompactThreshold} onChange={(event) => setAutoCompactThreshold(event.target.value)} disabled={contextSettingsLoading} /><small>{t("settings.compactThresholdHint")}</small></label>

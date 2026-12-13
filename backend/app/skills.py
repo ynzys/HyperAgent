@@ -255,7 +255,7 @@ class SkillManager:
                 command = ["git", "-c", "http.lowSpeedLimit=1024", "-c", "http.lowSpeedTime=30", "clone", "--depth", "1"]
                 if ref and ref.strip():
                     command.extend(["--branch", ref.strip()])
-                command.extend([normalized_url, str(checkout)])
+                command.extend(["--", normalized_url, str(checkout)])
                 retry_checkout = Path(temporary) / "repository-retry"
                 retry_command = ["git", "-c", "http.version=HTTP/1.1", *command[1:-1], str(retry_checkout)]
                 clone_result = None
@@ -792,11 +792,20 @@ def _validated_git_repository_url(value: str) -> str:
     normalized = value.strip()
     if not normalized:
         raise ValueError("Git repository URL is required")
+    if normalized.startswith("-"):
+        raise ValueError("Git repository URL must not begin with a command option")
     if _without_http_url_userinfo(normalized) != normalized:
         raise ValueError(
             "Git repository URLs must not include a username or token. "
             "Use an SSH URL or Git Credential Manager instead."
         )
+    is_windows_path = bool(re.match(r"^[A-Za-z]:[\\/]", normalized))
+    parsed = urlsplit(normalized)
+    if parsed.scheme and not is_windows_path and parsed.scheme.lower() not in {"http", "https", "ssh", "git", "file"}:
+        raise ValueError("Git repository URL must use HTTP, HTTPS, SSH, Git, or a local repository path")
+    if not parsed.scheme and ":" in normalized and not is_windows_path:
+        if not re.match(r"^(?:[^/@:]+@)?[^/:]+:.+", normalized):
+            raise ValueError("Git repository URL must use a supported Git URL or local repository path")
     return normalized
 
 

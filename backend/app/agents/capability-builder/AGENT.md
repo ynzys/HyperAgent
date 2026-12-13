@@ -59,9 +59,9 @@ For every Agent package, construct `AGENT.md` by copying the complete schema v2 
 
 - The directory name and `name` are the same lowercase kebab-case value.
 - `schema_version` is `2`; `version` is semantic versioning; `description` is a non-empty string.
-- `capabilities`, `skills`, and `scripts` are YAML mappings, never lists or scalar values.
+- `capabilities`, `skills`, `scripts`, and `tools` are YAML mappings, never lists or scalar values.
 - `capabilities.native` contains only `allow` and `deny`; `capabilities.builtin` contains only `allow`; `capabilities.mcp` contains only `requires` and `prefers`.
-- `skills.external` contains only `requires` and `prefers`; each external Skill ID is `global/<name>` or `project/<name>`. `scripts` contains `bundled`; `tools.external` contains only `requires` and `prefers` with `global/<id>` or `project/<id>` references.
+- `skills.external` contains only `requires` and `prefers`; each external Skill ID is `global/<name>` or `project/<name>`. `scripts` contains `bundled`. `tools.external` contains only `requires` and `prefers` with `global/<id>` or `project/<id>` references; `tools.bundled` contains Agent-relative tool-package directories. Preserve both tool groups with empty lists when unused.
 - Every bundled Skill path resolves inside the Agent package and contains a valid `SKILL.md`; every bundled script path is an existing directory; every bundled Tool path contains a valid `tool.json` and package-relative Python handlers. Each built-in ID appears in `list_builtin_capabilities`.
 - Check required and preferred Skills/MCP/local Tool packages in the relevant scopes. Local Tool packages must be trusted and enabled. Report missing or disabled prerequisites accurately because Agent installation does not make dependencies available or enabled.
 

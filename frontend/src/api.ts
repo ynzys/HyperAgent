@@ -90,7 +90,21 @@ export type ToolPackageDescriptor = {
   tools: Array<{ name: string; description: string; input_schema: Record<string, unknown> }>;
   error?: string | null;
 };
-export type ToolPackageCatalog = { global_tools: ToolPackageDescriptor[]; project_tools: ToolPackageDescriptor[] };
+export type BuiltinToolCatalogItem = {
+  id: string;
+  status: "ready" | "unavailable";
+  tools: Array<{
+    name: string;
+    description: string;
+    requires_approval: boolean;
+    input_schema: Record<string, unknown>;
+  }>;
+};
+export type ToolPackageCatalog = {
+  global_tools: ToolPackageDescriptor[];
+  project_tools: ToolPackageDescriptor[];
+  builtin_capabilities?: BuiltinToolCatalogItem[];
+};
 export type LocalToolInstall = { scope: ToolScope; source_path: string; project_id?: string; replace?: boolean };
 export type GitToolInstall = { scope: ToolScope; url: string; ref?: string; subdirectory?: string; project_id?: string; replace?: boolean };
 export type McpScope = "global" | "project";

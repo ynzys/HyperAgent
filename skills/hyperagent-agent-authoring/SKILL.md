@@ -76,8 +76,8 @@ max_turns: 60
 5. **正文** 才是专家自己的系统提示词，不能为空。先写交付物，再写必要约束。不要把 Skill、脚本、工作流和校验器堆进去，除非已经证明缺它们就会失败。
 6. **工具是白名单**。`capabilities.native.allow` 为空时，这个 Agent 没有文件/命令类 native 工具。需要写文件就必须显式允许 `write_file`。
 7. **声明不会扩大权限**。父 Run 是纯聊天或拒绝写入时，Agent 不能因为清单里写了 `write_file` 就获得写入权。
-8. **未知字段会被拒绝**。不要写 `tools`、`source`、`permissions`、`cli`。`scripts.external` 当前不可用。
-9. 内置能力 ID 必须来自 `list_builtin_capabilities`。外部 Skill 使用 `global/<name>` 或 `project/<name>` 完整 ID；MCP 依赖必须引用已配置、启用且可信的服务。包内方法放 `skills.bundled`，包内脚本放 `scripts.bundled`，声明的目录必须真实存在且含有资源文件。
+8. **未知字段会被拒绝**。schema v2 支持 `tools.external` 和 `tools.bundled`，按 `references/manifest.md` 声明。不要写 `source`、`permissions`、`cli` 或 `scripts.external`。
+9. 内置能力 ID 必须来自 `list_builtin_capabilities`。外部 Skill 使用 `global/<name>` 或 `project/<name>` 完整 ID；MCP 依赖必须引用已配置、启用且可信的服务。外部 Tool 包使用 `tools.external` 的 `global/<id>` 或 `project/<id>` 完整 ID；Agent 自带工具放 `tools.bundled`，无需独立安装。包内方法放 `skills.bundled`，包内脚本放 `scripts.bundled`，声明的目录必须真实存在且含有资源文件。
 10. 文件工具的 `/` 是当前项目根目录，不是操作系统盘符。要写到项目里，使用 `/filename.html` 或 `/subdir/index.html`。
 
 需要写文件时，至少允许：

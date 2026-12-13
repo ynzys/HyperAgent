@@ -200,3 +200,24 @@ def test_runtime_service_keeps_core_web_capability_when_catalog_is_injected(tmp_
     }
     builtin_tool = next(tool for tool in resolved.tools if tool.name == "list_builtin_capabilities")
     assert set(json.loads(builtin_tool.invoke({}))) == set(catalog.capabilities)
+
+
+def test_builtin_tool_settings_catalog_lists_registered_tools_without_mutation():
+    from app.main import _builtin_tool_catalog
+
+    capabilities = _builtin_tool_catalog(None)
+    tools_by_capability = {
+        capability["id"]: capability["tools"]
+        for capability in capabilities
+    }
+
+    assert capabilities
+    assert all(capability["status"] == "ready" for capability in capabilities)
+    assert "generate_video" in {
+        tool["name"] for tool in tools_by_capability["builtin:video-generation"]
+    }
+    assert all(
+        isinstance(tool["input_schema"], dict)
+        for capability in capabilities
+        for tool in capability["tools"]
+    )

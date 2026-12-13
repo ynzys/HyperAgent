@@ -20,7 +20,7 @@ Use this Skill for resource creation and updates. It defines the repository-spec
 ## Package Handling
 
 - A Skill is a directory with `SKILL.md` as its entry point. Add `references/`, `scripts/`, `assets/`, or templates only when needed.
-- An Agent is a directory with a schema version 2 `AGENT.md`. It may bundle Skills and scripts using manifest-relative paths.
+- An Agent is a directory with a schema version 2 `AGENT.md`. It may bundle Skills, scripts, and structured Tool packages using manifest-relative paths. Declare external Tool dependencies under `tools.external` and Agent-owned packages under `tools.bundled`.
 - A Tool bundled under an Agent's `tools.bundled` belongs to that Agent package. Create or edit its `tool.json`, schema, and handlers inside the Agent staging directory, then register or replace the complete package with `install_agent` or `update_agent`. `builtin:agent-management` governs these Agent package operations. Use `builtin:tool-management` and `create_tool`/`install_tool`/`update_tool` only for independent Tool packages shared outside an Agent.
 - A structured local Tool is a directory with `tool.json`, JSON Schema inputs, and package-relative Python handlers. Its handler runs as the current user, so local Tool execution is Desktop-only.
 - `create_tool` validates and writes a new Tool package to the project authoring directory. Existing staging packages and recoverable validation failures return structured results. Follow `next_step`, repair with file tools, and do not repeat the same create call. It does not install or execute code. Review the package, then use `install_tool` once.

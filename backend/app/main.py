@@ -23,6 +23,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from importlib import import_module
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -3050,6 +3051,71 @@ def _tool_http_error(exc: ValueError) -> HTTPException:
     return HTTPException(status_code=422, detail=api_error("tool_package_invalid", str(exc)))
 
 
+def _builtin_tool_catalog(project) -> list[dict[str, Any]]:
+    catalog_project = project or SimpleNamespace(
+        id="builtin-tool-catalog",
+        canonical_path=str(STATE_ROOT),
+        display_name="Built-in tool catalog",
+        trust_state="trusted",
+        archived=False,
+        removed=False,
+    )
+
+    def list_conversations(project: str = "", include_archived: bool = True, limit: int = 20, cursor: str | None = None) -> dict[str, Any]:
+        return {}
+
+    def read_conversation(project: str, conversation_id: str, mode: str = "overview", message_count: int = 20, query: str | None = None, cursor: str | None = None, resume_summary: bool = False) -> dict[str, Any]:
+        return {}
+
+    conversation_history = SimpleNamespace(list=list_conversations, read=read_conversation)
+    common_options = {
+        "project": catalog_project,
+        "web_runtime": False,
+        "attachment_service": service.attachments,
+        "attachments": (),
+        "permission_policy": None,
+        "billing_meter": None,
+        "cancel_event": threading.Event(),
+        "run_id": "builtin-tool-catalog",
+        "conversation_history": conversation_history,
+    }
+    result = []
+    for capability in service.builtin_tool_catalog.capabilities:
+        bundle = None
+        try:
+            bundle = service.builtin_tool_catalog.resolve((capability,), **common_options)
+            tools = [
+                {
+                    "name": binding.name,
+                    "description": str(getattr(binding.tool, "description", "") or ""),
+                    "requires_approval": binding.requires_approval,
+                    "input_schema": _tool_input_schema(binding.tool),
+                }
+                for binding in bundle.bindings
+            ]
+            result.append({"id": capability, "status": "ready", "tools": tools})
+        except Exception:
+            logger.exception("Unable to inspect built-in capability %s", capability)
+            result.append({"id": capability, "status": "unavailable", "tools": []})
+        finally:
+            if bundle is not None:
+                bundle.close()
+    return result
+
+
+def _tool_input_schema(tool: Any) -> dict[str, Any]:
+    schema = getattr(tool, "args_schema", None)
+    if isinstance(schema, dict):
+        return schema
+    model_json_schema = getattr(schema, "model_json_schema", None)
+    if callable(model_json_schema):
+        try:
+            return model_json_schema(mode="validation")
+        except TypeError:
+            return model_json_schema()
+    return {"type": "object", "properties": {}}
+
+
 if not WEB_MODE:
     @app.get("/tools")
     def list_tool_packages(project_id: str | None = None):
@@ -3057,6 +3123,7 @@ if not WEB_MODE:
         return {
             "global_tools": [item.model_dump(mode="json") for item in tool_manager.catalog("global")],
             "project_tools": [item.model_dump(mode="json") for item in tool_manager.catalog("project", project)] if project else [],
+            "builtin_capabilities": _builtin_tool_catalog(project),
         }
 
     @app.post("/tools/choose-directory")

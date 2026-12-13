@@ -1,11 +1,13 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Download, FileCode2, FolderOpen, GitBranch, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
-import { api, type Project, type ToolPackageCatalog, type ToolPackageDescriptor, type ToolScope } from "./api";
+import { Download, FileCode2, FolderOpen, GitBranch, Plus, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
+import { api, type BuiltinToolCatalogItem, type Project, type ToolPackageCatalog, type ToolPackageDescriptor, type ToolScope } from "./api";
 import { useI18n } from "./i18n";
 import { IS_WEB_MODE } from "./product";
 import "./SkillSettings.css";
 
 type InstallSource = "local" | "upload" | "git";
+type ToolSettingsScope = ToolScope | "builtin";
+type BuiltinToolSelection = BuiltinToolCatalogItem["tools"][number] & { capabilityId: string };
 
 function scopedTools(catalog: ToolPackageCatalog | null, scope: ToolScope) {
   if (!catalog) return [];
@@ -14,22 +16,33 @@ function scopedTools(catalog: ToolPackageCatalog | null, scope: ToolScope) {
 
 export function ToolSettings({ project, canManageGlobal = true }: { project: Project | null; canManageGlobal?: boolean }) {
   const { t } = useI18n();
-  const [scope, setScope] = useState<ToolScope>(canManageGlobal ? "global" : "project");
+  const [scope, setScope] = useState<ToolSettingsScope>(canManageGlobal ? "global" : "project");
   const [catalog, setCatalog] = useState<ToolPackageCatalog | null>(null);
   const [selection, setSelection] = useState<ToolPackageDescriptor | null>(null);
+  const [builtinSelection, setBuiltinSelection] = useState<BuiltinToolSelection | null>(null);
   const [installMode, setInstallMode] = useState(true);
   const [source, setSource] = useState<InstallSource>(IS_WEB_MODE ? "upload" : "local");
   const [localPath, setLocalPath] = useState("");
   const [gitUrl, setGitUrl] = useState("");
   const [gitRef, setGitRef] = useState("");
   const [gitSubdirectory, setGitSubdirectory] = useState("");
+  const [builtinSearch, setBuiltinSearch] = useState("");
   const [archiveFile, setArchiveFile] = useState<File | null>(null);
   const archiveInputRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const projectId = project?.id;
-  const packages = useMemo(() => scopedTools(catalog, scope), [catalog, scope]);
+  const packages = useMemo(() => scope === "builtin" ? [] : scopedTools(catalog, scope), [catalog, scope]);
+  const builtinTools = useMemo(() => (catalog?.builtin_capabilities || []).flatMap((capability) =>
+    capability.tools.map((tool) => ({ ...tool, capabilityId: capability.id })),
+  ), [catalog]);
+  const normalizedBuiltinSearch = builtinSearch.trim().toLocaleLowerCase();
+  const filteredBuiltinTools = useMemo(() => builtinTools.filter((tool) =>
+    !normalizedBuiltinSearch
+    || tool.name.toLocaleLowerCase().includes(normalizedBuiltinSearch)
+    || tool.capabilityId.toLocaleLowerCase().includes(normalizedBuiltinSearch),
+  ), [builtinTools, normalizedBuiltinSearch]);
 
   async function load() {
     setLoading(true);
@@ -45,19 +58,28 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
 
   useEffect(() => {
     setSelection(null);
+    setBuiltinSelection(null);
     setInstallMode(true);
     void load();
   }, [projectId]);
 
   function select(item: ToolPackageDescriptor) {
     setSelection(item);
+    setBuiltinSelection(null);
+    setInstallMode(false);
+    setError(null);
+  }
+
+  function selectBuiltin(item: BuiltinToolSelection) {
+    setSelection(null);
+    setBuiltinSelection(item);
     setInstallMode(false);
     setError(null);
   }
 
   async function install(event: FormEvent) {
     event.preventDefault();
-    if (scope === "project" && !projectId) return;
+    if (scope === "builtin" || (scope === "project" && !projectId)) return;
     setBusy(true);
     setError(null);
     try {
@@ -93,7 +115,7 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
   }
 
   async function changeTrust(trusted: boolean) {
-    if (!selection) return;
+    if (!selection || scope === "builtin") return;
     setBusy(true);
     setError(null);
     try {
@@ -108,7 +130,7 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
   }
 
   async function changeEnabled(enabled: boolean) {
-    if (!selection) return;
+    if (!selection || scope === "builtin") return;
     setBusy(true);
     setError(null);
     try {
@@ -123,7 +145,7 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
   }
 
   async function remove() {
-    if (!selection) return;
+    if (!selection || scope === "builtin") return;
     setBusy(true);
     setError(null);
     try {
@@ -138,28 +160,36 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
     }
   }
 
-  return <section className="settings-page agent-settings-page">
+  return <section className="settings-page agent-settings-page tool-settings-page">
     <header className="settings-page-header agent-settings-header">
       <div><span className="eyebrow">{t("tools.eyebrow")}</span><h1>{t("tools.title")}</h1><p>{t("tools.description")}</p></div>
       <button type="button" className="skill-icon-button" onClick={() => void load()} disabled={loading} title={t("tools.refresh")} aria-label={t("tools.refresh")}><RefreshCw size={16} /></button>
     </header>
     <div className="skill-scope-tabs" role="tablist" aria-label={t("tools.scope")}>
-      {([...(canManageGlobal ? ["global"] : []), "project"] as ToolScope[]).map((item) => <button type="button" role="tab" key={item} aria-selected={scope === item} className={scope === item ? "selected" : ""} disabled={item === "project" && !projectId} onClick={() => { setScope(item); setSelection(null); setInstallMode(true); }}>{item === "global" ? t("tools.global") : t("tools.project", { suffix: project?.display_name ? `: ${project.display_name}` : "" })}</button>)}
+      {([...(canManageGlobal ? ["global"] : []), "project", "builtin"] as ToolSettingsScope[]).map((item) => <button type="button" role="tab" key={item} aria-selected={scope === item} className={scope === item ? "selected" : ""} disabled={item === "project" && !projectId} onClick={() => { setScope(item); setSelection(null); setBuiltinSelection(null); setInstallMode(item !== "builtin"); }}>{item === "global" ? t("tools.global") : item === "project" ? t("tools.project", { suffix: project?.display_name ? `: ${project.display_name}` : "" }) : t("tools.builtinsTitle")}</button>)}
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="skill-settings-layout agent-settings-layout">
       <section className="skill-catalog" aria-label={t("tools.title")}>
-        <div className="skill-catalog-heading"><span>{scope === "global" ? t("tools.global") : t("tools.project", { suffix: "" })}</span><div><span>{loading ? t("common.loading") : t("tools.count", { count: packages.length })}</span><button type="button" className="skill-catalog-add" onClick={() => { setInstallMode(true); setSelection(null); setError(null); }} aria-label={t("tools.install")}><Plus size={15} /></button></div></div>
+        <div className="skill-catalog-heading"><span>{scope === "global" ? t("tools.global") : scope === "project" ? t("tools.project", { suffix: "" }) : t("tools.builtinsTitle")}</span><div><span>{loading ? t("common.loading") : t(scope === "builtin" ? "tools.builtinToolCount" : "tools.count", { count: scope === "builtin" ? filteredBuiltinTools.length : packages.length })}</span>{scope !== "builtin" && <button type="button" className="skill-catalog-add" onClick={() => { setInstallMode(true); setSelection(null); setBuiltinSelection(null); setError(null); }} aria-label={t("tools.install")}><Plus size={15} /></button>}</div></div>
+        {scope === "builtin" && <label className="tool-builtin-search"><Search size={15} aria-hidden="true" /><input type="search" aria-label={t("tools.searchBuiltinTools")} value={builtinSearch} onChange={(event) => setBuiltinSearch(event.target.value)} placeholder={t("tools.searchBuiltinTools")} /></label>}
         <div className="skill-list">
-          {!loading && !packages.length && <p className="skill-empty">{t("tools.empty")}</p>}
-          {packages.map((item) => <button type="button" key={item.id} className={`skill-list-item ${selection?.id === item.id ? "selected" : ""}`} onClick={() => select(item)}>
+          {!loading && scope !== "builtin" && !packages.length && <p className="skill-empty">{t("tools.empty")}</p>}
+          {!loading && scope === "builtin" && !filteredBuiltinTools.length && <p className="skill-empty">{t(builtinTools.length ? "tools.noMatchingBuiltins" : "tools.noBuiltinTools")}</p>}
+          {scope === "builtin" ? filteredBuiltinTools.map((item) => <button type="button" key={`${item.capabilityId}:${item.name}`} className={`skill-list-item ${builtinSelection?.capabilityId === item.capabilityId && builtinSelection.name === item.name ? "selected" : ""}`} onClick={() => selectBuiltin(item)}>
+            <span className="skill-list-name"><ShieldCheck size={15} />{item.name}</span>
+            <span className="skill-list-meta"><span>{item.capabilityId}</span></span>
+          </button>) : packages.map((item) => <button type="button" key={item.id} className={`skill-list-item ${selection?.id === item.id ? "selected" : ""}`} onClick={() => select(item)}>
             <span className="skill-list-name"><FileCode2 size={15} />{item.id}</span>
             <span className="skill-list-meta"><span>{item.source}</span><span>v{item.version}</span><span>{item.trusted ? t("tools.trusted") : t("tools.untrusted")}</span><span>{item.enabled ? t("tools.enabled") : t("tools.disabled")}</span>{item.status !== "ready" && <span className="skill-status">{item.status}</span>}</span>
           </button>)}
         </div>
       </section>
       <section className="skill-detail">
-        {selection && !installMode ? <>
+        {scope === "builtin" ? builtinSelection ? <>
+          <div className="skill-detail-heading"><div><span className="eyebrow">{t("tools.builtinsTitle")} · {builtinSelection.capabilityId}</span><h2>{builtinSelection.name}</h2><p>{builtinSelection.description}</p></div><span className="tool-builtin-readonly-indicator" role="img" aria-label={t("tools.readOnly")} title={t("tools.readOnlyDescription")} tabIndex={0}><ShieldCheck size={16} aria-hidden="true" /></span></div>
+          <div className="tool-definition-list"><article className="tool-definition"><h3>{t("tools.inputSchema")}</h3><pre>{JSON.stringify(builtinSelection.input_schema, null, 2)}</pre></article></div>
+        </> : <div className="skill-empty">{t("tools.selectBuiltin")}</div> : selection && !installMode ? <>
           <div className="skill-detail-heading"><div><span className="eyebrow">{selection.scope} · {selection.source}</span><h2>{selection.id}</h2><p>{selection.description}</p></div><div className="skill-detail-actions"><button type="button" onClick={() => void api.openToolPackageDirectory(scope, selection.id, scope === "project" ? projectId : undefined).catch((reason) => setError((reason as Error).message))} title={t("tools.openFolder")} aria-label={t("tools.openFolder")}><FolderOpen size={15} /></button>{selection.source === "git" && <button type="button" onClick={() => void api.refreshGitToolPackage(scope, selection.id, scope === "project" ? projectId : undefined).then(async (updated) => { await load(); select(updated); }).catch((reason) => setError((reason as Error).message))} title={t("tools.refreshSource")} aria-label={t("tools.refreshSource")} disabled={busy}><RefreshCw size={15} /></button>}<button type="button" className="danger" onClick={() => void remove()} disabled={busy} title={t("tools.delete")} aria-label={t("tools.delete")}><Trash2 size={15} /></button></div></div>
           <div className="skill-metadata"><span>{t("tools.version", { value: selection.version })}</span><span>{t("tools.resources", { count: selection.resource_count })}</span><span>{selection.content_hash.slice(0, 12)}</span></div>
           {selection.status === "invalid" && <p className="form-error" role="alert">{selection.error || t("tools.invalid")}</p>}

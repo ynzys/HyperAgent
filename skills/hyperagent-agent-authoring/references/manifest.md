@@ -14,11 +14,12 @@
 | `capabilities` | 否 | 工具声明；缺省等于继承父会话后再按白名单过滤 |
 | `skills` | 否 | 外部 Skill 或包内 Skill |
 | `scripts` | 否 | 仅支持包内脚本目录 |
+| `tools` | 否 | 已安装的外部工具包依赖，或 Agent 包内自带的结构化工具包 |
 | `max_turns` | 否 | 1 到 100；达到后稳定中止。开发规范默认设为 `60`；省略表示不设 Agent 轮数上限 |
 
 `max_turns` 统计模型调用轮数，不是 MCP 工具调用次数。除非任务有明确理由且另有 token、时间或运行预算护栏，否则新 Agent 应使用 `max_turns: 60`；不要用很低的值（例如 `12`）限制需要多步规划、工具调用和结果校验的专家任务。只有确认允许无轮数上限，并且已有其他成本/循环保护时，才省略该字段。
 
-不要写：`tools`、`source`、`permissions`、`cli`、`optional`（v1）、`scripts.external`。
+不要写：`source`、`permissions`、`cli`、`optional`（v1）、`scripts.external`。`tools` 是 schema v2 支持的字段，按下方格式声明。
 
 ## capabilities
 
@@ -52,7 +53,7 @@ native 只能从下面选择：
 
 `ls` `read_file` `glob` `grep` `write_file` `edit_file` `delete` `execute` `task`
 
-## skills 与 scripts
+## skills、scripts 与 tools
 
 ```yaml
 skills:
@@ -75,11 +76,13 @@ tools:
 - `skills.bundled` 必须是 Agent 目录内的相对路径，且该目录含 `SKILL.md`。
 - `skills.external` 引用格式为 `global/<name>` 或 `project/<name>`，并且引用的 Skill 必须已安装在对应作用域。
 - `scripts.bundled` 必须是 Agent 目录内真实存在且包含资源文件的脚本目录。
-- `tools.external` 引用格式为 `global/<id>` 或 `project/<id>`。required 工具必须已安装、信任并启用，preferred 工具缺失时降级。
+- `tools.external.requires` 和 `tools.external.prefers` 使用 `global/<id>` 或 `project/<id>`。required 工具包缺失、未信任或未启用时，Agent 无法启动；preferred 工具包不可用时，Agent 可继续运行。
 - `tools.bundled` 必须引用 Agent 目录内有效的结构化工具包目录。工具包包含 `tool.json`、JSON Schema 和 Python handler。
+- `tools.bundled` 随 Agent 安装、更新和删除，不需要独立安装到全局或项目工具目录。
+- 本地工具 handler 仅在 Desktop Runtime 执行。Web Runtime 不支持本地 Python 工具包。
 - 包内 Skill、脚本和工具只挂到该 Agent，不污染独立的工具目录。
 
-创建 Agent 时保留模板中的所有映射组。`skills` 必须包含 `external.requires`、`external.prefers` 和 `bundled`；`scripts` 必须包含 `bundled`。无条目时写空列表。内置能力必须从 `list_builtin_capabilities` 返回的 ID 中选择。安装前检查 MCP 是否存在、启用且可信，并检查外部 Skill 作用域引用是否能解析。缺失 required 依赖会阻止 Agent 启动，必须在安装前告知用户并在结果中列明。
+创建 Agent 时保留模板中的所有映射组。`skills` 必须包含 `external.requires`、`external.prefers` 和 `bundled`；`scripts` 必须包含 `bundled`；`tools` 必须包含 `external.requires`、`external.prefers` 和 `bundled`。无条目时写空列表。内置能力必须从 `list_builtin_capabilities` 返回的 ID 中选择。安装前检查 MCP 是否存在、启用且可信，并检查外部 Skill 与工具包的作用域引用是否能解析。缺失 required 依赖会阻止 Agent 启动，必须在安装前告知用户并在结果中列明。
 
 ## 运行边界
 

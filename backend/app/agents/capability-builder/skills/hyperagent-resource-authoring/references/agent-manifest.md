@@ -2,9 +2,9 @@
 
 HyperAgent Agent packages use a directory containing `AGENT.md`. The manifest must use `schema_version: 2`, and the directory name must match the lowercase kebab-case `name`. `version` must follow SemVer 2.0.0. `description` tells the parent Agent when this specialist should be selected. The Markdown body contains the specialist's own execution instructions and must be non-empty.
 
-Allowed frontmatter fields are `schema_version`, `name`, `version`, `description`, `model`, `capabilities`, `skills`, `scripts`, and `max_turns`. Unknown fields are rejected. Do not add `tools`, `source`, `permissions`, `cli`, or `scripts.external`.
+Allowed frontmatter fields are `schema_version`, `name`, `version`, `description`, `model`, `capabilities`, `skills`, `scripts`, `tools`, and `max_turns`. Unknown fields are rejected. Do not add `source`, `permissions`, `cli`, or `scripts.external`.
 
-Use this v2 structure. `capabilities`, `skills`, and `scripts` are mappings, not flat lists.
+Use this v2 structure. `capabilities`, `skills`, `scripts`, and `tools` are mappings, not flat lists.
 
 ```yaml
 ---
@@ -31,6 +31,11 @@ skills:
   bundled: []
 scripts:
   bundled: []
+tools:
+  external:
+    requires: []
+    prefers: []
+  bundled: []
 max_turns: 60
 ---
 
@@ -41,6 +46,6 @@ For packages created by the capability builder, preserve every mapping group sho
 
 The native tool allowlist may contain only `ls`, `read_file`, `glob`, `grep`, `write_file`, `edit_file`, `delete`, `execute`, and `task`. Grant only tools required for the described work. A profile cannot expand the parent Run's permissions. Do not grant `task` to a new Agent because recursive delegation is not supported. Avoid `execute` unless command execution is essential and the user accepts the host-shell permission model.
 
-Built-in capabilities must use IDs returned by `list_builtin_capabilities`. External Skill IDs must use `global/<name>` or `project/<name>` and must refer to an installed Skill in that scope. MCP requirements use an existing server ID and may declare `scope: global` or `scope: project`; the server must be enabled and trusted for the Agent to use it. Required dependencies prevent startup when missing or unavailable. Optional dependencies must be described as degradable. Bundled Skills and scripts use paths relative to the Agent directory. Every bundled Skill path must contain a valid `SKILL.md`; every bundled script path must be an existing directory containing the required files.
+Built-in capabilities must use IDs returned by `list_builtin_capabilities`. External Skill IDs must use `global/<name>` or `project/<name>` and must refer to an installed Skill in that scope. MCP requirements use an existing server ID and may declare `scope: global` or `scope: project`; the server must be enabled and trusted for the Agent to use it. External Tool references use `global/<id>` or `project/<id>`. Required Tool packages must be installed, trusted, and enabled. Bundled Tools use Agent-relative paths and contain a valid `tool.json` plus package-relative Python handlers. Bundled Skills and scripts also use Agent-relative paths. Every bundled Skill path must contain a valid `SKILL.md`; every bundled script path must be an existing directory containing the required files. Required dependencies prevent startup when missing or unavailable. Optional dependencies must be described as degradable. Local Tool handlers run only in Desktop Runtime.
 
 Set `max_turns: 60` by default. Lower values need a task-specific reason because tool planning, construction, and validation may require multiple model turns.

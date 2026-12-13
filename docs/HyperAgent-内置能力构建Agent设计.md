@@ -16,7 +16,7 @@ Agent 通过已有文件读写能力实际创建资源，并在安装前检查�
 | 资源 | 首版支持 | 交付形式 |
 |---|---|---|
 | Skill | 完整支持 | `SKILL.md`，可选 `references/`、`scripts/`、`assets/` 等包内资源 |
-| Agent | 完整支持 | `AGENT.md`，可选包内 Skills、脚本、模板和参考资料 |
+| Agent | 完整支持 | `AGENT.md`，可选包内 Skills、脚本、结构化 Tool、模板和参考资料 |
 | MCP Server | 支持配置已有 Server；暂不生成自定义 Server 源码 | 受管 MCP Server 配置，通过现有设置和注册工具保存 |
 
 ## 2. 产品形态
@@ -83,6 +83,8 @@ Agent 是独立执行主体，包内至少包含符合当前 schema 的 `AGENT.m
 Agent 读取并遵循随包 `hyperagent-resource-authoring` Skill 与 `references/agent-manifest.md`，并与 `hyperagent-agent-authoring` 保持同一格式要求。创建时必须使用完整 schema v2 映射模板，校验唯一 YAML 键、SemVer、外部 Skill 作用域 ID、有效 builtin ID、MCP 状态、脚本目录和包内路径。工具白名单只声明允许使用的工具，不得扩大父 Run 已授予的权限。
 
 Agent 的委派说明面向主 Agent，正文面向执行中的 Agent。两者不可混写。用户要求 Agent 具备文件操作、命令执行或网络能力时，构建 Agent 应解释相应权限和运行前提，并按目标任务最小化白名单。
+
+Agent 清单可通过 `tools.external` 引用已独立安装、信任并启用的 Tool 包，也可通过 `tools.bundled` 声明 Agent 包内自带的 Tool 包。随包 Tool 与 Agent 一起安装和更新，不注册到独立 Tool 目录，也不要求 Agent 声明 `builtin:tool-management`。Capability Builder 是当前唯一默认声明 `builtin:tool-management` 的发行内置 Agent，该 capability 只用于管理可供多个 Agent 共享的独立 Tool 包。其他内置 Agent 不因此获得独立 Tool 管理权限。
 
 Agent 包由现有 `install_agent` / `update_agent` 注册。发行内置 Agent 只读，不能被能力构建 Agent 覆盖。同名安装默认拒绝，只有用户明确授权后才设置 `replace_existing=true`。对新建 Agent 的验证至少包括清单解析、包内引用完整性、外部依赖预检和安装结果；执行任务级验收需要用户提供的目标项目和测试任务。
 

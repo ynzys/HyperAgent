@@ -229,3 +229,19 @@
 .tool-definition h3 { margin: 0; color: var(--text-strong); font-size: var(--font-size-control); }
 .tool-definition p { margin: 0; color: var(--text-secondary); font-size: var(--font-size-help, 13px); }
 .tool-definition pre { overflow: auto; max-height: 320px; margin: 0; padding: 10px; border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: var(--font-size-code)/1.5 var(--font-mono); }
+.tool-builtin-readonly-indicator { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; color: var(--text-muted); cursor: help; }
+.tool-builtin-readonly-indicator:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-xs); }
+.tool-builtin-search { position: relative; display: flex; align-items: center; gap: 8px; margin: 0 8px 8px; padding: 0 9px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-muted); }
+.tool-builtin-search:focus-within { border-color: var(--border-selected); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent); }
+.tool-builtin-search input { width: 100%; min-width: 0; height: var(--control-height-compact); border: 0; outline: 0; background: transparent; color: var(--text-strong); font: inherit; font-size: var(--font-size-control); }
+.tool-builtin-search input::placeholder { color: var(--text-subtle); }
+.tool-settings-page .agent-settings-layout { height: min(68vh, 760px); min-height: 470px; }
+.tool-settings-page .skill-catalog { min-height: 0; overflow: hidden; }
+.tool-settings-page .skill-list { min-height: 0; flex: 1 1 auto; align-content: start; overflow-y: auto; overscroll-behavior: contain; }
+.tool-settings-page .skill-detail { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+@media (max-width: 760px) {
+  .tool-settings-page .agent-settings-layout { height: auto; min-height: 0; }
+  .tool-settings-page .skill-catalog { overflow: visible; }
+  .tool-settings-page .skill-list { max-height: 300px; flex: 0 1 auto; }
+  .tool-settings-page .skill-detail { max-height: 56vh; }
+}

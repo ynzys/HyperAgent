@@ -43,6 +43,7 @@ const secondProject: Project = {
   display_name: "Second demo",
 };
 const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+const originalConfirmDescriptor = Object.getOwnPropertyDescriptor(window, "confirm");
 
 describe("PreviewRail", () => {
   afterEach(() => {
@@ -53,6 +54,8 @@ describe("PreviewRail", () => {
     vi.restoreAllMocks();
     if (originalClipboardDescriptor) Object.defineProperty(navigator, "clipboard", originalClipboardDescriptor);
     else Reflect.deleteProperty(navigator, "clipboard");
+    if (originalConfirmDescriptor) Object.defineProperty(window, "confirm", originalConfirmDescriptor);
+    else Reflect.deleteProperty(window, "confirm");
   });
 
   it("re-reads the explorer when a tool may have changed files, keeping folders open", async () => {
@@ -164,6 +167,52 @@ describe("PreviewRail", () => {
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Close first.md" }));
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("closes all open tabs from the persistent tab-bar control", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [
+      { name: "first.md", path: "first.md", kind: "file" },
+      { name: "second.md", path: "second.md", kind: "file" },
+    ] });
+    vi.spyOn(api, "resourceContent").mockImplementation(async (_projectId, path) => ({ path, name: path, media_type: "text/markdown", content: `# ${path}`, revision: "1" }));
+    const onClose = vi.fn();
+    const onFileTabsCleared = vi.fn();
+
+    render(<PreviewRail project={project} open onClose={onClose} onFileTabsCleared={onFileTabsCleared} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "first.md" }));
+    fireEvent.click(await screen.findByRole("button", { name: "second.md" }));
+    expect(await screen.findAllByRole("tab")).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close all tabs" }));
+
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(onFileTabsCleared).toHaveBeenCalledWith(false);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("asks before closing all tabs when a file has unsaved changes", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [
+      { name: "first.md", path: "first.md", kind: "file" },
+      { name: "second.md", path: "second.md", kind: "file" },
+    ] });
+    vi.spyOn(api, "resourceContent").mockImplementation(async (_projectId, path) => ({ path, name: path, media_type: "text/markdown", content: `# ${path}`, revision: "1" }));
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    Object.defineProperty(window, "confirm", { configurable: true, value: confirm });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "first.md" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit source" }));
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "# edited" } });
+    fireEvent.click(await screen.findByRole("button", { name: "second.md" }));
+    expect(await screen.findAllByRole("tab")).toHaveLength(2);
+
+    const closeAllButton = screen.getByRole("button", { name: "Close all tabs" });
+    fireEvent.click(closeAllButton);
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+
+    fireEvent.click(closeAllButton);
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(confirm).toHaveBeenCalledTimes(2);
   });
 
   it("only exposes opening the project root from the files toolbar on desktop", async () => {

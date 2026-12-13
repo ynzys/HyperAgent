@@ -128,6 +128,63 @@ def test_video_profile_defaults_are_isolated_and_keep_user_model_lists(tmp_path:
     assert store.video_generation_profile(BYTEDANCE_VIDEO_PROFILE_ID)["model_ids"] == ["custom-seedance"]
 
 
+def test_video_generation_profile_tool_lists_safe_active_configuration(tmp_path: Path):
+    store = Store(tmp_path / "state.sqlite3")
+    store.ensure_default_video_generation_profiles()
+    profile = store.video_generation_profile(QIANWEN_VIDEO_PROFILE_ID)
+    profile.update({
+        "model": "happywan-prime",
+        "model_ids": ["happywan-prime", "happywan"],
+        "is_active": True,
+    })
+    store.save_video_generation_profile(profile)
+
+    bundle = create_video_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(tmp_path)),
+    )
+    profiles_tool = next(tool for tool in bundle.tools if tool.name == "list_video_generation_profiles")
+    result = profiles_tool.invoke({})
+
+    assert result["active_profile"] == {
+        "id": QIANWEN_VIDEO_PROFILE_ID,
+        "provider": "qianwen_cloud",
+        "name": "千问云 Wan 视频生成",
+        "endpoint": "https://cn-beijing.maas.qianwenaiapi.com/api/v1",
+        "model": "happywan-prime",
+        "model_ids": ["happywan-prime", "happywan"],
+        "is_active": True,
+    }
+    assert "api_key_env" not in str(result)
+    assert "api_key" not in str(result)
+    assert profiles_tool.name not in bundle.approval_tool_names
+
+    store.close()
+
+
+def test_video_generation_profile_tool_redacts_credentials_from_endpoint(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "state.sqlite3")
+    store.ensure_default_video_generation_profiles()
+    profiles = store.video_generation_profiles()
+    profiles[0]["base_url"] = "https://user:password@example.com/api?token=secret#private"
+    monkeypatch.setattr(store, "video_generation_profiles", lambda: profiles)
+
+    bundle = create_video_generation_tool_bundle(
+        store=store,
+        project=SimpleNamespace(canonical_path=str(tmp_path)),
+    )
+    profiles_tool = next(tool for tool in bundle.tools if tool.name == "list_video_generation_profiles")
+    result = profiles_tool.invoke({})
+
+    assert result["profiles"][0]["endpoint"] == "https://example.com/api"
+    assert "user" not in str(result)
+    assert "password" not in str(result)
+    assert "secret" not in str(result)
+
+    bundle.close()
+    store.close()
+
+
 def test_video_endpoints_and_google_request_defaults():
     assert google_video_endpoint("https://generativelanguage.googleapis.com") == "https://generativelanguage.googleapis.com/v1beta/interactions"
     assert qianwen_video_endpoint("https://cn-beijing.maas.qianwenaiapi.com") == "https://cn-beijing.maas.qianwenaiapi.com/api/v1/services/aigc/video-generation/video-synthesis"
@@ -772,5 +829,6 @@ def test_video_creator_agent_and_runtime_capability_are_registered(tmp_path: Pat
     assert VIDEO_GENERATION_CAPABILITY in service.builtin_tool_catalog.capabilities
     assert agent.builtin_capability_refs == (VIDEO_GENERATION_CAPABILITY,)
     assert "generate_video" in agent.instructions
+    assert "list_video_generation_profiles" in agent.instructions
 
     store.close()

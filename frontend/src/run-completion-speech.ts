@@ -13,10 +13,10 @@ const DEFAULT_REMINDER_TEXTS: RunCompletionVoiceReminderTexts = {
 
 export function runCompletionSpeechText(status: RunReminderStatus, locale: Locale, texts: RunCompletionVoiceReminderTexts = DEFAULT_REMINDER_TEXTS): string {
   const failed = status !== "succeeded";
-  if (locale === "zh-CN") {
-    return failed ? "HyperAgent 任务已经失败" : "HyperAgent 任务已经完成";
-  }
-  return failed ? "HyperAgent task failed" : "HyperAgent task finished";
+  const isChinese = locale === "zh-CN";
+  const text = isChinese ? texts.zh : texts.en;
+  const result = isChinese ? failed ? "失败" : "完成" : failed ? "failed" : "finished";
+  return text.replaceAll("{status}", result);
 }
 
 export function speakRunCompletion(status: RunReminderStatus, locale: Locale, texts: RunCompletionVoiceReminderTexts = DEFAULT_REMINDER_TEXTS): void {

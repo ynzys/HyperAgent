@@ -21,6 +21,7 @@
 }
 
 .resource-tabs,
+.resource-tabs-row,
 .resource-context-bar,
 .resource-explorer header {
   flex: 0 0 auto;
@@ -35,10 +36,14 @@
   gap: 2px;
 }
 
+.resource-tabs-row {
+  margin-right: var(--preview-control-safe-area, 120px);
+}
+
 .resource-tabs {
   min-height: 40px;
   gap: 2px;
-  margin-right: var(--preview-control-safe-area, 92px);
+  flex: 1 1 0;
   padding: 3px 0 0 7px;
   overflow-x: auto;
 }
@@ -63,6 +68,7 @@
 .resource-tab > button:first-child span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .resource-tab-close,
 .resource-tab-add,
+.resource-tabs-close-all,
 .resource-actions button,
 .resource-explorer header button {
   width: var(--icon-button-size-compact);
@@ -78,8 +84,10 @@
 
 .resource-tab-close:hover,
 .resource-tab-add:hover,
+.resource-tabs-close-all:hover,
 .resource-actions button:not(:disabled):hover,
 .resource-explorer header button:hover { background: var(--surface-hover); color: var(--text-strong); }
+.resource-tabs-close-all:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .resource-tab-close { width: 23px; height: 23px; margin-right: 2px; opacity: 0; transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease; }
 .resource-tab.active .resource-tab-close,
 .resource-tab:hover .resource-tab-close,

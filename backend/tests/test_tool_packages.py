@@ -78,9 +78,17 @@ def test_local_tool_package_is_trusted_and_enabled_on_install_and_can_be_revoked
     assert not manager.catalog("project", project)[0].trusted
 
 
-def test_tool_schema_is_exposed_and_handler_runs_through_shared_bundle(tmp_path: Path) -> None:
+def test_tool_schema_and_utf8_handler_protocol_round_trip_through_shared_bundle(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("PYTHONUTF8", "0")
     manager = ToolManager(tmp_path / "state")
-    source = _package(tmp_path / "source")
+    source = _package(
+        tmp_path / "source",
+        source=(
+            "import json, sys\n"
+            "payload = json.load(sys.stdin)\n"
+            "print(json.dumps(payload['arguments'], ensure_ascii=False))\n"
+        ),
+    )
     project = _project(tmp_path / "workspace")
     manager.install_local("project", str(source), project=project)
     resources = manager.resolve(["project/echo-tools"], project)
@@ -89,7 +97,10 @@ def test_tool_schema_is_exposed_and_handler_runs_through_shared_bundle(tmp_path:
     tool = bundle.tools[0]
     assert tool.name == "tool__project_echo_tools__echo"
     assert tool.args_schema is not None
-    assert json.loads(tool.invoke({"message": "hello"})) == {"ok": True, "result": {"message": "hello"}}
+    assert json.loads(tool.invoke({"message": "项目介绍与语音测试"})) == {
+        "ok": True,
+        "result": {"message": "项目介绍与语音测试"},
+    }
     assert bundle.approval_tool_names == {tool.name}
     assert bundle.tool_sources == {tool.name: "local_tool"}
     bundle.close()

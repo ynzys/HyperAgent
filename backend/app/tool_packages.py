@@ -520,6 +520,7 @@ class ToolManager:
                                     env={
                                         **os.environ,
                                         **_handler_environment,
+                                        "PYTHONUTF8": "1",
                                         "PYTHONNOUSERSITE": "1",
                                         "PYTHONDONTWRITEBYTECODE": "1",
                                     },

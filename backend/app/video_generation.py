@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
 from langchain_core.tools import StructuredTool
@@ -27,6 +27,7 @@ from .attachments.file_validation import InvalidFile, MAX_VIDEO_FILE_BYTES
 
 VIDEO_GENERATION_CAPABILITY = "builtin:video-generation"
 VIDEO_GENERATION_TOOL_NAME = "generate_video"
+VIDEO_GENERATION_PROFILES_TOOL_NAME = "list_video_generation_profiles"
 GOOGLE_VIDEO_PROFILE_ID = "video-google"
 QIANWEN_VIDEO_PROFILE_ID = "video-qianwen-cloud"
 BYTEDANCE_VIDEO_PROFILE_ID = "video-bytedance"
@@ -49,6 +50,17 @@ VIDEO_GENERATION_MAX_DOWNLOAD_BYTES = MAX_VIDEO_FILE_BYTES
 VIDEO_GENERATION_TIMEOUT_SECONDS = 900.0
 VIDEO_GENERATION_POLL_INTERVAL_SECONDS = 10.0
 VIDEO_GENERATION_MAX_POLL_SECONDS = 600.0
+
+
+def _video_profile_endpoint_for_tool(value: object) -> str:
+    try:
+        parsed = urlsplit(str(value or ""))
+    except ValueError:
+        return ""
+    host = parsed.netloc.rpartition("@")[2]
+    return urlunsplit((parsed.scheme, host, parsed.path, "", ""))
+
+
 VideoAspectRatio = Literal["16:9", "9:16", "1:1", "4:3", "3:4", "adaptive"]
 VideoResolution = Literal["360p", "480p", "720p", "1080p", "4k"]
 
@@ -604,6 +616,26 @@ def create_video_generation_tool_bundle(
         "bytedance": ByteDanceArkVideoProvider(),
     }
 
+    def list_video_generation_profiles() -> dict[str, Any]:
+        try:
+            profiles = store.video_generation_profiles()
+        except KeyError:
+            profiles = []
+        safe_profiles = [
+            {
+                "id": str(item.get("id", "")),
+                "provider": str(item.get("provider", "")),
+                "name": str(item.get("name", "")),
+                "endpoint": _video_profile_endpoint_for_tool(item.get("base_url")),
+                "model": str(item.get("model", "")),
+                "model_ids": [str(model_id) for model_id in item.get("model_ids", [])],
+                "is_active": bool(item.get("is_active")),
+            }
+            for item in profiles
+        ]
+        active_profile = next((item for item in safe_profiles if item["is_active"]), None)
+        return {"active_profile": active_profile, "profiles": safe_profiles}
+
     def generate_video(
         prompt: str,
         model: str | None = None,
@@ -794,12 +826,26 @@ def create_video_generation_tool_bundle(
         args_schema=VideoGenerationInput,
         description="Generate one video from a text prompt and optional reference images, then save it in the current project. Uses the active video profile by default. A configured model ID selects that exact model, while a provider alias such as Qwen selects that profile's configured model even when it is inactive. Web generation defaults to 5 seconds when the user does not specify a duration so usage can be reserved and billed by the second.",
     )
-    return ToolBundle.from_tools([tool], source=BUILTIN_TOOL_SOURCE, requires_approval=True)
+    profiles_tool = StructuredTool.from_function(
+        func=list_video_generation_profiles,
+        name=VIDEO_GENERATION_PROFILES_TOOL_NAME,
+        description=(
+            "Read configured video-generation profiles without generating a video. Returns each provider, endpoint URL, "
+            "endpoint name, selected model, available model IDs, and which profile is active. Does not return API keys "
+            "or other credentials. For a simple question about the default endpoint, answer with only the active provider, "
+            "endpoint name, and selected model. Use the complete profiles list only when the user asks to compare or list configurations."
+        ),
+    )
+    return ToolBundle.combine(
+        ToolBundle.from_tools([tool], source=BUILTIN_TOOL_SOURCE, requires_approval=True),
+        ToolBundle.from_tools([profiles_tool], source=BUILTIN_TOOL_SOURCE, requires_approval=False),
+    )
 
 
 __all__ = [
     "VIDEO_GENERATION_CAPABILITY",
     "VIDEO_GENERATION_TOOL_NAME",
+    "VIDEO_GENERATION_PROFILES_TOOL_NAME",
     "VIDEO_GENERATION_MAX_PROMPT_CHARS",
     "GOOGLE_VIDEO_PROFILE_ID",
     "GOOGLE_VIDEO_API_KEY_ENV",

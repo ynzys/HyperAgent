@@ -67,6 +67,8 @@ export const preview = {
   "preview.resourceWorkspace": "Resource workspace",
   "preview.openResources": "Open resources",
   "preview.close": "Close {name}",
+  "preview.closeAllTabs": "Close all tabs",
+  "preview.closeAllDirty": "Close all tabs? Some files have unsaved changes.",
   "preview.openWebPage": "Open web page",
   "preview.reloadPreview": "Reload preview",
   "preview.refreshPage": "Refresh page",

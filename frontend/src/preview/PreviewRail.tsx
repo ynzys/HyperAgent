@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileImage, FileText, FileVideo, FolderOpen, Globe, Pencil, Plus, RefreshCw, RotateCcw, Save, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileImage, FileText, FileVideo, FolderOpen, Globe, ListX, Pencil, Plus, RefreshCw, RotateCcw, Save, X, ZoomIn, ZoomOut } from "lucide-react";
 import { ApiError, api, type Project, type TreeItem } from "../api";
 import { ResourceContentView, WebContentView } from "./ResourceContentView";
 import { SavePreviewFileButton } from "./SavePreviewFileButton";
@@ -837,6 +837,26 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
     if (closesLastTab) onClose?.();
   }
 
+  function closeAllTabs() {
+    if (!project || !tabs.length) return;
+    const hasDirtyFiles = tabs.some((tab) => tab.kind === "file" && contents[tab.path]?.dirty);
+    if (hasDirtyFiles && !window.confirm(t("preview.closeAllDirty"))) return;
+    updateCurrentWorkspace((current) => ({
+      ...current,
+      tabs: [],
+      activeId: null,
+      contents: {},
+      editing: false,
+      webDrafts: {},
+      webFrameKeys: {},
+      webZooms: {},
+      imageFits: {},
+      imageZooms: {},
+    }));
+    onFileTabsCleared?.(false);
+    onClose?.();
+  }
+
   function updateContent(targetWorkspaceKey: string, targetProjectId: string, path: string, value: string) {
     updateWorkspace(targetWorkspaceKey, targetProjectId, (current) => {
       const existing = current.contents[path];
@@ -1130,9 +1150,12 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
     if (!resourceMenu || (event.target instanceof Element && event.target.closest(".resource-context-menu"))) return;
     setResourceMenu(null);
   }}>
-    <div className="resource-tabs" role="tablist" aria-label={t("preview.openResources")}>
-      {tabs.map((tab) => <div className={`resource-tab${tab.id === activeId ? " active" : ""}`} key={tab.id}><button type="button" role="tab" aria-selected={tab.id === activeId} onClick={() => updateCurrentWorkspace((current) => ({ ...current, activeId: tab.id, editing: tab.id === current.activeId ? current.editing : false }))} title={tab.name}>{resourceTabIcon(tab)}<span>{tab.name}</span></button><button type="button" className="resource-tab-close" onClick={() => closeTab(tab.id)} title={t("preview.close", { name: tab.name })} aria-label={t("preview.close", { name: tab.name })}><X size={13} /></button></div>)}
-      <button type="button" className="resource-tab-add" onClick={() => void openWeb()} title={t("preview.openWebPage")} aria-label={t("preview.openWebPage")}><Plus size={16} /></button>
+    <div className="resource-tabs-row">
+      <div className="resource-tabs" role="tablist" aria-label={t("preview.openResources")}>
+        {tabs.map((tab) => <div className={`resource-tab${tab.id === activeId ? " active" : ""}`} key={tab.id}><button type="button" role="tab" aria-selected={tab.id === activeId} onClick={() => updateCurrentWorkspace((current) => ({ ...current, activeId: tab.id, editing: tab.id === current.activeId ? current.editing : false }))} title={tab.name}>{resourceTabIcon(tab)}<span>{tab.name}</span></button><button type="button" className="resource-tab-close" onClick={() => closeTab(tab.id)} title={t("preview.close", { name: tab.name })} aria-label={t("preview.close", { name: tab.name })}><X size={13} /></button></div>)}
+        <button type="button" className="resource-tab-add" onClick={() => void openWeb()} title={t("preview.openWebPage")} aria-label={t("preview.openWebPage")}><Plus size={16} /></button>
+      </div>
+      {tabs.length > 1 && <button type="button" className="resource-tabs-close-all" onClick={closeAllTabs} title={t("preview.closeAllTabs")} aria-label={t("preview.closeAllTabs")}><ListX size={16} aria-hidden="true" /></button>}
     </div>
     <div className="resource-context-bar">
       {activeTab?.kind === "web" ? <form className="resource-web-toolbar" onSubmit={(event) => { event.preventDefault(); navigateWeb(activeTab.id, (workspace.webDrafts[activeTab.id] ?? activeTab.url ?? "").trim()); }}><button className="resource-web-control" type="button" onClick={() => refreshWeb(activeTab.id)} disabled={!activeTab.url} title={t("preview.refreshPage")} aria-label={t("preview.refreshPage")}><RefreshCw size={15} /></button><input aria-label={t("preview.webAddress")} value={workspace.webDrafts[activeTab.id] ?? activeTab.url ?? ""} onChange={(event) => updateWebDraft(activeTab.id, event.target.value)} placeholder="https://example.com" /><button className="resource-web-control" type="submit" title={t("preview.goToAddress")} aria-label={t("preview.goToAddress")}><ArrowRight size={15} /></button></form> : activeTab?.kind === "file" ? <div className="resource-breadcrumb">{[...(activeTab.previewUrl ? [t("preview.chatAttachment"), activeTab.name] : activeTab.source === "local" ? [activeTab.path] : [project?.display_name, ...breadcrumb])].filter(Boolean).map((part, index) => <span key={`${part}-${index}`}>{index ? <b>/</b> : null}{part}</span>)}</div> : !explorerVisible ? <div className="resource-breadcrumb">{t("preview.files")}</div> : null}

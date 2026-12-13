@@ -67,6 +67,8 @@ export const preview = {
   "preview.resourceWorkspace": "资源工作区",
   "preview.openResources": "打开的资源",
   "preview.close": "关闭{name}",
+  "preview.closeAllTabs": "关闭全部标签",
+  "preview.closeAllDirty": "关闭全部标签？部分文件有未保存的更改。",
   "preview.openWebPage": "打开网页",
   "preview.reloadPreview": "重新加载预览",
   "preview.refreshPage": "刷新页面",

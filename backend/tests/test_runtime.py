@@ -426,6 +426,8 @@ def test_direct_agent_uses_frozen_instructions_declared_tools_and_verified_scrip
             "scope": "distribution",
             "source": "builtin",
             "instructions": "Frozen specialist instructions.",
+            "native_tool_allowlist": ["execute", "write_todos"],
+            "native_tool_denylist": [],
             "script_root": str(script_root),
             "script_resources": [{"path": "scripts/", "content_hash": script_hash}],
         },
@@ -469,13 +471,14 @@ def test_direct_agent_uses_frozen_instructions_declared_tools_and_verified_scrip
         SimpleNamespace(name="declared_tool"),
         SimpleNamespace(name="execute"),
         SimpleNamespace(name="read_file"),
+        SimpleNamespace(name="write_todos"),
     ]
     model_request = SimpleNamespace(
         tools=native_tools,
         override=lambda **kwargs: SimpleNamespace(**kwargs),
     )
     filtered = native_policy.wrap_model_call(model_request, lambda request: request)
-    assert [tool.name for tool in filtered.tools] == ["declared_tool", "execute"]
+    assert [tool.name for tool in filtered.tools] == ["declared_tool", "execute", "write_todos"]
 
 
 def test_delegate_agent_is_an_optional_task_subagent_with_parent_tools(tmp_path: Path, monkeypatch):

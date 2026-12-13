@@ -381,7 +381,7 @@ description: Portable research Agent
 capabilities:
   inherit: parent
   native:
-    allow: [read_file, glob]
+    allow: [read_file, glob, write_todos]
     deny: [write_file]
   builtin:
     allow: [builtin:web-access]
@@ -404,7 +404,7 @@ Research carefully.
 
     profile = AgentManager(tmp_path / "state", distribution_root).resolve("portable-research")
 
-    assert profile.native_tool_allowlist == ("read_file", "glob")
+    assert profile.native_tool_allowlist == ("read_file", "glob", "write_todos")
     assert profile.native_tool_denylist == ("write_file",)
     assert profile.builtin_capability_refs == (WEB_ACCESS_CAPABILITY,)
     assert profile.optional_skill_refs == ("global/research-method",)

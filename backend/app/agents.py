@@ -62,6 +62,7 @@ _NATIVE_AGENT_TOOLS = frozenset(
         "delete_file",
         "execute",
         "task",
+        "write_todos",
     }
 )
 _AGENT_MANIFEST_FIELDS = frozenset(

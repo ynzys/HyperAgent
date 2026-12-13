@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import { RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "../product";
 import { ADMIN_ACTION_FEEDBACK_EVENT } from "../api";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 let api: (typeof import("../api"))["api"];
 
@@ -175,6 +178,49 @@ describe("IM binding APIs", () => {
     await expect(api.imRunDeliveries("run-1")).resolves.toMatchObject({
       deliveries: [{ status: "pending" }],
     });
+  });
+});
+
+describe("desktop Runtime startup", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(invoke).mockReset();
+  });
+
+  beforeEach(() => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    vi.mocked(invoke).mockResolvedValue("C:/Users/test/.hyperagent-dev");
+  });
+
+  it("accepts a healthy Runtime only when it uses the expected data directory", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      ok: true,
+      data_root: "c:\\users\\test\\.hyperagent-dev\\",
+      schema_version: 64,
+    }), { status: 200 })));
+
+    await api.waitForRuntime(500);
+
+    expect(invoke).toHaveBeenCalledWith("expected_runtime_data_root");
+  });
+
+  it("rejects a healthy Runtime that serves another data directory", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      ok: true,
+      data_root: "C:/Users/test/.hyperagent",
+      schema_version: 64,
+    }), { status: 200 })));
+
+    await expect(api.waitForRuntime(500)).rejects.toThrow("Runtime data directory mismatch");
+  });
+
+  it("surfaces the sidecar startup error instead of waiting for the timeout", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
+    vi.mocked(invoke)
+      .mockResolvedValueOnce("C:/Users/test/.hyperagent-dev")
+      .mockResolvedValueOnce("RuntimeError: Foundation database schema version 64 is newer than this Runtime supports (62)");
+
+    await expect(api.waitForRuntime(5_000)).rejects.toThrow("schema version 64 is newer than this Runtime supports (62)");
   });
 });
 

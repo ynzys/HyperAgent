@@ -1,6 +1,7 @@
 import { isRunEventKind, RUN_EVENT_SOURCE_KINDS, parseRunEventFrame, type RunEvent } from "./run-events";
 import { IS_WEB_MODE, PRODUCT, PRODUCT_NAME, RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "./product";
 import { iosBinaryFetch, iosBinaryGet, iosDownloadFile } from "./ios-http";
+import { invoke } from "@tauri-apps/api/core";
 
 const API = (import.meta.env[viteEnvName("API_URL")] as string | undefined) || (IS_WEB_MODE ? window.location.origin : `http://127.0.0.1:${import.meta.env.DEV ? PRODUCT.ports.developmentRuntime : PRODUCT.ports.installedRuntime}`);
 const IOS_CAPACITOR_ORIGIN = "capacitor://localhost";
@@ -1581,17 +1582,38 @@ const webAuth = {
 
 async function waitForRuntime(timeoutMs = 45_000): Promise<void> {
   if (!("__TAURI_INTERNALS__" in window)) return;
+  const expectedRoot = await invoke<string>("expected_runtime_data_root");
+  const normalizeRoot = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "");
+  const expected = normalizeRoot(expectedRoot);
+  const compareCaseInsensitively = /^(?:[A-Za-z]:\/|\/\/)/.test(expected);
+  const matchesExpectedRoot = (actual: string) => compareCaseInsensitively
+    ? normalizeRoot(actual).toLowerCase() === expected.toLowerCase()
+    : normalizeRoot(actual) === expected;
   const deadline = Date.now() + timeoutMs;
+  let nextDiagnosticCheckAt = 0;
   let delayMs = 100;
   while (Date.now() < deadline) {
     try {
       const response = await fetch(`${API}/health`, { cache: "no-store" });
       if (response.ok) {
-        const body = await response.json() as { ok?: unknown };
-        if (body.ok === true) return;
+        const body = await response.json() as { ok?: unknown; data_root?: unknown; schema_version?: unknown };
+        if (body.ok === true) {
+          if (typeof body.data_root !== "string" || typeof body.schema_version !== "number") {
+            throw new Error("The Runtime health response is missing its data directory or schema version");
+          }
+          if (!matchesExpectedRoot(body.data_root)) {
+            throw new Error(`Runtime data directory mismatch. Expected ${expectedRoot}, found ${body.data_root}`);
+          }
+          return;
+        }
       }
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
+    }
+    if (Date.now() >= nextDiagnosticCheckAt) {
+      const startupFailure = await invoke<string | null>("runtime_startup_failure").catch(() => null);
+      if (startupFailure) throw new Error(`Local Runtime failed to start: ${startupFailure}`);
+      nextDiagnosticCheckAt = Date.now() + 500;
     }
     await new Promise((resolve) => window.setTimeout(resolve, delayMs));
     delayMs = Math.min(delayMs * 2, 1_000);

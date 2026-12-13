@@ -270,13 +270,63 @@ struct PreviewWebviewState {
 #[derive(Default)]
 struct RuntimeSidecar(Mutex<Option<CommandChild>>);
 
-#[cfg(not(debug_assertions))]
+#[derive(Default)]
+struct RuntimeStartupState(Mutex<RuntimeStartupInfo>);
+
+#[derive(Default)]
+struct RuntimeStartupInfo {
+    error_lines: Vec<String>,
+    terminated: Option<String>,
+}
+
 fn runtime_data_root() -> Result<std::path::PathBuf, String> {
-    let home = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(std::path::PathBuf::from)
-        .ok_or_else(|| "Unable to resolve the user home directory".to_string())?;
-    Ok(home_data_dir(&home))
+    #[cfg(debug_assertions)]
+    {
+        if let Some(configured) = std::env::var_os(env_name("DATA_DIR")) {
+            return Ok(std::path::PathBuf::from(configured));
+        }
+        let home = std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| "Unable to resolve the user home directory".to_string())?;
+        return Ok(home.join(format!("{}-dev", product().paths.data_dir_name)));
+    }
+
+    #[cfg(not(debug_assertions))]
+    {
+        let home = std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| "Unable to resolve the user home directory".to_string())?;
+        Ok(home_data_dir(&home))
+    }
+}
+
+#[tauri::command]
+fn expected_runtime_data_root() -> Result<String, String> {
+    let root = runtime_data_root()?;
+    Ok(root.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn runtime_startup_failure(state: State<'_, RuntimeStartupState>) -> Option<String> {
+    let status = state.0.lock().ok()?;
+    let terminated = status.terminated.as_ref()?;
+    let errors = status.error_lines.join("\n");
+    Some(if errors.is_empty() {
+        terminated.clone()
+    } else {
+        format!("{errors}\n{terminated}")
+    })
+}
+
+#[cfg(not(debug_assertions))]
+fn is_runtime_startup_error(line: &str) -> bool {
+    line.contains("Traceback (most recent call last):")
+        || line.contains("RuntimeError:")
+        || line.contains("ERROR:")
+        || line.contains("Failed to execute script")
+        || line.contains("error while attempting to bind")
 }
 
 fn desktop_log_root() -> Option<std::path::PathBuf> {
@@ -1119,6 +1169,7 @@ pub fn run() {
     builder
         .manage(PreviewWebviewRegistry::default())
         .manage(RuntimeSidecar::default())
+        .manage(RuntimeStartupState::default())
         .manage(DownloadedUpdate::default())
         .plugin(
             tauri_plugin_log::Builder::new()
@@ -1148,6 +1199,8 @@ pub fn run() {
             get_close_behavior,
             set_close_behavior,
             is_tray_supported,
+            expected_runtime_data_root,
+            runtime_startup_failure,
         ])
         .on_window_event(|window, event| {
             #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -1205,6 +1258,10 @@ pub fn run() {
                 if let Ok(mut sidecar) = app.state::<RuntimeSidecar>().0.lock() {
                     *sidecar = Some(child);
                 }
+                if let Ok(mut status) = app.state::<RuntimeStartupState>().0.lock() {
+                    *status = RuntimeStartupInfo::default();
+                }
+                let startup_state_app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     let mut sidecar_log = sidecar_log;
                     while let Some(event) = events.recv().await {
@@ -1218,10 +1275,27 @@ pub fn run() {
                                 let text = String::from_utf8_lossy(&line);
                                 log::warn!("Runtime: {}", text);
                                 write_sidecar_log(&mut sidecar_log, sidecar_started, "stderr", &text);
+                                if is_runtime_startup_error(&text) {
+                                    if let Ok(mut status) =
+                                        startup_state_app.state::<RuntimeStartupState>().0.lock()
+                                    {
+                                        if status.error_lines.len() == 12 {
+                                            status.error_lines.remove(0);
+                                        }
+                                        status.error_lines.push(
+                                            text.trim().chars().take(1200).collect(),
+                                        );
+                                    }
+                                }
                             }
                             CommandEvent::Error(error) => {
                                 log::error!("Runtime error: {error}");
                                 write_sidecar_log(&mut sidecar_log, sidecar_started, "error", &error);
+                                if let Ok(mut status) =
+                                    startup_state_app.state::<RuntimeStartupState>().0.lock()
+                                {
+                                    status.error_lines.push(error.chars().take(1200).collect());
+                                }
                             }
                             CommandEvent::Terminated(payload) => {
                                 log::info!("Runtime terminated: {:?}", payload);
@@ -1231,6 +1305,14 @@ pub fn run() {
                                     "terminated",
                                     &format!("{:?}", payload),
                                 );
+                                if let Ok(mut status) =
+                                    startup_state_app.state::<RuntimeStartupState>().0.lock()
+                                {
+                                    status.terminated = Some(format!(
+                                        "Runtime exited during startup (code {:?}, signal {:?})",
+                                        payload.code, payload.signal
+                                    ));
+                                }
                                 break;
                             }
                             _ => {}

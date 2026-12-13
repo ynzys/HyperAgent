@@ -1258,6 +1258,15 @@ def test_migration_creates_recoverable_backup_for_older_schema(tmp_path: Path):
     store = Store(database)
     backups = list((database.parent / "migration-backups").glob("foundation.v11.*.sqlite3"))
     assert backups
+    metadata_path = backups[0].with_suffix(".json")
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    assert metadata["database_path"] == str(database.resolve())
+    assert metadata["schema_version_before"] == 11
+    assert metadata["schema_version_after"] == SCHEMA_VERSION
+    assert metadata["runtime_executable"]
+    assert metadata["entrypoint"]
+    assert metadata["process_id"] > 0
+    assert "environment" in metadata
     assert store.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     store.close()
 

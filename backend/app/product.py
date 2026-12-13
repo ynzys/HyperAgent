@@ -126,13 +126,22 @@ def _adopt_path(legacy: Path, current: Path) -> Path:
 
 def resolve_state_root() -> Path:
     explicit = env("DATA_DIR")
-    default_current = Path.home() / DATA_DIR_NAME
-    default_legacy = Path.home() / LEGACY_DATA_DIR_NAME
+    home = Path.home()
+    default_current = home / DATA_DIR_NAME
+    default_legacy = home / LEGACY_DATA_DIR_NAME
+    is_packaged = bool(getattr(sys, "frozen", False))
     if explicit:
-        path = Path(explicit)
+        path = Path(explicit).expanduser()
+        if not is_packaged and (_same_path(path, default_current) or _same_path(path, default_legacy)):
+            raise RuntimeError(
+                "A source Runtime cannot use the installed data directory. "
+                "Use a development data directory or the packaged Runtime."
+            )
         if _same_path(path, default_current) or _same_path(path, default_legacy):
             return _adopt_path(default_legacy, default_current)
         return path
+    if not is_packaged:
+        return home / f"{DATA_DIR_NAME}-dev"
     return _adopt_path(default_legacy, default_current)
 
 

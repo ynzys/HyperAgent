@@ -7,10 +7,12 @@ import os
 import re
 import hashlib
 import sqlite3
+import sys
 import threading
 import uuid
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
+from importlib import metadata
 from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import urlsplit, urlunsplit
@@ -71,7 +73,7 @@ from .attachments.file_validation import (
     MAX_GLOBAL_ATTACHMENT_BYTES,
     MAX_MESSAGE_ATTACHMENT_BYTES,
 )
-from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
+from .product import LOGGER_NAME, TECHNICAL_PREFIX, env, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
@@ -214,7 +216,8 @@ class Store:
     def _create_migration_backup(self, version: int) -> Path:
         backup_dir = self.path.parent / MIGRATION_BACKUP_DIR_NAME
         backup_dir.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        created_at = datetime.now(UTC)
+        timestamp = created_at.strftime("%Y%m%dT%H%M%S%fZ")
         backup_path = backup_dir / f"{self.path.stem}.v{version}.{timestamp}.sqlite3"
         backup_connection = sqlite3.connect(backup_path)
         try:
@@ -222,6 +225,30 @@ class Store:
             backup_connection.commit()
         finally:
             backup_connection.close()
+
+        try:
+            runtime_version = metadata.version("hyperagent-runtime")
+        except metadata.PackageNotFoundError:
+            runtime_version = "unknown"
+        metadata_path = backup_path.with_suffix(".json")
+        temporary_path = metadata_path.with_suffix(".json.tmp")
+        migration_metadata = {
+            "created_at": created_at.isoformat(),
+            "database_path": str(self.path.resolve()),
+            "schema_version_before": version,
+            "schema_version_after": SCHEMA_VERSION,
+            "runtime_version": runtime_version,
+            "environment": env("ENVIRONMENT", "") or "",
+            "runtime_executable": sys.executable,
+            "entrypoint": sys.argv[0],
+            "process_id": os.getpid(),
+            "packaged": bool(getattr(sys, "frozen", False)),
+        }
+        temporary_path.write_text(
+            json.dumps(migration_metadata, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        temporary_path.replace(metadata_path)
         return backup_path
 
     def _restore_migration_backup(self, backup_path: Path) -> None:

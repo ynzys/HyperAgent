@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
+
+import pytest
 
 from app.product import (
     APP_IDENTIFIER,
@@ -99,9 +102,34 @@ def test_resolve_state_root_keeps_hydroagent_data_separate(tmp_path, monkeypatch
     (hydroagent / "foundation.sqlite3").write_text("hydroagent", encoding="utf-8")
     monkeypatch.delenv(env_name("DATA_DIR"), raising=False)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
     assert resolve_state_root() == current
     assert not current.exists()
     assert (hydroagent / "foundation.sqlite3").read_text(encoding="utf-8") == "hydroagent"
+
+
+def test_source_runtime_defaults_to_isolated_development_data(tmp_path, monkeypatch) -> None:
+    home = tmp_path / "home"
+    installed = home / DATA_DIR_NAME
+    installed.mkdir(parents=True)
+    (installed / "foundation.sqlite3").write_text("installed", encoding="utf-8")
+    monkeypatch.delenv(env_name("DATA_DIR"), raising=False)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.delattr(sys, "frozen", raising=False)
+
+    assert resolve_state_root() == home / f"{DATA_DIR_NAME}-dev"
+    assert (installed / "foundation.sqlite3").read_text(encoding="utf-8") == "installed"
+
+
+def test_source_runtime_rejects_an_explicit_installed_data_directory(tmp_path, monkeypatch) -> None:
+    home = tmp_path / "home"
+    installed = home / DATA_DIR_NAME
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    monkeypatch.setenv(env_name("DATA_DIR"), str(installed))
+
+    with pytest.raises(RuntimeError, match="source Runtime cannot use the installed data directory"):
+        resolve_state_root()
 
 
 def test_project_state_dir_does_not_adopt_hydroagent_project_data(tmp_path) -> None:
@@ -170,6 +198,7 @@ def test_resolve_state_root_keeps_hydroagent_data_separate_when_hyperagent_defau
     hydroagent.mkdir(parents=True)
     (hydroagent / "foundation.sqlite3").write_text("hydroagent", encoding="utf-8")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setenv(env_name("DATA_DIR"), str(current))
     assert resolve_state_root() == current
     assert not current.exists()
@@ -186,6 +215,7 @@ def test_resolve_state_root_does_not_replace_hyperagent_stub_with_hydroagent_pro
     (hydroagent / "foundation.sqlite3").write_text("hydroagent", encoding="utf-8")
     monkeypatch.delenv(env_name("DATA_DIR"), raising=False)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
     assert resolve_state_root() == current
     assert (current / "logs" / "backend.log").read_text(encoding="utf-8") == "startup"
     assert (hydroagent / "foundation.sqlite3").read_text(encoding="utf-8") == "hydroagent"

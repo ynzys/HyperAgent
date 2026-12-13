@@ -387,7 +387,7 @@ Composer：专家选择器只展示名称，右侧用单选表示直接运行、
 
 ## 10. 后续
 
-- 为本地工具包增加独立 Settings 管理入口、安装/更新/启用/信任状态与 ToolBundle 装配。工具包文件格式和 Agent manifest 声明见 [结构化本地工具设计](HydroAgent-结构化本地工具设计.md)。
+- 结构化本地工具包的安装、启用/信任管理、Agent manifest 声明与 ToolBundle 装配已实现，详见[结构化本地工具设计](HydroAgent-结构化本地工具设计.md)。后续可单独评估签名、沙箱和 Web Runtime 支持。
 - 资源预算（token / 调用次数 / 时长上限）。
 - 跨 Run 有状态专家（依赖 R1 Conversation 级热运行时）。
 - 专家市场（source=market 分发与信任管控）。

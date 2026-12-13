@@ -221,14 +221,13 @@ HydroAgent/
 
 **验收：** 用户可以直接运行 `industry-intelligence`，允许主 Agent 委派它，或在 delegate 模式中显式 `@industry-intelligence`；普通聊天不加载 Agent；缺失依赖、权限拒绝、取消和失败均有明确结果。
 
-### 阶段 5：Agent Tool 插件与分发（M5b，后续）
+### 阶段 5：结构化本地工具（基础能力已实现，后续增强待评估）
 
-- 支持 Agent 静态注册自定义 Tool schema 和实现；
-- 增加插件代码信任、签名、隔离、生命周期和版本管理；
-- 将发行 Agent、市场 Agent 和用户 Agent 纳入统一安装与升级机制；
-- coding-workspace Agent 作为后置领域 Agent 实现。
+- 已支持独立工具包和 Agent 自带工具包，两者共用 JSON Schema、ToolBinding / ToolBundle 运行链路；Agent manifest 使用 `tools.external` 与 `tools.bundled` 声明。
+- 已支持桌面端独立工具包的管理、信任与启停，以及聊天中的本地工具选择；Capability Builder 通过独立的 `builtin:tool-management` 管理可共享工具包。
+- 代码签名、OS 沙箱、Web Runtime 执行、市场分发和 coding-workspace Agent 仍属于后续评估项。
 
-**验收：** 自定义 Tool 仍经过独立信任、权限、审批和取消边界；市场/发行更新不覆盖用户修改。
+**验收边界：** 工具包通过 JSON Schema 校验参数并复用现有权限、审批和取消机制；Schema 和独立进程不构成 OS 沙箱。市场/发行更新不覆盖用户修改仍需随市场设计另行验收。
 
 ### 阶段 6：MCP Gateway 扩展
 

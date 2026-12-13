@@ -18,6 +18,11 @@ capabilities:
   mcp:
     requires: []
     prefers: []
+tools:
+  external:
+    requires: []
+    prefers: []
+  bundled: []
 skills:
   external:
     requires: []
@@ -25,7 +30,6 @@ skills:
   bundled: []
 scripts:
   bundled: []
-max_turns: 60
 ---
 
 用自然语言写清它该交付什么，以及结果放到当前项目的哪里。

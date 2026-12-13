@@ -1,9 +1,9 @@
 # HyperAgent：外部 Agent 资源模型与 DeepAgents 装配设计
 
-> 状态：**v2 基础解析与运行时装配已实现**；`scripts.external`、`cli`、独立脚本/CLI 注册表仍未实现。
+> 状态：**历史设计记录（2026-09-07）**。本文早期示例形成于结构化本地工具接入前，不能作为当前 Agent 清单的模板。当前清单规范以 [`hyperagent-agent-authoring`](../skills/hyperagent-agent-authoring/SKILL.md) 及其 [`manifest.md`](../skills/hyperagent-agent-authoring/references/manifest.md) 为准。
 > 日期：2026-09-07。  
 > 目标：让可分享的外部 Agent 足够自包含，同时不允许 Agent 包安装 MCP、取得额外权限，或污染全局资源。  
-> 本文描述 `schema_version: 2` 的目标边界；当前代码已支持其中的 `native`、`builtin`、`mcp`、`skills.bundled/external`、`scripts.bundled`。代码事实优先。
+> 当前 `schema_version: 2` 还支持 `tools.external` 与 `tools.bundled`：前者引用已独立安装的本地工具包，后者声明随 Agent 包安装的工具包。旧示例中的扁平 `capabilities` / `skills` / `scripts` 写法仅用于还原当时的提案状态。
 
 ## 1. 要解决的问题
 
@@ -38,9 +38,9 @@ scripts        -> bundled / external script（脚本注册表待建设）
 cli            -> bundled / external CLI（CLI 注册表待评估）
 ```
 
-## 2. 当前实现（M5a）与提案边界
+## 2. 2026-09-07 实现快照（历史）
 
-### 发行版内置 Profile
+### 当时的发行版内置 Profile
 
 当前发行版内置 Agent 目录只包含 `industry-intelligence`。岩土工程助手
 `specialized-geotech-assistant` 不再随 HyperAgent 发行，也不是标准聊天或嵌入服务的默认 Agent。
@@ -76,7 +76,7 @@ max_turns: 24
 
 HyperAgent 只接受 v2 清单，`schema_version: 2` 必填。旧格式不会解析、不会自动迁移，也不会静默改变语义；未知字段必须拒绝，不得静默忽略。
 
-## 3. v2 的核心概念
+## 3. v2 早期提案概念（历史）
 
 ### 3.1 工具、Skill 和脚本的资源层次
 

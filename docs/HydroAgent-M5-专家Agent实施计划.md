@@ -1,6 +1,6 @@
 # HydroAgent M5：专家 Agent 实施计划
 
-> 状态：**M5a 基础闭环已实现；Composer 已支持直接运行单选、委派多选与显式 `@agent` 指定**，2026-09-15。
+> 状态：**Agent 基础闭环和结构化本地工具接入均已实现**；Composer 支持直接运行单选、委派多选与显式 `@agent` 指定。工具实现状态按 2026-12-13 核对。
 > 关联设计：[HydroAgent-M5-专家Agent详细设计](HydroAgent-M5-专家Agent详细设计.md)。
 > 目标：在 HydroAgent 现有 Tool、Skill、MCP 和 Run/Approval 基础上，增加可发现、可配置、可组合、可委派的 Agent Profile 能力。
 
@@ -32,6 +32,9 @@ M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的�
 - Agent 与主 Agent 的 Builtin、MCP、Skill 工具集合隔离，以及模型继承/覆盖。
 - Agent 脚本资源路径约束、最大轮数限制、显式运行与委派的权限/审批/取消边界复用和 `agent_loaded` Timeline 事件。
 - 内置 `industry-intelligence` Agent、Settings Agent 页面、Composer 紧凑选择器（名称 + 直接运行单选 + 允许委派多选）及 delegate 模式 `@agent` 候选补全和 Run 级冻结。
+- 结构化本地工具包已接入统一的 ToolBinding / ToolBundle 运行链路；支持独立安装工具包、Agent manifest 引用已安装工具包，以及 Agent 包内随包工具。
+- `builtin:tool-management` 和 `builtin:agent-management` 已分开；Capability Builder 默认声明前者，用于管理可共享的独立工具包。Agent 自带工具不需要该管理能力。
+- 桌面 Settings 的本地工具页包含全局、项目和内置工具标签；内置工具只读，可按名称或能力标识筛选。桌面聊天工具栏支持按工具包选择本地工具。
 
 ### 后续验收与未开始项
 
@@ -39,7 +42,7 @@ M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的�
 - `industry-intelligence` 的真实外部网络 direct/delegate 多轮手测尚未形成稳定验收记录。
 - 委派模式下 Deep Agents 的默认 `general-purpose` 工人可通过 Settings → Agents 开关控制，默认关闭；打开后才会插入通用工人。
 - Agent 独立 child Run、独立历史、暂停/恢复/重试、长期状态和递归委派不属于当前 M5a 首版。
-- 结构化本地 Tool 已按 [HydroAgent 结构化本地工具设计](HydroAgent-结构化本地工具设计.md) 开始增量实现；签名、OS 沙箱、Web 执行和工具市场仍未实现。
+- 本地工具当前仅在 Desktop Runtime 执行。签名、OS 沙箱、Web 执行和工具市场仍未实现，不属于已交付能力。
 
 ## 3. 下一阶段可执行顺序
 
@@ -49,7 +52,7 @@ M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的�
 2. **补齐 Agent 管理 UI**：完善依赖状态、覆盖关系和恢复发行版本提示；本地目录/Git 安装（URL/ref/子目录）、replace 确认和安装错误已交付。
 3. **收敛单 Agent 运行合同**：补齐模型覆盖、Skill/MCP/Builtin 快照可视化、脚本资源错误、最大轮数、取消、审批和失败清理的测试与 Timeline 展示。
 4. **保持默认关闭 general-purpose**：该开关已经交付；回归验证应确保委派名单只保留用户勾选的专家，且仅在 Settings → Agents 主动打开后才插入 Deep Agents 默认工人。
-5. **结构化本地工具**：复用 `ToolBinding`、`ToolBundle`、AgentManager 和现有资源管理入口，避免自建运行时；后续再评估签名、OS 沙箱、市场分发、版本升级和 `coding-workspace`。
+5. **结构化本地工具后续**：工具包安装、Agent 引用、随 Agent 打包、Runtime 装配与桌面管理已实现。后续若有需要，再单独评估签名、OS 沙箱、市场分发、Web 执行和 `coding-workspace`。
 
 近期不要继续扩展子 Agent 框架、独立 child Run 或 Agent 市场；先用现有 direct / 多选 delegate 做真实任务验收。
 
@@ -333,8 +336,7 @@ project > global > builtin
 
 在 M5a 稳定后，再单独评估：
 
-- 静态注册的自定义 Tool schema 和实现；
-- Tool 插件信任、签名、沙箱和生命周期；
+- Tool 插件签名、沙箱和更细化的生命周期管理；
 - Agent 资源预算（token、工具次数、时长）；
 - Agent 独立暂停、恢复、重试和历史；
 - Agent 市场、发布者身份和版本升级；

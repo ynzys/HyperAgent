@@ -421,14 +421,14 @@ def test_manifest_parses_external_and_bundled_tool_packages(tmp_path: Path):
     (package / "scripts" / "prepare.py").write_text("print('{}')\n", encoding="utf-8")
     (package / "tool.json").write_text(
         json.dumps({
-            "schema_version": 1,
+            "schema_version": 2,
             "id": "video-tools",
             "version": "1.0.0",
             "description": "Video workflow tools",
             "tools": [{
                 "name": "prepare",
                 "description": "Prepare a project",
-                "handler": "scripts/prepare.py",
+                "cli": {"executable": "python", "args": ["{package_root}/scripts/prepare.py"], "working_directory": "project"},
                 "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
             }],
         }),
@@ -449,6 +449,46 @@ def test_manifest_parses_external_and_bundled_tool_packages(tmp_path: Path):
     assert profile.required_tool_refs == ("project/media-tools",)
     assert profile.optional_tool_refs == ("global/stock-tools",)
     assert profile.bundled_tool_paths == ("tools/video-tools",)
+
+
+def test_agent_can_bundle_cli_entrypoint_without_tool_json(tmp_path: Path):
+    source = write_agent(tmp_path / "source", "video-cli-agent")
+    cli = source / "tools" / "video_cli.py"
+    cli.parent.mkdir()
+    cli.write_text("import sys\nprint(' '.join(sys.argv[1:]))\n", encoding="utf-8")
+    manifest = source / "AGENT.md"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "scripts:\n  bundled: []",
+            "scripts:\n  bundled: []\ntools:\n  bundled: [tools/video_cli.py]",
+        ),
+        encoding="utf-8",
+    )
+
+    state_root = tmp_path / "state"
+    agent_manager = AgentManager(state_root, tmp_path / "distribution")
+    profile = agent_manager.install_local("global", str(source))
+
+    assert profile.bundled_tool_paths == ("tools/video_cli.py",)
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(state_root / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    service = RuntimeService(store, agent_manager=agent_manager)
+    agent_snapshot = service._agent_snapshot(
+        profile,
+        mode="direct",
+        skill_sources=service.skill_manager.sources_for_runtime(project),
+        project=project,
+    )
+    bundled_resource = agent_snapshot["resolved_tool_resources"][0]
+    assert bundled_resource["kind"] == "cli"
+    bundle = service.tool_manager.create_bundle([bundled_resource], project_root=workspace)
+    result = json.loads(bundle.tools[0].invoke({"args": ["render", "final cut"]}))
+    assert result["stdout"].strip() == "render final cut"
+    bundle.close()
+    store.close()
 
 
 def test_v2_manifest_rejects_unmanaged_external_scripts(tmp_path: Path):
@@ -816,7 +856,7 @@ def test_agent_snapshot_freezes_only_declared_enabled_local_tool_packages(tmp_pa
     (tool_source / "scripts").mkdir(parents=True)
     (tool_source / "scripts" / "search.py").write_text("print('{}')\n", encoding="utf-8")
     (tool_source / "tool.json").write_text(json.dumps({
-        "schema_version": 1,
+        "schema_version": 2,
         "id": "media-tools",
         "version": "1.0.0",
         "description": "Project media helpers",
@@ -824,7 +864,7 @@ def test_agent_snapshot_freezes_only_declared_enabled_local_tool_packages(tmp_pa
             "name": "search_media",
             "description": "Search project media",
             "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
-            "handler": "scripts/search.py",
+            "cli": {"executable": "python", "args": ["{package_root}/scripts/search.py"], "working_directory": "project"},
         }],
     }), encoding="utf-8")
 

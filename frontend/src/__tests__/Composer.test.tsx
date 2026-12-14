@@ -1371,6 +1371,56 @@ describe("Composer local Tool selection", () => {
     await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Export the report", ["tool:project/export-tools"]));
   });
 
+  it("reuses the preloaded local Tool catalog when the selector is reopened", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue({
+      execution_backend: "filesystem", filesystem_read: "interrupt", filesystem_write: "interrupt",
+      execute: "deny", run_agent_script: "interrupt",
+    });
+    const toolPackages = vi.spyOn(api, "toolPackages").mockResolvedValue({
+      global_tools: [{
+        id: "video-tools", version: "1.0.0", description: "Create videos", scope: "global",
+        source: "local", status: "ready", content_hash: "hash", resource_count: 2,
+        enabled: true, trusted: true,
+        tools: [{ name: "create_video", description: "Create a video", input_schema: { type: "object" } }],
+      }],
+      project_tools: [],
+    });
+
+    render(<Composer
+      conversationId="conversation-1"
+      project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+      queueCount={0}
+      archived={false}
+      runActive={false}
+      compacting={false}
+      cancelling={false}
+      canStop={false}
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId=""
+      selectedModelId=""
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      onSend={vi.fn().mockResolvedValue(undefined)}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    await waitFor(() => expect(toolPackages).toHaveBeenCalledTimes(1));
+    const selector = screen.getByRole("button", { name: "Select local tools for this chat" });
+    fireEvent.click(selector);
+    expect(await screen.findByRole("menuitemcheckbox", { name: /video-tools/i })).toBeInTheDocument();
+    fireEvent.click(selector);
+    expect(screen.queryByRole("menuitemcheckbox", { name: /video-tools/i })).not.toBeInTheDocument();
+    fireEvent.click(selector);
+    expect(screen.getByRole("menuitemcheckbox", { name: /video-tools/i })).toBeInTheDocument();
+    expect(toolPackages).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the draft and removes a selected package that was disabled before sending", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue({

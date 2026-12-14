@@ -1,11 +1,12 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, FileCode2, FolderOpen, GitBranch, Plus, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
 import { api, type BuiltinToolCatalogItem, type Project, type ToolPackageCatalog, type ToolPackageDescriptor, type ToolScope } from "./api";
+import { ConfirmDialog } from "./DeleteDialog";
 import { useI18n } from "./i18n";
 import { IS_WEB_MODE } from "./product";
 import "./SkillSettings.css";
 
-type InstallSource = "local" | "upload" | "git";
+type InstallSource = "local" | "upload" | "git" | "cli";
 type ToolSettingsScope = ToolScope | "builtin";
 type BuiltinToolSelection = BuiltinToolCatalogItem["tools"][number] & { capabilityId: string };
 
@@ -21,8 +22,11 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
   const [selection, setSelection] = useState<ToolPackageDescriptor | null>(null);
   const [builtinSelection, setBuiltinSelection] = useState<BuiltinToolSelection | null>(null);
   const [installMode, setInstallMode] = useState(true);
-  const [source, setSource] = useState<InstallSource>(IS_WEB_MODE ? "upload" : "local");
+  const [source, setSource] = useState<InstallSource>(IS_WEB_MODE ? "upload" : "cli");
   const [localPath, setLocalPath] = useState("");
+  const [cliExecutable, setCliExecutable] = useState("");
+  const [cliId, setCliId] = useState("");
+  const [cliDescription, setCliDescription] = useState("");
   const [gitUrl, setGitUrl] = useState("");
   const [gitRef, setGitRef] = useState("");
   const [gitSubdirectory, setGitSubdirectory] = useState("");
@@ -32,6 +36,7 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingReplace, setPendingReplace] = useState(false);
   const projectId = project?.id;
   const packages = useMemo(() => scope === "builtin" ? [] : scopedTools(catalog, scope), [catalog, scope]);
   const builtinTools = useMemo(() => (catalog?.builtin_capabilities || []).flatMap((capability) =>
@@ -77,29 +82,36 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
     setError(null);
   }
 
-  async function install(event: FormEvent) {
-    event.preventDefault();
+  async function install(replace = false) {
     if (scope === "builtin" || (scope === "project" && !projectId)) return;
+    setPendingReplace(false);
     setBusy(true);
     setError(null);
     try {
       const input = { scope, ...(scope === "project" ? { project_id: projectId } : {}) };
-      const installed = source === "local"
-        ? await api.installLocalToolPackage({ ...input, source_path: localPath.trim() })
+      const installed = source === "cli"
+        ? await api.registerLocalCli({ ...input, id: cliId.trim(), executable: cliExecutable.trim(), description: cliDescription.trim(), ...(replace ? { replace: true } : {}) })
+        : source === "local"
+        ? await api.installLocalToolPackage({ ...input, source_path: localPath.trim(), ...(replace ? { replace: true } : {}) })
         : source === "git"
-        ? await api.installGitToolPackage({ ...input, url: gitUrl.trim(), ...(gitRef.trim() ? { ref: gitRef.trim() } : {}), ...(gitSubdirectory.trim() ? { subdirectory: gitSubdirectory.trim() } : {}) })
+        ? await api.installGitToolPackage({ ...input, url: gitUrl.trim(), ...(gitRef.trim() ? { ref: gitRef.trim() } : {}), ...(gitSubdirectory.trim() ? { subdirectory: gitSubdirectory.trim() } : {}), ...(replace ? { replace: true } : {}) })
         : archiveFile
-        ? await api.uploadToolPackage({ ...input, file: archiveFile })
+        ? await api.uploadToolPackage({ ...input, file: archiveFile, ...(replace ? { replace: true } : {}) })
         : (() => { throw new Error(t("tools.chooseArchive")); })();
       await load();
       select(installed);
       setLocalPath("");
+      setCliExecutable("");
+      setCliId("");
+      setCliDescription("");
       setGitUrl("");
       setGitRef("");
       setGitSubdirectory("");
       setArchiveFile(null);
     } catch (reason) {
-      setError((reason as Error).message);
+      const message = (reason as Error).message;
+      if (!replace && /already exists|already registered/i.test(message)) setPendingReplace(true);
+      else setError(message);
     } finally {
       setBusy(false);
     }
@@ -181,7 +193,7 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
             <span className="skill-list-meta"><span>{item.capabilityId}</span></span>
           </button>) : packages.map((item) => <button type="button" key={item.id} className={`skill-list-item ${selection?.id === item.id ? "selected" : ""}`} onClick={() => select(item)}>
             <span className="skill-list-name"><FileCode2 size={15} />{item.id}</span>
-            <span className="skill-list-meta"><span>{item.source}</span><span>v{item.version}</span><span>{item.trusted ? t("tools.trusted") : t("tools.untrusted")}</span><span>{item.enabled ? t("tools.enabled") : t("tools.disabled")}</span>{item.status !== "ready" && <span className="skill-status">{item.status}</span>}</span>
+            <span className="skill-list-meta"><span>{item.kind === "cli" ? t("tools.cliCommand") : item.source}</span>{item.kind !== "cli" && <span>v{item.version}</span>}<span>{item.trusted ? t("tools.trusted") : t("tools.untrusted")}</span><span>{item.enabled ? t("tools.enabled") : t("tools.disabled")}</span>{item.status !== "ready" && <span className="skill-status">{item.status}</span>}</span>
           </button>)}
         </div>
       </section>
@@ -191,7 +203,7 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
           <div className="tool-definition-list"><article className="tool-definition"><h3>{t("tools.inputSchema")}</h3><pre>{JSON.stringify(builtinSelection.input_schema, null, 2)}</pre></article></div>
         </> : <div className="skill-empty">{t("tools.selectBuiltin")}</div> : selection && !installMode ? <>
           <div className="skill-detail-heading"><div><span className="eyebrow">{selection.scope} · {selection.source}</span><h2>{selection.id}</h2><p>{selection.description}</p></div><div className="skill-detail-actions"><button type="button" onClick={() => void api.openToolPackageDirectory(scope, selection.id, scope === "project" ? projectId : undefined).catch((reason) => setError((reason as Error).message))} title={t("tools.openFolder")} aria-label={t("tools.openFolder")}><FolderOpen size={15} /></button>{selection.source === "git" && <button type="button" onClick={() => void api.refreshGitToolPackage(scope, selection.id, scope === "project" ? projectId : undefined).then(async (updated) => { await load(); select(updated); }).catch((reason) => setError((reason as Error).message))} title={t("tools.refreshSource")} aria-label={t("tools.refreshSource")} disabled={busy}><RefreshCw size={15} /></button>}<button type="button" className="danger" onClick={() => void remove()} disabled={busy} title={t("tools.delete")} aria-label={t("tools.delete")}><Trash2 size={15} /></button></div></div>
-          <div className="skill-metadata"><span>{t("tools.version", { value: selection.version })}</span><span>{t("tools.resources", { count: selection.resource_count })}</span><span>{selection.content_hash.slice(0, 12)}</span></div>
+          <div className="skill-metadata">{selection.kind !== "cli" && <span>{t("tools.version", { value: selection.version })}</span>}<span>{t("tools.resources", { count: selection.resource_count })}</span><span>{selection.content_hash.slice(0, 12)}</span></div>
           {selection.status === "invalid" && <p className="form-error" role="alert">{selection.error || t("tools.invalid")}</p>}
           <section className="tool-package-actions">
             <h3><ShieldCheck size={16} />{t("tools.trustTitle")}</h3>
@@ -200,13 +212,14 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
             <label className="tool-trust-control"><input type="checkbox" checked={selection.enabled} disabled={busy || !selection.trusted || selection.status !== "ready"} onChange={(event) => void changeEnabled(event.target.checked)} />{t("tools.enableForAgents")}</label>
           </section>
           <div className="tool-definition-list">{selection.tools.map((tool) => <article className="tool-definition" key={tool.name}><h3>{tool.name}</h3><p>{tool.description}</p><pre>{JSON.stringify(tool.input_schema, null, 2)}</pre></article>)}</div>
-        </> : <form className="skill-install-form" onSubmit={install}>
+        </> : <form className="skill-install-form" onSubmit={(event) => { event.preventDefault(); void install(false); }}>
           <div className="skill-detail-heading"><div><span className="eyebrow">{t("tools.install")}</span><h2>{t("tools.installTo", { scope: scope === "global" ? t("tools.global") : t("tools.project", { suffix: "" }) })}</h2></div></div>
-          <div className="skill-source-tabs" role="tablist" aria-label={t("tools.source")}><button type="button" role="tab" aria-selected={source === "local"} className={source === "local" ? "selected" : ""} onClick={() => setSource("local")}><FolderOpen size={15} />{t("tools.localFolder")}</button><button type="button" role="tab" aria-selected={source === "upload"} className={source === "upload" ? "selected" : ""} onClick={() => setSource("upload")}><FolderOpen size={15} />{t("tools.uploadArchive")}</button><button type="button" role="tab" aria-selected={source === "git"} className={source === "git" ? "selected" : ""} onClick={() => setSource("git")}><GitBranch size={15} />{t("tools.gitRepository")}</button></div>
-          {source === "local" ? <label>{t("tools.directory")}<input aria-label={t("tools.directory")} required value={localPath} onChange={(event) => setLocalPath(event.target.value)} onClick={() => void chooseDirectory()} placeholder="C:\\Tools\\my-tool" /></label> : source === "upload" ? <div className="skill-install-field"><label htmlFor="tool-package-archive">{t("tools.uploadArchive")}</label><input id="tool-package-archive" type="text" readOnly required value={archiveFile?.name || ""} placeholder={t("tools.chooseArchive")} onClick={() => archiveInputRef.current?.click()} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); archiveInputRef.current?.click(); } }} /><input ref={archiveInputRef} type="file" accept=".zip,application/zip" required style={{ display: "none" }} onChange={(event) => setArchiveFile(event.currentTarget.files?.[0] || null)} /></div> : <><label>{t("tools.repositoryUrl")}<input aria-label={t("tools.repositoryUrl")} required value={gitUrl} onChange={(event) => setGitUrl(event.target.value)} placeholder="https://github.com/org/tool-repo.git" /></label><label>{t("tools.gitRef")}<input aria-label={t("tools.gitRef")} value={gitRef} onChange={(event) => setGitRef(event.target.value)} /></label><label>{t("tools.subdirectory")}<input aria-label={t("tools.subdirectory")} value={gitSubdirectory} onChange={(event) => setGitSubdirectory(event.target.value)} /></label></>}
-          <button type="submit" className="primary skill-command-button" disabled={busy || (source === "local" ? !localPath.trim() : source === "upload" ? !archiveFile : !gitUrl.trim())}><Download size={15} />{busy ? t("common.saving") : t("tools.installAction")}</button>
+          <div className="skill-source-tabs" role="tablist" aria-label={t("tools.source")}><button type="button" role="tab" aria-selected={source === "cli"} className={source === "cli" ? "selected" : ""} onClick={() => setSource("cli")}><FileCode2 size={15} />{t("tools.cliCommand")}</button><button type="button" role="tab" aria-selected={source === "local"} className={source === "local" ? "selected" : ""} onClick={() => setSource("local")}><FolderOpen size={15} />{t("tools.localFolder")}</button><button type="button" role="tab" aria-selected={source === "upload"} className={source === "upload" ? "selected" : ""} onClick={() => setSource("upload")}><FolderOpen size={15} />{t("tools.uploadArchive")}</button><button type="button" role="tab" aria-selected={source === "git"} className={source === "git" ? "selected" : ""} onClick={() => setSource("git")}><GitBranch size={15} />{t("tools.gitRepository")}</button></div>
+          {source === "cli" ? <><label>{t("tools.cliExecutable")}<input aria-label={t("tools.cliExecutable")} required value={cliExecutable} onChange={(event) => setCliExecutable(event.target.value)} placeholder="ffmpeg or C:\\Tools\\ffmpeg.exe" /></label><label>{t("tools.cliId")}<input aria-label={t("tools.cliId")} required value={cliId} onChange={(event) => setCliId(event.target.value)} placeholder="ffmpeg" /></label><label>{t("tools.cliDescription")}<input aria-label={t("tools.cliDescription")} value={cliDescription} onChange={(event) => setCliDescription(event.target.value)} placeholder={t("tools.cliDescriptionHint")} /></label><p className="skill-empty">{t("tools.cliHelpHint")}</p></> : source === "local" ? <label>{t("tools.directory")}<input aria-label={t("tools.directory")} required value={localPath} onChange={(event) => setLocalPath(event.target.value)} onClick={() => void chooseDirectory()} placeholder="C:\\Tools\\my-tool" /></label> : source === "upload" ? <div className="skill-install-field"><label htmlFor="tool-package-archive">{t("tools.uploadArchive")}</label><input id="tool-package-archive" type="text" readOnly required value={archiveFile?.name || ""} placeholder={t("tools.chooseArchive")} onClick={() => archiveInputRef.current?.click()} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); archiveInputRef.current?.click(); } }} /><input ref={archiveInputRef} type="file" accept=".zip,application/zip" required style={{ display: "none" }} onChange={(event) => setArchiveFile(event.currentTarget.files?.[0] || null)} /></div> : <><label>{t("tools.repositoryUrl")}<input aria-label={t("tools.repositoryUrl")} required value={gitUrl} onChange={(event) => setGitUrl(event.target.value)} placeholder="https://github.com/org/tool-repo.git" /></label><label>{t("tools.gitRef")}<input aria-label={t("tools.gitRef")} value={gitRef} onChange={(event) => setGitRef(event.target.value)} /></label><label>{t("tools.subdirectory")}<input aria-label={t("tools.subdirectory")} value={gitSubdirectory} onChange={(event) => setGitSubdirectory(event.target.value)} /></label></>}
+          <button type="submit" className="primary skill-command-button" disabled={busy || (source === "cli" ? !cliExecutable.trim() || !cliId.trim() : source === "local" ? !localPath.trim() : source === "upload" ? !archiveFile : !gitUrl.trim())}><Download size={15} />{busy ? t("common.saving") : source === "cli" ? t("tools.registerCli") : t("tools.installAction")}</button>
         </form>}
       </section>
     </div>
+    {pendingReplace && <ConfirmDialog title={t("tools.replaceTitle")} description={t("tools.replaceDescription")} confirmLabel={t("tools.replaceAction")} confirming={busy} onCancel={() => setPendingReplace(false)} onConfirm={() => void install(true)} />}
   </section>;
 }

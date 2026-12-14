@@ -77,9 +77,9 @@ tools:
 - `skills.external` 引用格式为 `global/<name>` 或 `project/<name>`，并且引用的 Skill 必须已安装在对应作用域。
 - `scripts.bundled` 必须是 Agent 目录内真实存在且包含资源文件的脚本目录。
 - `tools.external.requires` 和 `tools.external.prefers` 使用 `global/<id>` 或 `project/<id>`。required 工具包缺失、未信任或未启用时，Agent 无法启动；preferred 工具包不可用时，Agent 可继续运行。
-- `tools.bundled` 必须引用 Agent 目录内有效的结构化工具包目录。工具包包含 `tool.json`、JSON Schema 和 Python handler。
+- `tools.bundled` 可引用 Agent 目录内的结构化工具包目录或直接 CLI 入口文件。结构化包包含 schema v2 `tool.json`、JSON Schema 和固定 CLI 定义。直接入口支持 Python/Node.js 脚本和 `.exe`/`.com` 可执行文件，使用通用 `args: string[]` 接口，不要求 `tool.json`。
 - `tools.bundled` 随 Agent 安装、更新和删除，不需要独立安装到全局或项目工具目录。
-- 本地工具 handler 仅在 Desktop Runtime 执行。Web Runtime 不支持本地 Python 工具包。
+- Agent 自带 CLI 工具仅在 Desktop Runtime 执行。Web Runtime 不启动本地工具进程。
 - 包内 Skill、脚本和工具只挂到该 Agent，不污染独立的工具目录。
 
 创建 Agent 时保留模板中的所有映射组。`skills` 必须包含 `external.requires`、`external.prefers` 和 `bundled`；`scripts` 必须包含 `bundled`；`tools` 必须包含 `external.requires`、`external.prefers` 和 `bundled`。无条目时写空列表。内置能力必须从 `list_builtin_capabilities` 返回的 ID 中选择。安装前检查 MCP 是否存在、启用且可信，并检查外部 Skill 与工具包的作用域引用是否能解析。缺失 required 依赖会阻止 Agent 启动，必须在安装前告知用户并在结果中列明。

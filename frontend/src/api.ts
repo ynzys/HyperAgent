@@ -83,6 +83,7 @@ export type ToolPackageDescriptor = {
   description: string;
   scope: ToolScope;
   source: string;
+  kind?: "package" | "cli";
   status: "ready" | "invalid";
   content_hash: string;
   resource_count: number;
@@ -107,6 +108,7 @@ export type ToolPackageCatalog = {
   builtin_capabilities?: BuiltinToolCatalogItem[];
 };
 export type LocalToolInstall = { scope: ToolScope; source_path: string; project_id?: string; replace?: boolean };
+export type LocalCliRegistration = { scope: ToolScope; id: string; executable: string; description?: string; project_id?: string; replace?: boolean };
 export type GitToolInstall = { scope: ToolScope; url: string; ref?: string; subdirectory?: string; project_id?: string; replace?: boolean };
 export type McpScope = "global" | "project";
 export type McpSource = "managed" | "external";
@@ -2417,6 +2419,9 @@ export const api = {
   installLocalToolPackage: (input: LocalToolInstall) => IS_WEB_MODE
     ? Promise.reject(new Error("Local Tool package installation is unavailable in Web mode"))
     : request<ToolPackageDescriptor>("/tools/install/local", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  registerLocalCli: (input: LocalCliRegistration) => IS_WEB_MODE
+    ? Promise.reject(new Error("Local CLI registration is unavailable in Web mode"))
+    : request<ToolPackageDescriptor>("/tools/register-cli", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
   installGitToolPackage: (input: GitToolInstall) => IS_WEB_MODE
     ? Promise.reject(new Error("Local Tool package installation is unavailable in Web mode"))
     : request<ToolPackageDescriptor>("/tools/install/git", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),

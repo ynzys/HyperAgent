@@ -15,20 +15,21 @@ from app.tool_packages import ToolManager, parse_tool_package
 def _package(
     root: Path,
     *,
-    handler: str = "scripts/echo.py",
+    executable: str = "python",
+    cli_args: list[str] | None = None,
+    working_directory: str = "package",
     schema: dict | None = None,
     source: str | None = None,
     timeout_seconds: int | None = None,
 ) -> Path:
     package = root / "echo-tools"
     (package / "scripts").mkdir(parents=True)
-    (package / handler).parent.mkdir(parents=True, exist_ok=True)
-    (package / handler).write_text(
-        source or "import json, sys\npayload = json.load(sys.stdin)\nprint(json.dumps(payload['arguments']))\n",
+    (package / "scripts" / "cli.py").write_text(
+        source or "import json, sys\narguments = json.load(sys.stdin)\nprint(json.dumps(arguments))\n",
         encoding="utf-8",
     )
     manifest = {
-        "schema_version": 1,
+        "schema_version": 2,
         "id": "echo-tools",
         "version": "1.0.0",
         "description": "Test tool package",
@@ -41,7 +42,11 @@ def _package(
                 "required": ["message"],
                 "additionalProperties": False,
             },
-            "handler": handler,
+            "cli": {
+                "executable": executable,
+                "args": cli_args or ["scripts/cli.py"],
+                "working_directory": working_directory,
+            },
         }],
     }
     if timeout_seconds is not None:
@@ -78,15 +83,75 @@ def test_local_tool_package_is_trusted_and_enabled_on_install_and_can_be_revoked
     assert not manager.catalog("project", project)[0].trusted
 
 
-def test_tool_schema_and_utf8_handler_protocol_round_trip_through_shared_bundle(tmp_path: Path, monkeypatch) -> None:
+def test_registered_cli_uses_generic_argument_array_and_keeps_its_original_path(tmp_path: Path) -> None:
+    manager = ToolManager(tmp_path / "state")
+    executable = tmp_path / "outside-cli.py"
+    executable.write_text(
+        "import json, pathlib, sys\n"
+        "if sys.argv[1:] == ['--help']:\n"
+        "    pathlib.Path(__file__ + '.help-ran').write_text('yes', encoding='utf-8')\n"
+        "    print('usage: outside-cli [ARGS...]')\n"
+        "else:\n"
+        "    print(json.dumps(sys.argv[1:]))\n",
+        encoding="utf-8",
+    )
+    project_root = tmp_path / "workspace"
+    project_root.mkdir()
+    project = _project(project_root)
+
+    descriptor = manager.register_cli(
+        "global", "outside-cli", str(executable), description="Run the outside CLI.",
+    )
+
+    assert descriptor.kind == "cli"
+    assert descriptor.enabled and descriptor.trusted
+    assert not Path(str(executable) + ".help-ran").exists()
+    assert Path(manager._registered_clis_path("global", None)).is_file()
+    resources = manager.resolve(["global/outside-cli"], project)
+    assert resources[0]["kind"] == "cli"
+
+    bundle = manager.create_bundle(resources, project_root=project_root)
+    help_result = json.loads(bundle.tools[0].invoke({"args": ["--help"]}))
+    result = json.loads(bundle.tools[0].invoke({"args": ["status", "two words"]}))
+
+    assert bundle.tools[0].name == "tool__global_outside_cli__run_cli"
+    assert help_result["stdout"].strip() == "usage: outside-cli [ARGS...]"
+    assert result["exit_code"] == 0
+    assert json.loads(result["stdout"]) == ["status", "two words"]
+    assert result["stderr"] == ""
+    assert executable.is_file()
+    assert not (manager.global_root / "outside-cli").exists()
+    bundle.close()
+
+
+def test_bundled_cli_entrypoint_runs_with_generic_arguments(tmp_path: Path) -> None:
+    agent_root = tmp_path / "agent"
+    cli = agent_root / "tools" / "video_cli.py"
+    cli.parent.mkdir(parents=True)
+    cli.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
+    project_root = tmp_path / "workspace"
+    project_root.mkdir()
+    manager = ToolManager(tmp_path / "state")
+    resource = manager.bundled_cli_resource(agent_root, cli, agent_name="video-agent")
+
+    bundle = manager.create_bundle([resource], project_root=project_root)
+    result = json.loads(bundle.tools[0].invoke({"args": ["render", "final cut"]}))
+
+    assert bundle.tools[0].name == "tool__agent_video_agent_video_cli__run_cli"
+    assert json.loads(result["stdout"]) == ["render", "final cut"]
+    assert result["exit_code"] == 0
+    bundle.close()
+
+
+def test_tool_schema_and_utf8_cli_protocol_round_trip_through_shared_bundle(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("PYTHONUTF8", "0")
     manager = ToolManager(tmp_path / "state")
     source = _package(
         tmp_path / "source",
         source=(
             "import json, sys\n"
-            "payload = json.load(sys.stdin)\n"
-            "print(json.dumps(payload['arguments'], ensure_ascii=False))\n"
+            "arguments = json.load(sys.stdin)\n"
+            "print(json.dumps(arguments, ensure_ascii=False))\n"
         ),
     )
     project = _project(tmp_path / "workspace")
@@ -106,21 +171,23 @@ def test_tool_schema_and_utf8_handler_protocol_round_trip_through_shared_bundle(
     bundle.close()
 
 
-def test_bundled_tool_receives_agent_and_project_roots(tmp_path: Path) -> None:
-    import app.product as product
-
+def test_bundled_tool_uses_project_cwd_and_resolves_agent_root_from_cli_file(tmp_path: Path) -> None:
     source = _package(
-        tmp_path / "source",
+        tmp_path / "installed-agent" / "tools",
+        cli_args=["{package_root}/scripts/cli.py"],
+        working_directory="project",
         source=(
-            "import json, os, sys\n"
+            "import json, os, pathlib, sys\n"
             "json.load(sys.stdin)\n"
-            f"print(json.dumps({{'cwd': os.getcwd(), 'agent_root': os.environ.get('{product.env_name('AGENT_ROOT')}'), "
-            f"'project_root': os.environ.get('{product.env_name('PROJECT_ROOT')}')}}))\n"
+            "agent_root = next(parent for parent in pathlib.Path(__file__).resolve().parents if (parent / 'frozen-marker.txt').is_file())\n"
+            "print(json.dumps({'cwd': os.getcwd(), 'agent_root': str(agent_root), "
+            "'agent_env': os.environ.get('HYPERAGENT_AGENT_ROOT'), 'project_env': os.environ.get('HYPERAGENT_PROJECT_ROOT')}))\n"
         ),
     )
     project_root = tmp_path / "workspace"
+    project_root.mkdir()
     agent_root = tmp_path / "installed-agent"
-    agent_root.mkdir()
+    agent_root.mkdir(exist_ok=True)
     (agent_root / "frozen-marker.txt").write_text("frozen", encoding="utf-8")
     descriptor, package_data = parse_tool_package(source, "project")
     resources = [{
@@ -129,7 +196,6 @@ def test_bundled_tool_receives_agent_and_project_roots(tmp_path: Path) -> None:
         "version": descriptor.version,
         "id": "echo-tools",
         "scope": "agent",
-        "agent_root": str(agent_root),
         "tool_prefix": "agent_video_echo_tools",
         "tools": package_data["tools"],
     }]
@@ -138,10 +204,11 @@ def test_bundled_tool_receives_agent_and_project_roots(tmp_path: Path) -> None:
     result = json.loads(bundle.tools[0].invoke({"message": "hello"}))
 
     assert result["ok"] is True
-    assert result["result"]["cwd"] == str(source.resolve())
+    assert result["result"]["cwd"] == str(project_root.resolve())
     assert Path(result["result"]["agent_root"]) == agent_root.resolve()
     assert (Path(result["result"]["agent_root"]) / "frozen-marker.txt").read_text(encoding="utf-8") == "frozen"
-    assert result["result"]["project_root"] == str(project_root.resolve())
+    assert result["result"]["agent_env"] is None
+    assert result["result"]["project_env"] is None
     bundle.close()
 
 
@@ -153,9 +220,46 @@ def test_tool_package_rejects_remote_schema_references_and_path_traversal(tmp_pa
     with pytest.raises(ValueError, match=r"remote \$ref"):
         parse_tool_package(source, "project")
 
-    source = _package(tmp_path / "source-2", handler="../outside.py")
+    source = _package(tmp_path / "source-2", executable="../outside.py")
     with pytest.raises(ValueError, match="safe package-relative"):
         parse_tool_package(source, "project")
+
+
+def test_tool_package_rejects_legacy_handler_manifest(tmp_path: Path) -> None:
+    package = _package(tmp_path / "legacy")
+    manifest_path = package / "tool.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["schema_version"] = 1
+    manifest["tools"][0]["handler"] = "scripts/cli.py"
+    manifest["tools"][0].pop("cli")
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="schema_version: 2 with CLI"):
+        parse_tool_package(package, "project")
+
+
+def test_cli_fixed_args_are_passed_without_shell_interpolation(tmp_path: Path) -> None:
+    package = _package(
+        tmp_path / "source",
+        cli_args=["scripts/cli.py", "literal; argument"],
+        source=(
+            "import json, sys\n"
+            "arguments = json.load(sys.stdin)\n"
+            "print(json.dumps({'args': sys.argv[1:], 'input': arguments}))\n"
+        ),
+    )
+    project = _project(tmp_path / "workspace")
+    manager = ToolManager(tmp_path / "state")
+    manager.install_local("project", str(package), project=project)
+    bundle = manager.create_bundle(manager.resolve(["project/echo-tools"], project))
+
+    result = json.loads(bundle.tools[0].invoke({"message": "safe"}))
+
+    assert result["result"] == {
+        "args": ["literal; argument"],
+        "input": {"message": "safe"},
+    }
+    bundle.close()
 
 
 def test_run_bundle_uses_the_installed_package_after_an_update(tmp_path: Path) -> None:
@@ -166,7 +270,7 @@ def test_run_bundle_uses_the_installed_package_after_an_update(tmp_path: Path) -
     snapshot = manager.resolve(["project/echo-tools"], project)
 
     replacement = _package(tmp_path / "replacement")
-    (replacement / "scripts" / "echo.py").write_text(
+    (replacement / "scripts" / "cli.py").write_text(
         "import json\nprint(json.dumps({'version': 2}))\n",
         encoding="utf-8",
     )
@@ -249,7 +353,7 @@ def test_unread_tool_input_obeys_cancellation(tmp_path: Path) -> None:
         ("import json, sys\njson.load(sys.stdin)\nprint('[' * 65 + '0' + ']' * 65)\n", "invalid_tool_output"),
     ],
 )
-def test_handler_output_limits_are_checked_after_exit(tmp_path: Path, source: str, error_code: str) -> None:
+def test_cli_output_limits_are_checked_after_exit(tmp_path: Path, source: str, error_code: str) -> None:
     manager = ToolManager(tmp_path / "state")
     package = _package(tmp_path / "source", source=source)
     project = _project(tmp_path / "workspace")

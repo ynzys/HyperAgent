@@ -256,6 +256,17 @@ class LocalToolInstallRequest(BaseModel):
     replace: bool = False
 
 
+class LocalCliRegistrationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["global", "project"]
+    id: str = Field(min_length=1, max_length=64)
+    executable: str = Field(min_length=1, max_length=4_096)
+    description: str = Field(default="", max_length=1_000)
+    project_id: str | None = None
+    replace: bool = False
+
+
 class GitToolInstallRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -3169,6 +3180,24 @@ if not WEB_MODE:
             raise HTTPException(422, "Project scope requires a project_id")
         try:
             descriptor = tool_manager.install_local(body.scope, body.source_path, project=project, replace=body.replace)
+            return descriptor.model_dump(mode="json")
+        except (OSError, ValueError) as exc:
+            raise _tool_http_error(exc if isinstance(exc, ValueError) else ValueError(str(exc))) from exc
+
+    @app.post("/tools/register-cli")
+    def register_local_cli(body: LocalCliRegistrationRequest):
+        project = _skill_project(body.project_id)
+        if body.scope == "project" and project is None:
+            raise HTTPException(422, "Project scope requires a project_id")
+        try:
+            descriptor = tool_manager.register_cli(
+                body.scope,
+                body.id,
+                body.executable,
+                description=body.description,
+                project=project,
+                replace=body.replace,
+            )
             return descriptor.model_dump(mode="json")
         except (OSError, ValueError) as exc:
             raise _tool_http_error(exc if isinstance(exc, ValueError) else ValueError(str(exc))) from exc

@@ -58,4 +58,50 @@ describe("ToolSettings built-in tools", () => {
     expect(screen.queryByLabelText("Trust this tool package's code")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Allow Agents to call it in Runs")).not.toBeInTheDocument();
   });
+
+  it("registers an ordinary CLI without a tool package manifest", async () => {
+    vi.spyOn(api, "toolPackages").mockResolvedValue({ global_tools: [], project_tools: [] });
+    const registerLocalCli = vi.spyOn(api, "registerLocalCli").mockResolvedValue({
+      id: "ffmpeg", version: "0.0.0", description: "Media CLI", scope: "global", source: "cli",
+      kind: "cli", status: "ready", content_hash: "hash", resource_count: 1, enabled: true, trusted: true,
+      tools: [{ name: "run_cli", description: "Media CLI", input_schema: { type: "object" } }],
+    });
+
+    render(<ToolSettings project={null} />);
+    fireEvent.change(await screen.findByRole("textbox", { name: "Executable or command" }), { target: { value: "ffmpeg" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Tool ID" }), { target: { value: "ffmpeg" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Purpose (optional)" }), { target: { value: "Media CLI" } });
+    fireEvent.click(screen.getByRole("button", { name: "Register CLI" }));
+
+    expect(await screen.findByRole("heading", { name: "ffmpeg" })).toBeInTheDocument();
+    expect(registerLocalCli).toHaveBeenCalledWith({ scope: "global", id: "ffmpeg", executable: "ffmpeg", description: "Media CLI" });
+  });
+
+  it("asks before replacing an installed package and retries with replace enabled", async () => {
+    vi.spyOn(api, "toolPackages").mockResolvedValue({ global_tools: [], project_tools: [] });
+    const installed = {
+      id: "code-video-pipeline", version: "2.1.0", description: "Video tools", scope: "global" as const,
+      source: "local", status: "ready" as const, content_hash: "new-hash", resource_count: 3,
+      enabled: true, trusted: true,
+      tools: [{ name: "prepare_video", description: "Prepare a video", input_schema: { type: "object" } }],
+    };
+    const installLocalToolPackage = vi.spyOn(api, "installLocalToolPackage")
+      .mockRejectedValueOnce(new Error("Tool package 'code-video-pipeline' already exists in the global directory"))
+      .mockResolvedValueOnce(installed);
+
+    render(<ToolSettings project={null} />);
+    await screen.findByRole("tab", { name: "Global" });
+    fireEvent.click(screen.getByRole("tab", { name: "Local directory" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Tool package directory" }), { target: { value: "C:/agents/code-video-pipeline" } });
+    fireEvent.submit(screen.getByRole("textbox", { name: "Tool package directory" }).closest("form")!);
+
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("This replaces the CLI registration or Tool package with the same ID in the current scope.");
+    expect(installLocalToolPackage).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Replace and install" }));
+
+    await screen.findByRole("heading", { name: "code-video-pipeline" });
+    expect(installLocalToolPackage).toHaveBeenNthCalledWith(2, {
+      scope: "global", source_path: "C:/agents/code-video-pipeline", replace: true,
+    });
+  });
 });

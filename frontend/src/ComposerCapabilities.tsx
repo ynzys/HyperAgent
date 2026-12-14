@@ -42,6 +42,7 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
   const [mcpCatalogError, setMcpCatalogError] = useState<string | null>(null);
   const [mcpMenuOpen, setMcpMenuOpen] = useState(false);
   const [localToolCatalog, setLocalToolCatalog] = useState<ToolPackageCatalog | null>(null);
+  const [localToolCatalogProjectId, setLocalToolCatalogProjectId] = useState<string | null>(null);
   const [localToolCatalogLoading, setLocalToolCatalogLoading] = useState(false);
   const [localToolCatalogError, setLocalToolCatalogError] = useState<string | null>(null);
   const [localToolMenuOpen, setLocalToolMenuOpen] = useState(false);
@@ -109,14 +110,21 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
     void api.availableMcpServers(project.id).then((catalog) => { setMcpCatalog(catalog); }).catch(() => { setMcpCatalog(null); setMcpCatalogError(t("chat.unableLoadMcp")); }).finally(() => setMcpCatalogLoading(false));
   }, [project?.id, mcpMenuOpen]);
   useEffect(() => {
-    if (!localToolMenuOpen) return;
-    if (!project?.id || IS_WEB_MODE) { setLocalToolCatalog(null); setLocalToolCatalogError(null); return; }
+    const projectId = project?.id;
+    if (!projectId || IS_WEB_MODE) {
+      setLocalToolCatalog(null);
+      setLocalToolCatalogProjectId(null);
+      setLocalToolCatalogLoading(false);
+      setLocalToolCatalogError(null);
+      return;
+    }
     let cancelled = false;
     setLocalToolCatalogLoading(true);
     setLocalToolCatalogError(null);
-    void api.toolPackages(project.id).then((catalog) => {
+    void api.toolPackages(projectId).then((catalog) => {
       if (cancelled) return;
       setLocalToolCatalog(catalog);
+      setLocalToolCatalogProjectId(projectId);
       const selectableRefs = new Set([
         ...catalog.global_tools.filter((item) => item.status === "ready" && item.enabled && item.trusted),
         ...catalog.project_tools.filter((item) => item.status === "ready" && item.enabled && item.trusted),
@@ -132,7 +140,7 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
       if (!cancelled) setLocalToolCatalogLoading(false);
     });
     return () => { cancelled = true; };
-  }, [project?.id, localToolMenuOpen]);
+  }, [project?.id]);
   useEffect(() => {
     const requestVersion = ++policyRequestVersionRef.current;
     if (!conversationId) { setConversationPermissionPolicy(null); setToolPolicyLoading(false); setToolPolicyError(null); return; }
@@ -269,9 +277,10 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
           : t("chat.permissionUnavailable");
   const effectiveSkills = skillCatalog?.effective_skills || [];
   const availableMcpServers = (mcpCatalog?.servers || []).filter((server) => server.status === "ready" && server.enabled && server.trusted);
+  const currentLocalToolCatalog = localToolCatalogProjectId === project?.id ? localToolCatalog : null;
   const availableLocalToolPackages = [
-    ...(localToolCatalog?.global_tools || []),
-    ...(localToolCatalog?.project_tools || []),
+    ...(currentLocalToolCatalog?.global_tools || []),
+    ...(currentLocalToolCatalog?.project_tools || []),
   ].filter((item) => item.status === "ready" && item.enabled && item.trusted);
   const normalizedToolSearch = localToolSearch.trim().toLocaleLowerCase();
   const filteredLocalToolPackages = availableLocalToolPackages.filter((item) => {
@@ -332,11 +341,11 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
       <button type="button" className={`composer-skill-selector${selectedToolRefs.length ? " selected" : ""}`} onClick={() => { closeOtherMenus("local-tool"); setLocalToolMenuOpen((current) => !current); }} disabled={localToolSelectionDisabled} title={t("chat.selectLocalTools")} aria-label={t("chat.selectLocalTools")} aria-expanded={localToolMenuOpen} aria-haspopup="menu" aria-controls="installed-local-tools-menu"><Wrench size={17} aria-hidden="true" />{selectedToolRefs.length > 0 && <span className="composer-selection-count">({selectedToolRefs.length})</span>}</button>
       {localToolMenuOpen && <div id="installed-local-tools-menu" className="composer-skill-menu composer-local-tool-menu" role="menu" aria-label={t("chat.localTools")}>
         <label className="composer-local-tool-search" role="none"><Search size={15} aria-hidden="true" /><input type="search" value={localToolSearch} onChange={(event) => setLocalToolSearch(event.target.value)} placeholder={t("chat.filterLocalTools")} aria-label={t("chat.filterLocalTools")} /></label>
-        {localToolCatalogLoading && <div className="composer-skill-menu-status" role="status">{t("chat.loadingLocalTools")}</div>}
+        {localToolCatalogLoading && !currentLocalToolCatalog && <div className="composer-skill-menu-status" role="status">{t("chat.loadingLocalTools")}</div>}
         {!localToolCatalogLoading && localToolCatalogError && <div className="composer-skill-menu-status error" role="alert">{localToolCatalogError}</div>}
-        {!localToolCatalogLoading && !localToolCatalogError && availableLocalToolPackages.length === 0 && <div className="composer-skill-menu-status">{t("chat.noEnabledLocalTools")}</div>}
-        {!localToolCatalogLoading && !localToolCatalogError && availableLocalToolPackages.length > 0 && filteredLocalToolPackages.length === 0 && <div className="composer-skill-menu-status">{t("chat.noMatchingLocalTools")}</div>}
-        {!localToolCatalogLoading && filteredLocalToolPackages.map((item: ToolPackageDescriptor) => {
+        {currentLocalToolCatalog && !localToolCatalogError && availableLocalToolPackages.length === 0 && <div className="composer-skill-menu-status">{t("chat.noEnabledLocalTools")}</div>}
+        {currentLocalToolCatalog && !localToolCatalogError && availableLocalToolPackages.length > 0 && filteredLocalToolPackages.length === 0 && <div className="composer-skill-menu-status">{t("chat.noMatchingLocalTools")}</div>}
+        {currentLocalToolCatalog && !localToolCatalogError && filteredLocalToolPackages.map((item: ToolPackageDescriptor) => {
           const reference = `tool:${item.scope}/${item.id}`;
           const selected = selectedToolRefs.includes(reference);
           return <button type="button" className={`composer-skill-option${selected ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={selected} key={reference} onClick={() => toggleLocalTool(reference)}><Wrench size={16} aria-hidden="true" /><span><strong>{item.id}</strong><small>{t("chat.localToolCount", { count: item.tools.length })}</small></span><span className="composer-mcp-option-meta"><em>{scopeLabel(item.scope)}</em>{selected && <Check size={16} aria-hidden="true" />}</span></button>;

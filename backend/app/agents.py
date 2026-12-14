@@ -865,9 +865,15 @@ def _validate_bundled_tool_paths(directory: Path, paths: list[str]) -> None:
         target = (root / candidate).resolve()
         try:
             target.relative_to(root)
-            parse_tool_package(target, "project", require_directory_name_match=False)
+            if target.is_file():
+                if target.suffix.lower() not in {".py", ".pyw", ".js", ".mjs", ".cjs", ".exe", ".com"}:
+                    raise ValueError("Bundled CLI entrypoint must be a Python or Node.js script, or executable")
+                from .tool_packages import ToolManager
+                ToolManager._cli_id_from_path(target)
+            else:
+                parse_tool_package(target, "project", require_directory_name_match=False)
         except (OSError, RuntimeError, ValueError) as exc:
-            raise ValueError(f"Bundled Tool package '{raw_path}' is invalid: {exc}") from exc
+            raise ValueError(f"Bundled Tool or CLI '{raw_path}' is invalid: {exc}") from exc
 
 
 def _validate_bundled_skill_paths(directory: Path, paths: list[str]) -> None:

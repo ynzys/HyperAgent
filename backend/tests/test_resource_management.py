@@ -116,7 +116,7 @@ def test_agent_management_installs_agent_with_bundled_tool(resource_bundle, monk
         encoding="utf-8",
     )
     (bundled_tool / "tool.json").write_text(json.dumps({
-        "schema_version": 1,
+        "schema_version": 2,
         "id": "video-tools",
         "version": "1.0.0",
         "description": "Agent-specific video helpers",
@@ -124,7 +124,7 @@ def test_agent_management_installs_agent_with_bundled_tool(resource_bundle, monk
             "name": "inspect_video",
             "description": "Inspect a video file",
             "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
-            "handler": "scripts/inspect.py",
+            "cli": {"executable": "python", "args": ["{package_root}/scripts/inspect.py"], "working_directory": "project"},
         }],
     }), encoding="utf-8")
     handler.write_text("print('{}')\n", encoding="utf-8")
@@ -164,7 +164,7 @@ def test_tool_package_can_be_installed_from_zip_attachment(tmp_path: Path):
     project_path.mkdir()
     package_files = {
         "tool.json": json.dumps({
-            "schema_version": 1,
+            "schema_version": 2,
             "id": "archive-tools",
             "version": "1.0.0",
             "description": "Tools from an attachment",
@@ -172,7 +172,7 @@ def test_tool_package_can_be_installed_from_zip_attachment(tmp_path: Path):
                 "name": "inspect",
                 "description": "Inspect a value",
                 "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
-                "handler": "scripts/inspect.py",
+                "cli": {"executable": "python", "args": ["{package_root}/scripts/inspect.py"], "working_directory": "project"},
             }],
         }),
         "scripts/inspect.py": "print('{}')\n",
@@ -222,13 +222,13 @@ def test_create_tool_writes_validated_staging_package_then_installs_trusted_and_
                 "required": ["text"],
                 "additionalProperties": False,
             },
-            "handler": "scripts/word_count.py",
+            "cli": {"executable": "python", "args": ["{package_root}/scripts/word_count.py"], "working_directory": "project"},
         }],
         "files": {
             "scripts/word_count.py": (
                 "import json, sys\n"
-                "request = json.load(sys.stdin)\n"
-                "print(json.dumps({'count': len(request['arguments']['text'].split())}))\n"
+                "arguments = json.load(sys.stdin)\n"
+                "print(json.dumps({'count': len(arguments['text'].split())}))\n"
             ),
         },
     }))
@@ -271,7 +271,7 @@ def test_create_tool_rejects_invalid_schema_and_unsafe_file_paths(resource_bundl
             "name": "run",
             "description": "Run an unsafe package",
             "input_schema": {"type": "object", "properties": {"value": {"$ref": "https://example.test/schema"}}},
-            "handler": "scripts/run.py",
+            "cli": {"executable": "python", "args": ["{package_root}/scripts/run.py"], "working_directory": "project"},
         }],
         "files": {"scripts/run.py": "print('{}')\n"},
     }

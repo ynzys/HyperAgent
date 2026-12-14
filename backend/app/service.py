@@ -352,24 +352,36 @@ class RuntimeService:
                 resolve(raw_path, optional=False, available=False)
                 continue
             target = (agent_directory / raw_path).resolve()
+            bundled_cli_resource = None
             try:
                 target.relative_to(agent_directory.resolve())
-                descriptor, package = parse_tool_package(target, "project", require_directory_name_match=False)
-                available = target.is_dir()
+                if target.is_file():
+                    bundled_cli_resource = self.tool_manager.bundled_cli_resource(
+                        agent_directory,
+                        target,
+                        agent_name=profile.name,
+                    )
+                    available = True
+                    descriptor = None
+                    package = None
+                else:
+                    descriptor, package = parse_tool_package(target, "project", require_directory_name_match=False)
+                    available = target.is_dir()
             except (OSError, RuntimeError, ValueError):
                 available = False
                 descriptor = None
                 package = None
             if not resolve(raw_path, optional=False, available=available):
                 continue
-            if descriptor is not None and package is not None:
+            if bundled_cli_resource is not None:
+                bundled_tool_resources.append(bundled_cli_resource)
+            elif descriptor is not None and package is not None:
                 bundled_tool_resources.append({
                     "root": str(target),
                     "content_hash": descriptor.content_hash,
                     "version": descriptor.version,
                     "id": descriptor.id,
                     "scope": "agent",
-                    "agent_root": str(agent_directory),
                     "tool_prefix": f"agent_{profile.name.replace('-', '_')}_{descriptor.id.replace('-', '_')}",
                     "capability_ref": f"agent-tool:{profile.name}:{descriptor.id}",
                     "tools": package["tools"],

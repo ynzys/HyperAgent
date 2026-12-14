@@ -94,13 +94,21 @@ class _ToolPackageInput(_ResourceScopeInput):
     package_id: str = Field(min_length=1, max_length=128)
 
 
+class _ToolCliDefinition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    executable: str = Field(description="'python', another command on PATH, or a package-relative executable file.")
+    args: list[str] = Field(default_factory=list, max_length=64, description="Fixed CLI arguments. Tool input is sent separately as a JSON object on stdin.")
+    working_directory: Literal["package", "project"] = "package"
+
+
 class _ToolPackageToolDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
     description: str
     input_schema: dict[str, object]
-    handler: str
+    cli: _ToolCliDefinition
 
 
 class _CreateToolPackageInput(BaseModel):
@@ -488,7 +496,7 @@ def create_resource_management_bundle(
                 raise ValueError("Tool package files exceed the 5 MiB total limit.")
 
             manifest = {
-                "schema_version": 1,
+                "schema_version": 2,
                 "id": package_id,
                 "version": version,
                 "description": description.strip(),
@@ -770,8 +778,10 @@ def create_resource_management_bundle(
             description=(
                 "Create and validate a complete structured local Tool package in the active project's "
                 "authoring staging directory. Provide tool.json fields through package_id, version, "
-                "description, and tools. The files map supplies package-relative handler and support-file "
-                "contents. This writes only a staging package. Existing directories are inspected and reported "
+                "description, and tools. Each tool declares a fixed CLI executable and arguments. The files map supplies "
+                "package-relative CLI and support-file contents. The runtime sends the validated tool arguments as a "
+                "JSON object on stdin and expects one JSON value on stdout. "
+                "This writes only a staging package. Existing directories are inspected and reported "
                 "without being overwritten. Recoverable validation errors are returned as JSON with ok=false, "
                 "so inspect or repair the reported staging package and continue. Review it, then call "
                 "install_tool with the returned source path. Staged code is never executed or installed automatically."

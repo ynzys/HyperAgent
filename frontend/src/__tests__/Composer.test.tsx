@@ -415,7 +415,7 @@ describe("Composer reasoning level override", () => {
     const selector = screen.getByRole("button", { name: "Reasoning effort" });
     expect(selector).toHaveTextContent("Low");
     fireEvent.click(selector);
-    const defaultOption = screen.getByRole("menuitemradio", { name: "Default thinking" });
+    const defaultOption = screen.getByRole("menuitemradio", { name: "Default" });
     expect(defaultOption).toHaveAttribute("aria-checked", "false");
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
     expect(selector).toHaveTextContent("Low");
@@ -434,8 +434,8 @@ describe("Composer reasoning level override", () => {
     expect(selector).toHaveTextContent("High");
 
     fireEvent.click(selector);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Default thinking" }));
-    expect(selector).toHaveTextContent("Default thinking");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Default" }));
+    expect(selector).toHaveTextContent("Default");
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use API default" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Use API default", undefined, undefined, undefined, undefined, undefined, true));
@@ -507,10 +507,10 @@ describe("Composer reasoning level override", () => {
     expect(selector).toHaveTextContent("High");
 
     fireEvent.click(selector);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Default thinking" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Default" }));
     fireEvent.click(screen.getByRole("button", { name: "Switch conversation" }));
     fireEvent.click(screen.getByRole("button", { name: "Switch conversation" }));
-    expect(selector).toHaveTextContent("Default thinking");
+    expect(selector).toHaveTextContent("Default");
   });
 });
 describe("Composer message history", () => {
@@ -1449,6 +1449,20 @@ describe("Composer agent selection", () => {
     vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue(controlledPolicy);
     vi.spyOn(api, "availableAgents").mockResolvedValue(catalog);
   }
+  it("shows a stable loading state while the agent catalog is first fetched", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue(controlledPolicy);
+    const pendingCatalog = deferred<AgentCatalog>();
+    vi.spyOn(api, "availableAgents").mockReturnValue(pendingCatalog.promise);
+    renderAgentComposer(vi.fn().mockResolvedValue(undefined));
+
+    fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
+    expect(screen.getByRole("group", { name: "Agents" })).toHaveTextContent("Loading Agents");
+
+    await act(async () => { pendingCatalog.resolve(agentCatalog); });
+    expect(await screen.findByText("html-slide-simple")).toBeInTheDocument();
+  });
+
   it("lets delegate mode select multiple specialists and keeps direct exclusive", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue(controlledPolicy);

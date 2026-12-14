@@ -339,7 +339,7 @@ export const chat = {
   "chat.stopRun": "停止任务",
   "chat.sendMessage": "发送消息",
   "chat.reasoningLevel": "推理强度",
-  "chat.reasoningModelDefault": "默认思考",
+  "chat.reasoningModelDefault": "默认",
   "chat.runtime": "运行时：{phase}",
   "chat.runtimeEvent": "运行时事件",
   "chat.agentLoaded": "Agent 已加载",

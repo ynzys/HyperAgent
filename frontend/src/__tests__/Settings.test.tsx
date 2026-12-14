@@ -335,7 +335,7 @@ describe("Settings model capabilities", () => {
     />);
 
     const reasoningLevel = screen.getByRole("combobox", { name: /Reasoning level/ });
-    expect(within(reasoningLevel).getByRole("option", { name: "Default thinking" })).toBeInTheDocument();
+    expect(within(reasoningLevel).getByRole("option", { name: "Default" })).toBeInTheDocument();
   });
 
   it("immediately reports a saved vision capability to the chat catalog", async () => {

@@ -339,7 +339,7 @@ export const chat = {
   "chat.stopRun": "Stop run",
   "chat.sendMessage": "Send message",
   "chat.reasoningLevel": "Reasoning effort",
-  "chat.reasoningModelDefault": "Default thinking",
+  "chat.reasoningModelDefault": "Default",
   "chat.runtime": "Runtime: {phase}",
   "chat.runtimeEvent": "Runtime event",
   "chat.agentLoaded": "Agent loaded",

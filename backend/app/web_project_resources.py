@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from .web_authorization import WebAuthorizationService
 from .web_identity import IdentityError
 from .message_exports import write_message_export
+from .resource_deletion import remove_readonly
 
 
 _MAX_INLINE_BYTES = 2 * 1024 * 1024
@@ -201,7 +202,7 @@ class WebProjectResourceAccess:
             if target.is_dir():
                 self._identity_store.begin_project_deletion(account_id, project_id)
                 deletion_claimed = True
-                shutil.rmtree(target)
+                shutil.rmtree(target, onerror=remove_readonly)
             else:
                 target.unlink()
         except IdentityError as exc:

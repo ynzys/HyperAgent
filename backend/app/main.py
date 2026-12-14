@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 import psutil
 
 from .resource_limits import join_thread
+from .resource_deletion import remove_readonly
 from .message_exports import read_message_export_body, write_message_export
 from .env_store import LocalEnvStore
 from .image_generation_settings import register_local_image_generation_routes
@@ -4286,7 +4287,7 @@ def delete_resource(project_id: str, path: str = Query(min_length=1, max_length=
         raise HTTPException(400, "The project root cannot be deleted as a resource")
     try:
         if target.is_dir():
-            shutil.rmtree(target)
+            shutil.rmtree(target, onerror=remove_readonly)
         else:
             target.unlink()
     except OSError as exc:

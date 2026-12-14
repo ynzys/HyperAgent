@@ -7,6 +7,10 @@ use std::{
     time::Instant,
 };
 
+#[cfg(desktop)]
+use std::io::Read;
+#[cfg(desktop)]
+use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use serde::Deserialize;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -18,8 +22,8 @@ use tauri::{
     webview::PageLoadEvent, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, State,
     WebviewBuilder, WebviewUrl,
 };
-use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_shell::process::CommandChild;
 #[cfg(not(debug_assertions))]
 use tauri_plugin_shell::{process::CommandEvent, ShellExt};
 use tauri_plugin_updater::UpdaterExt;
@@ -31,6 +35,203 @@ const PREVIEW_WEBVIEW_PREFIX: &str = "preview-";
 const MAX_PREVIEW_WEBVIEWS: usize = 16;
 const PARKED_PREVIEW_COORDINATE: f64 = -10_000.0;
 static IS_QUITTING: AtomicBool = AtomicBool::new(false);
+
+#[cfg(desktop)]
+#[derive(Default)]
+struct TerminalSessions(Mutex<HashMap<String, TerminalSession>>);
+
+#[cfg(desktop)]
+struct TerminalSession {
+    writer: Box<dyn Write + Send>,
+    master: Box<dyn MasterPty + Send>,
+    child: Box<dyn portable_pty::Child + Send>,
+}
+
+#[cfg(desktop)]
+impl Drop for TerminalSessions {
+    fn drop(&mut self) {
+        if let Ok(sessions) = self.0.get_mut() {
+            for session in sessions.values_mut() {
+                let _ = session.child.kill();
+            }
+        }
+    }
+}
+
+#[cfg(desktop)]
+#[derive(Serialize, Clone)]
+struct TerminalOutput {
+    session_id: String,
+    data: Vec<u8>,
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+fn terminal_start(
+    app: AppHandle,
+    sessions: State<'_, TerminalSessions>,
+    session_id: String,
+    directory: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    let directory = PathBuf::from(directory)
+        .canonicalize()
+        .map_err(|error| format!("Unable to open the project directory: {error}"))?;
+    if !directory.is_dir() {
+        return Err("The terminal working directory is not a directory".into());
+    }
+
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: rows.max(1),
+            cols: cols.max(1),
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    let mut command = CommandBuilder::new("powershell.exe");
+    #[cfg(windows)]
+    {
+        let shell_directory = windows_terminal_directory(&directory).replace('\'', "''");
+        command.args(["-NoLogo", "-NoProfile", "-NoExit", "-Command"]);
+        command.arg(format!(
+            "chcp 65001 > $null; $utf8 = [System.Text.UTF8Encoding]::new($false); [Console]::InputEncoding = $utf8; [Console]::OutputEncoding = $utf8; $OutputEncoding = $utf8; Import-Module PSReadLine -ErrorAction SilentlyContinue; Set-PSReadLineOption -Colors @{{ Command = 'DarkCyan' }} -ErrorAction SilentlyContinue; Set-Location -LiteralPath '{shell_directory}'"
+        ));
+    }
+    #[cfg(not(windows))]
+    let mut command =
+        CommandBuilder::new(std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()));
+    command.cwd(directory);
+    let child = pair
+        .slave
+        .spawn_command(command)
+        .map_err(|error| error.to_string())?;
+    drop(pair.slave);
+    let reader = pair
+        .master
+        .try_clone_reader()
+        .map_err(|error| error.to_string())?;
+    let writer = pair
+        .master
+        .take_writer()
+        .map_err(|error| error.to_string())?;
+    let id_for_reader = session_id.clone();
+    std::thread::spawn(move || terminal_read_output(app, id_for_reader, reader));
+    let session = TerminalSession {
+        writer,
+        master: pair.master,
+        child,
+    };
+    sessions
+        .0
+        .lock()
+        .map_err(|_| "Terminal session registry is unavailable".to_string())?
+        .insert(session_id, session);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn windows_terminal_directory(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if let Some(unc_path) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{unc_path}");
+    }
+    path.strip_prefix(r"\\?\")
+        .unwrap_or(&path)
+        .to_string()
+}
+
+#[cfg(desktop)]
+fn terminal_read_output(app: AppHandle, session_id: String, mut reader: Box<dyn Read + Send>) {
+    let mut buffer = [0_u8; 4096];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(length) => {
+                let data = buffer[..length].to_vec();
+                let _ = app.emit(
+                    "terminal-output",
+                    TerminalOutput {
+                        session_id: session_id.clone(),
+                        data,
+                    },
+                );
+            }
+        }
+    }
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+fn terminal_write(
+    sessions: State<'_, TerminalSessions>,
+    session_id: String,
+    data: String,
+) -> Result<(), String> {
+    let mut registry = sessions
+        .0
+        .lock()
+        .map_err(|_| "Terminal session registry is unavailable".to_string())?;
+    let session = registry
+        .get_mut(&session_id)
+        .ok_or_else(|| "Terminal session is closed".to_string())?;
+    session
+        .writer
+        .write_all(data.as_bytes())
+        .map_err(|error| error.to_string())?;
+    session.writer.flush().map_err(|error| error.to_string())
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+fn terminal_resize(
+    sessions: State<'_, TerminalSessions>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    let registry = sessions
+        .0
+        .lock()
+        .map_err(|_| "Terminal session registry is unavailable".to_string())?;
+    let session = registry
+        .get(&session_id)
+        .ok_or_else(|| "Terminal session is closed".to_string())?;
+    session
+        .master
+        .resize(PtySize {
+            rows: rows.max(1),
+            cols: cols.max(1),
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+fn terminal_stop(sessions: State<'_, TerminalSessions>, session_id: String) -> Result<(), String> {
+    let mut registry = sessions
+        .0
+        .lock()
+        .map_err(|_| "Terminal session registry is unavailable".to_string())?;
+    if let Some(mut session) = registry.remove(&session_id) {
+        session.child.kill().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(desktop)]
+fn stop_terminal_sessions(app: &AppHandle) {
+    if let Ok(mut sessions) = app.state::<TerminalSessions>().0.lock() {
+        for (_, mut session) in sessions.drain() {
+            let _ = session.child.kill();
+        }
+    }
+}
 
 fn request_app_exit(app: &AppHandle) {
     IS_QUITTING.store(true, Ordering::SeqCst);
@@ -1166,11 +1367,15 @@ pub fn run() {
         show_main_window(app);
     }));
 
-    builder
+    let builder = builder
         .manage(PreviewWebviewRegistry::default())
         .manage(RuntimeSidecar::default())
         .manage(RuntimeStartupState::default())
-        .manage(DownloadedUpdate::default())
+        .manage(DownloadedUpdate::default());
+    #[cfg(desktop)]
+    let builder = builder.manage(TerminalSessions::default());
+
+    builder
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
@@ -1183,6 +1388,14 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            #[cfg(desktop)]
+            terminal_start,
+            #[cfg(desktop)]
+            terminal_write,
+            #[cfg(desktop)]
+            terminal_resize,
+            #[cfg(desktop)]
+            terminal_stop,
             preview_webview_create,
             preview_webview_layout,
             preview_webview_navigate,
@@ -1363,6 +1576,8 @@ pub fn run() {
                     tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
                 ) {
                     stop_runtime_sidecar(app_handle);
+                    #[cfg(desktop)]
+                    stop_terminal_sessions(app_handle);
                 }
             }
         });
@@ -1371,6 +1586,19 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_terminal_directory_removes_verbatim_path_prefixes() {
+        assert_eq!(
+            windows_terminal_directory(Path::new(r"\\?\G:\AITest")),
+            r"G:\AITest"
+        );
+        assert_eq!(
+            windows_terminal_directory(Path::new(r"\\?\UNC\server\share\project")),
+            r"\\server\share\project"
+        );
+    }
 
     #[test]
     fn reads_architecture_specific_updater_endpoint_from_app_config() {

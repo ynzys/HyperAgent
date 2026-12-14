@@ -78,6 +78,7 @@ type ToolRunEventPayload = {
   agent_name?: string;
   agent_role?: "parent" | "child" | string;
   error?: { code?: string; message?: string } & Record<string, unknown>;
+  ui_action?: { target: "terminal"; action: "open" | "close" | "switch" | "run"; terminal_index?: number };
 } & Record<string, unknown>;
 type SkillLoadedEventPayload = {
   version?: string;

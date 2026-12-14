@@ -5,6 +5,7 @@ import { useI18n } from "./i18n";
 import { toolMayChangeWorkspace } from "./workspace-mutation";
 import { IS_WEB_MODE } from "./product";
 import { useChatConnectionStatus } from "./useChatConnectionStatus";
+import type { RunEvent } from "./run-events";
 
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
 const EXECUTING_RUN_STATUSES = new Set(["resolving", "running", "waiting_approval", "resuming"]);
@@ -180,6 +181,7 @@ type RunLifecycleOptions = {
   sendMessage?: typeof api.send;
   sessionKey?: string | null;
   onRunFinished?: (conversationId: string, runId: string, status: string) => void;
+  onToolCompleted?: (conversationId: string, event: Extract<RunEvent, { kind: "tool.completed" }>) => void;
 };
 
 export function useRunLifecycle({
@@ -196,6 +198,7 @@ export function useRunLifecycle({
   sendMessage = api.send,
   sessionKey,
   onRunFinished,
+  onToolCompleted,
 }: RunLifecycleOptions) {
   const { t } = useI18n();
   const connection = useChatConnectionStatus(state.selectedConversationId, Boolean(
@@ -551,6 +554,7 @@ export function useRunLifecycle({
       }
       if (event.kind === "tool.completed") {
         if (toolMayChangeWorkspace(event)) dispatch({ type: "INCREMENT_WORKSPACE_REVISION" });
+        onToolCompleted?.(conversationId, event);
         return;
       }
       if (event.kind === "tool.started" || event.kind === "tool.failed") return;

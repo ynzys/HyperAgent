@@ -22,6 +22,9 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: nativePreview.listen }));
+vi.mock("../preview/TerminalTab", () => ({
+  TerminalTab: ({ sessionId, directory, commandRequest }: { sessionId: string; directory: string; commandRequest?: { command: string } }) => <div data-testid="terminal-session" data-session-id={sessionId} data-directory={directory} data-command={commandRequest?.command} />,
+}));
 
 import { ApiError, api, type Project } from "../api";
 import { IS_DESKTOP_MODE } from "../product";
@@ -56,6 +59,68 @@ describe("PreviewRail", () => {
     else Reflect.deleteProperty(navigator, "clipboard");
     if (originalConfirmDescriptor) Object.defineProperty(window, "confirm", originalConfirmDescriptor);
     else Reflect.deleteProperty(window, "confirm");
+  });
+
+  it("opens a terminal tab in the selected project directory on desktop", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    const { container } = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open terminal" }));
+
+    expect(screen.getByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(container.querySelector("[data-testid='terminal-session']")).toHaveAttribute("data-directory", project.canonical_path));
+  });
+
+  it("opens and selects a terminal tab from a preview request", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "terminal", action: "open", requestId: "terminal:tool-call-1" }} />);
+
+    expect(await screen.findByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("creates a terminal and forwards a requested command when none is open", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    const { container } = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "terminal", action: "run", command: "Get-ChildItem", requestId: "terminal:run-first" }} />);
+
+    expect(await screen.findByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "true");
+    expect(container.querySelector("[data-testid='terminal-session']")).toHaveAttribute("data-command", "Get-ChildItem");
+  });
+
+  it("rejects a command request for a terminal number that is not open", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    const acknowledge = vi.spyOn(api, "acknowledgeTerminalCommand").mockResolvedValue({ ok: true });
+    const onNotice = vi.fn();
+    render(<PreviewRail
+      project={project}
+      open
+      onClose={vi.fn()}
+      onNotice={onNotice}
+      previewOpenRequest={{ kind: "terminal", action: "run", terminalIndex: 7, command: "echo hello", requestId: "terminal:missing" }}
+    />);
+
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledWith("terminal:missing", false, "Terminal 7 does not exist."));
+    expect(onNotice).toHaveBeenCalledWith("Terminal 7 does not exist.");
+  });
+
+  it("keeps terminal numbers stable after closing, switches, and continues numbering after all close", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open terminal" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open terminal" }));
+    expect(await screen.findByRole("tab", { name: "Terminal 2" })).toHaveAttribute("aria-selected", "true");
+
+    view.rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "terminal", action: "close", terminalIndex: 1, requestId: "terminal:close-1" }} />);
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Terminal 1" })).not.toBeInTheDocument());
+    expect(screen.getByRole("tab", { name: "Terminal 2" })).toHaveAttribute("aria-selected", "true");
+
+    view.rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "terminal", action: "switch", terminalIndex: 2, requestId: "terminal:switch-2" }} />);
+    expect(await screen.findByRole("tab", { name: "Terminal 2" })).toHaveAttribute("aria-selected", "true");
+
+    view.rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "terminal", action: "close", terminalIndex: 2, requestId: "terminal:close-2" }} />);
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Terminal 2" })).not.toBeInTheDocument());
+
+    view.rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "terminal", action: "open", requestId: "terminal:open-3" }} />);
+    expect(await screen.findByRole("tab", { name: "Terminal 3" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("re-reads the explorer when a tool may have changed files, keeping folders open", async () => {

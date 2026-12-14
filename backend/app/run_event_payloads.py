@@ -360,6 +360,7 @@ def tool_event_payload(
     input_summary: str | None = None,
     output_summary: str | None = None,
     detail: dict[str, Any] | None = None,
+    ui_action: dict[str, Any] | None = None,
     error: dict[str, str] | None = None,
     duration_ms: float | None = None,
     source: str = DEFAULT_TOOL_SOURCE,
@@ -385,6 +386,8 @@ def tool_event_payload(
         payload["output"] = {"summary": output_summary}
     if detail is not None:
         payload["detail"] = detail
+    if ui_action is not None:
+        payload["ui_action"] = ui_action
     if error is not None:
         payload["error"] = error
     if duration_ms is not None:

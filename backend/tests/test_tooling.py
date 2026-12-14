@@ -1,4 +1,5 @@
 import json
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -8,6 +9,8 @@ from app.service import RuntimeService
 from app.store import Store
 from app.web_access import WEB_ACCESS_CAPABILITY
 from app.web_research import WEB_RESEARCH_CAPABILITY
+from app.desktop_ui import DESKTOP_UI_CAPABILITY, create_desktop_ui_bundle
+from app.models import PermissionDecision, PermissionPolicy
 from app.resource_management import (
     AGENT_MANAGEMENT_CAPABILITY,
     MCP_MANAGEMENT_CAPABILITY,
@@ -185,6 +188,7 @@ def test_runtime_service_keeps_core_web_capability_when_catalog_is_injected(tmp_
     assert WEB_ACCESS_CAPABILITY in catalog.capabilities
     assert WEB_RESEARCH_CAPABILITY in catalog.capabilities
     assert {SKILL_MANAGEMENT_CAPABILITY, MCP_MANAGEMENT_CAPABILITY, AGENT_MANAGEMENT_CAPABILITY, TOOL_MANAGEMENT_CAPABILITY} <= set(catalog.capabilities)
+    assert DESKTOP_UI_CAPABILITY in catalog.capabilities
 
     project_path = tmp_path / "project"
     project_path.mkdir()
@@ -202,6 +206,86 @@ def test_runtime_service_keeps_core_web_capability_when_catalog_is_injected(tmp_
     assert set(json.loads(builtin_tool.invoke({}))) == set(catalog.capabilities)
 
 
+def test_desktop_ui_tool_opens_only_in_desktop_runtime():
+    desktop_bundle = create_desktop_ui_bundle(
+        web_runtime=False,
+        request_terminal_command=lambda command, terminal_index: f"Terminal run request sent: {command} ({terminal_index}).",
+    )
+    web_bundle = create_desktop_ui_bundle(web_runtime=True)
+
+    assert [tool.name for tool in desktop_bundle.tools] == ["manage_terminal"]
+    assert desktop_bundle.approval_tool_names == set()
+    assert desktop_bundle.tools[0].invoke({"action": "open"}) == "Terminal open request sent to the desktop preview."
+    assert desktop_bundle.tools[0].invoke({"action": "close", "terminal_index": 2}) == "Terminal close request sent to the desktop preview."
+    assert desktop_bundle.tools[0].invoke({"action": "switch", "terminal_index": 2}) == "Terminal switch request sent to the desktop preview."
+    with pytest.raises(ValueError, match="terminal_index is required"):
+        desktop_bundle.tools[0].invoke({"action": "switch"})
+    assert desktop_bundle.tools[0].invoke({"action": "run", "command": "Get-ChildItem"}) == "Terminal run request sent: Get-ChildItem (None)."
+    with pytest.raises(ValueError, match="command is required"):
+        desktop_bundle.tools[0].invoke({"action": "run"})
+    assert web_bundle.tools == []
+
+
+def test_terminal_command_runs_follow_the_project_execution_permission():
+    denied = create_desktop_ui_bundle(permission_policy=PermissionPolicy(execute=PermissionDecision.DENY))
+    allowed = create_desktop_ui_bundle(
+        permission_policy=PermissionPolicy(execute=PermissionDecision.ALLOW),
+        request_terminal_command=lambda command, terminal_index: "sent",
+    )
+
+    assert denied.tools[0].args_schema.model_json_schema()["properties"]["action"]["enum"] == ["open", "close", "switch"]
+    assert allowed.tools[0].args_schema.model_json_schema()["properties"]["action"]["enum"] == ["open", "close", "switch", "run"]
+    assert "action=run" not in denied.tools[0].description
+    assert "action=run" in allowed.tools[0].description
+    assert "execution is unavailable" in denied.system_prompt_instructions[0]
+
+    no_delivery = create_desktop_ui_bundle()
+    assert no_delivery.tools[0].args_schema.model_json_schema()["properties"]["action"]["enum"] == ["open", "close", "switch"]
+
+
+@pytest.mark.asyncio
+async def test_terminal_command_tool_waits_for_desktop_acknowledgement(tmp_path):
+    service = RuntimeService(Store(tmp_path / "terminal-ack.sqlite3"))
+    queue = service.subscribe_runtime_events()
+    pending = asyncio.create_task(asyncio.to_thread(
+        service.request_terminal_command,
+        "echo hello",
+        2,
+        conversation_id="conversation-1",
+        run_id="run-1",
+        timeout_seconds=2,
+    ))
+
+    event = await asyncio.wait_for(queue.get(), timeout=1)
+    assert event["kind"] == "terminal.command"
+    assert event["conversation_id"] == "conversation-1"
+    assert event["run_id"] == "run-1"
+    assert event["command"] == "echo hello"
+    assert event["terminal_index"] == 2
+    assert service.acknowledge_terminal_command(event["tool_call_id"], succeeded=True)
+    assert await pending == "Terminal confirmed that the command was written to the PTY."
+
+    failed = asyncio.create_task(asyncio.to_thread(
+        service.request_terminal_command,
+        "echo fail",
+        None,
+        conversation_id="conversation-1",
+        run_id="run-2",
+        timeout_seconds=2,
+    ))
+    failed_event = await asyncio.wait_for(queue.get(), timeout=1)
+    assert service.acknowledge_terminal_command(
+        failed_event["tool_call_id"],
+        succeeded=False,
+        error="PTY is closed",
+    )
+    with pytest.raises(RuntimeError, match="PTY is closed"):
+        await failed
+
+    service.unsubscribe_runtime_events(queue)
+    await service.shutdown()
+
+
 def test_builtin_tool_settings_catalog_lists_registered_tools_without_mutation():
     from app.main import _builtin_tool_catalog
 
@@ -216,6 +300,7 @@ def test_builtin_tool_settings_catalog_lists_registered_tools_without_mutation()
     assert "generate_video" in {
         tool["name"] for tool in tools_by_capability["builtin:video-generation"]
     }
+    assert [tool["name"] for tool in tools_by_capability[DESKTOP_UI_CAPABILITY]] == ["manage_terminal"]
     assert all(
         isinstance(tool["input_schema"], dict)
         for capability in capabilities

@@ -14,7 +14,9 @@ export function toolMayChangeWorkspace(event: RunEvent): boolean {
   if (event.kind !== "tool.completed") return false;
   const payload = event.payload;
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
-  const detail = (payload as Record<string, unknown>).detail;
+  const record = payload as Record<string, unknown>;
+  if (record.ui_action && typeof record.ui_action === "object" && !Array.isArray(record.ui_action)) return false;
+  const detail = record.detail;
   if (!detail || typeof detail !== "object" || Array.isArray(detail)) return true;
   return MUTATING_TOOL_KINDS.has(String((detail as Record<string, unknown>).kind));
 }

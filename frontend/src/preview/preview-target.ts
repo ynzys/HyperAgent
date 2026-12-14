@@ -1,7 +1,8 @@
 /** A request from any UI surface to open a resource in the preview workspace. */
 export type PreviewOpenRequest =
   | { kind: "path"; path: string; requestId: string; anchor?: HTMLElement }
-  | { kind: "web"; url: string; requestId: string };
+  | { kind: "web"; url: string; requestId: string }
+  | { kind: "terminal"; action: "open" | "close" | "switch" | "run"; terminalIndex?: number; command?: string; requestId: string };
 
 export function isAbsoluteChatPath(path: string) {
   return /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("/") || path.startsWith("~/") || path.startsWith("~\\");

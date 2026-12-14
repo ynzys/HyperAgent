@@ -1,0 +1,34 @@
+.preview-terminal {
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  flex: 1 1 0;
+  overflow: hidden;
+  padding: 10px 12px;
+  background: var(--surface);
+}
+
+.preview-terminal-loading {
+  flex: 1 1 0;
+  background: var(--surface);
+}
+
+.preview-terminal .xterm {
+  height: 100%;
+}
+
+.preview-terminal .xterm-viewport {
+  background-color: var(--surface);
+  scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+}
+
+.resource-tab-add:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.resource-tab-add:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}

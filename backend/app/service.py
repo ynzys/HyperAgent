@@ -7,6 +7,7 @@ import logging
 import os
 import threading
 import time
+import uuid
 import weakref
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -22,6 +23,7 @@ from .conversation_history import (
     ConversationHistoryScope,
     create_conversation_history_bundle,
 )
+from .desktop_ui import DESKTOP_UI_CAPABILITY, create_desktop_ui_bundle
 from .attachments.service import AttachmentService
 from .attachments.tools import ATTACHMENT_CAPABILITY, create_attachment_tool_bundle
 from .image_generation import IMAGE_GENERATION_CAPABILITY, create_image_generation_tool_bundle
@@ -161,6 +163,8 @@ class RuntimeService:
                 VIDEO_GENERATION_CAPABILITY,
                 lambda **kwargs: create_video_generation_tool_bundle(store=self.store, **kwargs),
             )
+        if DESKTOP_UI_CAPABILITY not in self.builtin_tool_catalog.capabilities:
+            self.builtin_tool_catalog.register(DESKTOP_UI_CAPABILITY, create_desktop_ui_bundle)
         if PODCAST_GENERATION_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(
                 PODCAST_GENERATION_CAPABILITY,
@@ -182,10 +186,19 @@ class RuntimeService:
         self._locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
         self._lifecycle_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
         self._event_subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._runtime_event_loop: asyncio.AbstractEventLoop | None = None
+        self._terminal_command_lock = threading.Lock()
+        self._terminal_command_waiters: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
         self._reconcile_checkpoint_compactions()
 
     async def shutdown(self) -> None:
         self._closing = True
+        with self._terminal_command_lock:
+            terminal_waiters = tuple(self._terminal_command_waiters.values())
+            self._terminal_command_waiters.clear()
+        for waiter, result in terminal_waiters:
+            result.update({"succeeded": False, "error": "The Runtime is shutting down."})
+            waiter.set()
         for event in self._cancel_events.values():
             event.set()
         tasks = tuple(self._tasks.items())
@@ -980,6 +993,7 @@ class RuntimeService:
         of polling.
         """
 
+        self._runtime_event_loop = asyncio.get_running_loop()
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=256)
         self._event_subscribers.add(queue)
         return queue
@@ -996,6 +1010,64 @@ class RuntimeService:
                 # A client that cannot keep up loses events rather than stalling Runs;
                 # it refetches the workspace when its stream reconnects.
                 pass
+
+    def request_terminal_command(
+        self,
+        command: str,
+        terminal_index: int | None,
+        *,
+        conversation_id: str,
+        run_id: str,
+        cancel_event: threading.Event | None = None,
+        timeout_seconds: float = 30,
+    ) -> str:
+        command_id = uuid.uuid4().hex
+        waiter = threading.Event()
+        result: dict[str, Any] = {}
+        with self._terminal_command_lock:
+            event_loop = self._runtime_event_loop
+            if event_loop is None or event_loop.is_closed() or not self._event_subscribers:
+                raise RuntimeError("The desktop event stream is unavailable")
+            self._terminal_command_waiters[command_id] = (waiter, result)
+
+        event: dict[str, Any] = {
+            "kind": "terminal.command",
+            "conversation_id": conversation_id,
+            "run_id": run_id,
+            "tool_call_id": command_id,
+            "command": command,
+        }
+        if terminal_index is not None:
+            event["terminal_index"] = terminal_index
+
+        try:
+            event_loop.call_soon_threadsafe(self._publish_runtime_event, event)
+            deadline = time.monotonic() + timeout_seconds
+            while not waiter.wait(timeout=min(0.1, max(0, deadline - time.monotonic()))):
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RuntimeError("Terminal command delivery was cancelled")
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("The desktop did not confirm that the terminal command was written")
+            if not result.get("succeeded"):
+                raise RuntimeError(str(result.get("error") or "The terminal command could not be written"))
+            return "Terminal confirmed that the command was written to the PTY."
+        finally:
+            with self._terminal_command_lock:
+                self._terminal_command_waiters.pop(command_id, None)
+
+    def acknowledge_terminal_command(self, command_id: str, *, succeeded: bool, error: str | None = None) -> bool:
+        with self._terminal_command_lock:
+            pending = self._terminal_command_waiters.get(command_id)
+            if pending is None:
+                return False
+            waiter, result = pending
+            if waiter.is_set():
+                return False
+            result["succeeded"] = succeeded
+            if error:
+                result["error"] = error[:500]
+            waiter.set()
+            return True
 
     def publish_workspace_event(
         self,
@@ -1833,6 +1905,10 @@ class RuntimeService:
                         if inherits_parent
                         else agent_builtin_capability_refs
                     )
+                if self.billing_store is None:
+                    builtin_capability_refs = tuple(dict.fromkeys(
+                        (*builtin_capability_refs, DESKTOP_UI_CAPABILITY),
+                    ))
                 if attachments and ATTACHMENT_CAPABILITY not in builtin_capability_refs:
                     builtin_capability_refs = (*builtin_capability_refs, ATTACHMENT_CAPABILITY)
                 web_access_snapshot = run.capability_snapshot.get("web_access")
@@ -1999,6 +2075,14 @@ class RuntimeService:
                     attachment_service=self.attachments,
                     attachments=attachments,
                     permission_policy=permission_policy,
+                    allow_terminal_commands=permission_policy is not None and permission_policy.execute is not PermissionDecision.DENY,
+                    request_terminal_command=lambda command, terminal_index: self.request_terminal_command(
+                        command,
+                        terminal_index,
+                        conversation_id=run.conversation_id,
+                        run_id=run_id,
+                        cancel_event=cancel_event,
+                    ),
                     billing_meter=billing_meter,
                     conversation_history=conversation_history,
                 ) if builtin_capability_refs else ToolBundle()
@@ -2020,6 +2104,14 @@ class RuntimeService:
                     attachment_service=self.attachments,
                     attachments=attachments,
                     permission_policy=permission_policy,
+                    allow_terminal_commands=permission_policy is not None and permission_policy.execute is not PermissionDecision.DENY,
+                    request_terminal_command=lambda command, terminal_index: self.request_terminal_command(
+                        command,
+                        terminal_index,
+                        conversation_id=run.conversation_id,
+                        run_id=run_id,
+                        cancel_event=cancel_event,
+                    ),
                 ) if agent_mode == "delegate" and agent_builtin_capability_refs else None
                 log_execute_duration("agent_builtin_bundle_built", stage_started)
                 local_tool_bundle = ToolBundle()

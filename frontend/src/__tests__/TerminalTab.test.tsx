@@ -1,0 +1,101 @@
+import { cleanup, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const terminalMocks = vi.hoisted(() => ({
+  invoke: vi.fn().mockResolvedValue(undefined),
+  listen: vi.fn().mockResolvedValue(() => undefined),
+  fit: vi.fn(),
+  proposeDimensions: vi.fn(() => ({ cols: 80, rows: 40 })),
+  terminal: {
+    cols: 80,
+    rows: 24,
+    options: {},
+    loadAddon: vi.fn(),
+    open: vi.fn(),
+    resize: vi.fn((cols: number, rows: number) => {
+      terminalMocks.terminal.cols = cols;
+      terminalMocks.terminal.rows = rows;
+    }),
+    onData: vi.fn(() => ({ dispose: vi.fn() })),
+    onResize: vi.fn(() => ({ dispose: vi.fn() })),
+    write: vi.fn(),
+    focus: vi.fn(),
+    dispose: vi.fn(),
+  },
+}));
+
+const originalWindowWidthDescriptor = Object.getOwnPropertyDescriptor(window, "innerWidth");
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: terminalMocks.invoke }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: terminalMocks.listen }));
+vi.mock("@xterm/xterm", () => ({ Terminal: class { constructor(options: { cols: number }) { terminalMocks.terminal.cols = options.cols; return terminalMocks.terminal; } } }));
+vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit = terminalMocks.fit; proposeDimensions = terminalMocks.proposeDimensions; } }));
+
+import { TerminalTab } from "../preview/TerminalTab";
+
+describe("TerminalTab", () => {
+  beforeEach(() => {
+    terminalMocks.invoke.mockClear().mockResolvedValue(undefined);
+    terminalMocks.listen.mockClear().mockResolvedValue(() => undefined);
+    terminalMocks.fit.mockReset().mockImplementation(() => {
+      if (document.querySelector(".shell")?.classList.contains("preview-maximized")) {
+        terminalMocks.terminal.cols = 200;
+        terminalMocks.terminal.rows = 40;
+      }
+    });
+    terminalMocks.proposeDimensions.mockReset().mockReturnValue({ cols: 80, rows: 40 });
+    terminalMocks.terminal.resize.mockClear();
+    terminalMocks.terminal.cols = 80;
+    terminalMocks.terminal.rows = 24;
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    if (originalWindowWidthDescriptor) Object.defineProperty(window, "innerWidth", originalWindowWidthDescriptor);
+  });
+
+  it("starts wide while the preview is narrow and fits again when maximized", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1600 });
+    const { container, rerender } = render(<div className="shell"><TerminalTab sessionId="terminal-1" directory="C:/project" layoutRevision={0} /></div>);
+    const host = container.querySelector(".preview-terminal") as HTMLDivElement;
+    Object.defineProperties(host, {
+      clientWidth: { configurable: true, value: 1200 },
+      clientHeight: { configurable: true, value: 800 },
+    });
+
+    await waitFor(() => expect(terminalMocks.invoke).toHaveBeenCalledWith("terminal_start", expect.objectContaining({ cols: expect.any(Number), rows: 40 })));
+    const startArgs = terminalMocks.invoke.mock.calls.find(([command]) => command === "terminal_start")?.[1] as { cols: number; rows: number };
+    expect(startArgs.cols).toBeGreaterThan(120);
+    expect(startArgs.rows).toBe(40);
+    terminalMocks.invoke.mockClear();
+    rerender(<div className="shell preview-maximized"><TerminalTab sessionId="terminal-1" directory="C:/project" layoutRevision={1} /></div>);
+
+    await waitFor(() => expect(terminalMocks.invoke).toHaveBeenCalledWith("terminal_resize", {
+      sessionId: "terminal-1",
+      cols: 200,
+      rows: 40,
+    }));
+  });
+
+  it("writes a requested command into the PTY after the session starts", async () => {
+    const onCommandSubmitted = vi.fn();
+    render(
+      <div className="shell">
+        <TerminalTab
+          sessionId="terminal-2"
+          directory="C:/project"
+          commandRequest={{ id: "run-1", command: "Get-ChildItem" }}
+          onCommandSubmitted={onCommandSubmitted}
+        />
+      </div>,
+    );
+
+    await waitFor(() => expect(terminalMocks.invoke).toHaveBeenCalledWith("terminal_write", {
+      sessionId: "terminal-2",
+      data: "Get-ChildItem\r",
+    }));
+    expect(onCommandSubmitted).toHaveBeenCalledWith("run-1");
+  });
+});

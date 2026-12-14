@@ -3313,6 +3313,22 @@ def test_native_permissions_and_interrupts_match_deep_agents_modes():
     }
 
 
+def test_terminal_command_interrupts_only_the_run_action():
+    policy = PermissionPolicy(execute=PermissionDecision.INTERRUPT)
+    bundle = ToolBundle.from_tools(
+        [SimpleNamespace(name="manage_terminal")],
+        source="builtin",
+        requires_approval=False,
+    )
+    interrupt = runtime._terminal_command_interrupts(policy, bundle)["manage_terminal"]
+
+    assert interrupt["when"](SimpleNamespace(tool_call={"args": {"action": "run"}})) is True
+    assert interrupt["when"](SimpleNamespace(tool_call={"args": {"action": "open"}})) is False
+    assert "manage_terminal" in runtime._effective_tool_approval_names(
+        policy, bundle, frozenset(), full_access_resume=False,
+    )
+
+
 def test_mcp_tools_require_approval_unless_the_run_has_full_access():
     tools = [
         SimpleNamespace(name="mcp__global__publisher__create_draft"),
@@ -4968,6 +4984,36 @@ def test_tool_run_event_callback_uses_registered_builtin_source():
 
     assert events[0].payload["tool"] == {"name": "web.open", "source": "builtin"}
     assert events[1].payload["tool"] == {"name": "web.open", "source": "builtin"}
+
+
+def test_tool_run_event_callback_publishes_terminal_ui_action_without_raw_arguments():
+    events: list[Any] = []
+
+    def publish(kind: str, payload: Any = None) -> None:
+        assert kind == "runtime_event"
+        events.append(payload)
+
+    callback = runtime.ToolRunEventCallback(
+        publish,
+        publish_starts_immediately=True,
+        tool_sources={"manage_terminal": "builtin"},
+    )
+    tool_run_id = uuid4()
+    callback.on_tool_start(
+        {"name": "manage_terminal"},
+        "",
+        run_id=tool_run_id,
+        inputs={"action": "run", "terminal_index": 2, "command": "Get-ChildItem"},
+    )
+    callback.on_tool_end("Terminal run request sent.", run_id=tool_run_id)
+
+    assert events[1].payload["ui_action"] == {
+        "target": "terminal",
+        "action": "run",
+        "terminal_index": 2,
+        "command": "Get-ChildItem",
+    }
+    assert "inputs" not in events[1].payload
 
 
 def test_deep_agents_adapter_wires_tool_callbacks_into_agent_stream(tmp_path: Path, monkeypatch):

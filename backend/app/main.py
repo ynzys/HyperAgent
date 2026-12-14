@@ -1809,6 +1809,24 @@ class ResourceOpenRequest(BaseModel):
     path: str = Field(min_length=1, max_length=2_000)
 
 
+class TerminalCommandAcknowledgementRequest(BaseModel):
+    tool_call_id: str = Field(min_length=1, max_length=128)
+    succeeded: bool
+    error: str | None = Field(default=None, max_length=500)
+
+
+@app.post("/terminal/command-ack")
+def acknowledge_terminal_command(body: TerminalCommandAcknowledgementRequest):
+    accepted = service.acknowledge_terminal_command(
+        body.tool_call_id,
+        succeeded=body.succeeded,
+        error=body.error,
+    )
+    if not accepted:
+        raise HTTPException(409, api_error("terminal_command_expired", "No pending terminal command matches this acknowledgement"))
+    return {"ok": True}
+
+
 class ResourceRenameRequest(BaseModel):
     path: str = Field(min_length=1, max_length=2_000)
     new_name: str = Field(min_length=1, max_length=255)

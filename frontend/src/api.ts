@@ -601,6 +601,9 @@ export type RuntimeRunEvent = {
   conversation_id?: string;
   project_id?: string;
   run_id?: string;
+  tool_call_id?: string;
+  command?: string;
+  terminal_index?: number;
   status?: string | null;
   source?: string;
   occurred_at?: string;
@@ -2092,6 +2095,13 @@ export const api = {
   openLocalPathExternally: (path: string) => IS_WEB_MODE
     ? Promise.reject(new Error("Opening local paths is unavailable in Web mode"))
     : request<{ ok: boolean }>("/local-preview/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
+  acknowledgeTerminalCommand: (toolCallId: string, succeeded: boolean, error?: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Terminal commands are unavailable in Web mode"))
+    : request<{ ok: boolean }>("/terminal/command-ack", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tool_call_id: toolCallId, succeeded, ...(error ? { error } : {}) }),
+    }),
   openExternalUrl: (url: string) => {
     if (IS_WEB_MODE) {
       window.open(url, "_blank", "noopener,noreferrer");

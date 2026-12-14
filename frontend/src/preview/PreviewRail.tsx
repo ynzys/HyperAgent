@@ -1,20 +1,22 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileImage, FileText, FileVideo, FolderOpen, Globe, ListX, Pencil, Plus, RefreshCw, RotateCcw, Save, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileImage, FileText, FileVideo, FolderOpen, Globe, ListX, Pencil, Plus, RefreshCw, RotateCcw, Save, TerminalSquare, X, ZoomIn, ZoomOut } from "lucide-react";
 import { ApiError, api, type Project, type TreeItem } from "../api";
 import { ResourceContentView, WebContentView } from "./ResourceContentView";
 import { SavePreviewFileButton } from "./SavePreviewFileButton";
 import { ResourceContextMenu } from "./ResourceContextMenu";
 import { ResourceTree } from "./ResourceTree";
-import { isEditableResource, isEditableTextEncoding, resourceKind, type ResourceTab } from "./resource-types";
+import { isEditableResource, isEditableTextEncoding, resourceKind, type ResourceTab, type TerminalCommandRequest } from "./resource-types";
 import { chatPreviewPathCandidates, isAbsoluteChatPath, type PreviewOpenRequest } from "./preview-target";
 import { useI18n } from "../i18n";
 import { IS_DESKTOP_MODE, IS_WEB_MODE } from "../product";
 import "./PreviewRail.css";
 
+const TerminalTab = lazy(() => import("./TerminalTab").then(({ TerminalTab: component }) => ({ default: component })));
+
 type CachedContent = { content: string; revision: string | null; loading: boolean; error: string | null; dirty: boolean; encoding?: string | null };
 export type MessageImagePreview = { id: string; name: string; url: string; requestId: string };
-type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; occluded?: boolean; workspaceRevision?: number; onClose?: () => void; onNotice: (message: string) => void; onFileOpened?: () => void; onFileTabsCleared?: (hasOtherTabs: boolean) => void; onInsertPath?: (path: string) => void; onRecognizeImage?: (path: string) => Promise<void>; canRecognizeImages?: boolean; messageImagePreview?: MessageImagePreview | null; previewOpenRequest?: PreviewOpenRequest | null };
+type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; layoutRevision?: number; occluded?: boolean; workspaceRevision?: number; onClose?: () => void; onNotice: (message: string) => void; onFileOpened?: () => void; onFileTabsCleared?: (hasOtherTabs: boolean) => void; onInsertPath?: (path: string) => void; onRecognizeImage?: (path: string) => Promise<void>; canRecognizeImages?: boolean; messageImagePreview?: MessageImagePreview | null; previewOpenRequest?: PreviewOpenRequest | null };
 type ResourceMenuState = { item: TreeItem; position: { x: number; y: number } };
 type PathCandidateState = { requestedPath: string; items: TreeItem[]; anchor?: HTMLElement; incomplete?: boolean };
 type WorkspacePathSearchIndex = { files: TreeItem[]; complete: boolean };
@@ -26,6 +28,7 @@ type ProjectPreviewWorkspace = {
   nextOffsets: Record<string, number | null>;
   expanded: Set<string>;
   tabs: ResourceTab[];
+  nextTerminalNumber: number;
   activeId: string | null;
   contents: Record<string, CachedContent>;
   editing: boolean;
@@ -197,6 +200,7 @@ function createProjectPreviewWorkspace(projectId = ""): ProjectPreviewWorkspace 
     nextOffsets: {},
     expanded: new Set(),
     tabs: [],
+    nextTerminalNumber: 1,
     activeId: null,
     contents: {},
     editing: false,
@@ -231,6 +235,7 @@ function displayWebAddress(url: string) {
 }
 
 function resourceTabIcon(tab: ResourceTab) {
+  if (tab.kind === "terminal") return <TerminalSquare size={14} />;
   if (tab.kind === "web") return <Globe size={14} />;
   switch (resourceKind(tab.path)) {
     case "image": return <FileImage size={14} />;
@@ -245,7 +250,7 @@ function resourceTabIcon(tab: ResourceTab) {
   }
 }
 
-export function PreviewRail({ project, workspaceKey, open, occluded = false, workspaceRevision = 0, onClose, onNotice, onFileOpened, onFileTabsCleared, onInsertPath, onRecognizeImage, canRecognizeImages = false, messageImagePreview = null, previewOpenRequest = null }: PreviewRailProps) {
+export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, occluded = false, workspaceRevision = 0, onClose, onNotice, onFileOpened, onFileTabsCleared, onInsertPath, onRecognizeImage, canRecognizeImages = false, messageImagePreview = null, previewOpenRequest = null }: PreviewRailProps) {
   const { t } = useI18n();
   const [workspaces, setWorkspaces] = useState<Record<string, ProjectPreviewWorkspace>>({});
   const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
@@ -271,6 +276,12 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
   const webZooms = workspace.webZooms || {};
   const imageFits = workspace.imageFits || {};
   const imageZooms = workspace.imageZooms || {};
+
+  function terminalTabName(tab: ResourceTab) {
+    if (tab.kind !== "terminal") return tab.name;
+    const index = tab.terminalNumber ?? tabs.filter((item) => item.kind === "terminal").findIndex((item) => item.id === tab.id) + 1;
+    return t("preview.terminalNumber", { index });
+  }
 
   function updateWorkspace(targetWorkspaceKey: string, targetProjectId: string, update: (current: ProjectPreviewWorkspace) => ProjectPreviewWorkspace) {
     setWorkspaces((current) => {
@@ -476,6 +487,10 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
     }
     if (previewOpenRequest.kind === "web") {
       openWebAtUrl(previewOpenRequest.url);
+      return;
+    }
+    if (previewOpenRequest.kind === "terminal") {
+      manageTerminal(previewOpenRequest.action, previewOpenRequest.terminalIndex, previewOpenRequest.command, previewOpenRequest.requestId);
       return;
     }
     const path = previewOpenRequest.path;
@@ -815,6 +830,95 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
     openWebAtUrl(url, true);
   }
 
+  function openTerminal(commandRequest?: TerminalCommandRequest) {
+    if (!IS_DESKTOP_MODE || !project) return;
+    const id = `terminal:${crypto.randomUUID()}`;
+    updateCurrentWorkspace((current) => {
+      let nextTerminalNumber = Math.max(1, current.nextTerminalNumber || 1);
+      const numberedTabs = current.tabs.map((tab) => {
+        if (tab.kind !== "terminal") return tab;
+        const terminalNumber = Number.isInteger(tab.terminalNumber) && (tab.terminalNumber || 0) > 0
+          ? tab.terminalNumber!
+          : nextTerminalNumber;
+        nextTerminalNumber = Math.max(nextTerminalNumber, terminalNumber + 1);
+        return tab.terminalNumber === terminalNumber ? tab : { ...tab, terminalNumber };
+      });
+      const terminalNumber = nextTerminalNumber;
+      return {
+        ...current,
+        tabs: [...numberedTabs, { id, kind: "terminal", terminalNumber, path: project.canonical_path, name: t("preview.terminal"), ...(commandRequest ? { terminalCommandRequest: commandRequest } : {}) }],
+        nextTerminalNumber: terminalNumber + 1,
+        activeId: id,
+        editing: false,
+        explorerVisible: false,
+      };
+    });
+  }
+
+  function manageTerminal(action: "open" | "close" | "switch" | "run", terminalIndex?: number, command?: string, requestId?: string) {
+    if (action === "open") {
+      openTerminal();
+      return;
+    }
+    const terminalTabs = tabs.filter((tab) => tab.kind === "terminal");
+    const target = terminalIndex
+      ? terminalTabs.find((tab) => tab.terminalNumber === terminalIndex)
+      : activeTab?.kind === "terminal" ? activeTab : terminalTabs.at(-1);
+    if (action === "run") {
+      if (!command || !requestId) return;
+      if (terminalIndex !== undefined && !target) {
+        onNotice(t("preview.terminalNotFound", { index: terminalIndex }));
+        settleTerminalCommand(requestId, false, `Terminal ${terminalIndex} does not exist.`);
+        return;
+      }
+      const commandRequest = { id: requestId, command };
+      if (!target) {
+        openTerminal(commandRequest);
+        return;
+      }
+      updateCurrentWorkspace((current) => ({
+        ...current,
+        activeId: target.id,
+        editing: false,
+        explorerVisible: false,
+        tabs: current.tabs.map((tab) => tab.id === target.id ? { ...tab, terminalCommandRequest: commandRequest } : tab),
+      }));
+      return;
+    }
+    if (!target) {
+      onNotice(action === "close" ? t("preview.noTerminalToClose") : t("preview.terminalNotFound", { index: terminalIndex || "?" }));
+      return;
+    }
+    if (action === "close") {
+      closeTab(target.id);
+      return;
+    }
+    updateCurrentWorkspace((current) => ({ ...current, activeId: target.id, editing: false }));
+  }
+
+  function settleTerminalCommand(requestId: string, succeeded: boolean, error?: string, afterAcknowledgement?: () => void) {
+    void api.acknowledgeTerminalCommand(requestId, succeeded, error)
+      .catch((acknowledgementError: unknown) => {
+        onNotice((acknowledgementError as Error).message);
+      })
+      .finally(() => afterAcknowledgement?.());
+  }
+
+  function clearTerminalCommandRequest(targetWorkspaceKey: string, targetProjectId: string, tabId: string, requestId: string) {
+    updateWorkspace(targetWorkspaceKey, targetProjectId, (current) => {
+      const tab = current.tabs.find((item) => item.id === tabId);
+      if (!tab || tab.terminalCommandRequest?.id !== requestId) return current;
+      return {
+        ...current,
+        tabs: current.tabs.map((item) => {
+          if (item.id !== tabId) return item;
+          const { terminalCommandRequest: _request, ...retainedTab } = item;
+          return retainedTab;
+        }),
+      };
+    });
+  }
+
   function closeTab(id: string) {
     const tab = tabs.find((item) => item.id === id);
     if (tab?.kind === "file" && contents[tab.path]?.dirty && !window.confirm(t("preview.discardChanges", { name: tab.name }))) return;
@@ -1113,7 +1217,26 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
     const ownerKind = tab.kind === "file" ? resourceKind(tab.path) : null;
     const ownerContent = tab.kind === "file" ? ownerWorkspace.contents[tab.path] : undefined;
     return <div className={`resource-tab-content${active ? "" : " resource-content-hidden"}`} key={`${ownerWorkspaceKey}:${tab.id}`} aria-hidden={!active}>
-      {tab.kind === "web"
+      {tab.kind === "terminal"
+        ? <Suspense fallback={<div className="preview-terminal-loading" role="status" />}><TerminalTab
+          sessionId={tab.id}
+          directory={tab.path}
+          layoutRevision={layoutRevision}
+          commandRequest={tab.terminalCommandRequest}
+          onCommandSubmitted={(requestId) => settleTerminalCommand(
+            requestId,
+            true,
+            undefined,
+            () => clearTerminalCommandRequest(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, requestId),
+          )}
+          onCommandFailed={(requestId, error) => settleTerminalCommand(
+            requestId,
+            false,
+            error,
+            () => clearTerminalCommandRequest(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, requestId),
+          )}
+        /></Suspense>
+        : tab.kind === "web"
         ? <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.url || ""} active={active} visible={active && open && !occluded && !renameTarget} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onWebTitleChange={(title) => reflectWebTitle(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, title)} onNativeError={onNotice} />
         : ownerKind === "html"
           ? <>
@@ -1152,19 +1275,28 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
   }}>
     <div className="resource-tabs-row">
       <div className="resource-tabs" role="tablist" aria-label={t("preview.openResources")}>
-        {tabs.map((tab) => <div className={`resource-tab${tab.id === activeId ? " active" : ""}`} key={tab.id}><button type="button" role="tab" aria-selected={tab.id === activeId} onClick={() => updateCurrentWorkspace((current) => ({ ...current, activeId: tab.id, editing: tab.id === current.activeId ? current.editing : false }))} title={tab.name}>{resourceTabIcon(tab)}<span>{tab.name}</span></button><button type="button" className="resource-tab-close" onClick={() => closeTab(tab.id)} title={t("preview.close", { name: tab.name })} aria-label={t("preview.close", { name: tab.name })}><X size={13} /></button></div>)}
+        {tabs.map((tab) => {
+          const name = terminalTabName(tab);
+          return <div className={`resource-tab${tab.id === activeId ? " active" : ""}`} key={tab.id}>
+            <button type="button" role="tab" aria-selected={tab.id === activeId} onClick={() => updateCurrentWorkspace((current) => ({ ...current, activeId: tab.id, editing: tab.id === current.activeId ? current.editing : false }))} title={name}>
+              {resourceTabIcon(tab)}<span>{name}</span>
+            </button>
+            <button type="button" className="resource-tab-close" onClick={() => closeTab(tab.id)} title={t("preview.close", { name })} aria-label={t("preview.close", { name })}><X size={13} /></button>
+          </div>;
+        })}
         <button type="button" className="resource-tab-add" onClick={() => void openWeb()} title={t("preview.openWebPage")} aria-label={t("preview.openWebPage")}><Plus size={16} /></button>
+        {IS_DESKTOP_MODE && <button type="button" className="resource-tab-add" onClick={() => openTerminal()} disabled={!project} title={t("preview.openTerminal")} aria-label={t("preview.openTerminal")}><TerminalSquare size={15} /></button>}
       </div>
       {tabs.length > 1 && <button type="button" className="resource-tabs-close-all" onClick={closeAllTabs} title={t("preview.closeAllTabs")} aria-label={t("preview.closeAllTabs")}><ListX size={16} aria-hidden="true" /></button>}
     </div>
     <div className="resource-context-bar">
-      {activeTab?.kind === "web" ? <form className="resource-web-toolbar" onSubmit={(event) => { event.preventDefault(); navigateWeb(activeTab.id, (workspace.webDrafts[activeTab.id] ?? activeTab.url ?? "").trim()); }}><button className="resource-web-control" type="button" onClick={() => refreshWeb(activeTab.id)} disabled={!activeTab.url} title={t("preview.refreshPage")} aria-label={t("preview.refreshPage")}><RefreshCw size={15} /></button><input aria-label={t("preview.webAddress")} value={workspace.webDrafts[activeTab.id] ?? activeTab.url ?? ""} onChange={(event) => updateWebDraft(activeTab.id, event.target.value)} placeholder="https://example.com" /><button className="resource-web-control" type="submit" title={t("preview.goToAddress")} aria-label={t("preview.goToAddress")}><ArrowRight size={15} /></button></form> : activeTab?.kind === "file" ? <div className="resource-breadcrumb">{[...(activeTab.previewUrl ? [t("preview.chatAttachment"), activeTab.name] : activeTab.source === "local" ? [activeTab.path] : [project?.display_name, ...breadcrumb])].filter(Boolean).map((part, index) => <span key={`${part}-${index}`}>{index ? <b>/</b> : null}{part}</span>)}</div> : !explorerVisible ? <div className="resource-breadcrumb">{t("preview.files")}</div> : null}
+      {activeTab?.kind === "web" ? <form className="resource-web-toolbar" onSubmit={(event) => { event.preventDefault(); navigateWeb(activeTab.id, (workspace.webDrafts[activeTab.id] ?? activeTab.url ?? "").trim()); }}><button className="resource-web-control" type="button" onClick={() => refreshWeb(activeTab.id)} disabled={!activeTab.url} title={t("preview.refreshPage")} aria-label={t("preview.refreshPage")}><RefreshCw size={15} /></button><input aria-label={t("preview.webAddress")} value={workspace.webDrafts[activeTab.id] ?? activeTab.url ?? ""} onChange={(event) => updateWebDraft(activeTab.id, event.target.value)} placeholder="https://example.com" /><button className="resource-web-control" type="submit" title={t("preview.goToAddress")} aria-label={t("preview.goToAddress")}><ArrowRight size={15} /></button></form> : activeTab?.kind === "terminal" ? <div className="resource-breadcrumb" title={activeTab.path}>{activeTab.path}</div> : activeTab?.kind === "file" ? <div className="resource-breadcrumb">{[...(activeTab.previewUrl ? [t("preview.chatAttachment"), activeTab.name] : activeTab.source === "local" ? [activeTab.path] : [project?.display_name, ...breadcrumb])].filter(Boolean).map((part, index) => <span key={`${part}-${index}`}>{index ? <b>/</b> : null}{part}</span>)}</div> : !explorerVisible ? <div className="resource-breadcrumb">{t("preview.files")}</div> : null}
       <div className="resource-actions">
         {activeFileActions}
         {activeTab?.kind === "file" && project && <SavePreviewFileButton tab={activeTab} projectId={project.id} />}
         {activePageActions}
         {activeImageActions}
-        {activeTab && !activeTab.previewUrl && !IS_WEB_MODE && <button type="button" onClick={() => void openActiveExternally()} title={t("preview.openExternally")} aria-label={t("preview.openExternally")}><ExternalLink size={15} /></button>}
+        {activeTab && activeTab.kind !== "terminal" && !activeTab.previewUrl && !IS_WEB_MODE && <button type="button" onClick={() => void openActiveExternally()} title={t("preview.openExternally")} aria-label={t("preview.openExternally")}><ExternalLink size={15} /></button>}
         {activeTab?.kind === "file" && activeTab.source !== "local" && !activeTab.previewUrl && !IS_WEB_MODE && <button type="button" onClick={() => project && void openResourceExternally(project.id, activeTab.path, true)} title={t("preview.revealExplorer")} aria-label={t("preview.revealExplorer")}><FolderOpen size={16} /></button>}
         {(activeTab || !explorerVisible) && <button type="button" onClick={toggleExplorerVisibility} title={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")} aria-label={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")}>{explorerVisible ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}</button>}
       </div>

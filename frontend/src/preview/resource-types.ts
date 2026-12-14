@@ -1,12 +1,15 @@
 export type ResourceSource = "project" | "local" | "attachment";
+export type TerminalCommandRequest = { id: string; command: string };
 
 export type ResourceTab = {
   id: string;
-  kind: "file" | "web";
+  kind: "file" | "web" | "terminal";
   path: string;
   name: string;
   url?: string;
   source?: ResourceSource;
+  terminalNumber?: number;
+  terminalCommandRequest?: TerminalCommandRequest;
   // Message attachments are preview-only blobs, never project files.
   previewUrl?: string;
 };

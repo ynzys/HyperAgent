@@ -26,7 +26,7 @@ import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { WorkspaceProjectList } from "./WorkspaceProjectList";
 import { shouldSuppressWorkspaceContextMenu } from "./workspace-context-menu";
 import { appReducer, createInitialState, previewWorkspaceKey, THEME_STORAGE_KEY, ACCENT_STORAGE_KEY, CHAT_DENSITY_STORAGE_KEY } from "./app-state";
-import { viteEnvName, IS_WEB_MODE, LAYOUT_STORAGE_KEY, LEGACY_LAYOUT_STORAGE_KEY, IMAGE_PREVIEW_MODE_STORAGE_KEY, readStorageItem } from "./product";
+import { viteEnvName, IS_WEB_MODE, IS_DESKTOP_MODE, LAYOUT_STORAGE_KEY, LEGACY_LAYOUT_STORAGE_KEY, IMAGE_PREVIEW_MODE_STORAGE_KEY, readStorageItem } from "./product";
 import { writeWebCapabilityDefaults } from "./web-defaults";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { LatestOrderWriteQueue } from "./order-write-queue";
@@ -473,6 +473,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const conversationOrderQueuesRef = useRef(new Map<string, LatestOrderWriteQueue<Conversation[]>>());
   const resolvedTheme = state.theme === "system" ? systemTheme : state.theme;
   const activePreviewWorkspaceKey = previewWorkspaceKey(state.project?.id, state.selectedConversationId);
+  const activePreviewWorkspaceKeyRef = useRef(activePreviewWorkspaceKey);
+  activePreviewWorkspaceKeyRef.current = activePreviewWorkspaceKey;
   const previewOpen = Boolean(activePreviewWorkspaceKey && state.previewOpenByWorkspace[activePreviewWorkspaceKey]);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const [attachmentChoices, setAttachmentChoices] = useState<{ conversationId: string; ids: string[] } | null>(null);
@@ -1457,6 +1459,31 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     selectedConversationActiveRunId,
     isCancellingSelectedRun,
     onRunFinished,
+    onToolCompleted: (conversationId, event) => {
+      const tool = event.payload.tool;
+      const uiAction = event.payload.ui_action;
+      const toolCallId = event.payload.tool_call_id;
+      if (
+        !IS_DESKTOP_MODE
+        || tool?.name !== "manage_terminal"
+        || tool.source !== "builtin"
+        || uiAction?.target !== "terminal"
+        || !["open", "close", "switch"].includes(uiAction.action)
+        || !toolCallId
+        || state.selectedConversationId !== conversationId
+        || state.conversation?.conversation.id !== conversationId
+        || !state.project
+        || !activePreviewWorkspaceKey
+      ) return;
+      dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: true });
+      setPreviewOpenRequest({
+        kind: "terminal",
+        action: uiAction.action,
+        ...(typeof uiAction.terminal_index === "number" ? { terminalIndex: uiAction.terminal_index } : {}),
+        requestId: `terminal:${toolCallId}`,
+        conversationId,
+      });
+    },
   });
 
   async function sendComposerMessage(
@@ -1597,6 +1624,28 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const refreshSelectedConversationRef = useRef(refreshSelectedConversation);
   refreshSelectedConversationRef.current = refreshSelectedConversation;
   useEffect(() => subscribeRuntimeEvents((event) => {
+    if (event.kind === "terminal.command") {
+      const workspaceKey = activePreviewWorkspaceKeyRef.current;
+      if (
+        IS_DESKTOP_MODE
+        && workspaceKey
+        && event.conversation_id === selectedConversationIdRef.current
+        && typeof event.tool_call_id === "string"
+        && typeof event.command === "string"
+        && event.command.trim()
+      ) {
+        dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey, value: true });
+        setPreviewOpenRequest({
+          kind: "terminal",
+          action: "run",
+          command: event.command,
+          ...(typeof event.terminal_index === "number" ? { terminalIndex: event.terminal_index } : {}),
+          requestId: `terminal-command:${event.tool_call_id}`,
+          conversationId: event.conversation_id,
+        });
+      }
+      return;
+    }
     const isWorkspaceEvent = event.kind === "workspace.project.created" || event.kind === "workspace.conversation.created";
     if (event.kind === "workspace.conversation.created" && event.conversation_id) {
       if (localDraftConversationIdsRef.current.has(event.conversation_id)) return;
@@ -1916,6 +1965,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     <PreviewRail
       project={state.project}
       workspaceKey={activePreviewWorkspaceKey}
+      layoutRevision={previewMaximized ? 1 : 0}
       open={previewOpen}
       occluded={previewOccluded}
       onClose={() => {

@@ -41,6 +41,7 @@ describe("PreviewRail Web mode", () => {
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
 
     expect(await screen.findByRole("button", { name: "Refresh files" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open terminal" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open project folder" })).not.toBeInTheDocument();
     expect(openProjectDirectory).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Refresh files" }));

@@ -86,7 +86,7 @@ function detail(runs: Run[]): Detail {
   };
 }
 
-function Harness({ hooksRef }: { hooksRef: { current: ReturnType<typeof useRunLifecycle> | null } }) {
+function Harness({ hooksRef, onToolCompleted }: { hooksRef: { current: ReturnType<typeof useRunLifecycle> | null }; onToolCompleted?: (conversationId: string, event: Extract<RunEvent, { kind: "tool.completed" }>) => void }) {
   const [state, dispatch] = useReducer(appReducer, {
     ...createInitialState(),
     selectedConversationId: conversationId,
@@ -105,6 +105,7 @@ function Harness({ hooksRef }: { hooksRef: { current: ReturnType<typeof useRunLi
     isArchivedConversation: false,
     selectedConversationActiveRunId: null,
     isCancellingSelectedRun: false,
+    onToolCompleted,
   });
   hooksRef.current = lifecycle;
 
@@ -168,6 +169,25 @@ describe("run recovery", () => {
       eventHandler!({ kind: "tool.completed", sequence: 3, payload: { tool_call_id: "c3", tool: { name: "publish_site" } } });
     });
     expect(screen.getByTestId("workspace-revision")).toHaveTextContent("2");
+  });
+
+  it("forwards completed tool events to the desktop UI bridge", async () => {
+    let eventHandler: ((event: RunEvent) => void) | null = null;
+    const onToolCompleted = vi.fn();
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      eventHandler = handler;
+      return { close: vi.fn() };
+    });
+    vi.spyOn(api, "conversation").mockResolvedValue(detail([runningRun]));
+
+    const hooksRef: { current: ReturnType<typeof useRunLifecycle> | null } = { current: null };
+    render(createElement(Harness, { hooksRef, onToolCompleted }));
+    await act(async () => { hooksRef.current!.ensureRunWatched(conversationId, [runningRun]); });
+    await act(async () => {
+      eventHandler!({ kind: "tool.completed", sequence: 1, payload: { tool_call_id: "call-terminal", tool: { name: "manage_terminal", source: "builtin" }, ui_action: { target: "terminal", action: "open" } } });
+    });
+
+    expect(onToolCompleted).toHaveBeenCalledWith(conversationId, expect.objectContaining({ kind: "tool.completed" }));
   });
 
   it("clears the active marker and notifies when the finish refresh fails", async () => {    let eventHandler: ((event: RunEvent) => void) | null = null;

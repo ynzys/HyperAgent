@@ -56,7 +56,7 @@ from .reasoning_tap import ReasoningTap
 from .skills import SkillSources, _tree_fingerprint
 from .mcp import McpManager
 from .mcp_adapter import McpRunToolSet
-from .tooling import ToolBundle
+from .tooling import BUILTIN_TOOL_SOURCE, ToolBundle
 from .project_scripts import build_project_script_tool
 from .attachments.models import StoredAttachment
 from .attachments.vision import (
@@ -692,6 +692,9 @@ class ToolRunEventCallback(BaseCallbackHandler):
             else call_id
         )
         input_summary = _tool_input_summary(tool_name, inputs, input_str)
+        if tool_name == "manage_terminal" and isinstance(inputs, dict) and inputs.get("action") == "run":
+            terminal_index = inputs.get("terminal_index")
+            input_summary = "action=run" + (f" terminal_index={terminal_index}" if isinstance(terminal_index, int) and not isinstance(terminal_index, bool) else "") + " command=[sent to terminal]"
         detail = file_tool_detail(tool_name, inputs)
         parent_tool_call_id = self._parent_tool_call_id(parent_run_id, child_call_id=call_id)
         call = {
@@ -768,6 +771,18 @@ class ToolRunEventCallback(BaseCallbackHandler):
                 ),
             )
             return
+        ui_action = None
+        inputs = call.get("inputs")
+        if tool_name == "manage_terminal" and call.get("source") == BUILTIN_TOOL_SOURCE and isinstance(inputs, dict):
+            action = inputs.get("action")
+            terminal_index = inputs.get("terminal_index")
+            if action in {"open", "close", "switch", "run"}:
+                ui_action = {"target": "terminal", "action": action}
+                if isinstance(terminal_index, int) and not isinstance(terminal_index, bool) and terminal_index > 0:
+                    ui_action["terminal_index"] = terminal_index
+                command = inputs.get("command")
+                if action == "run" and isinstance(command, str) and command.strip():
+                    ui_action["command"] = command
         self._event(
             "tool.completed",
             tool_event_payload(
@@ -778,6 +793,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
                 index=call.get("index") if isinstance(call.get("index"), int) else None,
                 input_summary=call.get("input_summary") if isinstance(call.get("input_summary"), str) else None,
                 detail=detail,
+                ui_action=ui_action,
                 output_summary=_short_tool_summary(output),
                 duration_ms=duration_ms,
                 source=call.get("source") if isinstance(call.get("source"), str) else DEFAULT_TOOL_SOURCE,
@@ -2100,6 +2116,25 @@ def _external_tool_interrupts(policy: PermissionPolicy, tools: ToolBundle) -> di
     return {name: True for name in tools.approval_tool_names}
 
 
+def _terminal_command_interrupts(policy: PermissionPolicy, tools: ToolBundle) -> dict[str, Any]:
+    """Require command approval without interrupting terminal navigation actions."""
+
+    if policy.execute is not PermissionDecision.INTERRUPT or "manage_terminal" not in tools.tool_sources:
+        return {}
+
+    def should_interrupt(request: Any) -> bool:
+        tool_call = getattr(request, "tool_call", None)
+        args = tool_call.get("args") if isinstance(tool_call, dict) else None
+        return isinstance(args, dict) and args.get("action") == "run"
+
+    return {
+        "manage_terminal": {
+            "allowed_decisions": ["approve"],
+            "when": should_interrupt,
+        }
+    }
+
+
 def _effective_tool_approval_names(
     policy: PermissionPolicy,
     tools: ToolBundle,
@@ -2110,10 +2145,13 @@ def _effective_tool_approval_names(
     """Return tools that will actually interrupt for approval in this Run."""
     if full_access_resume:
         return frozenset()
-    return frozenset({
+    approval_names = {
         *native_approval_names,
         *_external_tool_interrupts(policy, tools),
-    })
+    }
+    if policy.execute is PermissionDecision.INTERRUPT and "manage_terminal" in tools.tool_sources:
+        approval_names.add("manage_terminal")
+    return frozenset(approval_names)
 
 
 def _mcp_tool_interrupts(policy: PermissionPolicy, tools: list[Any]) -> dict[str, bool]:
@@ -5381,6 +5419,7 @@ class DeepAgentsAdapter:
                                 interrupts = _native_interrupts(policy, local_shell=local_shell) if policy is not None and not base_chat else {}
                                 if policy is not None and not base_chat:
                                     interrupts.update(_external_tool_interrupts(policy, tool_bundle))
+                                    interrupts.update(_terminal_command_interrupts(policy, tool_bundle))
                                 if full_access_resume:
                                     interrupts = _non_interrupting_configs({
                                         "ls", "read_file", "glob", "grep",

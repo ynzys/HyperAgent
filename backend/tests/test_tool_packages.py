@@ -138,6 +138,7 @@ def test_bundled_cli_entrypoint_runs_with_generic_arguments(tmp_path: Path) -> N
     result = json.loads(bundle.tools[0].invoke({"args": ["render", "final cut"]}))
 
     assert bundle.tools[0].name == "tool__agent_video_agent_video_cli__run_cli"
+    assert bundle.bindings[0].capability_ref == "agent-tool:video-agent:video-cli"
     assert json.loads(result["stdout"]) == ["render", "final cut"]
     assert result["exit_code"] == 0
     bundle.close()
@@ -197,6 +198,7 @@ def test_bundled_tool_uses_project_cwd_and_resolves_agent_root_from_cli_file(tmp
         "id": "echo-tools",
         "scope": "agent",
         "tool_prefix": "agent_video_echo_tools",
+        "capability_ref": "agent-tool:video-agent:echo-tools",
         "tools": package_data["tools"],
     }]
 
@@ -209,6 +211,7 @@ def test_bundled_tool_uses_project_cwd_and_resolves_agent_root_from_cli_file(tmp
     assert (Path(result["result"]["agent_root"]) / "frozen-marker.txt").read_text(encoding="utf-8") == "frozen"
     assert result["result"]["agent_env"] is None
     assert result["result"]["project_env"] is None
+    assert bundle.bindings[0].capability_ref == "agent-tool:video-agent:echo-tools"
     bundle.close()
 
 

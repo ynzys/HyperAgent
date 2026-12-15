@@ -741,6 +741,12 @@ class ToolManager:
                 raise ValueError("Installed Tool definitions are unavailable")
             scope = str(resource.get("scope", "project"))
             package_id = str(resource.get("id", ""))
+            declared_capability_ref = resource.get("capability_ref")
+            capability_ref = (
+                declared_capability_ref.strip()
+                if isinstance(declared_capability_ref, str) and declared_capability_ref.strip()
+                else f"{capability_prefix}:{scope}:{package_id}"
+            )
             tool_prefix = str(resource.get("tool_prefix") or f"{scope}_{package_id}").replace("-", "_")
             for definition in definitions:
                 name = str(definition["name"])
@@ -877,7 +883,7 @@ class ToolManager:
                     tool=tool,
                     source="local_tool",
                     requires_approval=True,
-                    capability_ref=f"{capability_prefix}:{scope}:{package_id}",
+                    capability_ref=capability_ref,
                 ))
         return ToolBundle(bindings=tuple(bindings))
 
@@ -978,7 +984,11 @@ class ToolManager:
             tool=tool,
             source="local_tool",
             requires_approval=True,
-            capability_ref=f"{capability_prefix}:{scope}:{package_id}",
+            capability_ref=(
+                resource["capability_ref"].strip()
+                if isinstance(resource.get("capability_ref"), str) and resource["capability_ref"].strip()
+                else f"{capability_prefix}:{scope}:{package_id}"
+            ),
         )
 
 

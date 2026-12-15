@@ -9,6 +9,7 @@ The current application is a local personal workflow, not a hosted multi-user se
 - Projects are registered from existing local directories. The project list supports active, archived, and removed states; removal hides the project without deleting its data, while deletion clears HyperAgent data and LangGraph checkpoints but never deletes the source directory.
 - Conversations belong to one Project. Their active and archived lists can be reordered independently, and each Conversation has an internal LangGraph thread binding that is never returned to the UI API.
 - The desktop workbench combines project and chat navigation on the left, the transcript and composer in the center, and an optional file preview panel on the right.
+- The desktop preview panel also hosts interactive local terminal tabs. Use the terminal button or ask in chat to open, switch, close, or run a command in a terminal. Web mode does not provide this feature. See the [desktop preview terminal guide](docs/HyperAgent-桌面预览终端设计与使用.md) for permissions, numbering, and current result-reporting limits.
 - Model profiles are OpenAI-compatible local connections. A Profile owns its cached model catalog; each `(profile, model)` capability can optionally record a context window.
 - Context usage shown in the composer is a conservative local estimate. Its context window is model-specific; the automatic-compaction threshold is a global setting, defaulting to 85%, and is snapshotted when a Run is queued.
 - Appearance is a local WebView preference (`dark`, `light`, or `system`), stored in browser/WebView local storage rather than SQLite.
@@ -123,6 +124,7 @@ npm run build
 - [Capability extension development guide](docs/HyperAgent-能力扩展研发指南.md)
 - [Current implementation and persistence boundary](docs/HydroAgent-当前实现与持久化边界.md)
 - [Current Runtime API list](docs/HydroAgent-当前Runtime-API清单.md)
+- [Desktop preview terminal design and usage](docs/HyperAgent-桌面预览终端设计与使用.md)
 - [后续开发计划与选项](docs/HydroAgent-后续开发计划与选项.md)
 - [Runtime Package 与实验性 Web App 实施计划](docs/HydroAgent-SDK边界与实验WebApp实施计划.md)
 - [Web Linux 部署与兼容性](docs/HydroAgent-Web-Linux部署与兼容性.md)

@@ -3,7 +3,7 @@
 > 状态：持续维护的知识文档。
 > 用途：记录设计与实现过程中的常见疑问；本文优先解释边界和机制，不替代代码、测试或正式设计稿。
 > 当前系统的存储、合同与交付状态以 [当前实现与持久化边界](HydroAgent-当前实现与持久化边界.md) 为准。
-> 当前版本：`0.2.48`。Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环、UI 统一基线、自动升级第一阶段、M5a Agent Profile/Subagent、飞书 IM 可靠性 S6-1–S6-3，以及附件文本/PDF/Office/音频/视频基础链路均已完成；图片 OCR、S6-4 飞书办公 capability、严格媒体验证、钉钉/企业微信、MCP OAuth、可回放深度审计、版本化 Skill 运行时和 M5b 自定义 Tool 仍属后续选项。
+> 已发布版本基线：Windows 桌面版 `0.2.119`，各平台最新发布版本请以 [版本规则与发布记录](VERSIONING.md) 为准。下文的“当前实现”以仓库代码为准，`0.2.119` 之后提交中的功能不代表已包含在该正式版本中。
 
 ## 1. 先建立一个正确的心智模型
 
@@ -186,6 +186,13 @@ Conversation 仍使用各自独立的 `thread_id` 和 checkpoint，不会自动�
 | 统一 UI 与本地化 | 已完成（`1ba6c0db`）；字号、控件、圆角、开关、表单宽度和交互反馈已收敛到共享基线，工作区 Local 文案已 i18n 化 |
 | OS 级命令沙箱 | 待建设 |
 | 自动升级第一阶段 | 已完成：支持 Tauri updater 签名的 manifest、更新检查、后台下载、进度恢复、持久化待安装状态、版本匹配校验、重启安装和退出自动安装 |
+| 桌面系统托盘与关闭行为 | 已实现：可询问、最小化到托盘或退出；可从设置或托盘菜单调整 |
+| 桌面单实例 | 已实现：每个桌面发布通道单实例运行，重复启动聚焦已有窗口；开发和安装通道相互隔离 |
+| Run 完成语音提醒 | 已实现：桌面后台任务完成时可播报结果，可在设置中关闭并编辑中英文提醒文本 |
+| 图片预览方式 | 已实现：可在弹窗和右侧预览栏之间选择，复用图片缩放与拖拽查看能力 |
+| 结构化本地 Tool 包与 CLI 注册 | 已实现于桌面 Runtime：支持全局和项目作用域、目录/ZIP/Git 工具包安装及普通 CLI 注册；Web Runtime 不执行本机 CLI |
+| Agent 自带 Tool 与任务清单 | 已实现：Agent 可随包携带 Tool，并可使用 `write_todos` 维护当前 Run 的任务清单 |
+| 桌面预览终端 | 已实现：桌面 PTY 支持交互操作，Agent 可管理终端并执行命令；完成后回传捕获输出及退出码。详见[终端设计与使用](HyperAgent-桌面预览终端设计与使用.md) |
 
 ## 11. 自动升级下载包与安装器命名是否必须一致？
 
@@ -193,6 +200,10 @@ Conversation 仍使用各自独立的 `thread_id` 和 checkpoint，不会自动�
 
 ## 12. 相关文档
 
+- [桌面增强功能设计与使用](HyperAgent-桌面端增强功能设计与使用.md)
+- [本地工具包使用指南](HyperAgent-本地工具包使用指南.md)
+- [CLI Tool 包设计](HydroAgent-结构化本地工具设计.md)
+- [桌面预览终端设计与使用](HyperAgent-桌面预览终端设计与使用.md)
 - [最小核心模型与首个 App Demo 设计](HydroAgent-最小核心模型与首个App-Demo设计.md)
 - [Deep Agents 技术与能力图](DeepAgents-技术与能力图.md)
 - [HyperAgent Foundation 与 HyperDesktop 协同设计](HydroAgent-Foundation与HyperDesktop协同设计.md)

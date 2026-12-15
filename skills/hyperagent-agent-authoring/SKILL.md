@@ -91,7 +91,7 @@ native:
     - edit_file
 ```
 
-可选 native 工具只有：`ls`、`read_file`、`glob`、`grep`、`write_file`、`edit_file`、`delete`、`execute`、`task`。历史 manifest 中的 `delete_file` 会兼容映射为 `delete`。一般不要给专家 `task`；当前运行时也会阻止专家再委派。
+可选 native 工具只有：`ls`、`read_file`、`glob`、`grep`、`write_file`、`edit_file`、`delete`、`execute`、`task`、`write_todos`。`write_todos` 用于维护当前 Run 的任务清单。历史 manifest 中的 `delete_file` 会兼容映射为 `delete`。一般不要给专家 `task`；当前运行时也会阻止专家再委派。
 
 ## 安装 Agent
 

@@ -51,7 +51,7 @@ capabilities:
 
 native 只能从下面选择：
 
-`ls` `read_file` `glob` `grep` `write_file` `edit_file` `delete` `execute` `task`
+`ls` `read_file` `glob` `grep` `write_file` `edit_file` `delete` `execute` `task` `write_todos`
 
 ## skills、scripts 与 tools
 

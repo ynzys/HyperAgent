@@ -49,6 +49,7 @@ _AGENT_VERSION = re.compile(
 )
 _MCP_SERVER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _MAX_AGENT_TURNS = 100
+_AGENT_GENERATED_DEPENDENCY_PATHS = frozenset({"runtime/node_modules"})
 _NATIVE_AGENT_TOOLS = frozenset(
     {
         "ls",
@@ -366,7 +367,12 @@ class AgentManager:
         root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=f"{PRODUCT_NAME.lower()}-agent-install-", dir=root.parent) as temporary:
             staged = Path(temporary) / profile.name
-            _copy_skill_tree(source, staged)
+            _copy_skill_tree(
+                source,
+                staged,
+                max_files=None,
+                ignored_paths=_AGENT_GENERATED_DEPENDENCY_PATHS,
+            )
             self._parse_directory(staged, scope)
             backup = root / f".{profile.name}.backup"
             if backup.exists():
@@ -503,7 +509,12 @@ class AgentManager:
         max_turns = metadata.get("max_turns")
         if max_turns is not None and (isinstance(max_turns, bool) or not isinstance(max_turns, int) or not 1 <= max_turns <= _MAX_AGENT_TURNS):
             raise ValueError(f"AGENT.md frontmatter max_turns must be an integer from 1 to {_MAX_AGENT_TURNS}")
-        content_hash, resource_count = _tree_fingerprint(directory, content_override=content_override)
+        content_hash, resource_count = _tree_fingerprint(
+            directory,
+            content_override=content_override,
+            max_files=None,
+            ignored_paths=_AGENT_GENERATED_DEPENDENCY_PATHS,
+        )
         capability_hash = hashlib.sha256(
             json.dumps(
                 {

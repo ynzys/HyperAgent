@@ -37,7 +37,6 @@ SkillStatus = Literal["ready", "invalid"]
 _SKILL_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _SKILL_FRONTMATTER_FIELDS = frozenset({"name", "description", "license", "compatibility", "metadata", "allowed-tools"})
 _MAX_SKILL_FILE_BYTES = 256 * 1024
-_MAX_SKILL_TREE_BYTES = 20 * 1024 * 1024
 _MAX_SKILL_TREE_FILES = 1_000
 _IGNORED_SKILL_ENTRY_NAMES = frozenset({".git"})
 _UNSAFE_LINK_ERROR = "Skill directories cannot contain symbolic links or Windows reparse points"
@@ -638,33 +637,38 @@ _UniqueKeySafeLoader.add_constructor(
 )
 
 
-def _tree_fingerprint(directory: Path, *, content_override: str | None = None) -> tuple[str, int]:
+def _tree_fingerprint(
+    directory: Path,
+    *,
+    content_override: str | None = None,
+    max_files: int | None = _MAX_SKILL_TREE_FILES,
+    ignored_paths: frozenset[str] = frozenset(),
+) -> tuple[str, int]:
     digest = hashlib.sha256()
     resource_count = 0
     file_count = 0
-    total_size = 0
-    for path in _safe_tree_files(directory):
+    for path in _safe_tree_files(directory, ignored_paths=ignored_paths):
         relative = path.relative_to(directory).as_posix()
         file_count += 1
-        if file_count > _MAX_SKILL_TREE_FILES:
+        if max_files is not None and file_count > max_files:
             raise ValueError("Skill directory contains too many files")
         if relative != "SKILL.md":
             resource_count += 1
         if relative == "SKILL.md" and content_override is not None:
             data = content_override.encode("utf-8")
-        else:
-            data = path.read_bytes()
-        total_size += len(data)
-        if total_size > _MAX_SKILL_TREE_BYTES:
-            raise ValueError("Skill directory is too large")
         digest.update(relative.encode("utf-8"))
         digest.update(b"\0")
-        digest.update(data)
+        if relative == "SKILL.md" and content_override is not None:
+            digest.update(data)
+        else:
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
         digest.update(b"\0")
     return digest.hexdigest(), resource_count
 
 
-def _safe_tree_files(directory: Path) -> list[Path]:
+def _safe_tree_files(directory: Path, *, ignored_paths: frozenset[str] = frozenset()) -> list[Path]:
     files: list[Path] = []
     stack = [directory]
     while stack:
@@ -677,6 +681,9 @@ def _safe_tree_files(directory: Path) -> list[Path]:
         for entry in entries:
             child = Path(entry.path)
             if child.name in _IGNORED_SKILL_ENTRY_NAMES:
+                continue
+            relative = child.relative_to(directory).as_posix()
+            if relative in ignored_paths:
                 continue
             _assert_path_is_safe(child)
             if entry.is_dir(follow_symlinks=False):
@@ -739,9 +746,15 @@ def _assert_skill_root_is_safe(root: Path, allowed_container: Path) -> None:
         raise ValueError("Skill root must stay within its owning directory") from exc
 
 
-def _copy_skill_tree(source: Path, destination: Path) -> None:
+def _copy_skill_tree(
+    source: Path,
+    destination: Path,
+    *,
+    max_files: int | None = _MAX_SKILL_TREE_FILES,
+    ignored_paths: frozenset[str] = frozenset(),
+) -> None:
     _assert_tree_is_safe(source)
-    _tree_fingerprint(source)
+    _tree_fingerprint(source, max_files=max_files, ignored_paths=ignored_paths)
     shutil.copytree(
         source,
         destination,

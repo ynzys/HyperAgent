@@ -229,6 +229,24 @@ def test_manifest_rejects_missing_bundled_script_directories(tmp_path: Path):
         manager.install_local("global", str(source))
 
 
+def test_agent_directory_can_exceed_skill_package_limits(tmp_path: Path, monkeypatch):
+    import app.skills as skills
+
+    manager = AgentManager(tmp_path / "data", tmp_path / "distribution")
+    source = write_agent(tmp_path / "source", "large-agent")
+    runtime = source / "runtime" / "node_modules"
+    runtime.mkdir(parents=True)
+    (runtime / "dependency.bin").write_bytes(b"dependency payload")
+    (runtime / "metadata.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(skills, "_MAX_SKILL_TREE_FILES", 1)
+
+    installed = manager.install_local("global", str(source))
+
+    assert installed.status == "ready"
+    assert manager.resolve("large-agent").resource_count >= 1
+    assert (manager.global_root / "large-agent" / "runtime" / "node_modules" / "dependency.bin").is_file()
+
+
 def test_manifest_rejects_empty_bundled_script_directories(tmp_path: Path):
     manager = AgentManager(tmp_path / "data", tmp_path / "distribution")
     source = write_agent(tmp_path / "source", "invalid-agent")

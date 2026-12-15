@@ -1,4 +1,4 @@
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const terminalMocks = vi.hoisted(() => ({
@@ -80,22 +80,36 @@ describe("TerminalTab", () => {
   });
 
   it("writes a requested command into the PTY after the session starts", async () => {
-    const onCommandSubmitted = vi.fn();
+    const onCommandCompleted = vi.fn();
+    let outputListener: ((event: { payload: { session_id: string; data: number[] } }) => void) | undefined;
+    terminalMocks.listen.mockImplementation(async (_event, listener) => {
+      outputListener = listener as typeof outputListener;
+      return () => undefined;
+    });
     render(
       <div className="shell">
         <TerminalTab
           sessionId="terminal-2"
           directory="C:/project"
           commandRequest={{ id: "run-1", command: "Get-ChildItem" }}
-          onCommandSubmitted={onCommandSubmitted}
+          onCommandCompleted={onCommandCompleted}
         />
       </div>,
     );
 
     await waitFor(() => expect(terminalMocks.invoke).toHaveBeenCalledWith("terminal_write", {
       sessionId: "terminal-2",
-      data: "Get-ChildItem\r",
+      data: expect.stringContaining("Get-ChildItem\rprintf"),
     }));
-    expect(onCommandSubmitted).toHaveBeenCalledWith("run-1");
+    expect(onCommandCompleted).not.toHaveBeenCalled();
+    await act(async () => {
+      outputListener?.({
+        payload: {
+          session_id: "terminal-2",
+          data: Array.from(new TextEncoder().encode("hello\r\n__HYPERAGENT_DONE_run1__=0\r\n")),
+        },
+      });
+    });
+    expect(onCommandCompleted).toHaveBeenCalledWith("run-1", "hello\r\n", 0, false);
   });
 });

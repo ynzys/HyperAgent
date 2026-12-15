@@ -8,6 +8,7 @@ import "./TerminalTab.css";
 
 type TerminalOutput = { session_id: string; data: number[] };
 type TerminalCommandRequest = { id: string; command: string };
+const MAX_COMMAND_OUTPUT_LENGTH = 32_000;
 
 function initialTerminalColumns(host: HTMLElement, fontFamily: string, fontSize: number) {
   const shell = host.closest<HTMLElement>(".shell");
@@ -29,25 +30,25 @@ export function TerminalTab({
   directory,
   layoutRevision = 0,
   commandRequest,
-  onCommandSubmitted,
+  onCommandCompleted,
   onCommandFailed,
 }: {
   sessionId: string;
   directory: string;
   layoutRevision?: number;
   commandRequest?: TerminalCommandRequest;
-  onCommandSubmitted?: (requestId: string) => void;
+  onCommandCompleted?: (requestId: string, output: string, exitCode: number | null, truncated: boolean) => void;
   onCommandFailed?: (requestId: string, error: string) => void;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const fitTerminalRef = useRef<(() => void) | null>(null);
   const commandRequestRef = useRef(commandRequest);
   const sendTerminalCommandRef = useRef<((request: TerminalCommandRequest) => void) | null>(null);
-  const onCommandSubmittedRef = useRef(onCommandSubmitted);
+  const onCommandCompletedRef = useRef(onCommandCompleted);
   const onCommandFailedRef = useRef(onCommandFailed);
   const layoutRevisionRef = useRef(layoutRevision);
   commandRequestRef.current = commandRequest;
-  onCommandSubmittedRef.current = onCommandSubmitted;
+  onCommandCompletedRef.current = onCommandCompleted;
   onCommandFailedRef.current = onCommandFailed;
   layoutRevisionRef.current = layoutRevision;
 
@@ -100,6 +101,12 @@ export function TerminalTab({
     let layoutFrame = 0;
     let resizeRequest: Promise<unknown> = Promise.resolve();
     const outputDecoder = new TextDecoder();
+    let commandOutput = "";
+    let commandOutputTruncated = false;
+    let markerTail = "";
+    let activeCommandId: string | null = null;
+    let activeMarker = "";
+    let completionPattern: RegExp | null = null;
     const resizePty = (cols: number, rows: number) => {
       if (!sessionStarted || disposed) return;
       resizeRequest = resizeRequest
@@ -111,8 +118,18 @@ export function TerminalTab({
     const sendTerminalCommand = (request: TerminalCommandRequest) => {
       if (!sessionStarted || disposed || sentCommandIds.has(request.id)) return;
       sentCommandIds.add(request.id);
-      void invoke("terminal_write", { sessionId, data: `${request.command}\r` })
-        .then(() => onCommandSubmittedRef.current?.(request.id))
+      activeCommandId = request.id;
+      const marker = `__HYPERAGENT_DONE_${request.id.replace(/[^a-zA-Z0-9]/g, "")}__=`;
+      const isWindowsShell = navigator.userAgent.includes("Windows");
+      const wrappedCommand = isWindowsShell
+        ? `$global:LASTEXITCODE = $null\r${request.command}\r$haExit = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($?) { 0 } else { 1 }; [Console]::WriteLine('${marker}' + $haExit)`
+        : `${request.command}\rprintf '\\n${marker}%s\\n' "$?"\r`;
+      commandOutput = "";
+      commandOutputTruncated = false;
+      markerTail = "";
+      activeMarker = marker;
+      completionPattern = new RegExp(`${marker}(-?\\d+)\\r?\\n`);
+      void invoke("terminal_write", { sessionId, data: wrappedCommand })
         .catch((error) => {
           sentCommandIds.delete(request.id);
           const message = String(error);
@@ -157,7 +174,49 @@ export function TerminalTab({
     void (async () => {
       try {
         unlisten = await listen<TerminalOutput>("terminal-output", (event) => {
-          if (event.payload.session_id === sessionId) terminal.write(outputDecoder.decode(new Uint8Array(event.payload.data), { stream: true }));
+          if (event.payload.session_id !== sessionId) return;
+          const chunk = outputDecoder.decode(new Uint8Array(event.payload.data), { stream: true });
+          if (!activeCommandId) {
+            terminal.write(chunk);
+            return;
+          }
+          const combined = markerTail + chunk;
+          const completion = completionPattern?.exec(combined);
+          if (completion) {
+            const commandText = combined.slice(0, completion.index);
+            const remainingText = combined.slice(completion.index + completion[0].length);
+            terminal.write(commandText + remainingText);
+            const available = MAX_COMMAND_OUTPUT_LENGTH - commandOutput.length;
+            if (commandText.length > available) {
+              commandOutput = commandText.slice(-MAX_COMMAND_OUTPUT_LENGTH);
+              commandOutputTruncated = true;
+            } else {
+              commandOutput += commandText;
+            }
+            onCommandCompletedRef.current?.(
+              activeCommandId,
+              commandOutput,
+              Number(completion[1]),
+              commandOutputTruncated,
+            );
+            activeCommandId = null;
+            activeMarker = "";
+            completionPattern = null;
+            markerTail = "";
+            return;
+          }
+          const retainLength = activeMarker.length + 16;
+          const safeLength = Math.max(0, combined.length - retainLength);
+          const visibleText = combined.slice(0, safeLength);
+          markerTail = combined.slice(safeLength);
+          terminal.write(visibleText);
+          const available = MAX_COMMAND_OUTPUT_LENGTH - commandOutput.length;
+          if (visibleText.length > available) {
+            commandOutput = visibleText.slice(-MAX_COMMAND_OUTPUT_LENGTH);
+            commandOutputTruncated = true;
+          } else {
+            commandOutput += visibleText;
+          }
         });
         if (disposed) {
           unlisten();

@@ -896,8 +896,17 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
     updateCurrentWorkspace((current) => ({ ...current, activeId: target.id, editing: false }));
   }
 
-  function settleTerminalCommand(requestId: string, succeeded: boolean, error?: string, afterAcknowledgement?: () => void) {
-    void api.acknowledgeTerminalCommand(requestId, succeeded, error)
+  function settleTerminalCommand(
+    requestId: string,
+    succeeded: boolean,
+    error?: string,
+    afterAcknowledgement?: () => void,
+    result?: { output: string; exitCode: number | null; truncated: boolean },
+  ) {
+    const acknowledgement = result
+      ? api.acknowledgeTerminalCommand(requestId, succeeded, error, result)
+      : api.acknowledgeTerminalCommand(requestId, succeeded, error);
+    void acknowledgement
       .catch((acknowledgementError: unknown) => {
         onNotice((acknowledgementError as Error).message);
       })
@@ -1223,11 +1232,12 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
           directory={tab.path}
           layoutRevision={layoutRevision}
           commandRequest={tab.terminalCommandRequest}
-          onCommandSubmitted={(requestId) => settleTerminalCommand(
+          onCommandCompleted={(requestId, output, exitCode, truncated) => settleTerminalCommand(
             requestId,
             true,
             undefined,
             () => clearTerminalCommandRequest(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, requestId),
+            { output, exitCode, truncated },
           )}
           onCommandFailed={(requestId, error) => settleTerminalCommand(
             requestId,

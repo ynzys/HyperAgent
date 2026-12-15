@@ -262,8 +262,13 @@ async def test_terminal_command_tool_waits_for_desktop_acknowledgement(tmp_path)
     assert event["run_id"] == "run-1"
     assert event["command"] == "echo hello"
     assert event["terminal_index"] == 2
-    assert service.acknowledge_terminal_command(event["tool_call_id"], succeeded=True)
-    assert await pending == "Terminal confirmed that the command was written to the PTY."
+    assert service.acknowledge_terminal_command(
+        event["tool_call_id"],
+        succeeded=True,
+        output="hello\n",
+        exit_code=0,
+    )
+    assert await pending == "Exit code: 0\nOutput:\nhello\n"
 
     failed = asyncio.create_task(asyncio.to_thread(
         service.request_terminal_command,

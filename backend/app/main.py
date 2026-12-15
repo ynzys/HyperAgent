@@ -1824,6 +1824,9 @@ class TerminalCommandAcknowledgementRequest(BaseModel):
     tool_call_id: str = Field(min_length=1, max_length=128)
     succeeded: bool
     error: str | None = Field(default=None, max_length=500)
+    output: str = Field(default="", max_length=32_000)
+    exit_code: int | None = None
+    truncated: bool = False
 
 
 @app.post("/terminal/command-ack")
@@ -1832,6 +1835,9 @@ def acknowledge_terminal_command(body: TerminalCommandAcknowledgementRequest):
         body.tool_call_id,
         succeeded=body.succeeded,
         error=body.error,
+        output=body.output,
+        exit_code=body.exit_code,
+        truncated=body.truncated,
     )
     if not accepted:
         raise HTTPException(409, api_error("terminal_command_expired", "No pending terminal command matches this acknowledgement"))

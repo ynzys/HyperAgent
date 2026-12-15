@@ -1031,7 +1031,7 @@ class RuntimeService:
         conversation_id: str,
         run_id: str,
         cancel_event: threading.Event | None = None,
-        timeout_seconds: float = 30,
+        timeout_seconds: float = 120,
     ) -> str:
         command_id = uuid.uuid4().hex
         waiter = threading.Event()
@@ -1062,12 +1062,25 @@ class RuntimeService:
                     raise TimeoutError("The desktop did not confirm that the terminal command was written")
             if not result.get("succeeded"):
                 raise RuntimeError(str(result.get("error") or "The terminal command could not be written"))
-            return "Terminal confirmed that the command was written to the PTY."
+            output = str(result.get("output") or "")
+            exit_code = result.get("exit_code")
+            if result.get("truncated"):
+                output = "[Earlier output truncated]\n" + output
+            return f"Exit code: {exit_code if exit_code is not None else 'unknown'}\nOutput:\n{output or '(no output)'}"
         finally:
             with self._terminal_command_lock:
                 self._terminal_command_waiters.pop(command_id, None)
 
-    def acknowledge_terminal_command(self, command_id: str, *, succeeded: bool, error: str | None = None) -> bool:
+    def acknowledge_terminal_command(
+        self,
+        command_id: str,
+        *,
+        succeeded: bool,
+        error: str | None = None,
+        output: str = "",
+        exit_code: int | None = None,
+        truncated: bool = False,
+    ) -> bool:
         with self._terminal_command_lock:
             pending = self._terminal_command_waiters.get(command_id)
             if pending is None:
@@ -1076,6 +1089,9 @@ class RuntimeService:
             if waiter.is_set():
                 return False
             result["succeeded"] = succeeded
+            result["output"] = output[:32_000]
+            result["exit_code"] = exit_code
+            result["truncated"] = truncated or len(output) > 32_000
             if error:
                 result["error"] = error[:500]
             waiter.set()
@@ -1906,18 +1922,19 @@ class RuntimeService:
                         ref for ref in agent_snapshot.get("resolved_builtin_refs", [])
                         if isinstance(ref, str)
                     )
+                inherits_parent = (
+                    not isinstance(agent_profile_snapshot, dict)
+                    or "inherits_parent_capabilities" not in agent_profile_snapshot
+                    or bool(agent_profile_snapshot.get("inherits_parent_capabilities"))
+                )
                 if agent_mode == "direct":
-                    inherits_parent = (
-                        not isinstance(agent_profile_snapshot, dict)
-                        or "inherits_parent_capabilities" not in agent_profile_snapshot
-                        or bool(agent_profile_snapshot.get("inherits_parent_capabilities"))
-                    )
                     builtin_capability_refs = tuple(
                         dict.fromkeys((*builtin_capability_refs, *agent_builtin_capability_refs))
                         if inherits_parent
                         else agent_builtin_capability_refs
                     )
-                if self.billing_store is None:
+                isolated_direct_agent = agent_mode == "direct" and not inherits_parent
+                if self.billing_store is None and not isolated_direct_agent:
                     builtin_capability_refs = tuple(dict.fromkeys(
                         (*builtin_capability_refs, DESKTOP_UI_CAPABILITY),
                     ))
@@ -1987,11 +2004,6 @@ class RuntimeService:
                         }
                     agent_skill_sources = self._agent_skill_sources_for_run(agent_snapshot, project)
                 if agent_mode == "direct":
-                    inherits_parent = (
-                        not isinstance(agent_profile_snapshot, dict)
-                        or "inherits_parent_capabilities" not in agent_profile_snapshot
-                        or bool(agent_profile_snapshot.get("inherits_parent_capabilities"))
-                    )
                     mcp_capability_refs = tuple(
                         dict.fromkeys((*mcp_capability_refs, *agent_mcp_capability_refs))
                         if inherits_parent

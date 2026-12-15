@@ -14,6 +14,7 @@ from app.mcp import McpManager, McpServerRequest
 from app.mcp_adapter import McpRunToolSet
 from app.models import RuntimeEvent
 from app.runtime import _agent_script_root, _filter_mcp_tools_for_agent
+from app.desktop_ui import DESKTOP_UI_CAPABILITY
 from app.service import RuntimeService
 from app.skills import SkillManager
 from app.store import Store
@@ -574,7 +575,11 @@ def test_v2_mcp_tool_filter_does_not_expose_other_server_tools():
     ]
 
 
-def test_v2_direct_agent_inherits_explicit_parent_builtin_capabilities(tmp_path: Path):
+@pytest.mark.parametrize("inherits_parent_capabilities", [True, False])
+def test_v2_direct_agent_respects_parent_builtin_capability_inheritance(
+    tmp_path: Path,
+    inherits_parent_capabilities: bool,
+):
     distribution_root = tmp_path / "distribution"
     manager = AgentManager(tmp_path / "state", distribution_root)
     manager.save_agent(
@@ -604,6 +609,12 @@ Research carefully.
         ("agent:portable-research", WEB_ACCESS_CAPABILITY),
         (),
     )
+    agent_snapshot = run.capability_snapshot["agent"]
+    profile_snapshots = agent_snapshot.get("profiles") or [agent_snapshot["profile"]]
+    profile_snapshots[0]["inherits_parent_capabilities"] = inherits_parent_capabilities
+    if not inherits_parent_capabilities:
+        agent_snapshot["resolved_builtin_refs"] = []
+    run = store.update_run_capability_snapshot(run.id, run.capability_snapshot)
 
     class CapturingAdapter:
         def __init__(self):
@@ -631,7 +642,8 @@ Research carefully.
         )
     )
 
-    assert adapter.request.builtin_capability_refs == (WEB_ACCESS_CAPABILITY,)
+    expected_capabilities = (WEB_ACCESS_CAPABILITY, DESKTOP_UI_CAPABILITY) if inherits_parent_capabilities else ()
+    assert adapter.request.builtin_capability_refs == expected_capabilities
 
 
 def test_industry_intelligence_experiment_resolves_required_skill_mcp_and_script(tmp_path: Path):

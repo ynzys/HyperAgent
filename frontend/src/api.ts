@@ -2097,12 +2097,22 @@ export const api = {
   openLocalPathExternally: (path: string) => IS_WEB_MODE
     ? Promise.reject(new Error("Opening local paths is unavailable in Web mode"))
     : request<{ ok: boolean }>("/local-preview/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
-  acknowledgeTerminalCommand: (toolCallId: string, succeeded: boolean, error?: string) => IS_WEB_MODE
+  acknowledgeTerminalCommand: (
+    toolCallId: string,
+    succeeded: boolean,
+    error?: string,
+    result?: { output: string; exitCode: number | null; truncated: boolean },
+  ) => IS_WEB_MODE
     ? Promise.reject(new Error("Terminal commands are unavailable in Web mode"))
     : request<{ ok: boolean }>("/terminal/command-ack", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tool_call_id: toolCallId, succeeded, ...(error ? { error } : {}) }),
+      body: JSON.stringify({
+        tool_call_id: toolCallId,
+        succeeded,
+        ...(error ? { error } : {}),
+        ...(result ? { output: result.output, exit_code: result.exitCode, truncated: result.truncated } : {}),
+      }),
     }),
   openExternalUrl: (url: string) => {
     if (IS_WEB_MODE) {

@@ -1640,7 +1640,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
           action: "run",
           command: event.command,
           ...(typeof event.terminal_index === "number" ? { terminalIndex: event.terminal_index } : {}),
-          requestId: `terminal-command:${event.tool_call_id}`,
+          requestId: event.tool_call_id,
           conversationId: event.conversation_id,
         });
       }

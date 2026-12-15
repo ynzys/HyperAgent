@@ -7,6 +7,7 @@ const nativePreview = vi.hoisted(() => {
     enabled: false,
     listeners,
     invoke: vi.fn().mockResolvedValue(undefined),
+    commandCompleted: null as null | ((requestId: string, output: string, exitCode: number | null, truncated: boolean) => void),
     listen: vi.fn((eventName: string, handler: (event: { payload: unknown }) => void) => {
       const handlers = listeners.get(eventName) || new Set();
       handlers.add(handler);
@@ -23,7 +24,15 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: nativePreview.listen }));
 vi.mock("../preview/TerminalTab", () => ({
-  TerminalTab: ({ sessionId, directory, commandRequest }: { sessionId: string; directory: string; commandRequest?: { command: string } }) => <div data-testid="terminal-session" data-session-id={sessionId} data-directory={directory} data-command={commandRequest?.command} />,
+  TerminalTab: ({ sessionId, directory, commandRequest, onCommandCompleted }: {
+    sessionId: string;
+    directory: string;
+    commandRequest?: { command: string };
+    onCommandCompleted?: (requestId: string, output: string, exitCode: number | null, truncated: boolean) => void;
+  }) => {
+    nativePreview.commandCompleted = onCommandCompleted || null;
+    return <div data-testid="terminal-session" data-session-id={sessionId} data-directory={directory} data-command={commandRequest?.command} />;
+  },
 }));
 
 import { ApiError, api, type Project } from "../api";
@@ -54,6 +63,7 @@ describe("PreviewRail", () => {
     nativePreview.invoke.mockClear();
     nativePreview.listen.mockClear();
     nativePreview.listeners.clear();
+    nativePreview.commandCompleted = null;
     vi.restoreAllMocks();
     if (originalClipboardDescriptor) Object.defineProperty(navigator, "clipboard", originalClipboardDescriptor);
     else Reflect.deleteProperty(navigator, "clipboard");
@@ -80,10 +90,17 @@ describe("PreviewRail", () => {
 
   it("creates a terminal and forwards a requested command when none is open", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    const acknowledge = vi.spyOn(api, "acknowledgeTerminalCommand").mockResolvedValue({ ok: true });
     const { container } = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "terminal", action: "run", command: "Get-ChildItem", requestId: "terminal:run-first" }} />);
 
     expect(await screen.findByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "true");
     expect(container.querySelector("[data-testid='terminal-session']")).toHaveAttribute("data-command", "Get-ChildItem");
+    await act(async () => nativePreview.commandCompleted?.("terminal:run-first", "result", 0, false));
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledWith("terminal:run-first", true, undefined, {
+      output: "result",
+      exitCode: 0,
+      truncated: false,
+    }));
   });
 
   it("rejects a command request for a terminal number that is not open", async () => {

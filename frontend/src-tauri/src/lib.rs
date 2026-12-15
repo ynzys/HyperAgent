@@ -97,9 +97,16 @@ fn terminal_start(
     {
         let shell_directory = windows_terminal_directory(&directory).replace('\'', "''");
         command.args(["-NoLogo", "-NoProfile", "-NoExit", "-Command"]);
-        command.arg(format!(
+        let shell_setup = format!(
             "chcp 65001 > $null; $utf8 = [System.Text.UTF8Encoding]::new($false); [Console]::InputEncoding = $utf8; [Console]::OutputEncoding = $utf8; $OutputEncoding = $utf8; Import-Module PSReadLine -ErrorAction SilentlyContinue; Set-PSReadLineOption -Colors @{{ Command = 'DarkCyan' }} -ErrorAction SilentlyContinue; Set-Location -LiteralPath '{shell_directory}'"
-        ));
+        );
+        let prompt_setup = r#"function global:prompt {
+            $haExitCode = if ($null -ne $global:LASTEXITCODE) { $global:LASTEXITCODE } elseif ($?) { 0 } else { 1 }
+            $global:LASTEXITCODE = $null
+            [Console]::WriteLine('__HYPERAGENT_PROMPT__:' + $haExitCode)
+            'PS ' + (Get-Location).Path + '> '
+        }"#;
+        command.arg(format!("{shell_setup}; {prompt_setup}"));
     }
     #[cfg(not(windows))]
     let mut command =

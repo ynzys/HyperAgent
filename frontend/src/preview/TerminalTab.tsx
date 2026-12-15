@@ -9,6 +9,20 @@ import "./TerminalTab.css";
 type TerminalOutput = { session_id: string; data: number[] };
 type TerminalCommandRequest = { id: string; command: string };
 const MAX_COMMAND_OUTPUT_LENGTH = 32_000;
+const WINDOWS_PROMPT_MARKER = "__HYPERAGENT_PROMPT__:";
+const WINDOWS_PROMPT_MARKER_PATTERN = /__HYPERAGENT_PROMPT__:(-?\d+)\r?\n/;
+const WINDOWS_SHELL_PROMPT_PATTERN = /PS [^\r\n>]+> ?$/;
+
+function stripTerminalColorSequences(value: string) {
+  return value.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "");
+}
+
+function trailingWindowsPromptMarkerLength(value: string) {
+  const markerIndex = value.lastIndexOf(WINDOWS_PROMPT_MARKER);
+  if (markerIndex < 0) return 0;
+  const possibleMarker = value.slice(markerIndex);
+  return /^__HYPERAGENT_PROMPT__:-?\d*\r?$/.test(possibleMarker) ? possibleMarker.length : 0;
+}
 
 function initialTerminalColumns(host: HTMLElement, fontFamily: string, fontSize: number) {
   const shell = host.closest<HTMLElement>(".shell");
@@ -107,6 +121,17 @@ export function TerminalTab({
     let activeCommandId: string | null = null;
     let activeMarker = "";
     let completionPattern: RegExp | null = null;
+    const isWindowsShell = navigator.userAgent.includes("Windows");
+    let terminalReady = !isWindowsShell;
+    const appendCommandOutput = (value: string) => {
+      const available = MAX_COMMAND_OUTPUT_LENGTH - commandOutput.length;
+      if (value.length > available) {
+        commandOutput = value.slice(-MAX_COMMAND_OUTPUT_LENGTH);
+        commandOutputTruncated = true;
+      } else {
+        commandOutput += value;
+      }
+    };
     const resizePty = (cols: number, rows: number) => {
       if (!sessionStarted || disposed) return;
       resizeRequest = resizeRequest
@@ -116,19 +141,18 @@ export function TerminalTab({
     };
     const resizeSubscription = terminal.onResize(({ cols, rows }) => resizePty(cols, rows));
     const sendTerminalCommand = (request: TerminalCommandRequest) => {
-      if (!sessionStarted || disposed || sentCommandIds.has(request.id)) return;
+      if (!sessionStarted || !terminalReady || disposed || sentCommandIds.has(request.id)) return;
       sentCommandIds.add(request.id);
       activeCommandId = request.id;
       const marker = `__HYPERAGENT_DONE_${request.id.replace(/[^a-zA-Z0-9]/g, "")}__=`;
-      const isWindowsShell = navigator.userAgent.includes("Windows");
       const wrappedCommand = isWindowsShell
-        ? `$global:LASTEXITCODE = $null\r${request.command}\r$haExit = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($?) { 0 } else { 1 }; [Console]::WriteLine('${marker}' + $haExit)`
+        ? `${request.command}\r`
         : `${request.command}\rprintf '\\n${marker}%s\\n' "$?"\r`;
       commandOutput = "";
       commandOutputTruncated = false;
       markerTail = "";
-      activeMarker = marker;
-      completionPattern = new RegExp(`${marker}(-?\\d+)\\r?\\n`);
+      activeMarker = isWindowsShell ? "__HYPERAGENT_PROMPT__:" : marker;
+      completionPattern = isWindowsShell ? WINDOWS_PROMPT_MARKER_PATTERN : new RegExp(`${marker}(-?\\d+)\\r?\\n`);
       void invoke("terminal_write", { sessionId, data: wrappedCommand })
         .catch((error) => {
           sentCommandIds.delete(request.id);
@@ -176,47 +200,51 @@ export function TerminalTab({
         unlisten = await listen<TerminalOutput>("terminal-output", (event) => {
           if (event.payload.session_id !== sessionId) return;
           const chunk = outputDecoder.decode(new Uint8Array(event.payload.data), { stream: true });
-          if (!activeCommandId) {
+          if (!isWindowsShell && !activeCommandId) {
             terminal.write(chunk);
             return;
           }
           const combined = markerTail + chunk;
-          const completion = completionPattern?.exec(combined);
+          const completion = (isWindowsShell ? WINDOWS_PROMPT_MARKER_PATTERN : completionPattern)?.exec(combined);
           if (completion) {
             const commandText = combined.slice(0, completion.index);
             const remainingText = combined.slice(completion.index + completion[0].length);
             terminal.write(commandText + remainingText);
-            const available = MAX_COMMAND_OUTPUT_LENGTH - commandOutput.length;
-            if (commandText.length > available) {
-              commandOutput = commandText.slice(-MAX_COMMAND_OUTPUT_LENGTH);
-              commandOutputTruncated = true;
-            } else {
-              commandOutput += commandText;
+            if (activeCommandId) {
+              appendCommandOutput(commandText);
+              onCommandCompletedRef.current?.(activeCommandId, commandOutput, Number(completion[1]), commandOutputTruncated);
+              activeCommandId = null;
             }
-            onCommandCompletedRef.current?.(
-              activeCommandId,
-              commandOutput,
-              Number(completion[1]),
-              commandOutputTruncated,
-            );
-            activeCommandId = null;
+            terminalReady = true;
             activeMarker = "";
             completionPattern = null;
             markerTail = "";
+            if (sessionStarted && commandRequestRef.current) sendTerminalCommandRef.current?.(commandRequestRef.current);
             return;
           }
-          const retainLength = activeMarker.length + 16;
-          const safeLength = Math.max(0, combined.length - retainLength);
+          const prompt = isWindowsShell ? WINDOWS_SHELL_PROMPT_PATTERN.exec(stripTerminalColorSequences(combined)) : null;
+          if (prompt) {
+            terminal.write(combined);
+            if (activeCommandId) {
+              appendCommandOutput(stripTerminalColorSequences(combined).slice(0, prompt.index));
+              onCommandCompletedRef.current?.(activeCommandId, commandOutput, null, commandOutputTruncated);
+              activeCommandId = null;
+            }
+            terminalReady = true;
+            activeMarker = "";
+            completionPattern = null;
+            markerTail = "";
+            if (sessionStarted && commandRequestRef.current) sendTerminalCommandRef.current?.(commandRequestRef.current);
+            return;
+          }
+          const retainedTailLength = isWindowsShell
+            ? trailingWindowsPromptMarkerLength(combined)
+            : Math.min(combined.length, activeMarker.length + 16);
+          const safeLength = combined.length - retainedTailLength;
           const visibleText = combined.slice(0, safeLength);
           markerTail = combined.slice(safeLength);
           terminal.write(visibleText);
-          const available = MAX_COMMAND_OUTPUT_LENGTH - commandOutput.length;
-          if (visibleText.length > available) {
-            commandOutput = visibleText.slice(-MAX_COMMAND_OUTPUT_LENGTH);
-            commandOutputTruncated = true;
-          } else {
-            commandOutput += visibleText;
-          }
+          if (activeCommandId) appendCommandOutput(visibleText);
         });
         if (disposed) {
           unlisten();

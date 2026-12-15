@@ -106,10 +106,103 @@ describe("TerminalTab", () => {
       outputListener?.({
         payload: {
           session_id: "terminal-2",
-          data: Array.from(new TextEncoder().encode("hello\r\n__HYPERAGENT_DONE_run1__=0\r\n")),
+          data: Array.from(new TextEncoder().encode("hello\r\n__HYPERAGENT_DONE_ru")),
+        },
+      });
+      outputListener?.({
+        payload: {
+          session_id: "terminal-2",
+          data: Array.from(new TextEncoder().encode("n1__=0\r\n")),
         },
       });
     });
     expect(onCommandCompleted).toHaveBeenCalledWith("run-1", "hello\r\n", 0, false);
+  });
+
+  it("sends only the requested command on Windows and hides prompt markers", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Windows" });
+    const onCommandCompleted = vi.fn();
+    let outputListener: ((event: { payload: { session_id: string; data: number[] } }) => void) | undefined;
+    terminalMocks.listen.mockImplementation(async (_event, listener) => {
+      outputListener = listener as typeof outputListener;
+      return () => undefined;
+    });
+    render(
+      <div className="shell">
+        <TerminalTab
+          sessionId="terminal-windows"
+          directory="C:/project"
+          commandRequest={{ id: "run-windows", command: "Get-ChildItem" }}
+          onCommandCompleted={onCommandCompleted}
+        />
+      </div>,
+    );
+
+    await waitFor(() => expect(terminalMocks.invoke).toHaveBeenCalledWith("terminal_start", expect.any(Object)));
+    await act(async () => {
+      outputListener?.({
+        payload: {
+          session_id: "terminal-windows",
+          data: Array.from(new TextEncoder().encode("__HYPERAGENT_PROMPT__:0\r\nPS G:\\AITest> ")),
+        },
+      });
+    });
+    await waitFor(() => expect(terminalMocks.invoke).toHaveBeenCalledWith("terminal_write", {
+      sessionId: "terminal-windows",
+      data: "Get-ChildItem\r",
+    }));
+    await act(async () => {
+      outputListener?.({
+        payload: {
+          session_id: "terminal-windows",
+          data: Array.from(new TextEncoder().encode("PS G:\\AITest> Get-ChildItem\r\nlisting\r\n__HYPERAGENT_PROMPT__:0\r\nPS G:\\AITest> ")),
+        },
+      });
+    });
+    expect(onCommandCompleted).toHaveBeenCalledWith("run-windows", expect.stringContaining("listing"), 0, false);
+    expect(terminalMocks.terminal.write.mock.calls.flat().join("")).not.toContain("__HYPERAGENT_PROMPT__");
+  });
+
+  it("uses the PowerShell prompt as a fallback when the completion hook is unavailable", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Windows" });
+    const onCommandCompleted = vi.fn();
+    let outputListener: ((event: { payload: { session_id: string; data: number[] } }) => void) | undefined;
+    terminalMocks.listen.mockImplementation(async (_event, listener) => {
+      outputListener = listener as typeof outputListener;
+      return () => undefined;
+    });
+    render(
+      <div className="shell">
+        <TerminalTab
+          sessionId="terminal-fallback"
+          directory="C:/project"
+          commandRequest={{ id: "run-fallback", command: "Get-ChildItem" }}
+          onCommandCompleted={onCommandCompleted}
+        />
+      </div>,
+    );
+
+    await waitFor(() => expect(terminalMocks.invoke).toHaveBeenCalledWith("terminal_start", expect.any(Object)));
+    await act(async () => {
+      outputListener?.({
+        payload: {
+          session_id: "terminal-fallback",
+          data: Array.from(new TextEncoder().encode("PS G:\\AITest> ")),
+        },
+      });
+    });
+    await waitFor(() => expect(terminalMocks.invoke).toHaveBeenCalledWith("terminal_write", {
+      sessionId: "terminal-fallback",
+      data: "Get-ChildItem\r",
+    }));
+    await act(async () => {
+      outputListener?.({
+        payload: {
+          session_id: "terminal-fallback",
+          data: Array.from(new TextEncoder().encode("PS G:\\AITest> Get-ChildItem\r\nlisting\r\nPS G:\\AITest> ")),
+        },
+      });
+    });
+    expect(onCommandCompleted).toHaveBeenCalledWith("run-fallback", expect.stringContaining("listing"), null, false);
   });
 });

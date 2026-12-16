@@ -6,6 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.120] - 2026-12-16（HyperAgent Windows 桌面版）
+
+- 新增桌面预览终端，Agent 可按权限要求执行用户指定命令，并读取终端输出与退出码。
+- 新增结构化本地 Tool 包和直接 CLI 注册，支持为 Agent 声明并运行随包提供的 CLI。
+- 新增桌面托盘、关闭行为设置、任务完成语音提醒和未读运行状态提示。
+- Agent 清单支持运行检查清单；扩展 Agent 与 Skill 目录容量，并改进资源删除、预览和 Runtime 启动诊断。
+
 ## [0.2.119] - 2026-12-10（HyperAgent Windows 桌面版）
 
 - 功能内容与 `0.2.117` 相同：文生图 MLX-Serve、音频生成 Qwen3-TTS、schema 迁移事务修复与 ClamAV 预构建包。

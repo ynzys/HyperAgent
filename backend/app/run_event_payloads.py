@@ -173,7 +173,16 @@ def _output_text(output: Any) -> str | None:
         return output
     if isinstance(output, dict):
         content = output.get("content")
-        return content if isinstance(content, str) else None
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts = [
+                block.get("text")
+                for block in content
+                if isinstance(block, dict) and isinstance(block.get("text"), str)
+            ]
+            return "".join(parts) if parts else None
+        return None
     content = getattr(output, "content", None)
     if isinstance(content, str):
         return content
@@ -185,6 +194,60 @@ def _output_text(output: Any) -> str | None:
         ]
         return "".join(parts) if parts else None
     return None
+
+
+def _output_text_parts(output: Any):
+    if isinstance(output, str):
+        yield output
+        return
+    if isinstance(output, dict):
+        content = output.get("content")
+    else:
+        content = getattr(output, "content", None)
+    if isinstance(content, str):
+        yield content
+    elif isinstance(content, list):
+        for block in content:
+            if isinstance(block, dict) and isinstance(block.get("text"), str):
+                yield block["text"]
+
+
+def _output_line_count(output: Any) -> int | None:
+    """Count textual result lines without copying or serializing the result."""
+
+    found = False
+    has_content = False
+    line_breaks = 0
+    for part in _output_text_parts(output):
+        found = True
+        has_content = has_content or bool(part)
+        line_breaks += part.count("\n")
+    if not found:
+        return None
+    return line_breaks + 1 if has_content else 0
+
+
+def _safe_tool_input_details(inputs: Any) -> tuple[list[dict[str, str]], bool]:
+    if not isinstance(inputs, dict):
+        return [], False
+    details = tool_action_details({"args": inputs})
+    safe_details: list[dict[str, str]] = []
+    remaining_chars = DETAIL_MAX_CHARS
+    truncated = any(
+        isinstance(inputs.get(key), str) and len(inputs[key]) > 120
+        for key in _SAFE_TOOL_ARG_LABELS
+    )
+    for item in details:
+        if remaining_chars <= 0:
+            truncated = True
+            break
+        value = item["value"]
+        if len(value) > remaining_chars:
+            value = f"{value[:max(0, remaining_chars - 1)]}…"
+            truncated = True
+        safe_details.append({"label": item["label"], "value": value})
+        remaining_chars -= len(value)
+    return safe_details, truncated
 
 
 def file_tool_read_result(detail: dict[str, Any] | None, output: Any) -> dict[str, Any] | None:
@@ -206,39 +269,71 @@ def file_tool_read_result(detail: dict[str, Any] | None, output: Any) -> dict[st
     }
 
 
-def shell_tool_detail(tool_name: str, output: Any) -> dict[str, Any] | None:
-    """Describe a shell result without carrying its output text.
-
-    Command output can contain anything the machine holds, including credentials
-    that no pattern can reliably redact, so the payload stays structural: line
-    count and exit status only.
-    """
+def shell_tool_detail(tool_name: str, output: Any, inputs: Any = None) -> dict[str, Any] | None:
+    """Carry shell metadata and safe arguments without persisting command output."""
 
     if tool_name not in SHELL_TOOLS:
         return None
-    text = _output_text(output)
-    if not isinstance(text, str):
-        return {"kind": "shell", "output_lines": None, "exit_code": None}
-    lines = _text_lines(text)
+    output_lines = _output_line_count(output)
+    input_details, input_truncated = _safe_tool_input_details(inputs)
     exit_code = None
-    match = re.search(r"(?im)^\s*(?:exit code|exit status|exitcode)\s*[:=]\s*(-?\d+)\s*$", text)
-    if match:
-        exit_code = int(match.group(1))
-    return {"kind": "shell", "output_lines": len(lines), "exit_code": exit_code}
+    for text in _output_text_parts(output):
+        match = re.search(r"(?im)^\s*(?:exit code|exit status|exitcode)\s*[:=]\s*(-?\d+)\s*$", text)
+        if match:
+            exit_code = int(match.group(1))
+            break
+    return {
+        "kind": "shell",
+        "output_lines": output_lines,
+        "exit_code": exit_code,
+        "preview": [],
+        "truncated": input_truncated,
+        "output_hidden": True,
+        "input": input_details,
+    }
 
 
 def search_tool_detail(tool_name: str, inputs: Any, output: Any) -> dict[str, Any] | None:
-    """Describe a search result by shape, not by content."""
+    """Carry search metadata without persisting arbitrary matched content."""
 
     if tool_name not in SEARCH_TOOLS:
         return None
     pattern = safe_tool_arg_value(
         inputs.get("pattern") if isinstance(inputs, dict) else None,
-        truncate=False,
+        truncate=True,
     )
-    text = _output_text(output)
-    matches = len(_text_lines(text)) if isinstance(text, str) else None
-    return {"kind": "search", "pattern": pattern, "matches": matches}
+    matches = _output_line_count(output)
+    input_details, input_truncated = _safe_tool_input_details(inputs)
+    return {
+        "kind": "search",
+        "pattern": pattern,
+        "matches": matches,
+        "preview": [],
+        "truncated": input_truncated,
+        "output_hidden": True,
+        "input": input_details,
+    }
+
+
+def tool_result_detail(tool_name: str, inputs: Any, output: Any) -> dict[str, Any] | None:
+    """Return bounded details for tool results without a specialized file card."""
+
+    if tool_name in SHELL_TOOLS:
+        return shell_tool_detail(tool_name, output, inputs)
+    if tool_name in SEARCH_TOOLS:
+        return search_tool_detail(tool_name, inputs, output)
+    output_lines = _output_line_count(output)
+    input_details, input_truncated = _safe_tool_input_details(inputs)
+    if output is None and not input_details:
+        return None
+    return {
+        "kind": "result",
+        "preview": [],
+        "output_lines": output_lines,
+        "truncated": input_truncated,
+        "output_hidden": True,
+        "input": input_details,
+    }
 
 
 def redact_shell_command(value: str) -> str:

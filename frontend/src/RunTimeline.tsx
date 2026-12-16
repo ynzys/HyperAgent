@@ -288,13 +288,28 @@ function capabilityPermissions(run: Run) {
 
 export type ToolCallRowStatus = "running" | "completed" | "failed";
 
+type ToolInputDetail = { label: string; value: string };
+type ToolOutputDetail = { input: ToolInputDetail[]; preview: string[]; truncated: boolean; outputHidden: boolean };
+
 /** Bounded tool detail carried by file-class and structural tool events. */
 export type ToolDetail =
   | { kind: "write"; path: string; added: string[]; added_lines: number; truncated: boolean }
   | { kind: "edit"; path: string; removed: string[]; added: string[]; truncated: boolean }
   | { kind: "read"; path: string; preview?: string[]; lines?: number; truncated?: boolean }
-  | { kind: "shell"; output_lines: number | null; exit_code: number | null }
-  | { kind: "search"; pattern: string | null; matches: number | null };
+  | ({ kind: "shell"; output_lines: number | null; exit_code: number | null } & Partial<ToolOutputDetail>)
+  | ({ kind: "search"; pattern: string | null; matches: number | null } & Partial<ToolOutputDetail>)
+  | ({ kind: "result"; output_lines: number | null } & ToolOutputDetail);
+
+function toolInputDetails(value: unknown): ToolInputDetail[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is Record<string, unknown> => (
+    isRecord(item) && typeof item.label === "string" && typeof item.value === "string"
+  )).map((item) => ({ label: item.label as string, value: item.value as string }));
+}
+
+function toolOutputLines(value: unknown) {
+  return Array.isArray(value) ? value.filter((line): line is string => typeof line === "string") : [];
+}
 
 function readToolDetail(payload: Record<string, unknown>): ToolDetail | null {
   const detail = payload.detail;
@@ -332,6 +347,10 @@ function readToolDetail(payload: Record<string, unknown>): ToolDetail | null {
       kind: "shell",
       output_lines: typeof detail.output_lines === "number" ? detail.output_lines : null,
       exit_code: typeof detail.exit_code === "number" ? detail.exit_code : null,
+      preview: toolOutputLines(detail.preview),
+      truncated: detail.truncated === true,
+      outputHidden: detail.output_hidden === true,
+      input: toolInputDetails(detail.input),
     };
   }
   if (kind === "search") {
@@ -339,6 +358,20 @@ function readToolDetail(payload: Record<string, unknown>): ToolDetail | null {
       kind: "search",
       pattern: typeof detail.pattern === "string" ? detail.pattern : null,
       matches: typeof detail.matches === "number" ? detail.matches : null,
+      preview: toolOutputLines(detail.preview),
+      truncated: detail.truncated === true,
+      outputHidden: detail.output_hidden === true,
+      input: toolInputDetails(detail.input),
+    };
+  }
+  if (kind === "result") {
+    return {
+      kind: "result",
+      output_lines: typeof detail.output_lines === "number" ? detail.output_lines : null,
+      preview: toolOutputLines(detail.preview),
+      truncated: detail.truncated === true,
+      outputHidden: detail.output_hidden === true,
+      input: toolInputDetails(detail.input),
     };
   }
   return null;
@@ -457,17 +490,30 @@ export interface ToolCardParts {
   path: string | null;
   meta: string;
   truncated: boolean;
+  input: ToolInputDetail[];
+  outputHidden: boolean;
   lines: { sign: string; line: string }[];
 }
 
 /** Path, size label, and content lines for a card; `lines` empty means not collapsible. */
 export function toolCardParts(detail: ToolDetail): ToolCardParts {
-  if (detail.kind === "shell" || detail.kind === "search") return { path: null, meta: "", truncated: false, lines: [] };
+  if (detail.kind === "shell" || detail.kind === "search" || detail.kind === "result") {
+    return {
+      path: null,
+      meta: "",
+      truncated: detail.truncated === true,
+      input: detail.input ?? [],
+      outputHidden: detail.outputHidden === true,
+      lines: (detail.preview ?? []).map((line) => ({ sign: " ", line })),
+    };
+  }
   if (detail.kind === "read") {
     return {
       path: detail.path,
       meta: detail.lines === undefined ? "" : `${detail.lines} lines`,
       truncated: detail.truncated === true,
+      input: [],
+      outputHidden: false,
       lines: (detail.preview ?? []).map((line) => ({ sign: " ", line })),
     };
   }
@@ -476,6 +522,8 @@ export function toolCardParts(detail: ToolDetail): ToolCardParts {
       path: detail.path,
       meta: `+${detail.added_lines || detail.added.length}`,
       truncated: detail.truncated,
+      input: [],
+      outputHidden: false,
       lines: detail.added.map((line) => ({ sign: "+", line })),
     };
   }
@@ -483,6 +531,8 @@ export function toolCardParts(detail: ToolDetail): ToolCardParts {
     path: detail.path,
     meta: `-${detail.removed.length} +${detail.added.length}`,
     truncated: detail.truncated,
+    input: [],
+    outputHidden: false,
     lines: [
       ...detail.removed.map((line) => ({ sign: "-", line })),
       ...detail.added.map((line) => ({ sign: "+", line })),
@@ -540,7 +590,7 @@ const ToolRow = memo(function ToolRow({ row, parts, onOpenPath, t }: {
   t: Translate;
 }) {
   const [open, setOpen] = useState(false);
-  const collapsible = parts !== null && parts.lines.length > 0;
+  const collapsible = parts !== null && (parts.lines.length > 0 || parts.input.length > 0 || parts.outputHidden);
   const contentId = `tool-result-${row.callId}`;
   const stateLabel = row.status === "running" ? t("chat.toolStateRunning") : row.status === "failed" ? t("chat.toolStateFailed") : t("chat.toolStateCompleted");
   const head = (
@@ -582,15 +632,29 @@ const ToolRow = memo(function ToolRow({ row, parts, onOpenPath, t }: {
         )}
         {path && !onOpenPath && <span className="run-tool-path-static">{path}</span>}
         {parts?.meta && <span className="run-tool-meta">{parts.meta}</span>}
-        {collapsible && parts.truncated && <span className="run-tool-meta">truncated</span>}
-        {!row.detail && row.inputSummary && <code className="run-timeline-tool-input">{row.inputSummary}</code>}
+        {collapsible && parts.truncated && <span className="run-tool-meta">{t("chat.toolDetailsTruncated")}</span>}
+        {row.inputSummary && (!row.detail || row.detail.kind === "shell" || row.detail.kind === "result") && <code className="run-timeline-tool-input">{row.inputSummary}</code>}
         {row.error && <span className="run-timeline-error">{row.error}</span>}
       </div>
-      {row.detail && !collapsible && <ToolDetailBody detail={row.detail} toolName={row.name} t={t} />}
+      {row.detail && (row.detail.kind === "shell" || row.detail.kind === "search") && <ToolDetailBody detail={row.detail} toolName={row.name} t={t} />}
       {collapsible && parts && (
-        <pre id={contentId} className="run-tool-diff" hidden={!open}>{parts.lines.map((entry, index) => (
-          <span key={index} className={entry.sign === "+" ? "added" : entry.sign === "-" ? "removed" : "context"}>{entry.sign} {entry.line}{"\n"}</span>
-        ))}</pre>
+        <div id={contentId} className="run-tool-expanded" hidden={!open}>
+          {parts.input.length > 0 && <section className="run-tool-expanded-section">
+            <strong>{t("chat.toolInputDetails")}</strong>
+            <dl>{parts.input.map((input) => <div key={input.label}>
+              <dt>{input.label}</dt>
+              <dd><code>{input.value}</code></dd>
+            </div>)}</dl>
+          </section>}
+          {(parts.lines.length > 0 || parts.outputHidden) && <section className="run-tool-expanded-section">
+            <strong>{t("chat.toolOutputDetails")}</strong>
+            {parts.outputHidden
+              ? <p className="run-tool-output-hidden">{t("chat.toolOutputNotRetained")}</p>
+              : <pre className="run-tool-diff">{parts.lines.map((entry, index) => (
+              <span key={index} className={entry.sign === "+" ? "added" : entry.sign === "-" ? "removed" : "context"}>{entry.sign} {entry.line}{"\n"}</span>
+              ))}</pre>}
+          </section>}
+        </div>
       )}
     </li>
   );

@@ -121,6 +121,16 @@
 .run-tool-state.failed { color: var(--danger-accent); }
 .run-tool-duration { color: var(--text-muted); font-size: var(--font-size-help); font-family: var(--font-mono); }
 .run-tool-detail { flex: 1 1 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 4px var(--run-tool-indent); }
+.run-tool-expanded { flex: 1 1 100%; min-width: 0; display: grid; gap: 8px; margin: 4px 0 4px var(--run-tool-indent); }
+.run-tool-expanded[hidden] { display: none; }
+.run-tool-expanded-section { min-width: 0; display: grid; gap: 4px; }
+.run-tool-expanded-section > strong { color: var(--text-muted); font-size: var(--font-size-help); font-weight: 550; }
+.run-tool-output-hidden { margin: 0; color: var(--text-muted); font-size: var(--font-size-help); }
+.run-tool-expanded-section dl { display: grid; gap: 4px; margin: 0; }
+.run-tool-expanded-section dl > div { min-width: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px; }
+.run-tool-expanded-section dt { color: var(--text-muted); font-size: var(--font-size-help); }
+.run-tool-expanded-section dd { min-width: 0; margin: 0; }
+.run-tool-expanded-section dd code { color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--font-size-code); overflow-wrap: anywhere; white-space: pre-wrap; }
 .run-tool-meta { color: var(--text-muted); font-size: var(--font-size-help); }
 .run-tool-exit { padding: 1px 6px; border-radius: var(--radius-pill); border: 1px solid var(--border-input); font-family: var(--font-mono); font-size: var(--font-size-help); }
 .run-tool-exit.ok { border-color: color-mix(in srgb, var(--positive) 38%, var(--border-input)); color: var(--positive); }
@@ -159,6 +169,7 @@ button.run-tool-path:focus-visible { border-radius: var(--radius-xs); outline: 2
   line-height: 1.6;
   white-space: pre;
 }
+.run-tool-expanded .run-tool-diff { margin-inline-start: 0; }
 .run-tool-diff .added { color: var(--positive); }
 .run-tool-diff .removed { color: var(--danger-accent); }
 .run-tool-diff .context { color: var(--text-secondary); }

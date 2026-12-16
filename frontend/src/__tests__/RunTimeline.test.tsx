@@ -409,9 +409,10 @@ describe("RunTimeline", () => {
     expect(screen.getByText("-1 +1")).toBeInTheDocument();
     // The result is present but collapsed until the row is activated.
     const diff = screen.getByText(/- const a = 1;/).closest("pre");
-    expect(diff?.hasAttribute("hidden")).toBe(true);
+    const expanded = diff?.closest(".run-tool-expanded");
+    expect(expanded?.hasAttribute("hidden")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: /edit/ }));
-    expect(diff?.hasAttribute("hidden")).toBe(false);
+    expect(expanded?.hasAttribute("hidden")).toBe(false);
   });
 
   it("opens a read card's path through the preview pipeline", async () => {
@@ -438,14 +439,52 @@ describe("RunTimeline", () => {
 
     // Opening the file does not expand the result.
     const diff = screen.getByText(/export const App = 1;/).closest("pre");
-    expect(diff?.hasAttribute("hidden")).toBe(true);
+    const expanded = diff?.closest(".run-tool-expanded");
+    expect(expanded?.hasAttribute("hidden")).toBe(true);
 
     // The row itself toggles the result.
     fireEvent.click(screen.getByRole("button", { name: /read_file/ }));
-    expect(diff?.hasAttribute("hidden")).toBe(false);
+    expect(expanded?.hasAttribute("hidden")).toBe(false);
   });
 
-  it("shows only structural facts for a shell card", async () => {
+  it("expands safe shell metadata and explains that raw output is not retained", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      {
+        kind: "tool.completed",
+        sequence: 1,
+        payload: {
+          tool_call_id: "c1",
+          tool: { name: "execute" },
+          input: { summary: "command=pwd" },
+          detail: {
+            kind: "shell",
+            output_lines: 2,
+            exit_code: 0,
+            preview: [],
+            truncated: false,
+            output_hidden: true,
+            input: [{ label: "command", value: "pwd" }],
+          },
+        },
+      },
+    ] });
+
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+
+    expect(await screen.findByText("exit 0")).toBeInTheDocument();
+    expect(screen.getByText("2 output lines")).toBeInTheDocument();
+    const expanded = document.querySelector(".run-tool-expanded");
+    expect(expanded?.hasAttribute("hidden")).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: /execute/ }));
+    expect(await screen.findByText("Input")).toBeInTheDocument();
+    expect(screen.getByText("Output")).toBeInTheDocument();
+    expect(screen.getByText("Tool output is not stored in Run history to protect privacy.")).toBeInTheDocument();
+    expect(expanded?.hasAttribute("hidden")).toBe(false);
+  });
+
+  it("keeps legacy shell summaries when detailed output was not recorded", async () => {
     vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
       {
         kind: "tool.completed",
@@ -463,7 +502,37 @@ describe("RunTimeline", () => {
 
     expect(await screen.findByText("exit 2")).toBeInTheDocument();
     expect(screen.getByText("12 output lines")).toBeInTheDocument();
-    expect(document.querySelector(".run-tool-diff")).toBeNull();
+    expect(screen.queryByRole("button", { name: /execute/ })).not.toBeInTheDocument();
+    expect(document.querySelector(".run-tool-expanded")).toBeNull();
+  });
+
+  it("expands generic tool inputs and shows the output retention policy", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      {
+        kind: "tool.completed",
+        sequence: 1,
+        payload: {
+          tool_call_id: "c1",
+          tool: { name: "custom_tool" },
+          input: { summary: "limit=1" },
+          detail: {
+            kind: "result",
+            output_lines: 1,
+            preview: [],
+            truncated: false,
+            output_hidden: true,
+            input: [{ label: "limit", value: "1" }],
+          },
+        },
+      },
+    ] });
+
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+    fireEvent.click(await screen.findByRole("button", { name: /custom_tool/ }));
+
+    expect(await screen.findByText("1")).toBeInTheDocument();
+    expect(screen.getByText("Tool output is not stored in Run history to protect privacy.")).toBeInTheDocument();
   });
 
   it("names the count by what the tool lists", async () => {    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [

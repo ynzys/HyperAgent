@@ -73,6 +73,8 @@ export const preview = {
   "preview.terminal": "终端",
   "preview.terminalNumber": "终端 {index}",
   "preview.openTerminal": "打开终端",
+  "preview.newCanvas": "新建画布",
+  "preview.exportSvg": "导出 SVG",
   "preview.noTerminalToClose": "当前没有打开的终端。",
   "preview.terminalNotFound": "找不到第 {index} 个终端。",
   "preview.reloadPreview": "重新加载预览",

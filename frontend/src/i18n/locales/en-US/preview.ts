@@ -73,6 +73,8 @@ export const preview = {
   "preview.terminal": "Terminal",
   "preview.terminalNumber": "Terminal {index}",
   "preview.openTerminal": "Open terminal",
+  "preview.newCanvas": "New canvas",
+  "preview.exportSvg": "Export SVG",
   "preview.noTerminalToClose": "No terminal is open.",
   "preview.terminalNotFound": "Terminal {index} does not exist.",
   "preview.reloadPreview": "Reload preview",

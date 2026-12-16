@@ -49,6 +49,56 @@ def test_resource_content_is_project_scoped_and_versioned(tmp_path: Path, monkey
     assert saved.json()["revision"] != loaded.json()["revision"]
 
 
+def test_canvas_and_svg_resources_can_be_created_and_reopened(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    project = create_project(client, workspace)
+    canvas = '{"type":"excalidraw","version":2,"elements":[]}'
+
+    svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="4" /></svg>'
+    svg_path = "excalidraw/output-svg/sketch.svg"
+    exported = client.post(
+        f"/projects/{project['id']}/resources/create",
+        json={"name": svg_path, "content": svg},
+    )
+    assert exported.status_code == 200
+    assert exported.json()["path"] == svg_path
+    assert (workspace / svg_path).read_text(encoding="utf-8") == svg
+    assert client.get(
+        f"/projects/{project['id']}/resources/content", params={"path": svg_path}
+    ).json()["content"] == svg
+
+    created = client.post(
+        f"/projects/{project['id']}/resources/create",
+        json={"name": "excalidraw/sketch.excalidraw", "content": canvas},
+    )
+    assert created.status_code == 200
+    assert created.json()["path"] == "excalidraw/sketch.excalidraw"
+    assert (workspace / "excalidraw" / "sketch.excalidraw").read_text(encoding="utf-8") == canvas
+    assert client.get(
+        f"/projects/{project['id']}/resources/content", params={"path": "excalidraw/sketch.excalidraw"}
+    ).json()["content"] == canvas
+
+    duplicate = client.post(
+        f"/projects/{project['id']}/resources/create",
+        json={"name": "excalidraw/sketch.excalidraw", "content": canvas},
+    )
+    assert duplicate.status_code == 409
+
+    invalid_name = client.post(
+        f"/projects/{project['id']}/resources/create",
+        json={"name": "excalidraw/output-svg/../outside.svg", "content": svg},
+    )
+    assert invalid_name.status_code == 422
+
+    wrong_directory = client.post(
+        f"/projects/{project['id']}/resources/create",
+        json={"name": "output-svg/sketch.svg", "content": svg},
+    )
+    assert wrong_directory.status_code == 422
+    assert not (workspace / "output-svg").exists()
+
+
 def test_message_exports_are_saved_inside_the_project_and_return_a_preview_path(tmp_path: Path, monkeypatch):
     client = resource_client(tmp_path, monkeypatch)
     workspace = tmp_path / "workspace"

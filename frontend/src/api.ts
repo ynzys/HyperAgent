@@ -2054,6 +2054,9 @@ export const api = {
   saveResourceContent: (projectId: string, path: string, content: string, expectedRevision: string | null) => IS_WEB_MODE
     ? webCatalogRequest<{ path: string; revision: string }>(`/projects/${encodeURIComponent(projectId)}/resources/content`, { method: "PUT", body: JSON.stringify({ path, content, expected_revision: expectedRevision }) })
     : request<{ path: string; revision: string }>(`/projects/${projectId}/resources/content`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content, expected_revision: expectedRevision }) }),
+  createResourceFile: (projectId: string, name: string, content: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ path: string; revision: string }>(`/projects/${encodeURIComponent(projectId)}/resources/create`, { method: "POST", body: JSON.stringify({ name, content }) })
+    : request<{ path: string; revision: string }>(`/projects/${projectId}/resources/create`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, content }) }),
   saveMessageExport: (projectId: string, messageId: string, fileKind: "png" | "md", content: Blob) => {
     const query = new URLSearchParams({ message_id: messageId, file_kind: fileKind });
     const path = `/projects/${encodeURIComponent(projectId)}/message-exports?${query}`;

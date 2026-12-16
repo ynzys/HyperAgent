@@ -2233,6 +2233,31 @@ def test_web_project_resources_are_owner_scoped_with_safe_writes(tmp_path):
         )
         assert saved.status_code == 200, saved.text
         assert (project_root / "notes.txt").read_bytes() == b"updated\nline"
+        canvas_content = '{"type":"excalidraw","version":2,"elements":[]}'
+        created_canvas = client.post(
+            "/api/web/v1/projects/project-a/resources/create",
+            headers=_csrf(client),
+            json={"name": "excalidraw/sketch.excalidraw", "content": canvas_content},
+        )
+        assert created_canvas.status_code == 200, created_canvas.text
+        assert (project_root / "excalidraw" / "sketch.excalidraw").read_text(encoding="utf-8") == canvas_content
+        assert client.get(
+            "/api/web/v1/projects/project-a/resources/content", params={"path": "excalidraw/sketch.excalidraw"}
+        ).json()["content"] == canvas_content
+        svg_content = '<svg xmlns="http://www.w3.org/2000/svg"/>'
+        svg_path = "excalidraw/output-svg/sketch.svg"
+        exported_svg = client.post(
+            "/api/web/v1/projects/project-a/resources/create",
+            headers=_csrf(client),
+            json={"name": svg_path, "content": svg_content},
+        )
+        assert exported_svg.status_code == 200, exported_svg.text
+        assert exported_svg.json()["path"] == svg_path
+        assert (project_root / svg_path).read_text(encoding="utf-8") == svg_content
+        assert client.post(
+            "/api/web/v1/projects/project-a/resources/create",
+            json={"name": "blocked.excalidraw", "content": canvas_content},
+        ).status_code == 403
         stale_write = client.put(
             "/api/web/v1/projects/project-a/resources/content",
             headers=_csrf(client),

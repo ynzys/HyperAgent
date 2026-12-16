@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 from .web_authorization import WebAuthorizationService
 from .web_identity import IdentityError
+from .canvas_resources import canvas_resource_path, ensure_canvas_directory
 from .message_exports import write_message_export
 from .resource_deletion import remove_readonly
 
@@ -25,6 +26,7 @@ _TEXT_SUFFIXES = {
     ".md", ".mdx", ".txt", ".rst", ".py", ".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml",
     ".toml", ".ini", ".cfg", ".conf", ".css", ".scss", ".html", ".htm", ".xml", ".csv", ".sql", ".sh",
     ".ps1", ".rs", ".go", ".java", ".c", ".h", ".cpp", ".hpp", ".log", ".env", ".gitignore",
+    ".excalidraw", ".svg",
 }
 
 
@@ -164,6 +166,27 @@ class WebProjectResourceAccess:
                 raise HTTPException(415, f"This file is {encoding}-encoded and cannot store some edited characters") from exc
             except OSError as exc:
                 raise HTTPException(503, "Unable to save the resource") from exc
+        return {"path": target.relative_to(root).as_posix(), "revision": self._revision(target)}
+
+    def create_canvas_resource(self, account_id: str, project_id: str, name: str, content: str) -> dict[str, str]:
+        try:
+            directory_name, filename = canvas_resource_path(name)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if len(content.encode("utf-8")) > _MAX_INLINE_BYTES:
+            raise HTTPException(413, "Text content must not exceed 2 MB when encoded as UTF-8")
+        root = self._project_root(account_id, project_id)
+        with _RESOURCE_WRITE_LOCK:
+            try:
+                target = ensure_canvas_directory(root, directory_name) / filename
+                with target.open("x", encoding="utf-8", newline="") as resource_file:
+                    resource_file.write(content)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            except FileExistsError as exc:
+                raise HTTPException(409, "A resource with that name already exists") from exc
+            except OSError as exc:
+                raise HTTPException(400, "Unable to create the resource") from exc
         return {"path": target.relative_to(root).as_posix(), "revision": self._revision(target)}
 
     def save_message_export(

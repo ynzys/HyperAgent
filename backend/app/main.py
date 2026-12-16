@@ -38,6 +38,7 @@ import psutil
 
 from .resource_limits import join_thread
 from .resource_deletion import remove_readonly
+from .canvas_resources import canvas_resource_path, ensure_canvas_directory
 from .message_exports import read_message_export_body, write_message_export
 from .env_store import LocalEnvStore
 from .image_generation_settings import register_local_image_generation_routes
@@ -435,7 +436,7 @@ resource_write_lock = threading.Lock()
 TEXT_RESOURCE_SUFFIXES = {
     ".md", ".mdx", ".txt", ".rst", ".py", ".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml",
     ".toml", ".ini", ".cfg", ".conf", ".css", ".scss", ".html", ".htm", ".xml", ".csv", ".sql", ".sh",
-    ".ps1", ".rs", ".go", ".java", ".c", ".h", ".cpp", ".hpp", ".log", ".env", ".gitignore",
+    ".ps1", ".rs", ".go", ".java", ".c", ".h", ".cpp", ".hpp", ".log", ".env", ".gitignore", ".excalidraw", ".svg",
 }
 
 
@@ -1807,6 +1808,24 @@ class ResourceContentRequest(BaseModel):
     path: str = Field(min_length=1, max_length=2_000)
     content: str = Field(max_length=MAX_INLINE_RESOURCE_BYTES)
     expected_revision: str | None = Field(default=None, max_length=120)
+
+    @field_validator("content")
+    @classmethod
+    def validate_content_byte_size(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > MAX_INLINE_RESOURCE_BYTES:
+            raise ValueError("Text content must not exceed 2 MB when encoded as UTF-8")
+        return value
+
+
+class ResourceFileCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=240)
+    content: str = Field(max_length=MAX_INLINE_RESOURCE_BYTES)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        canvas_resource_path(value)
+        return value
 
     @field_validator("content")
     @classmethod
@@ -4253,6 +4272,27 @@ def save_resource_content(project_id: str, body: ResourceContentRequest):
             temporary_path.unlink(missing_ok=True)
 
         return {"path": target.relative_to(root).as_posix(), "revision": resource_revision(target)}
+
+
+@app.post("/projects/{project_id}/resources/create")
+def create_resource_file(project_id: str, body: ResourceFileCreateRequest):
+    try:
+        root = Path(store.project(project_id).canonical_path).resolve(strict=True)
+    except KeyError as exc:
+        raise HTTPException(404, "Project not found") from exc
+    directory_name, _, filename = body.name.rpartition("/")
+    with resource_write_lock:
+        try:
+            target = ensure_canvas_directory(root, directory_name) / filename
+            with target.open("x", encoding="utf-8", newline="") as resource_file:
+                resource_file.write(body.content)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except FileExistsError as exc:
+            raise HTTPException(409, "A resource with that name already exists") from exc
+        except OSError as exc:
+            raise HTTPException(400, "Unable to create the resource") from exc
+    return {"path": target.relative_to(root).as_posix(), "revision": resource_revision(target)}
 
 
 @app.put("/projects/{project_id}/message-exports")

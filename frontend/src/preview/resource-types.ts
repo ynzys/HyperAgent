@@ -14,13 +14,14 @@ export type ResourceTab = {
   previewUrl?: string;
 };
 
-export type ResourceKind = "markdown" | "html" | "text" | "image" | "audio" | "video" | "pdf" | "office" | "unknown";
+export type ResourceKind = "markdown" | "html" | "text" | "canvas" | "image" | "audio" | "video" | "pdf" | "office" | "unknown";
 
 const suffixes = (path: string) => path.toLowerCase().split(".").pop() || "";
 
 export function resourceKind(path: string): ResourceKind {
   const suffix = suffixes(path);
   if (["md", "mdx"].includes(suffix)) return "markdown";
+  if (suffix === "excalidraw") return "canvas";
   if (["html", "htm"].includes(suffix)) return "html";
   if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico"].includes(suffix)) return "image";
   if (["mp3", "wav", "ogg", "m4a", "flac", "aac"].includes(suffix)) return "audio";

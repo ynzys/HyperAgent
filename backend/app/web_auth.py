@@ -255,6 +255,19 @@ class WebResourceContentBody(BaseModel):
         return value
 
 
+class WebResourceCreateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=240)
+    content: str = Field(max_length=2 * 1024 * 1024)
+
+    @field_validator("content")
+    @classmethod
+    def validate_content_size(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 2 * 1024 * 1024:
+            raise ValueError("Text content must not exceed 2 MB when encoded as UTF-8")
+        return value
+
+
 class WebResourceRenameBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     path: str = Field(min_length=1, max_length=2_000)
@@ -1718,6 +1731,13 @@ def create_web_auth_router(
             body.content,
             body.expected_revision,
         )
+
+    @catalog_router.post("/projects/{project_id}/resources/create")
+    async def create_owned_canvas_resource(project_id: str, body: WebResourceCreateBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        return await asyncio.to_thread(project_resources.create_canvas_resource, account.id, project_id, body.name, body.content)
 
     @catalog_router.put("/projects/{project_id}/message-exports")
     async def save_owned_message_export(

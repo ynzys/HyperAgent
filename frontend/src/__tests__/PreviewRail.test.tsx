@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useImperativeHandle, type Ref } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CanvasTabHandle } from "../preview/CanvasTab";
 
 const nativePreview = vi.hoisted(() => {
   const listeners = new Map<string, Set<(event: { payload: unknown }) => void>>();
@@ -32,6 +34,14 @@ vi.mock("../preview/TerminalTab", () => ({
   }) => {
     nativePreview.commandCompleted = onCommandCompleted || null;
     return <div data-testid="terminal-session" data-session-id={sessionId} data-directory={directory} data-command={commandRequest?.command} />;
+  },
+}));
+vi.mock("../preview/CanvasTab", () => ({
+  CanvasTab: ({ content, onChange, ref }: { content: string; onChange: (content: string) => void; ref?: Ref<CanvasTabHandle> }) => {
+    useImperativeHandle(ref, () => ({ exportSvg: async () => "<svg/>" }), []);
+    return <div data-testid="canvas-editor" data-content={content}>
+      <button type="button" onClick={() => onChange(`${content} edited`)}>Draw test shape</button>
+    </div>;
   },
 }));
 
@@ -69,6 +79,91 @@ describe("PreviewRail", () => {
     else Reflect.deleteProperty(navigator, "clipboard");
     if (originalConfirmDescriptor) Object.defineProperty(window, "confirm", originalConfirmDescriptor);
     else Reflect.deleteProperty(window, "confirm");
+  });
+
+  it("exports SVG into the open output directory without a success notice", async () => {
+    const content = JSON.stringify({ type: "excalidraw", version: 2, source: "hyperagent", elements: [], appState: {}, files: {} });
+    const createResourceFile = vi.spyOn(api, "createResourceFile").mockImplementation(async (_projectId, path) => ({ path, revision: "1" }));
+    vi.spyOn(api, "tree").mockImplementation(async (_projectId, path = "") => {
+      if (!path) return { path, items: [{ name: "excalidraw", path: "excalidraw", kind: "directory" }] };
+      if (path === "excalidraw") return { path, items: [{ name: "output-svg", path: "excalidraw/output-svg", kind: "directory" }] };
+      if (path === "excalidraw/output-svg") {
+        const exportedPath = String(createResourceFile.mock.calls.at(-1)?.[1] || "");
+        return { path, items: [{ name: exportedPath.split("/").at(-1) || "", path: exportedPath, kind: "file" }] };
+      }
+      return { path, items: [] };
+    });
+    const loadResourceContent = vi.spyOn(api, "resourceContent").mockImplementation(async (_projectId, path) => ({ path, name: path, media_type: "application/octet-stream", content, revision: "1" }));
+    const onNotice = vi.fn();
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={onNotice} />);
+    fireEvent.click(screen.getByRole("button", { name: "New canvas" }));
+
+    const tab = await screen.findByRole("tab", { name: /canvas-\d+\.excalidraw/ });
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    expect(createResourceFile).toHaveBeenCalledWith(project.id, expect.stringMatching(/^excalidraw\/canvas-\d+\.excalidraw$/), content);
+    expect(await screen.findByTestId("canvas-editor")).toHaveAttribute("data-content", content);
+    expect(loadResourceContent).toHaveBeenCalledWith(project.id, expect.stringMatching(/^excalidraw\/canvas-\d+\.excalidraw$/));
+    const saveButton = screen.getByRole("button", { name: "Save file" });
+    expect(saveButton).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Draw test shape" }));
+    await waitFor(() => expect(saveButton).toBeEnabled());
+    expect(screen.queryByRole("button", { name: "Open externally" })).not.toBeInTheDocument();
+    expect(onNotice).not.toHaveBeenCalled();
+
+    const exportButton = screen.getByRole("button", { name: "Export SVG" });
+    expect(saveButton.nextElementSibling).toBe(exportButton);
+    expect(screen.getByTestId("canvas-editor")).not.toContainElement(exportButton);
+    fireEvent.click(exportButton);
+    await waitFor(() => expect(createResourceFile).toHaveBeenCalledTimes(2));
+    expect(createResourceFile).toHaveBeenLastCalledWith(project.id, expect.stringMatching(/^excalidraw\/output-svg\/canvas-\d+-\d+\.svg$/), "<svg/>");
+    const exportedPath = String(createResourceFile.mock.calls.at(-1)?.[1]);
+    await screen.findByRole("button", { name: exportedPath.split("/").at(-1) });
+    expect(screen.getByRole("button", { name: "excalidraw" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "output-svg" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: exportedPath.split("/").at(-1) })).toBeInTheDocument();
+    expect(onNotice).not.toHaveBeenCalled();
+  });
+
+  it("preserves unrelated expanded folders when deleting a file or directory", async () => {
+    const removedPaths = new Set<string>();
+    vi.spyOn(api, "tree").mockImplementation(async (_projectId, path = "") => {
+      const items = path === ""
+        ? [{ name: "docs", path: "docs", kind: "directory" as const }, { name: "assets", path: "assets", kind: "directory" as const }]
+        : path === "docs"
+          ? [...(!removedPaths.has("docs/nested") ? [{ name: "nested", path: "docs/nested", kind: "directory" as const }] : []), { name: "readme.md", path: "docs/readme.md", kind: "file" as const }]
+          : path === "docs/nested"
+            ? [...(!removedPaths.has("docs/nested/delete-me.md") ? [{ name: "delete-me.md", path: "docs/nested/delete-me.md", kind: "file" as const }] : []), { name: "keep.md", path: "docs/nested/keep.md", kind: "file" as const }]
+            : path === "assets"
+              ? [{ name: "asset.md", path: "assets/asset.md", kind: "file" as const }]
+              : [];
+      return { path, items };
+    });
+    const deleteResource = vi.spyOn(api, "deleteResource").mockImplementation(async (_projectId, path) => {
+      removedPaths.add(path);
+      return { ok: true };
+    });
+    Object.defineProperty(window, "confirm", { configurable: true, value: vi.fn().mockReturnValue(true) });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "docs" }));
+    fireEvent.click(await screen.findByRole("button", { name: "nested" }));
+    fireEvent.click(await screen.findByRole("button", { name: "assets" }));
+    expect(await screen.findByRole("button", { name: "asset.md" })).toBeInTheDocument();
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "delete-me.md" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await waitFor(() => expect(deleteResource).toHaveBeenCalledWith(project.id, "docs/nested/delete-me.md"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "delete-me.md" })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "keep.md" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "asset.md" })).toBeInTheDocument();
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "nested" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await waitFor(() => expect(deleteResource).toHaveBeenCalledWith(project.id, "docs/nested"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "nested" })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "docs" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "asset.md" })).toBeInTheDocument();
   });
 
   it("opens a terminal tab in the selected project directory on desktop", async () => {

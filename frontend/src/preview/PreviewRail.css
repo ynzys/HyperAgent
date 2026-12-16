@@ -153,12 +153,15 @@
 .resource-rename-backdrop { position: absolute; z-index: 45; inset: 0; display: grid; place-items: center; padding: 12px; background: color-mix(in srgb, var(--canvas) 42%, transparent); }
 .resource-rename-dialog { width: min(360px, 100%); display: grid; gap: 8px; padding: 14px; border: 1px solid var(--border-control); border-radius: var(--radius-md); background: var(--surface-elevated); box-shadow: 0 10px 24px var(--shadow); }
 .resource-rename-dialog h2 { margin: 0 0 2px; color: var(--text-strong); font-size: var(--font-size-body); font-weight: 650; line-height: 1.35; }
+.resource-close-confirmation p { margin: 0; color: var(--text-secondary); font-size: var(--font-size-body); line-height: 1.5; }
+.resource-close-confirmation { width: min(460px, 100%); }
 .resource-rename-dialog label { color: var(--text-secondary); font-size: var(--font-size-meta); font-weight: 600; }
 .resource-rename-dialog input { width: 100%; height: var(--control-height-inline); padding: 0 8px; border: 1px solid var(--border-control); border-radius: var(--radius-sm); outline: 0; background: var(--surface); color: var(--text-strong); font: inherit; }
 .resource-rename-dialog input:focus { border-color: var(--accent-muted); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-muted) 20%, transparent); }
 .resource-rename-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
 .resource-rename-actions button { min-height: var(--control-height-inline); padding: 0 10px; border: 1px solid var(--border-control); border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); font-size: var(--font-size-control); }
 .resource-rename-actions button:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-strong); }
+.resource-rename-actions button:focus-visible { outline: 2px solid var(--accent-muted); outline-offset: 2px; }
 .resource-rename-actions button.primary { border-color: var(--accent-muted); background: var(--accent); color: var(--accent-text); }
 .resource-rename-actions button.primary:hover:not(:disabled) { background: var(--accent-hover); color: var(--accent-text); }
 .resource-rename-actions button:disabled { opacity: .55; cursor: not-allowed; }

@@ -24,6 +24,7 @@ from .conversation_history import (
     create_conversation_history_bundle,
 )
 from .desktop_ui import DESKTOP_UI_CAPABILITY, create_desktop_ui_bundle
+from .canvas_tools import CanvasActionBridge, create_canvas_tool_bundle
 from .attachments.service import AttachmentService
 from .attachments.tools import ATTACHMENT_CAPABILITY, create_attachment_tool_bundle
 from .image_generation import IMAGE_GENERATION_CAPABILITY, create_image_generation_tool_bundle
@@ -189,10 +190,12 @@ class RuntimeService:
         self._runtime_event_loop: asyncio.AbstractEventLoop | None = None
         self._terminal_command_lock = threading.Lock()
         self._terminal_command_waiters: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
+        self.canvas_actions = CanvasActionBridge()
         self._reconcile_checkpoint_compactions()
 
     async def shutdown(self) -> None:
         self._closing = True
+        self.canvas_actions.close()
         with self._terminal_command_lock:
             terminal_waiters = tuple(self._terminal_command_waiters.values())
             self._terminal_command_waiters.clear()
@@ -1022,6 +1025,19 @@ class RuntimeService:
                 # A client that cannot keep up loses events rather than stalling Runs;
                 # it refetches the workspace when its stream reconnects.
                 pass
+
+    def request_canvas_action(
+        self, payload: dict[str, Any], *, project_id: str, conversation_id: str, run_id: str,
+        cancel_event: threading.Event | None,
+    ) -> str:
+        event_loop = self._runtime_event_loop
+        if event_loop is None or event_loop.is_closed() or not self._event_subscribers:
+            raise RuntimeError("Open the originating conversation in the desktop app to use canvas tools")
+        return self.canvas_actions.request(
+            payload, project_id=project_id, conversation_id=conversation_id, run_id=run_id,
+            publish=lambda event: event_loop.call_soon_threadsafe(self._publish_runtime_event, event),
+            cancel_event=cancel_event,
+        )
 
     def request_terminal_command(
         self,
@@ -1934,7 +1950,7 @@ class RuntimeService:
                         else agent_builtin_capability_refs
                     )
                 isolated_direct_agent = agent_mode == "direct" and not inherits_parent
-                if self.billing_store is None and not isolated_direct_agent:
+                if project is not None and self.billing_store is None and not isolated_direct_agent:
                     builtin_capability_refs = tuple(dict.fromkeys(
                         (*builtin_capability_refs, DESKTOP_UI_CAPABILITY),
                     ))
@@ -2110,6 +2126,14 @@ class RuntimeService:
                     billing_meter=billing_meter,
                     conversation_history=conversation_history,
                 ) if builtin_capability_refs else ToolBundle()
+                if project is not None and self.billing_store is None and not isolated_direct_agent:
+                    builtin_bundle = ToolBundle.combine(builtin_bundle, create_canvas_tool_bundle(
+                        permission_policy=permission_policy,
+                        request_action=lambda payload: self.request_canvas_action(
+                            payload, project_id=project.id, conversation_id=run.conversation_id,
+                            run_id=run_id, cancel_event=cancel_event,
+                        ),
+                    ))
                 log_execute_duration("builtin_bundle_built", stage_started)
                 stage_started = time.perf_counter() if timing_enabled else 0.0
                 agent_builtin_bundle = self.builtin_tool_catalog.resolve(

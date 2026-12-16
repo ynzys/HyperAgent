@@ -2,6 +2,7 @@ import { isRunEventKind, RUN_EVENT_SOURCE_KINDS, parseRunEventFrame, type RunEve
 import { IS_WEB_MODE, PRODUCT, PRODUCT_NAME, RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "./product";
 import { iosBinaryFetch, iosBinaryGet, iosDownloadFile } from "./ios-http";
 import { invoke } from "@tauri-apps/api/core";
+import type { CanvasActionClaim, CanvasActionOutcome, CanvasActionRequest } from "./preview/canvas-tool-types";
 
 const API = (import.meta.env[viteEnvName("API_URL")] as string | undefined) || (IS_WEB_MODE ? window.location.origin : `http://127.0.0.1:${import.meta.env.DEV ? PRODUCT.ports.developmentRuntime : PRODUCT.ports.installedRuntime}`);
 const IOS_CAPACITOR_ORIGIN = "capacitor://localhost";
@@ -605,6 +606,7 @@ export type RuntimeRunEvent = {
   run_id?: string;
   tool_call_id?: string;
   command?: string;
+  action?: string;
   terminal_index?: number;
   status?: string | null;
   source?: string;
@@ -1888,6 +1890,22 @@ function subscribeToRunEvents(runId: string, handler: (event: RunEvent) => void)
 }
 
 export const api = {
+  claimCanvasAction: (actionId: string, projectId: string, conversationId: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Canvas actions are unavailable in Web mode"))
+    : request<CanvasActionClaim>("/canvas/action-claim", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action_id: actionId, project_id: projectId, conversation_id: conversationId }),
+    }),
+  acknowledgeCanvasAction: (actionRequest: CanvasActionRequest & { claimToken: string }, outcome: CanvasActionOutcome) => IS_WEB_MODE
+    ? Promise.reject(new Error("Canvas actions are unavailable in Web mode"))
+    : request<{ ok: boolean }>("/canvas/action-ack", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action_id: actionRequest.actionId,
+        claim_token: actionRequest.claimToken,
+        ...outcome,
+      }),
+    }),
   webAuth,
   realtimeSpeechProfile: () => IS_WEB_MODE
     ? webCatalogRequest<RealtimeSpeechProfile>("/admin/settings/realtime-speech")

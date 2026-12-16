@@ -1,6 +1,7 @@
 import { WebPasswordRecovery } from "./WebPasswordRecovery";
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { CanvasActionRequest } from "./preview/canvas-tool-types";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type AgentMode, type ApprovalDecision, type Conversation, type Detail, type ImBinding, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type ProjectPermissionPreset, type ReasoningLevelOption, type ReasoningProtocol, type RuntimeRunEvent, type Schedule, type VisionInputState, type WebAccount } from "./api";
@@ -431,6 +432,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const [imagePreviewMode, setImagePreviewMode] = useState<ImagePreviewMode>(readImagePreviewMode);
   const [imagePreviewDialog, setImagePreviewDialog] = useState<({ conversationId: string; attachment: MessageAttachment } | { conversationId: string; projectImage: { projectId: string; path: string; name: string } }) | null>(null);
   const [previewOpenRequest, setPreviewOpenRequest] = useState<(PreviewOpenRequest & { conversationId: string }) | null>(null);
+  const [canvasActionRequest, setCanvasActionRequest] = useState<CanvasActionRequest | null>(null);
   const [runtimeReady, setRuntimeReady] = useState(false);
   const [startupComplete, setStartupComplete] = useState(false);
   const [startupError, setStartupError] = useState<string | null>(null);
@@ -1624,6 +1626,25 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const refreshSelectedConversationRef = useRef(refreshSelectedConversation);
   refreshSelectedConversationRef.current = refreshSelectedConversation;
   useEffect(() => subscribeRuntimeEvents((event) => {
+    if (event.kind === "canvas.action") {
+      const workspaceKey = activePreviewWorkspaceKeyRef.current;
+      if (
+        IS_DESKTOP_MODE && workspaceKey
+        && event.conversation_id === selectedConversationIdRef.current
+        && activePreviewWorkspaceKeyRef.current?.startsWith(`${event.project_id}:`)
+        && typeof event.tool_call_id === "string"
+        && typeof event.project_id === "string"
+      ) {
+        if (event.action !== "list" && event.action !== "list_open" && event.action !== "rename") {
+          dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey, value: true });
+        }
+        setCanvasActionRequest({
+          actionId: event.tool_call_id, projectId: event.project_id,
+          conversationId: event.conversation_id,
+        });
+      }
+      return;
+    }
     if (event.kind === "terminal.command") {
       const workspaceKey = activePreviewWorkspaceKeyRef.current;
       if (
@@ -1980,6 +2001,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       canRecognizeImages={Boolean(state.conversation && state.conversation.conversation.lifecycle_state === "active" && canRecognize)}
       messageImagePreview={messageImagePreview?.conversationId === state.conversation?.conversation.id ? messageImagePreview : null}
       previewOpenRequest={previewOpenRequest?.conversationId === state.conversation?.conversation.id ? previewOpenRequest : null}
+      canvasActionRequest={canvasActionRequest?.conversationId === state.conversation?.conversation.id ? canvasActionRequest : null}
       onFileOpened={expandPreviewForFile}
       onFileTabsCleared={clearFilePreviewAutoExpansion}
       workspaceRevision={state.workspaceRevision}

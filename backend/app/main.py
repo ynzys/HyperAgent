@@ -1839,6 +1839,44 @@ class ResourceOpenRequest(BaseModel):
     path: str = Field(min_length=1, max_length=2_000)
 
 
+class CanvasActionClaimRequest(BaseModel):
+    action_id: str = Field(min_length=1, max_length=128)
+    conversation_id: str = Field(min_length=1, max_length=128)
+    project_id: str = Field(min_length=1, max_length=128)
+
+
+class CanvasActionAcknowledgementRequest(BaseModel):
+    action_id: str = Field(min_length=1, max_length=128)
+    claim_token: str = Field(min_length=1, max_length=128)
+    output: dict[str, Any] | None = None
+    error: str | None = Field(default=None, min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def require_outcome(self):
+        if (self.output is None) == (self.error is None):
+            raise ValueError("Provide either an output or an error")
+        return self
+
+
+@app.post("/canvas/action-claim")
+def claim_canvas_action(body: CanvasActionClaimRequest):
+    if WEB_MODE:
+        raise HTTPException(404)
+    claimed = service.canvas_actions.claim(body.action_id, body.project_id, body.conversation_id)
+    if claimed is None:
+        raise HTTPException(409, api_error("canvas_action_unavailable", "No unclaimed canvas action matches this preview"))
+    return claimed
+
+
+@app.post("/canvas/action-ack")
+def acknowledge_canvas_action(body: CanvasActionAcknowledgementRequest):
+    if WEB_MODE:
+        raise HTTPException(404)
+    if not service.canvas_actions.acknowledge(body.action_id, body.claim_token, body.output, body.error):
+        raise HTTPException(409, api_error("canvas_action_expired", "No pending canvas action matches this acknowledgement"))
+    return {"ok": True}
+
+
 class TerminalCommandAcknowledgementRequest(BaseModel):
     tool_call_id: str = Field(min_length=1, max_length=128)
     succeeded: bool

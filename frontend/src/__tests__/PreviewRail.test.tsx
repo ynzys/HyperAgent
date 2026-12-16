@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useImperativeHandle, type Ref } from "react";
+import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CanvasTabHandle } from "../preview/CanvasTab";
 
@@ -9,6 +9,9 @@ const nativePreview = vi.hoisted(() => {
     enabled: false,
     listeners,
     invoke: vi.fn().mockResolvedValue(undefined),
+    controlCanvasView: vi.fn(),
+    selectCanvasElements: vi.fn((elementIds: string[]) => elementIds),
+    clearCanvasSelection: vi.fn(),
     commandCompleted: null as null | ((requestId: string, output: string, exitCode: number | null, truncated: boolean) => void),
     listen: vi.fn((eventName: string, handler: (event: { payload: unknown }) => void) => {
       const handlers = listeners.get(eventName) || new Set();
@@ -38,9 +41,24 @@ vi.mock("../preview/TerminalTab", () => ({
 }));
 vi.mock("../preview/CanvasTab", () => ({
   CanvasTab: ({ content, onChange, ref }: { content: string; onChange: (content: string) => void; ref?: Ref<CanvasTabHandle> }) => {
-    useImperativeHandle(ref, () => ({ exportSvg: async () => "<svg/>" }), []);
+    const [liveDirty, setLiveDirty] = useState(false);
+    const contentRef = useRef(content);
+    contentRef.current = content;
+    useImperativeHandle(ref, () => ({
+      exportSvg: async () => "<svg/>",
+      isReady: () => true,
+      readScene: () => ({ total: 0, offset: 0, next_offset: null, elements: [] }),
+      applyAction: () => [],
+      controlView: nativePreview.controlCanvasView,
+      selectElements: nativePreview.selectCanvasElements,
+      clearSelection: nativePreview.clearCanvasSelection,
+      serialize: () => contentRef.current === "{}" ? "{\"elements\":[],\"appState\":{},\"files\":{}}" : contentRef.current,
+      hasUnsavedChanges: () => liveDirty || contentRef.current.includes(" edited"),
+      markSaved: () => undefined,
+    }), [content, liveDirty]);
     return <div data-testid="canvas-editor" data-content={content}>
       <button type="button" onClick={() => onChange(`${content} edited`)}>Draw test shape</button>
+      <button type="button" onClick={() => setLiveDirty(true)}>Make live-only canvas edit</button>
     </div>;
   },
 }));
@@ -74,6 +92,9 @@ describe("PreviewRail", () => {
     nativePreview.listen.mockClear();
     nativePreview.listeners.clear();
     nativePreview.commandCompleted = null;
+    nativePreview.controlCanvasView.mockClear();
+    nativePreview.selectCanvasElements.mockClear();
+    nativePreview.clearCanvasSelection.mockClear();
     vi.restoreAllMocks();
     if (originalClipboardDescriptor) Object.defineProperty(navigator, "clipboard", originalClipboardDescriptor);
     else Reflect.deleteProperty(navigator, "clipboard");
@@ -181,6 +202,609 @@ describe("PreviewRail", () => {
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "terminal", action: "open", requestId: "terminal:tool-call-1" }} />);
 
     expect(await screen.findByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("switches from a terminal to the requested canvas before reading it", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "resourceMetadata").mockResolvedValue({
+      name: "canvas.excalidraw", path: "excalidraw/canvas.excalidraw", kind: "file",
+    });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({
+      path: "excalidraw/canvas.excalidraw", name: "canvas.excalidraw",
+      media_type: "application/json", content: "{}", encoding: "utf-8", revision: "1",
+    });
+    const claim = vi.spyOn(api, "claimCanvasAction").mockResolvedValue({
+      action: { action: "read", path: "excalidraw/canvas.excalidraw", offset: 0 },
+      claim_token: "claim-1", remaining_ms: 5_000,
+    });
+    const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
+    const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open terminal" }));
+    expect(await screen.findByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "true");
+
+    view.rerender(<PreviewRail
+      project={project}
+      open
+      onClose={vi.fn()}
+      onNotice={vi.fn()}
+      canvasActionRequest={{ actionId: "action-1", projectId: project.id, conversationId: "conversation-1" }}
+    />);
+
+    expect(await screen.findByRole("tab", { name: "canvas.excalidraw" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByTestId("canvas-editor")).toBeInTheDocument();
+    await waitFor(() => expect(claim).toHaveBeenCalledWith("action-1", project.id, "conversation-1"));
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledWith(
+      { actionId: "action-1", projectId: project.id, conversationId: "conversation-1", claimToken: "claim-1" },
+      { output: { total: 0, offset: 0, next_offset: null, elements: [] } },
+    ));
+  });
+
+  it("acknowledges canvas creation once the new editor is ready", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "createResourceFile").mockImplementation(async (_projectId, path) => ({ path, revision: "1" }));
+    vi.spyOn(api, "resourceContent").mockImplementation(async (_projectId, path) => ({
+      path, name: path.split("/").at(-1)!, media_type: "application/json",
+      content: "{}", encoding: "utf-8", revision: "1",
+    }));
+    vi.spyOn(api, "claimCanvasAction").mockResolvedValue({
+      action: { action: "create" }, claim_token: "claim-create", remaining_ms: 5_000,
+    });
+    const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
+
+    render(<PreviewRail
+      project={project}
+      open
+      onClose={vi.fn()}
+      onNotice={vi.fn()}
+      canvasActionRequest={{ actionId: "create-1", projectId: project.id, conversationId: "conversation-1" }}
+    />);
+
+    const tab = await screen.findByRole("tab", { name: /canvas-\d+\.excalidraw/ });
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledWith(
+      expect.objectContaining({ actionId: "create-1", claimToken: "claim-create" }),
+      expect.objectContaining({
+        output: expect.objectContaining({ path: expect.stringMatching(/^excalidraw\/canvas-\d+\.excalidraw$/), created: true, saved: true }),
+      }),
+    ));
+  });
+
+  it("opens and closes a canvas tab without creating a terminal", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "resourceMetadata").mockResolvedValue({
+      name: "canvas.excalidraw", path: "excalidraw/canvas.excalidraw", kind: "file",
+    });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({
+      path: "excalidraw/canvas.excalidraw", name: "canvas.excalidraw",
+      media_type: "application/json", content: "{}", encoding: "utf-8", revision: "1",
+    });
+    const claim = vi.spyOn(api, "claimCanvasAction");
+    claim.mockResolvedValueOnce({
+      action: { action: "open", path: "excalidraw/canvas.excalidraw" },
+      claim_token: "open-claim", remaining_ms: 5_000,
+    });
+    const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
+    const view = render(<PreviewRail
+      project={project}
+      open
+      onClose={vi.fn()}
+      onNotice={vi.fn()}
+      canvasActionRequest={{ actionId: "canvas-open", projectId: project.id, conversationId: "conversation-1" }}
+    />);
+
+    expect(await screen.findByRole("tab", { name: "canvas.excalidraw" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledWith(
+      expect.objectContaining({ actionId: "canvas-open" }),
+      { output: { path: "excalidraw/canvas.excalidraw", opened: true } },
+    ));
+    expect(screen.queryByTestId("terminal-session")).not.toBeInTheDocument();
+
+    claim.mockResolvedValueOnce({
+      action: { action: "close", path: "excalidraw/canvas.excalidraw" },
+      claim_token: "close-claim", remaining_ms: 5_000,
+    });
+    view.rerender(<PreviewRail
+      project={project}
+      open
+      onClose={vi.fn()}
+      onNotice={vi.fn()}
+      canvasActionRequest={{ actionId: "canvas-close", projectId: project.id, conversationId: "conversation-1" }}
+    />);
+
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "canvas.excalidraw" })).not.toBeInTheDocument());
+    await waitFor(() => expect(acknowledge).toHaveBeenLastCalledWith(
+      expect.objectContaining({ actionId: "canvas-close" }),
+      { output: { path: "excalidraw/canvas.excalidraw", closed: true, discarded_unsaved_changes: false } },
+    ));
+    expect(screen.queryByTestId("terminal-session")).not.toBeInTheDocument();
+  });
+
+  it("does not warn when manually closing an untouched canvas opened by the AI tool", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "resourceMetadata").mockResolvedValue({
+      name: "canvas.excalidraw", path: "excalidraw/canvas.excalidraw", kind: "file",
+    });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({
+      path: "excalidraw/canvas.excalidraw", name: "canvas.excalidraw", media_type: "application/json",
+      content: "{}", encoding: "utf-8", revision: "1",
+    });
+    vi.spyOn(api, "claimCanvasAction").mockResolvedValue({
+      action: { action: "open", path: "excalidraw/canvas.excalidraw" },
+      claim_token: "open-untouched-claim", remaining_ms: 5_000,
+    });
+    const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
+    render(<PreviewRail
+      project={project}
+      open
+      onClose={vi.fn()}
+      onNotice={vi.fn()}
+      canvasActionRequest={{ actionId: "open-untouched-canvas", projectId: project.id, conversationId: "conversation-1" }}
+    />);
+    await screen.findByRole("tab", { name: "canvas.excalidraw" });
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledWith(
+      expect.objectContaining({ actionId: "open-untouched-canvas" }),
+      { output: { path: "excalidraw/canvas.excalidraw", opened: true } },
+    ));
+
+    fireEvent.click(screen.getByRole("button", { name: "Close canvas.excalidraw" }));
+
+    expect(screen.queryByRole("dialog", { name: "Unsaved changes" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "canvas.excalidraw" })).not.toBeInTheDocument());
+  });
+
+  it("lists project canvases for chat without opening the file tree or any canvas", async () => {
+    vi.spyOn(api, "tree").mockImplementation(async (_projectId, path = "") => {
+      if (path === "") return {
+        path, items: [
+          { name: "excalidraw", path: "excalidraw", kind: "directory" },
+          { name: "notes", path: "notes", kind: "directory" },
+        ],
+      };
+      if (path === "excalidraw") return {
+        path, items: [{ name: "flow.excalidraw", path: "excalidraw/flow.excalidraw", kind: "file" }],
+      };
+      if (path === "notes") return {
+        path, items: [{ name: "other.excalidraw", path: "notes/other.excalidraw", kind: "file" }],
+      };
+      return { path, items: [] };
+    });
+    vi.spyOn(api, "claimCanvasAction").mockResolvedValue({
+      action: { action: "list" }, claim_token: "list-claim", remaining_ms: 5_000,
+    });
+    const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
+    const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open terminal" }));
+    view.rerender(<PreviewRail
+      project={project}
+      open
+      onClose={vi.fn()}
+      onNotice={vi.fn()}
+      canvasActionRequest={{ actionId: "canvas-list", projectId: project.id, conversationId: "conversation-1" }}
+    />);
+
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledWith(
+      expect.objectContaining({ actionId: "canvas-list" }),
+      { output: { canvases: [
+        { name: "flow.excalidraw", path: "excalidraw/flow.excalidraw" },
+        { name: "other.excalidraw", path: "notes/other.excalidraw" },
+      ], truncated: false } },
+    ));
+    expect(screen.queryByRole("tab", { name: "flow.excalidraw" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "excalidraw" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Terminal 1" })).toBeInTheDocument();
+  });
+
+  it("lists currently open canvas tabs without scanning or opening the file tree", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    const tree = vi.mocked(api.tree);
+    const createResourceFile = vi.spyOn(api, "createResourceFile")
+      .mockImplementation(async (_projectId, path) => ({ path, revision: "1" }));
+    vi.spyOn(api, "resourceContent").mockImplementation(async (_projectId, path) => ({
+      path, name: path.split("/").at(-1)!, media_type: "application/json",
+      content: "{}", encoding: "utf-8", revision: "1",
+    }));
+    vi.spyOn(api, "claimCanvasAction").mockResolvedValue({
+      action: { action: "list_open" }, claim_token: "list-open-claim", remaining_ms: 5_000,
+    });
+    const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
+    const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "New canvas" }));
+    const canvasTab = await screen.findByRole("tab", { name: /canvas-.*\.excalidraw/ });
+    const canvasPath = String(createResourceFile.mock.calls[0][1]);
+    const canvasName = canvasPath.split("/").at(-1)!;
+    tree.mockClear();
+
+    view.rerender(<PreviewRail
+      project={project}
+      open
+      onClose={vi.fn()}
+      onNotice={vi.fn()}
+      canvasActionRequest={{ actionId: "list-open-canvases", projectId: project.id, conversationId: "conversation-1" }}
+    />);
+
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledWith(
+      expect.objectContaining({ actionId: "list-open-canvases" }),
+      { output: { canvases: [{
+        name: canvasName, path: canvasPath, active: true,
+      }], active_path: canvasPath } },
+    ));
+    expect(tree).not.toHaveBeenCalled();
+    expect(canvasTab).toBeInTheDocument();
+  });
+
+  it("renames a canvas file and updates its open tab without changing tree visibility", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    const tree = vi.mocked(api.tree);
+    const createResourceFile = vi.spyOn(api, "createResourceFile")
+      .mockImplementation(async (_projectId, path) => ({ path, revision: "1" }));
+    vi.spyOn(api, "resourceContent").mockImplementation(async (_projectId, path) => ({
+      path, name: path.split("/").at(-1)!, media_type: "application/json",
+      content: "{}", encoding: "utf-8", revision: "1",
+    }));
+    const resourceMetadata = vi.spyOn(api, "resourceMetadata").mockImplementation(async (_projectId, path) => ({
+      name: path.split("/").at(-1)!, path, kind: "file",
+    }));
+    const renameResource = vi.spyOn(api, "renameResource").mockResolvedValue({
+      name: "renamed.excalidraw", path: "excalidraw/renamed.excalidraw", kind: "file",
+    });
+    vi.spyOn(api, "claimCanvasAction").mockResolvedValue({
+      action: { action: "rename", path: "excalidraw/canvas.excalidraw", new_name: "renamed.excalidraw" },
+      claim_token: "rename-claim", remaining_ms: 5_000,
+    });
+    const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
+    const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "New canvas" }));
+    await screen.findByRole("tab", { name: /canvas-.*\.excalidraw/ });
+    const canvasPath = String(createResourceFile.mock.calls[0][1]);
+    resourceMetadata.mockResolvedValue({ name: canvasPath.split("/").at(-1)!, path: canvasPath, kind: "file" });
+    renameResource.mockResolvedValue({
+      name: "renamed.excalidraw", path: "excalidraw/renamed.excalidraw", kind: "file",
+    });
+    tree.mockClear();
+
+    view.rerender(<PreviewRail
+      project={project}
+      open
+      onClose={vi.fn()}
+      onNotice={vi.fn()}
+      canvasActionRequest={{ actionId: "rename-canvas", projectId: project.id, conversationId: "conversation-1" }}
+    />);
+
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledWith(
+      expect.objectContaining({ actionId: "rename-canvas" }),
+      { output: {
+        old_path: canvasPath, path: "excalidraw/renamed.excalidraw", name: "renamed.excalidraw", renamed: true,
+      } },
+    ));
+    expect(resourceMetadata).toHaveBeenCalledWith(project.id, "excalidraw/canvas.excalidraw");
+    expect(renameResource).toHaveBeenCalledWith(project.id, canvasPath, "renamed.excalidraw");
+    expect(await screen.findByRole("tab", { name: "renamed.excalidraw" })).toBeInTheDocument();
+    expect(tree).toHaveBeenCalled();
+  });
+
+  it.each([
+    { action: { action: "zoom_in" }, output: { path: "canvas.excalidraw", action: "zoom_in", changed_content: false } },
+    { action: { action: "center_canvas" }, output: { path: "canvas.excalidraw", action: "center_canvas", changed_content: false } },
+    { action: { action: "center_selection" }, output: { path: "canvas.excalidraw", action: "center_selection", changed_content: false } },
+    { action: { action: "select", element_ids: ["element-1"] }, output: { path: "canvas.excalidraw", selected_ids: ["element-1"] } },
+  ])("routes canvas viewport and selection actions to the active editor", async ({ action, output }) => {
+    vi.spyOn(api, "tree").mockResolvedValue({
+      path: "", items: [{ name: "canvas.excalidraw", path: "canvas.excalidraw", kind: "file" }],
+    });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({
+      path: "canvas.excalidraw", name: "canvas.excalidraw", media_type: "application/json",
+      content: "{}", encoding: "utf-8", revision: "1",
+    });
+    vi.spyOn(api, "claimCanvasAction").mockResolvedValue({
+      action: action as never, claim_token: "canvas-view-claim", remaining_ms: 5_000,
+    });
+    const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
+    const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "canvas.excalidraw" }));
+    await screen.findByRole("tab", { name: "canvas.excalidraw" });
+
+    view.rerender(<PreviewRail
+      project={project}
+      open
+      onClose={vi.fn()}
+      onNotice={vi.fn()}
+      canvasActionRequest={{ actionId: "canvas-view", projectId: project.id, conversationId: "conversation-1" }}
+    />);
+
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledWith(
+      expect.objectContaining({ actionId: "canvas-view" }), { output },
+    ));
+    if (action.action === "select") expect(nativePreview.selectCanvasElements).toHaveBeenCalledWith(["element-1"]);
+    else expect(nativePreview.controlCanvasView).toHaveBeenCalledWith(action);
+  });
+
+  it("closes all canvas tabs while preserving non-canvas tabs", async () => {
+    vi.spyOn(api, "tree").mockImplementation(async (_projectId, path = "") => {
+      if (path === "") return { path, items: [{ name: "excalidraw", path: "excalidraw", kind: "directory" }] };
+      if (path === "excalidraw") return { path, items: [
+        { name: "first.excalidraw", path: "excalidraw/first.excalidraw", kind: "file" },
+        { name: "second.excalidraw", path: "excalidraw/second.excalidraw", kind: "file" },
+      ] };
+      return { path, items: [] };
+    });
+    vi.spyOn(api, "resourceContent").mockImplementation(async (_projectId, path) => ({
+      path, name: path.split("/").at(-1)!, media_type: "application/json",
+      content: "{}", encoding: "utf-8", revision: "1",
+    }));
+    vi.spyOn(api, "claimCanvasAction").mockResolvedValue({
+      action: { action: "close_all" }, claim_token: "close-all-claim", remaining_ms: 5_000,
+    });
+    const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
+    const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "excalidraw" }));
+    fireEvent.click(await screen.findByRole("button", { name: "first.excalidraw" }));
+    fireEvent.click(await screen.findByRole("button", { name: "second.excalidraw" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open terminal" }));
+    expect(await screen.findByRole("tab", { name: "Terminal 1" })).toBeInTheDocument();
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
+
+    view.rerender(<PreviewRail
+      project={project}
+      open
+      onClose={vi.fn()}
+      onNotice={vi.fn()}
+      canvasActionRequest={{ actionId: "close-all-canvases", projectId: project.id, conversationId: "conversation-1" }}
+    />);
+
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledWith(
+      expect.objectContaining({ actionId: "close-all-canvases" }),
+      { output: { closed: ["excalidraw/first.excalidraw", "excalidraw/second.excalidraw"], closed_count: 2, discarded_unsaved_changes: false } },
+    ));
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(screen.getByRole("tab", { name: "Terminal 1" })).toBeInTheDocument();
+  });
+
+  it("closes the preview when close-all removes the last open tab", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({
+      path: "", items: [{ name: "canvas.excalidraw", path: "canvas.excalidraw", kind: "file" }],
+    });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({
+      path: "canvas.excalidraw", name: "canvas.excalidraw", media_type: "application/json",
+      content: "{}", encoding: "utf-8", revision: "1",
+    });
+    vi.spyOn(api, "claimCanvasAction").mockResolvedValue({
+      action: { action: "close_all" }, claim_token: "last-canvas-claim", remaining_ms: 5_000,
+    });
+    vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
+    const onClose = vi.fn();
+    const view = render(<PreviewRail project={project} open onClose={onClose} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "canvas.excalidraw" }));
+    expect(await screen.findByRole("tab", { name: "canvas.excalidraw" })).toBeInTheDocument();
+
+    view.rerender(<PreviewRail
+      project={project}
+      open
+      onClose={onClose}
+      onNotice={vi.fn()}
+      canvasActionRequest={{ actionId: "close-last-canvas", projectId: project.id, conversationId: "conversation-1" }}
+    />);
+
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "canvas.excalidraw" })).not.toBeInTheDocument());
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("keeps every canvas tab open when close-all encounters unsaved changes", async () => {
+    vi.spyOn(api, "tree").mockImplementation(async (_projectId, path = "") => path === ""
+      ? { path, items: [{ name: "first.excalidraw", path: "first.excalidraw", kind: "file" }] }
+      : { path, items: [] });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({
+      path: "first.excalidraw", name: "first.excalidraw", media_type: "application/json",
+      content: "{}", encoding: "utf-8", revision: "1",
+    });
+    vi.spyOn(api, "claimCanvasAction").mockResolvedValue({
+      action: { action: "close_all" }, claim_token: "close-all-claim", remaining_ms: 5_000,
+    });
+    const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
+    const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "first.excalidraw" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Draw test shape" }));
+    view.rerender(<PreviewRail
+      project={project}
+      open
+      onClose={vi.fn()}
+      onNotice={vi.fn()}
+      canvasActionRequest={{ actionId: "close-all-dirty", projectId: project.id, conversationId: "conversation-1" }}
+    />);
+
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledWith(
+      expect.objectContaining({ actionId: "close-all-dirty" }),
+      { error: expect.stringContaining("Save open canvas files") },
+    ));
+    expect(screen.getByRole("tab", { name: "first.excalidraw" })).toBeInTheDocument();
+  });
+
+  it("closes a dirty canvas without saving only when the AI tool explicitly requests discard", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "resourceMetadata").mockResolvedValue({
+      name: "canvas.excalidraw", path: "excalidraw/canvas.excalidraw", kind: "file",
+    });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({
+      path: "excalidraw/canvas.excalidraw", name: "canvas.excalidraw", media_type: "application/json",
+      content: "{}", encoding: "utf-8", revision: "1",
+    });
+    const claim = vi.spyOn(api, "claimCanvasAction").mockResolvedValue({
+      action: { action: "open", path: "excalidraw/canvas.excalidraw" },
+      claim_token: "open-dirty-claim", remaining_ms: 5_000,
+    });
+    const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
+    const save = vi.spyOn(api, "saveResourceContent");
+    const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    view.rerender(<PreviewRail
+      project={project}
+      open
+      onClose={vi.fn()}
+      onNotice={vi.fn()}
+      canvasActionRequest={{ actionId: "open-dirty-canvas", projectId: project.id, conversationId: "conversation-1" }}
+    />);
+    await screen.findByRole("tab", { name: "canvas.excalidraw" });
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledWith(
+      expect.objectContaining({ actionId: "open-dirty-canvas" }),
+      { output: { path: "excalidraw/canvas.excalidraw", opened: true } },
+    ));
+    fireEvent.click(await screen.findByRole("button", { name: "Draw test shape" }));
+
+    claim.mockResolvedValueOnce({
+      action: { action: "close", path: "excalidraw/canvas.excalidraw", discard_unsaved_changes: true },
+      claim_token: "discard-close-claim", remaining_ms: 5_000,
+    });
+    view.rerender(<PreviewRail
+      project={project}
+      open
+      onClose={vi.fn()}
+      onNotice={vi.fn()}
+      canvasActionRequest={{ actionId: "discard-dirty-canvas", projectId: project.id, conversationId: "conversation-1" }}
+    />);
+
+    await waitFor(() => expect(acknowledge).toHaveBeenLastCalledWith(
+      expect.objectContaining({ actionId: "discard-dirty-canvas" }),
+      { output: {
+        path: "excalidraw/canvas.excalidraw", closed: true, discarded_unsaved_changes: true,
+      } },
+    ));
+    expect(save).not.toHaveBeenCalled();
+    expect(screen.queryByRole("tab", { name: "canvas.excalidraw" })).not.toBeInTheDocument();
+  });
+
+  it("closes all dirty canvases without saving only when explicitly requested by the AI tool", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({
+      path: "", items: [{ name: "first.excalidraw", path: "first.excalidraw", kind: "file" }],
+    });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({
+      path: "first.excalidraw", name: "first.excalidraw", media_type: "application/json",
+      content: "{}", encoding: "utf-8", revision: "1",
+    });
+    const claim = vi.spyOn(api, "claimCanvasAction").mockResolvedValue({
+      action: { action: "close_all", discard_unsaved_changes: true },
+      claim_token: "discard-close-all-claim", remaining_ms: 5_000,
+    });
+    const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
+    const save = vi.spyOn(api, "saveResourceContent");
+    const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "first.excalidraw" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Draw test shape" }));
+    claim.mockResolvedValueOnce({
+      action: { action: "close_all", discard_unsaved_changes: true },
+      claim_token: "discard-close-all-claim", remaining_ms: 5_000,
+    });
+    view.rerender(<PreviewRail
+      project={project}
+      open
+      onClose={vi.fn()}
+      onNotice={vi.fn()}
+      canvasActionRequest={{ actionId: "discard-all-dirty", projectId: project.id, conversationId: "conversation-1" }}
+    />);
+
+    await waitFor(() => expect(acknowledge).toHaveBeenLastCalledWith(
+      expect.objectContaining({ actionId: "discard-all-dirty" }),
+      { output: {
+        closed: ["first.excalidraw"], closed_count: 1, discarded_unsaved_changes: true,
+      } },
+    ));
+    expect(save).not.toHaveBeenCalled();
+    expect(screen.queryByRole("tab", { name: "first.excalidraw" })).not.toBeInTheDocument();
+  });
+
+  it("asks before closing a manually edited canvas tab", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({
+      path: "", items: [{ name: "canvas.excalidraw", path: "canvas.excalidraw", kind: "file" }],
+    });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({
+      path: "canvas.excalidraw", name: "canvas.excalidraw", media_type: "application/json",
+      content: "{}", encoding: "utf-8", revision: "1",
+    });
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "canvas.excalidraw" }));
+    await screen.findByRole("tab", { name: "canvas.excalidraw" });
+    fireEvent.click(await screen.findByRole("button", { name: "Draw test shape" }));
+    const close = await screen.findByRole("button", { name: "Close canvas.excalidraw" });
+
+    fireEvent.click(close);
+
+    expect(await screen.findByRole("dialog", { name: "Unsaved changes" })).toBeInTheDocument();
+    expect(screen.getByText("Discard unsaved changes to canvas.excalidraw?")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "canvas.excalidraw" })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "canvas.excalidraw" })).not.toBeInTheDocument());
+  });
+
+  it("closes an untouched canvas without showing an unsaved-changes prompt", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({
+      path: "", items: [{ name: "canvas.excalidraw", path: "canvas.excalidraw", kind: "file" }],
+    });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({
+      path: "canvas.excalidraw", name: "canvas.excalidraw", media_type: "application/json",
+      content: "{}", encoding: "utf-8", revision: "1",
+    });
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "canvas.excalidraw" }));
+    await screen.findByRole("tab", { name: "canvas.excalidraw" });
+    fireEvent.click(await screen.findByRole("button", { name: "Close canvas.excalidraw" }));
+
+    expect(screen.queryByRole("dialog", { name: "Unsaved changes" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "canvas.excalidraw" })).not.toBeInTheDocument());
+  });
+
+  it("saves a manually edited canvas before closing when requested", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({
+      path: "", items: [{ name: "canvas.excalidraw", path: "canvas.excalidraw", kind: "file" }],
+    });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({
+      path: "canvas.excalidraw", name: "canvas.excalidraw", media_type: "application/json",
+      content: "{}", encoding: "utf-8", revision: "1",
+    });
+    const save = vi.spyOn(api, "saveResourceContent").mockResolvedValue({
+      path: "canvas.excalidraw", revision: "2",
+    });
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "canvas.excalidraw" }));
+    await screen.findByRole("tab", { name: "canvas.excalidraw" });
+    fireEvent.click(await screen.findByRole("button", { name: "Draw test shape" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close canvas.excalidraw" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Save and close" }));
+
+    await waitFor(() => expect(save).toHaveBeenCalledWith(project.id, "canvas.excalidraw", "{} edited", "1"));
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "canvas.excalidraw" })).not.toBeInTheDocument());
+  });
+
+  it("keeps a canvas open when it changes while Save and close is in flight", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({
+      path: "", items: [{ name: "canvas.excalidraw", path: "canvas.excalidraw", kind: "file" }],
+    });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({
+      path: "canvas.excalidraw", name: "canvas.excalidraw", media_type: "application/json",
+      content: "{}", encoding: "utf-8", revision: "1",
+    });
+    let finishFirstSave!: (result: { path: string; revision: string }) => void;
+    const save = vi.spyOn(api, "saveResourceContent")
+      .mockImplementationOnce(() => new Promise((resolve) => { finishFirstSave = resolve; }))
+      .mockResolvedValueOnce({ path: "canvas.excalidraw", revision: "3" });
+    const onNotice = vi.fn();
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={onNotice} />);
+    fireEvent.click(await screen.findByRole("button", { name: "canvas.excalidraw" }));
+    await screen.findByRole("tab", { name: "canvas.excalidraw" });
+    fireEvent.click(await screen.findByRole("button", { name: "Draw test shape" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close canvas.excalidraw" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Save and close" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Draw test shape" }));
+    await act(async () => finishFirstSave({ path: "canvas.excalidraw", revision: "2" }));
+
+    expect(screen.getByRole("tab", { name: "canvas.excalidraw" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Unsaved changes" })).toBeInTheDocument();
+    expect(onNotice).toHaveBeenCalledWith("The canvas changed while saving. Save it again before closing.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save and close" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save).toHaveBeenLastCalledWith(project.id, "canvas.excalidraw", "{} edited edited", "2");
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "canvas.excalidraw" })).not.toBeInTheDocument());
   });
 
   it("creates a terminal and forwards a requested command when none is open", async () => {
@@ -386,6 +1010,37 @@ describe("PreviewRail", () => {
     const closeAllButton = screen.getByRole("button", { name: "Close all tabs" });
     fireEvent.click(closeAllButton);
     expect(screen.getAllByRole("tab")).toHaveLength(2);
+
+    fireEvent.click(closeAllButton);
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("checks the active canvas editor before closing all tabs", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [
+      { name: "notes.md", path: "notes.md", kind: "file" },
+      { name: "canvas.excalidraw", path: "canvas.excalidraw", kind: "file" },
+    ] });
+    vi.spyOn(api, "resourceContent").mockImplementation(async (_projectId, path) => ({
+      path,
+      name: path,
+      media_type: path.endsWith(".excalidraw") ? "application/json" : "text/markdown",
+      content: path.endsWith(".excalidraw") ? "{}" : "notes",
+      revision: "1",
+    }));
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    Object.defineProperty(window, "confirm", { configurable: true, value: confirm });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "notes.md" }));
+    fireEvent.click(await screen.findByRole("button", { name: "canvas.excalidraw" }));
+    await screen.findByRole("tab", { name: "canvas.excalidraw" });
+    fireEvent.click(await screen.findByRole("button", { name: "Make live-only canvas edit" }));
+
+    const closeAllButton = screen.getByRole("button", { name: "Close all tabs" });
+    fireEvent.click(closeAllButton);
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(confirm).toHaveBeenCalledOnce();
 
     fireEvent.click(closeAllButton);
     expect(screen.queryAllByRole("tab")).toHaveLength(0);

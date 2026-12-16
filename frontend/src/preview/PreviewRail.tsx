@@ -7,6 +7,7 @@ import { SavePreviewFileButton } from "./SavePreviewFileButton";
 import { ResourceContextMenu } from "./ResourceContextMenu";
 import { ResourceTree } from "./ResourceTree";
 import type { CanvasTabHandle } from "./CanvasTab";
+import type { CanvasAction, CanvasActionClaim, CanvasActionOutcome, CanvasActionRequest } from "./canvas-tool-types";
 import { isEditableResource, isEditableTextEncoding, resourceKind, type ResourceTab, type TerminalCommandRequest } from "./resource-types";
 import { chatPreviewPathCandidates, isAbsoluteChatPath, type PreviewOpenRequest } from "./preview-target";
 import { useI18n } from "../i18n";
@@ -19,7 +20,7 @@ const EMPTY_CANVAS = JSON.stringify({ type: "excalidraw", version: 2, source: "h
 
 type CachedContent = { content: string; revision: string | null; loading: boolean; error: string | null; dirty: boolean; encoding?: string | null };
 export type MessageImagePreview = { id: string; name: string; url: string; requestId: string };
-type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; layoutRevision?: number; occluded?: boolean; workspaceRevision?: number; onClose?: () => void; onNotice: (message: string) => void; onFileOpened?: () => void; onFileTabsCleared?: (hasOtherTabs: boolean) => void; onInsertPath?: (path: string) => void; onRecognizeImage?: (path: string) => Promise<void>; canRecognizeImages?: boolean; messageImagePreview?: MessageImagePreview | null; previewOpenRequest?: PreviewOpenRequest | null };
+type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; layoutRevision?: number; occluded?: boolean; workspaceRevision?: number; onClose?: () => void; onNotice: (message: string) => void; onFileOpened?: () => void; onFileTabsCleared?: (hasOtherTabs: boolean) => void; onInsertPath?: (path: string) => void; onRecognizeImage?: (path: string) => Promise<void>; canRecognizeImages?: boolean; messageImagePreview?: MessageImagePreview | null; previewOpenRequest?: PreviewOpenRequest | null; canvasActionRequest?: CanvasActionRequest | null };
 type ResourceMenuState = { item: TreeItem; position: { x: number; y: number } };
 type PathCandidateState = { requestedPath: string; items: TreeItem[]; anchor?: HTMLElement; incomplete?: boolean };
 type WorkspacePathSearchIndex = { files: TreeItem[]; complete: boolean };
@@ -254,12 +255,15 @@ function resourceTabIcon(tab: ResourceTab) {
   }
 }
 
-export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, occluded = false, workspaceRevision = 0, onClose, onNotice, onFileOpened, onFileTabsCleared, onInsertPath, onRecognizeImage, canRecognizeImages = false, messageImagePreview = null, previewOpenRequest = null }: PreviewRailProps) {
+export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, occluded = false, workspaceRevision = 0, onClose, onNotice, onFileOpened, onFileTabsCleared, onInsertPath, onRecognizeImage, canRecognizeImages = false, messageImagePreview = null, previewOpenRequest = null, canvasActionRequest = null }: PreviewRailProps) {
   const { t } = useI18n();
   const [workspaces, setWorkspaces] = useState<Record<string, ProjectPreviewWorkspace>>({});
   const [activeCanvasEditor, setActiveCanvasEditor] = useState<CanvasTabHandle | null>(null);
+  const activeCanvasEditorRef = useRef<CanvasTabHandle | null>(null);
   const [exportingCanvas, setExportingCanvas] = useState(false);
   const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
+  const [tabCloseConfirmation, setTabCloseConfirmation] = useState<{ id: string; name: string } | null>(null);
+  const [savingTabCloseId, setSavingTabCloseId] = useState<string | null>(null);
   const [pathCandidates, setPathCandidates] = useState<PathCandidateState | null>(null);
   const [pathCandidatePosition, setPathCandidatePosition] = useState<{ left: number; top: number } | null>(null);
   const [renameTarget, setRenameTarget] = useState<TreeItem | null>(null);
@@ -270,6 +274,8 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
   const pendingResourceRevealPathRef = useRef<string | null>(null);
   const appliedWorkspaceRevisionRef = useRef(workspaceRevision);
   const workspacesRef = useRef(workspaces);
+  const contentSaveRequestsRef = useRef(new Map<string, Promise<{ dirty: boolean }>>());
+  const contentSaveRevisionsRef = useRef(new Map<string, { previousRevision: string | null; revision: string | null }>());
   const nativeLayoutEpochRef = useRef({ scope: "", value: 0 });
   const resourceBodyRef = useRef<HTMLDivElement | null>(null);
   const resourceExplorerNavRef = useRef<HTMLElement | null>(null);
@@ -312,6 +318,58 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
   function updateCurrentWorkspace(update: (current: ProjectPreviewWorkspace) => ProjectPreviewWorkspace) {
     if (!activeWorkspaceKey || !projectId) return;
     updateWorkspace(activeWorkspaceKey, projectId, update);
+  }
+
+  async function renameProjectResource(item: TreeItem, newName: string) {
+    if (!project || !activeWorkspaceKey) throw new Error("No active project is available to rename the canvas");
+    const renamed = await api.renameResource(project.id, item.path, newName);
+    updateWorkspace(activeWorkspaceKey, project.id, (current) => {
+      const tabs = current.tabs.map((tab) => tab.kind === "file" && tab.source !== "local" && !tab.previewUrl
+        ? {
+          ...tab,
+          path: remapResourcePath(tab.path, item.path, renamed.path),
+          name: tab.path === item.path ? renamed.name : tab.name,
+          id: tabId(remapResourcePath(tab.path, item.path, renamed.path)),
+        }
+        : tab);
+      const contents = Object.fromEntries(Object.entries(current.contents).map(([path, content]) => [
+        remapResourcePath(path, item.path, renamed.path), content,
+      ]));
+      const activeId = current.activeId?.startsWith("file:project:")
+        ? tabId(remapResourcePath(current.activeId.slice("file:project:".length), item.path, renamed.path))
+        : current.activeId;
+      const remapTabState = <T,>(values: Record<string, T>) => Object.fromEntries(Object.entries(values).map(([id, value]) => [
+        id.startsWith("file:project:")
+          ? tabId(remapResourcePath(id.slice("file:project:".length), item.path, renamed.path))
+          : id,
+        value,
+      ]));
+      const remapTreeItem = (treeItem: TreeItem): TreeItem => ({
+        ...treeItem,
+        path: remapResourcePath(treeItem.path, item.path, renamed.path),
+        name: treeItem.path === item.path ? renamed.name : treeItem.name,
+      });
+      return {
+        ...current,
+        tabs,
+        activeId,
+        contents,
+        tree: current.tree.map(remapTreeItem),
+        children: Object.fromEntries(Object.entries(current.children).map(([path, items]) => [
+          remapResourcePath(path, item.path, renamed.path), items.map(remapTreeItem),
+        ])),
+        nextOffsets: Object.fromEntries(Object.entries(current.nextOffsets).map(([path, offset]) => [
+          remapResourcePath(path, item.path, renamed.path), offset,
+        ])),
+        expanded: new Set([...current.expanded].map((path) => remapResourcePath(path, item.path, renamed.path))),
+        webFrameKeys: remapTabState(current.webFrameKeys),
+        webZooms: remapTabState(current.webZooms),
+        imageFits: remapTabState(current.imageFits || {}),
+        imageZooms: remapTabState(current.imageZooms || {}),
+      };
+    });
+    void refreshWorkspaceAfterMutation(activeWorkspaceKey, project.id);
+    return renamed;
   }
 
   function toggleExplorerVisibility() {
@@ -422,6 +480,9 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
   const activeImageZoom = activeTab ? imageZooms[activeTab.id] || 1 : 1;
   const explorerWidth = workspace.explorerWidth || EXPLORER_DEFAULT_WIDTH;
   const activeContent = activeTab?.kind === "file" ? contents[activeTab.path] : undefined;
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  activeCanvasEditorRef.current = activeCanvasEditor;
   const breadcrumb = useMemo(() => activeTab?.kind === "file" ? activeTab.path.split("/") : [], [activeTab]);
   const nativeLayoutScope = [
     activeWorkspaceKey || "",
@@ -718,6 +779,225 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
       setExportingCanvas(false);
     }
   }
+
+  async function runCanvasAction(request: CanvasActionRequest, claim: CanvasActionClaim): Promise<CanvasActionOutcome> {
+    const action = claim.action as CanvasAction;
+    if (!project || request.projectId !== project.id) throw new Error("The canvas belongs to a different project");
+    if (action.action === "list") {
+      const pendingDirectories = [""];
+      const visitedDirectories = new Set<string>();
+      const canvasFiles: Array<{ name: string; path: string }> = [];
+      let scannedEntries = 0;
+      while (pendingDirectories.length && scannedEntries < 10_000) {
+        const directory = pendingDirectories.shift()!;
+        if (visitedDirectories.has(directory)) continue;
+        visitedDirectories.add(directory);
+        let offset = 0;
+        let nextOffset: number | null = 0;
+        while (nextOffset !== null && scannedEntries < 10_000) {
+          const page = await api.tree(project.id, directory, offset);
+          scannedEntries += page.items.length;
+          for (const item of page.items) {
+            if (item.kind === "directory") pendingDirectories.push(item.path);
+            else if (item.path.toLowerCase().endsWith(".excalidraw")) {
+              canvasFiles.push({ name: item.name, path: item.path });
+            }
+          }
+          nextOffset = page.next_offset ?? null;
+          offset = nextOffset ?? offset;
+        }
+      }
+      canvasFiles.sort((left, right) => left.path.localeCompare(right.path));
+      return { output: { canvases: canvasFiles, truncated: pendingDirectories.length > 0 || scannedEntries >= 10_000 } };
+    }
+    if (action.action === "list_open") {
+      const canvasTabs = tabs.filter((tab) => tab.kind === "file" && resourceKind(tab.path) === "canvas");
+      return { output: {
+        canvases: canvasTabs.map((tab) => ({
+          name: tab.name,
+          path: tab.path,
+          active: tab.id === activeTab?.id,
+        })),
+        active_path: activeTab?.kind === "file" && resourceKind(activeTab.path) === "canvas"
+          ? activeTab.path
+          : null,
+      } };
+    }
+    if (action.action === "close") {
+      const target = action.path
+        ? tabs.find((tab) => tab.kind === "file" && tab.path === action.path)
+        : activeTab?.kind === "file" && resourceKind(activeTab.path) === "canvas"
+          ? activeTab
+          : null;
+      if (!target || target.kind !== "file" || resourceKind(target.path) !== "canvas") {
+        throw new Error(action.path ? `Canvas is not open: ${action.path}` : "There is no active canvas to close");
+      }
+      const hasUnsavedChanges = tabHasUnsavedChanges(target);
+      if (hasUnsavedChanges && !action.discard_unsaved_changes) {
+        throw new Error("Save the canvas before closing it, or explicitly set discard_unsaved_changes=true");
+      }
+      if (hasUnsavedChanges) removeTab(target.id);
+      else closeTab(target.id);
+      return { output: { path: target.path, closed: true, discarded_unsaved_changes: hasUnsavedChanges } };
+    }
+    if (action.action === "close_all") {
+      const canvasTabs = tabs.filter((tab) => tab.kind === "file" && resourceKind(tab.path) === "canvas");
+      if (!canvasTabs.length) return { output: { closed: [], closed_count: 0 } };
+      const dirtyTabs = canvasTabs.filter(tabHasUnsavedChanges);
+      if (dirtyTabs.length && !action.discard_unsaved_changes) {
+        throw new Error(
+          `Save open canvas files before closing all canvases, or explicitly set discard_unsaved_changes=true: ${dirtyTabs.map((tab) => tab.name).join(", ")}`,
+        );
+      }
+      const canvasTabIds = new Set(canvasTabs.map((tab) => tab.id));
+      updateCurrentWorkspace((current) => {
+        const nextTabs = current.tabs.filter((tab) => !canvasTabIds.has(tab.id));
+        const activeIndex = current.tabs.findIndex((tab) => tab.id === current.activeId);
+        const nextActiveId = canvasTabIds.has(current.activeId || "")
+          ? nextTabs[Math.min(activeIndex, nextTabs.length - 1)]?.id || null
+          : current.activeId;
+        const nextContents = { ...current.contents };
+        for (const tab of canvasTabs) {
+          if (!nextTabs.some((item) => item.kind === "file" && item.path === tab.path)) delete nextContents[tab.path];
+        }
+        return { ...current, tabs: nextTabs, activeId: nextActiveId, contents: nextContents, editing: canvasTabIds.has(current.activeId || "") ? false : current.editing };
+      });
+      if (!tabs.some((tab) => tab.kind === "file" && !canvasTabIds.has(tab.id))) {
+        onFileTabsCleared?.(tabs.some((tab) => !canvasTabIds.has(tab.id)));
+      }
+      if (tabs.every((tab) => canvasTabIds.has(tab.id))) onClose?.();
+      return { output: {
+        closed: canvasTabs.map((tab) => tab.path),
+        closed_count: canvasTabs.length,
+        discarded_unsaved_changes: dirtyTabs.length > 0,
+      } };
+    }
+    if (action.action === "open") {
+      if (!action.path) throw new Error("Provide a project-relative canvas path to open");
+      const resource = await api.resourceMetadata(project.id, action.path);
+      if (resource.kind !== "file" || !resource.path.toLowerCase().endsWith(".excalidraw")) {
+        throw new Error(`Canvas resource not found: ${action.path}`);
+      }
+      openFile(resource, true);
+      return { output: { path: resource.path, opened: true } };
+    }
+    if (action.action === "rename") {
+      if (!action.path || !action.new_name) throw new Error("Provide the current canvas path and a new file name");
+      const resource = await api.resourceMetadata(project.id, action.path);
+      if (resource.kind !== "file" || !resource.path.toLowerCase().endsWith(".excalidraw")) {
+        throw new Error(`Canvas resource not found: ${action.path}`);
+      }
+      const renamed = await renameProjectResource(
+        { name: resource.name, path: resource.path, kind: "file" }, action.new_name,
+      );
+      return { output: { old_path: resource.path, path: renamed.path, name: renamed.name, renamed: true } };
+    }
+    if (action.action === "create") {
+      const path = action.path || `excalidraw/canvas-${Date.now()}.excalidraw`;
+      const name = path.split("/").at(-1)!;
+      const created = await api.createResourceFile(project.id, path, EMPTY_CANVAS);
+      invalidateWorkspaces();
+      openFile({ name, path: created.path, kind: "file" }, true);
+    } else if (action.path && (
+      activeTabRef.current?.kind !== "file" || activeTabRef.current.path !== action.path
+    )) {
+      try {
+        const resource = await api.resourceMetadata(project.id, action.path);
+        if (resource.kind !== "file" || !resource.path.toLowerCase().endsWith(".excalidraw")) {
+          throw new Error(`Canvas resource not found: ${action.path}`);
+        }
+        openFile(resource, true);
+      } catch (error) {
+        // A model-provided path is part of the tool result, not a user navigation request.
+        // Return path errors to the model without flashing the file tree or a preview toast.
+        const index = await getWorkspacePathSearchIndex(
+          project.id, workspacesRef.current[activeWorkspaceKey || ""] || workspace,
+        );
+        const matches = matchingWorkspacePathCandidates(action.path, index)
+          .filter((item) => item.path.toLowerCase().endsWith(".excalidraw"));
+        if (matches.length === 1) openFile(matches[0], true);
+        else throw error;
+      }
+    }
+    const deadline = Date.now() + Math.min(claim.remaining_ms, 20_000);
+    while (Date.now() < deadline) {
+      const currentTab = activeTabRef.current;
+      const editor = activeCanvasEditorRef.current;
+      if (currentTab?.kind === "file" && currentTab.source === "project"
+        && (!action.path || currentTab.path === action.path)
+        && currentTab.path.toLowerCase().endsWith(".excalidraw")
+        && editor?.isReady()) {
+        if (action.action === "create") {
+          return { output: { path: currentTab.path, created: true, saved: true } };
+        }
+        if (action.action === "read") return { output: editor.readScene(action.offset) };
+        if (action.action === "zoom_in" || action.action === "zoom_out" || action.action === "zoom_to_fit"
+          || action.action === "zoom_to_selection" || action.action === "center_canvas"
+          || action.action === "center_selection" || action.action === "pan") {
+          editor.controlView(action);
+          return { output: { path: currentTab.path, action: action.action, changed_content: false } };
+        }
+        if (action.action === "select") {
+          const selectedIds = editor.selectElements(action.element_ids);
+          return { output: { path: currentTab.path, selected_ids: selectedIds } };
+        }
+        if (action.action === "clear") {
+          editor.clearSelection();
+          return { output: { path: currentTab.path, selection_cleared: true } };
+        }
+        if (action.action === "add" || action.action === "update" || action.action === "delete") {
+          const elementIds = editor.applyAction(action);
+          await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+          const saved = editor.serialize();
+          updateContent(activeWorkspaceKey!, project.id, currentTab.path, saved);
+          return { output: { path: currentTab.path, changed_ids: elementIds, saved: false } };
+        }
+        if (action.action === "save") {
+          const serialized = editor.serialize();
+          const saveResult = await savePreviewContent(activeWorkspaceKey!, project.id, currentTab.path, serialized, editor);
+          return { output: { path: currentTab.path, saved: !saveResult.dirty, unsaved_changes: saveResult.dirty } };
+        }
+        if (action.action === "export_svg") {
+          const svg = await editor.exportSvg();
+          if (!svg) throw new Error("Unable to export the canvas as SVG");
+          const name = `${currentTab.name.replace(/\.excalidraw$/i, "")}-${Date.now()}.svg`;
+          const result = await api.createResourceFile(project.id, `excalidraw/output-svg/${name}`, svg);
+          await revealResourceInExplorer(result.path);
+          return { output: { path: result.path } };
+        }
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+    throw new Error("The requested canvas is not ready in the desktop preview");
+  }
+
+  useEffect(() => {
+    if (!canvasActionRequest || !project || !IS_DESKTOP_MODE) return;
+    void (async () => {
+      let claimToken: string | null = null;
+      try {
+        const claim = await api.claimCanvasAction(
+          canvasActionRequest.actionId, canvasActionRequest.projectId, canvasActionRequest.conversationId,
+        );
+        claimToken = claim.claim_token;
+        const output = await runCanvasAction(
+          { ...canvasActionRequest, claimToken },
+          claim,
+        );
+        await api.acknowledgeCanvasAction(
+          { ...canvasActionRequest, claimToken }, output,
+        );
+      } catch (error) {
+        if (claimToken) {
+          await api.acknowledgeCanvasAction(
+            { ...canvasActionRequest, claimToken },
+            { error: (error as Error).message.slice(0, 500) },
+          ).catch(() => undefined);
+        }
+      }
+    })();
+    return undefined;
+  }, [canvasActionRequest?.actionId, project?.id]);
 
   async function revealResourceInExplorer(path: string) {
     if (!project || !activeWorkspaceKey) return;
@@ -1020,8 +1300,26 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
 
   function closeTab(id: string) {
     const tab = tabs.find((item) => item.id === id);
-    if (tab?.kind === "file" && contents[tab.path]?.dirty && !window.confirm(t("preview.discardChanges", { name: tab.name }))) return;
     if (!project) return;
+    if (tab?.kind === "file" && tabHasUnsavedChanges(tab)) {
+      setTabCloseConfirmation({ id, name: tab.name });
+      return;
+    }
+    removeTab(id);
+  }
+
+  function tabHasUnsavedChanges(tab: ResourceTab) {
+    if (tab.kind !== "file") return false;
+    const activeCanvasHasChanges = tab.id === activeId
+      && resourceKind(tab.path) === "canvas"
+      && Boolean(activeCanvasEditorRef.current?.hasUnsavedChanges());
+    return Boolean(contents[tab.path]?.dirty || activeCanvasHasChanges);
+  }
+
+  function removeTab(id: string) {
+    if (!project) return;
+    setTabCloseConfirmation(null);
+    const tab = tabs.find((item) => item.id === id);
     const closesLastTab = tabs.length === 1 && tabs[0]?.id === id;
     const nextTabs = tabs.filter((item) => item.id !== id);
     updateCurrentWorkspace((current) => {
@@ -1040,9 +1338,34 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
     if (closesLastTab) onClose?.();
   }
 
+  async function saveAndCloseTab(id: string) {
+    const tab = tabs.find((item) => item.id === id);
+    const content = tab?.kind === "file" ? contents[tab.path] : undefined;
+    const editor = tab?.kind === "file" && tab.id === activeId && resourceKind(tab.path) === "canvas"
+      ? activeCanvasEditorRef.current
+      : null;
+    const dirty = Boolean(tab?.kind === "file" && tabHasUnsavedChanges(tab));
+    if (!project || !activeWorkspaceKey || tab?.kind !== "file" || !content || !dirty || savingTabCloseId) return;
+
+    setSavingTabCloseId(id);
+    try {
+      const contentToSave = editor ? editor.serialize() : content.content;
+      const saveResult = await savePreviewContent(activeWorkspaceKey, project.id, tab.path, contentToSave, editor);
+      if (saveResult.dirty) {
+        onNotice(t("preview.changedWhileSaving"));
+        return;
+      }
+      removeTab(id);
+    } catch (error) {
+      onNotice((error as Error).message);
+    } finally {
+      setSavingTabCloseId(null);
+    }
+  }
+
   function closeAllTabs() {
     if (!project || !tabs.length) return;
-    const hasDirtyFiles = tabs.some((tab) => tab.kind === "file" && contents[tab.path]?.dirty);
+    const hasDirtyFiles = tabs.some(tabHasUnsavedChanges);
     if (hasDirtyFiles && !window.confirm(t("preview.closeAllDirty"))) return;
     updateCurrentWorkspace((current) => ({
       ...current,
@@ -1060,22 +1383,70 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
     onClose?.();
   }
 
-  function updateContent(targetWorkspaceKey: string, targetProjectId: string, path: string, value: string) {
+  function updateContent(targetWorkspaceKey: string, targetProjectId: string, path: string, value: string, dirty = true) {
     updateWorkspace(targetWorkspaceKey, targetProjectId, (current) => {
       const existing = current.contents[path];
-      return existing ? { ...current, contents: { ...current.contents, [path]: { ...existing, content: value, dirty: true } } } : current;
+      if (!existing) return current;
+      if (existing.content === value && existing.dirty === dirty) return current;
+      return { ...current, contents: { ...current.contents, [path]: { ...existing, content: value, dirty } } };
     });
   }
 
-  async function saveActiveContent() {
-    if (!project || !activeTab || activeTab.kind !== "file" || activeTab.source === "local" || !activeContent?.dirty) return;
-    try {
-      const result = await api.saveResourceContent(project.id, activeTab.path, activeContent.content, activeContent.revision);
-      updateCurrentWorkspace((current) => {
-        const currentContent = current.contents[activeTab.path];
-        if (!currentContent || currentContent.content !== activeContent.content) return current;
-        return { ...current, contents: { ...current.contents, [activeTab.path]: { ...currentContent, revision: result.revision, dirty: false } } };
+  async function savePreviewContent(
+    targetWorkspaceKey: string,
+    targetProjectId: string,
+    path: string,
+    contentToSave: string,
+    editor: CanvasTabHandle | null = null,
+  ): Promise<{ dirty: boolean }> {
+    const saveKey = `${targetWorkspaceKey}\0${path}`;
+    const pendingSave = contentSaveRequestsRef.current.get(saveKey);
+    if (pendingSave) await pendingSave;
+
+    const saveRequest = (async () => {
+      const currentContent = workspacesRef.current[targetWorkspaceKey]?.contents[path];
+      const cachedRevision = currentContent?.revision ?? null;
+      const previousSave = contentSaveRevisionsRef.current.get(saveKey);
+      const revision = previousSave && cachedRevision === previousSave.previousRevision
+        ? previousSave.revision
+        : cachedRevision;
+      const result = await api.saveResourceContent(targetProjectId, path, contentToSave, revision);
+      contentSaveRevisionsRef.current.set(saveKey, { previousRevision: revision, revision: result.revision });
+      editor?.markSaved(contentToSave);
+      const latestContent = editor
+        ? editor.serialize()
+        : workspacesRef.current[targetWorkspaceKey]?.contents[path]?.content ?? contentToSave;
+      const dirty = latestContent !== contentToSave;
+      updateWorkspace(targetWorkspaceKey, targetProjectId, (current) => {
+        const cachedContent = current.contents[path];
+        if (!cachedContent) return current;
+        return {
+          ...current,
+          contents: {
+            ...current.contents,
+            [path]: { ...cachedContent, content: latestContent, revision: result.revision, dirty },
+          },
+        };
       });
+      return { dirty };
+    })();
+    contentSaveRequestsRef.current.set(saveKey, saveRequest);
+    try {
+      return await saveRequest;
+    } finally {
+      if (contentSaveRequestsRef.current.get(saveKey) === saveRequest) {
+        contentSaveRequestsRef.current.delete(saveKey);
+      }
+    }
+  }
+
+  async function saveActiveContent() {
+    if (!project || !activeTab || activeTab.kind !== "file" || activeTab.source === "local" || !tabHasUnsavedChanges(activeTab)) return;
+    try {
+      const canvasEditor = activeKind === "canvas" ? activeCanvasEditorRef.current : null;
+      const contentToSave = canvasEditor?.serialize() ?? activeContent?.content;
+      if (contentToSave === undefined) return;
+      await savePreviewContent(activeWorkspaceKey!, project.id, activeTab.path, contentToSave, canvasEditor);
     } catch (error) {
       onNotice((error as Error).message);
     }
@@ -1084,7 +1455,7 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
   useEffect(() => {
     function saveOnShortcut(event: KeyboardEvent) {
       if ((!event.ctrlKey && !event.metaKey) || event.key.toLowerCase() !== "s") return;
-      if (!open || (!editing && activeKind !== "canvas") || !activeTab || activeTab.kind !== "file" || !activeContent?.dirty) return;
+      if (!open || (!editing && activeKind !== "canvas") || !activeTab || activeTab.kind !== "file" || !tabHasUnsavedChanges(activeTab)) return;
       event.preventDefault();
       void saveActiveContent();
     }
@@ -1183,15 +1554,7 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
     }
     setRenamingResource(true);
     try {
-      const renamed = await api.renameResource(project.id, item.path, newName);
-      updateCurrentWorkspace((current) => {
-        const tabs = current.tabs.map((tab) => tab.kind === "file" && tab.source !== "local" && !tab.previewUrl ? { ...tab, path: remapResourcePath(tab.path, item.path, renamed.path), name: resourcePathContains(tab.path, item.path) && tab.path === item.path ? renamed.name : tab.name, id: tabId(remapResourcePath(tab.path, item.path, renamed.path)) } : tab);
-        const contents = Object.fromEntries(Object.entries(current.contents).map(([path, content]) => [remapResourcePath(path, item.path, renamed.path), content]));
-        const remapTabState = <T,>(values: Record<string, T>) => Object.fromEntries(Object.entries(values).map(([id, value]) => [id.startsWith("file:project:") ? tabId(remapResourcePath(id.slice("file:project:".length), item.path, renamed.path)) : id, value]));
-        const activeId = current.activeId?.startsWith("file:project:") ? tabId(remapResourcePath(current.activeId.slice("file:project:".length), item.path, renamed.path)) : current.activeId;
-        return { ...current, tabs, activeId, contents, webFrameKeys: remapTabState(current.webFrameKeys), webZooms: remapTabState(current.webZooms), imageFits: remapTabState(current.imageFits || {}), imageZooms: remapTabState(current.imageZooms || {}), tree: [], treeLoaded: false, children: {}, nextOffsets: {}, expanded: new Set() };
-      });
-      void refreshRoot(project.id);
+      await renameProjectResource(item, newName);
       setRenameTarget(null);
       setRenameValue("");
     } catch (error) {
@@ -1346,7 +1709,7 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
             ? <div className="resource-empty" role="status">{t("preview.loadingFile")}</div>
             : ownerContent?.error
               ? <div className="resource-empty" role="alert"><strong>{t("preview.unableLoadFile")}</strong><span>{ownerContent.error}</span></div>
-              : <Suspense fallback={<div className="preview-terminal-loading" role="status" />}><CanvasTab ref={active ? setActiveCanvasEditor : undefined} content={ownerContent.content} readOnly={tab.source === "local"} onChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} /></Suspense>
+              : <Suspense fallback={<div className="preview-terminal-loading" role="status" />}><CanvasTab ref={active ? setActiveCanvasEditor : undefined} content={ownerContent.content} readOnly={tab.source === "local"} onChange={(value, dirty) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value, dirty)} /></Suspense>
         : ownerKind === "html"
           ? <>
             <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.source === "local" ? api.localPreviewUrl(tab.path) : api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !((IS_DESKTOP_MODE || IS_WEB_MODE) && ownerWorkspace.editing)} visible={active && !((IS_DESKTOP_MODE || IS_WEB_MODE) && ownerWorkspace.editing) && open && !occluded && !renameTarget} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onNativeError={onNotice} />
@@ -1359,7 +1722,7 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
   const activeFileActions = activeTab?.kind === "file" ? <>
     {activeTab.source !== "local" && activeTab.source !== "attachment" && !activeTab.previewUrl && <>
     {activeKind !== "canvas" && <button type="button" onClick={() => updateCurrentWorkspace((current) => ({ ...current, editing: !current.editing }))} disabled={(!IS_DESKTOP_MODE && !IS_WEB_MODE) || !activeKind || !isEditableResource(activeKind) || !isEditableTextEncoding(activeContent?.encoding)} title={editing ? t("preview.viewRendered") : t("preview.editSource")} aria-label={editing ? t("preview.viewRendered") : t("preview.editSource")}>{editing ? <Eye size={15} /> : <Pencil size={15} />}</button>}
-    {(activeContent?.dirty || activeKind === "canvas") && <button type="button" onClick={() => void saveActiveContent()} disabled={!activeContent?.dirty} title={t("preview.saveFile")} aria-label={t("preview.saveFile")}><Save size={15} /></button>}
+    {(activeContent?.dirty || activeKind === "canvas") && <button type="button" onClick={() => void saveActiveContent()} disabled={!activeTab || !tabHasUnsavedChanges(activeTab)} title={t("preview.saveFile")} aria-label={t("preview.saveFile")}><Save size={15} /></button>}
     {activeKind === "canvas" && <button type="button" onClick={() => void exportCanvasSvg(activeTab)} disabled={!activeCanvasEditor || exportingCanvas} title={t("preview.exportSvg")} aria-label={t("preview.exportSvg")}><FileDown size={15} aria-hidden="true" /></button>}
     <button type="button" onClick={() => void copyActivePath()} title={t("preview.copyRelative")} aria-label={t("preview.copyRelative")}><Copy size={15} /></button>
     </>}
@@ -1463,6 +1826,18 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
       </>}
     </div>
     {resourceMenu && <ResourceContextMenu item={resourceMenu.item} position={resourceMenu.position} onClose={() => setResourceMenu(null)} onRename={() => beginResourceRename(resourceMenu.item)} onCopyPath={() => void copyResourcePath(resourceMenu.item.path)} onCopyRelativePath={() => void copyResourceRelativePath(resourceMenu.item.path)} onRecognizeImage={() => { const path = resourceMenu.item.path; setResourceMenu(null); if (onRecognizeImage) void onRecognizeImage(path); else onNotice(t("preview.recognizeChat")); }} imageRecognitionDisabled={!canRecognizeImages} onDelete={() => void deleteResource(resourceMenu.item)} showExternalAction={!IS_WEB_MODE} onOpenExternally={() => { setResourceMenu(null); if (project) void openResourceExternally(project.id, resourceMenu.item.path, resourceMenu.item.kind === "directory"); }} />}
+    {tabCloseConfirmation && <div className="resource-rename-backdrop" role="presentation">
+      <section className="resource-rename-dialog resource-close-confirmation" role="dialog" aria-modal="true" aria-labelledby="resource-close-title">
+        <h2 id="resource-close-title">{t("preview.unsavedChangesTitle")}</h2>
+        <p>{t("preview.discardChanges", { name: tabCloseConfirmation.name })}</p>
+        <div className="resource-rename-actions">
+          <button type="button" onClick={() => removeTab(tabCloseConfirmation.id)} disabled={Boolean(savingTabCloseId)}>{t("preview.closeWithoutSaving")}</button>
+          <button type="button" className="primary" onClick={() => void saveAndCloseTab(tabCloseConfirmation.id)} disabled={Boolean(savingTabCloseId)}>
+            {savingTabCloseId ? t("preview.savingAndClosing") : t("preview.saveAndClose")}
+          </button>
+        </div>
+      </section>
+    </div>}
     {renameTarget && <div className="resource-rename-backdrop" role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget) cancelResourceRename(); }}>
       <form className="resource-rename-dialog" role="dialog" aria-modal="true" aria-labelledby="resource-rename-title" onSubmit={(event) => void submitResourceRename(event)} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); cancelResourceRename(); } }}>
         <h2 id="resource-rename-title">{t("preview.renameResource", { name: renameTarget.name })}</h2>

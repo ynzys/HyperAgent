@@ -123,7 +123,9 @@ def create_desktop_ui_bundle(
         base_chat_tool_names=("manage_terminal",),
         capability_ref=DESKTOP_UI_CAPABILITY,
         system_prompt_instructions=(
-            "Use manage_terminal for requests to open, close, or switch desktop terminal tabs. "
+            "Use manage_terminal only when the user explicitly asks to manage a terminal tab or run a terminal command. "
+            "Never use it to open or close project files, canvas tabs, or other preview content. "
+            "Use open_canvas, close_canvas, or close_all_canvases for canvas tabs. "
             "For switching, pass the stable terminal number shown on the tab. For closing without a specified number, use the current terminal."
             + (
                 " Use action=run only for commands the user requested. For running without a specified number, use the current terminal. "

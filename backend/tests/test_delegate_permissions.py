@@ -104,11 +104,11 @@ def test_service_approves_identical_parent_and_child_reads_independently(tmp_pat
                 assert reads[0]["agent_role"] == "parent"
             decision = ApprovalDecision.REJECT if index == 2 and reject_child else ApprovalDecision.APPROVE
             await service.decide_approval(approval.id, decision)
-        expected = RunStatus.INTERRUPTED if reject_child else RunStatus.SUCCEEDED
+        expected = RunStatus.SUCCEEDED
         await wait_for(lambda: store.run(run.id).status is expected)
         reads = [p for k, p in store.events_for_run(run.id) if k == "tool.completed" and p["tool"]["name"] == "read_file"]
         assert len(reads) == (1 if reject_child else 2)
-        assert store.run(run.id).error_code == ("tool_rejected" if reject_child else None)
+        assert store.run(run.id).error_code is None
         task_starts = [p for k, p in store.events_for_run(run.id) if k == "tool.started" and p["tool"]["name"] == "task"]
         assert len(task_starts) == 1
         if not reject_child:

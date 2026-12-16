@@ -534,6 +534,7 @@ class Message(BaseModel):
     completed_at: datetime | None = None
     attachments: list[MessageAttachment] = Field(default_factory=list)
     source: ImMessageSource | None = None
+    queue_state: str | None = None
 
 
 class Run(BaseModel):

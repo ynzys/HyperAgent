@@ -1163,7 +1163,7 @@ def test_direct_snapshot_rejects_multiple_agent_refs(tmp_path: Path):
         )
 
 
-def test_queued_delegate_run_rejects_changed_agent_set(tmp_path: Path):
+def test_queued_delegate_runs_keep_independent_agent_sets(tmp_path: Path):
     distribution_root = tmp_path / "distribution"
     state_root = tmp_path / "state"
     workspace = tmp_path / "workspace"
@@ -1176,18 +1176,24 @@ def test_queued_delegate_run_rejects_changed_agent_set(tmp_path: Path):
     conversation = store.create_conversation(project.id)
     service = RuntimeService(store, agent_manager=manager)
 
-    service._prepare_start(
+    _kind, _first_message, first_run = service._prepare_start(
         conversation.id,
         "Make slides",
         ("agent:html-slide-simple", "agent:html-slide-designer"),
         (),
         agent_mode="delegate",
     )
-    with pytest.raises(ValueError, match="An Agent Profile cannot be changed after a Run is queued"):
-        service._prepare_start(
-            conversation.id,
-            "Also use one expert",
-            ("agent:html-slide-simple",),
-            (),
-            agent_mode="delegate",
-        )
+    _kind, _second_message, second_run = service._prepare_start(
+        conversation.id,
+        "Also use one expert",
+        ("agent:html-slide-simple",),
+        (),
+        agent_mode="delegate",
+    )
+
+    assert first_run.id != second_run.id
+    assert first_run.capability_snapshot["agent"]["refs"] == [
+        "agent:html-slide-simple",
+        "agent:html-slide-designer",
+    ]
+    assert second_run.capability_snapshot["agent"]["refs"] == ["agent:html-slide-simple"]

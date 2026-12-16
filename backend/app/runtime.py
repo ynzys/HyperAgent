@@ -40,6 +40,16 @@ from .product import LOGGER_NAME, PRODUCT_NAME, TEMP_ATTACHMENT_PREFIX, env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.runtime")
 
+_ACTIVE_MODEL_CALL_IDS: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar(
+    "hyperagent_active_model_call_ids",
+    default={},
+)
+
+
+def _active_model_call_id() -> str | None:
+    active = _ACTIVE_MODEL_CALL_IDS.get()
+    return next(reversed(active.values()), None) if active else None
+
 from .model_catalog import model_http_client
 from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, VisionInputState, normalize_permission_policy
 from .run_event_payloads import (
@@ -47,8 +57,7 @@ from .run_event_payloads import (
     file_tool_detail,
     file_tool_read_result,
     safe_tool_arg_value,
-    search_tool_detail,
-    shell_tool_detail,
+    tool_result_detail,
     tool_event_payload,
     tool_input_summary,
 )
@@ -505,7 +514,11 @@ class ToolRunEventCallback(BaseCallbackHandler):
         metadata: dict[str, Any] | None,
     ) -> None:
         context = dict(metadata or {})
-        context["model_call_id"] = self._run_id(run_id)
+        model_call_id = self._run_id(run_id)
+        context["model_call_id"] = model_call_id
+        _ACTIVE_MODEL_CALL_IDS.set({**_ACTIVE_MODEL_CALL_IDS.get(), model_call_id: model_call_id})
+        if metadata is not None:
+            metadata["hyperagent_model_call_id"] = model_call_id
         if isinstance(serialized, dict):
             kwargs = serialized.get("kwargs")
             if isinstance(kwargs, dict):
@@ -538,7 +551,9 @@ class ToolRunEventCallback(BaseCallbackHandler):
         self._record_model_start(serialized, run_id=run_id, metadata=metadata)
 
     def on_llm_end(self, response: Any, *, run_id: UUID, **_kwargs: Any) -> None:
-        metadata = self._model_context.pop(self._run_id(run_id), {})
+        call_id = self._run_id(run_id)
+        metadata = self._model_context.pop(call_id, {})
+        self._clear_active_model_call(call_id)
         payload = None
         generations = getattr(response, "generations", None)
         if isinstance(generations, list):
@@ -574,7 +589,14 @@ class ToolRunEventCallback(BaseCallbackHandler):
             self._event("model_usage", payload)
 
     def on_llm_error(self, _error: BaseException, *, run_id: UUID, **_kwargs: Any) -> None:
-        self._model_context.pop(self._run_id(run_id), None)
+        call_id = self._run_id(run_id)
+        self._model_context.pop(call_id, None)
+        self._clear_active_model_call(call_id)
+
+    def _clear_active_model_call(self, model_call_id: str) -> None:
+        active = _ACTIVE_MODEL_CALL_IDS.get()
+        if model_call_id in active:
+            _ACTIVE_MODEL_CALL_IDS.set({key: value for key, value in active.items() if key != model_call_id})
 
     @staticmethod
     def _skill_from_inputs(inputs: dict[str, Any] | None) -> tuple[str, str] | None:
@@ -751,8 +773,10 @@ class ToolRunEventCallback(BaseCallbackHandler):
         if failure is None and detail is not None:
             detail = file_tool_read_result(detail, output)
         elif failure is None:
-            detail = shell_tool_detail(tool_name, output) or search_tool_detail(tool_name, call.get("inputs"), output)
+            detail = tool_result_detail(tool_name, call.get("inputs"), output)
         if failure is not None:
+            if detail is None:
+                detail = tool_result_detail(tool_name, call.get("inputs"), None)
             self._event(
                 "tool.failed",
                 tool_event_payload(
@@ -825,6 +849,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
                 tool_name=call.get("tool_name") or "unknown_tool",
                 index=call.get("index") if isinstance(call.get("index"), int) else None,
                 input_summary=call.get("input_summary") if isinstance(call.get("input_summary"), str) else None,
+                detail=tool_result_detail(call.get("tool_name") or "unknown_tool", call.get("inputs"), None),
                 duration_ms=duration_ms,
                 error={"code": type(error).__name__, "message": str(error)},
                 source=call.get("source") if isinstance(call.get("source"), str) else DEFAULT_TOOL_SOURCE,
@@ -873,6 +898,9 @@ class RunRequest:
     # Delegate-only user routing instruction, validated against frozen profiles.
     explicit_agent_name: str | None = None
     enable_general_purpose_subagent: bool = False
+    claim_run_interjections: Callable[[], list[Any]] | None = None
+    apply_run_interjections: Callable[[list[str]], None] | None = None
+    run_interjection_window_has_pending: Callable[[], bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -5131,7 +5159,10 @@ class DeepAgentsAdapter:
                     # langchain-openai drops provider reasoning fields while
                     # parsing, so the wire bytes are tapped as they stream.
                     reasoning_tap = ReasoningTap(
-                        lambda text: publish("reasoning", text),
+                        lambda text: publish("reasoning", {
+                            "text": text,
+                            "model_call_id": _active_model_call_id(),
+                        }),
                         run_id=request.run_id,
                     )
 
@@ -5409,6 +5440,24 @@ class DeepAgentsAdapter:
                                     )
                                     if agent_turn_limit is not None:
                                         middleware.append(agent_turn_limit)
+                                claimed_interjection_ids: list[str] = []
+                                if request.claim_run_interjections is not None:
+                                    class RunInterjectionMiddleware(AgentMiddleware):
+                                        """Add explicitly published queue items at model-step boundaries."""
+
+                                        def before_model(self, state, runtime):
+                                            messages = request.claim_run_interjections()
+                                            if not messages:
+                                                return None
+                                            claimed_interjection_ids.extend(message.id for message in messages)
+                                            return {
+                                                "messages": [
+                                                    {"role": "user", "content": message.content}
+                                                    for message in messages
+                                                ]
+                                            }
+
+                                    middleware.insert(0, RunInterjectionMiddleware())
                                 # Direct profiles pass an empty list so they do not
                                 # inherit parent specialists. The SDK still auto-adds
                                 # general-purpose unless the harness profile disables it.
@@ -5730,6 +5779,7 @@ class DeepAgentsAdapter:
                                         # response's own SSE parser. The message filter still handles
                                         # inline <think> tags, without consulting run-global capture state.
                                         response_filter = AssistantResponseFilter(include_provider_reasoning=http_client is None)
+                                        model_call_id: str | None = None
                                         google_stream_diagnostics = {
                                             "message_chunks": 0,
                                             "content_block_types": set(),
@@ -5756,20 +5806,50 @@ class DeepAgentsAdapter:
                                         )
                                         log_timing("agent_invocation_ready")
                                         restore_checkpoint = False
+                                        def stream_with_run_interjections():
+                                            current_invocation = invocation
+                                            while True:
+                                                yield from agent.stream(
+                                                    current_invocation,
+                                                    config=config,
+                                                    stream_mode="messages",
+                                                )
+                                                if request.apply_run_interjections is not None:
+                                                    request.apply_run_interjections(claimed_interjection_ids)
+                                                    claimed_interjection_ids.clear()
+                                                current_state = agent.get_state(config)
+                                                if current_state.interrupts:
+                                                    return
+                                                if request.run_interjection_window_has_pending is None:
+                                                    return
+                                                if not request.run_interjection_window_has_pending():
+                                                    return
+                                                queued_messages = request.claim_run_interjections()
+                                                if not queued_messages:
+                                                    continue
+                                                claimed_interjection_ids.extend(message.id for message in queued_messages)
+                                                current_invocation = {
+                                                    "messages": [
+                                                        {"role": "user", "content": message.content}
+                                                        for message in queued_messages
+                                                    ]
+                                                }
                                         try:
                                             try:
                                                 log_timing("agent_stream_starting")
-                                                for chunk in agent.stream(
-                                                    invocation,
-                                                    config=config,
-                                                    stream_mode="messages",
-                                                ):
+                                                for chunk in stream_with_run_interjections():
                                                     if request.cancel_event and request.cancel_event.is_set():
                                                         return
                                                     if not first_chunk_received:
                                                         first_chunk_received = True
                                                         log_timing("model_first_stream_chunk")
                                                     message, metadata = chunk
+                                                    model_call_id = (
+                                                        metadata.get("hyperagent_model_call_id")
+                                                        if isinstance(metadata, dict)
+                                                        and isinstance(metadata.get("hyperagent_model_call_id"), str)
+                                                        else None
+                                                    )
                                                     if isinstance(metadata, dict) and metadata.get("lc_source") == "summarization":
                                                         # The stream can replay an existing synthetic summary before a tool
                                                         # step. The checkpoint fingerprint below is the authoritative signal
@@ -5794,22 +5874,22 @@ class DeepAgentsAdapter:
                                                     parts = response_filter.feed(message)
                                                     for part in parts:
                                                         if part.kind == "reasoning":
-                                                            publish("reasoning", part.text)
+                                                            publish("reasoning", {"text": part.text, "model_call_id": model_call_id})
                                                         else:
                                                             if not first_visible_text_logged:
                                                                 first_visible_text_logged = True
                                                                 log_timing("model_first_visible_text", text_chars=len(part.text))
                                                             response_parts.append(part.text)
-                                                            publish("chunk", (part.text, {}))
+                                                            publish("chunk", (part.text, {"model_call_id": model_call_id}))
                                                 for part in response_filter.finish():
                                                     if part.kind == "reasoning":
-                                                        publish("reasoning", part.text)
+                                                        publish("reasoning", {"text": part.text, "model_call_id": model_call_id})
                                                     else:
                                                         if not first_visible_text_logged:
                                                             first_visible_text_logged = True
                                                             log_timing("model_first_visible_text", text_chars=len(part.text))
                                                         response_parts.append(part.text)
-                                                        publish("chunk", (part.text, {}))
+                                                        publish("chunk", (part.text, {"model_call_id": model_call_id}))
                                                 if request.profile.provider is ModelProvider.GOOGLE_GENAI:
                                                     logger.info(
                                                         "Google GenAI response shape run=%s model=%s message_chunks=%s content_block_types=%s thinking_blocks=%s thinking_text_characters=%s",
@@ -5826,10 +5906,10 @@ class DeepAgentsAdapter:
                                                 # reporting the worker error so the tail is not lost (R-8).
                                                 for part in response_filter.finish():
                                                     if part.kind == "reasoning":
-                                                        publish("reasoning", part.text)
+                                                        publish("reasoning", {"text": part.text, "model_call_id": model_call_id})
                                                     else:
                                                         response_parts.append(part.text)
-                                                        publish("chunk", (part.text, {}))
+                                                        publish("chunk", (part.text, {"model_call_id": model_call_id}))
                                                 raise
                                         finally:
                                             if (
@@ -5895,28 +5975,47 @@ class DeepAgentsAdapter:
             worker.add_done_callback(self._workers.discard)
             stream_guard = BaseChatStreamGuard() if request.permission_policy is None else None
             last_metadata: Any = {}
+            last_model_call_id: str | None = None
             pending_delta = ""
             pending_metadata: Any = {}
+            pending_delta_model_call_id: str | None = None
             pending_reasoning = ""
+            pending_reasoning_model_call_id: str | None = None
 
-            def flush_visible_text() -> Iterator[RuntimeEvent]:
-                """Yield any buffered assistant text, including the stream guard tail."""
-                nonlocal pending_delta, pending_metadata
-                if stream_guard:
-                    for safe_text in stream_guard.finish():
-                        pending_delta += safe_text
-                        pending_metadata = last_metadata
+            def flush_delta() -> Iterator[RuntimeEvent]:
+                """Yield buffered assistant text without changing stream-guard state."""
+                nonlocal pending_delta, pending_metadata, pending_delta_model_call_id
                 if pending_delta:
-                    yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
+                    yield RuntimeEvent(kind="assistant_delta", payload={
+                        "text": pending_delta,
+                        "metadata": pending_metadata,
+                        **({"model_call_id": pending_delta_model_call_id} if pending_delta_model_call_id else {}),
+                    })
                     pending_delta = ""
                     pending_metadata = last_metadata
+                    pending_delta_model_call_id = None
+
+            def flush_visible_text() -> Iterator[RuntimeEvent]:
+                """Finish the stream guard, then yield its remaining safe text."""
+                nonlocal pending_delta, pending_metadata, pending_delta_model_call_id
+                if stream_guard:
+                    safe_texts = stream_guard.finish()
+                    if safe_texts:
+                        pending_delta += "".join(safe_texts)
+                        pending_metadata = last_metadata
+                        pending_delta_model_call_id = last_model_call_id
+                yield from flush_delta()
 
             def flush_reasoning() -> Iterator[RuntimeEvent]:
                 """Yield buffered reasoning; the tap emits it in small chunks."""
-                nonlocal pending_reasoning
+                nonlocal pending_reasoning, pending_reasoning_model_call_id
                 if pending_reasoning:
-                    yield RuntimeEvent(kind="assistant_reasoning", payload={"text": pending_reasoning})
+                    yield RuntimeEvent(kind="assistant_reasoning", payload={
+                        "text": pending_reasoning,
+                        **({"model_call_id": pending_reasoning_model_call_id} if pending_reasoning_model_call_id else {}),
+                    })
                     pending_reasoning = ""
+                    pending_reasoning_model_call_id = None
 
             get_chunk = asyncio.create_task(chunks.get())
             try:
@@ -5924,8 +6023,8 @@ class DeepAgentsAdapter:
                     done, _ = await asyncio.wait({get_chunk}, timeout=_STREAM_BATCH_INTERVAL_SECONDS)
                     if not done:
                         if pending_delta:
-                            yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
-                            pending_delta = ""
+                            for event in flush_delta():
+                                yield event
                         for event in flush_reasoning():
                             yield event
                         continue
@@ -5934,27 +6033,59 @@ class DeepAgentsAdapter:
                     get_chunk = asyncio.create_task(chunks.get())
                     if kind == "chunk":
                         message, metadata = payload
+                        model_call_id = (
+                            metadata.get("model_call_id")
+                            if isinstance(metadata, dict) and isinstance(metadata.get("model_call_id"), str)
+                            else None
+                        )
+                        if (
+                            stream_guard
+                            and last_model_call_id is not None
+                            and model_call_id != last_model_call_id
+                        ):
+                            # The guard retains a short suffix to detect split tool markup.
+                            # Drain it under the call that produced it before switching IDs.
+                            for event in flush_visible_text():
+                                yield event
                         last_metadata = metadata
+                        last_model_call_id = model_call_id
                         text = message if isinstance(message, str) else assistant_text(message)
                         if text:
+                            if pending_reasoning:
+                                for event in flush_reasoning():
+                                    yield event
+                            if pending_delta and pending_delta_model_call_id != model_call_id:
+                                for event in flush_delta():
+                                    yield event
                             safe_texts = stream_guard.feed(text) if stream_guard else [text]
                             for safe_text in safe_texts:
                                 pending_delta += safe_text
                                 pending_metadata = metadata
+                                pending_delta_model_call_id = model_call_id
                                 if len(pending_delta) >= _STREAM_BATCH_CHARACTERS:
                                     # Reasoning that arrived before this text must be
                                     # published first, or the process view shows the
                                     # answer above the thought that produced it.
                                     for event in flush_reasoning():
                                         yield event
-                                    yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
-                                    pending_delta = ""
+                                    for event in flush_delta():
+                                        yield event
                     elif kind == "reasoning":
+                        reasoning_text = payload.get("text") if isinstance(payload, dict) else payload
+                        model_call_id = (
+                            payload.get("model_call_id")
+                            if isinstance(payload, dict) and isinstance(payload.get("model_call_id"), str)
+                            else None
+                        )
                         if pending_delta:
-                            yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
-                            pending_delta = ""
-                        if isinstance(payload, str) and payload:
-                            pending_reasoning += payload
+                            for event in flush_delta():
+                                yield event
+                        if pending_reasoning and pending_reasoning_model_call_id != model_call_id:
+                            for event in flush_reasoning():
+                                yield event
+                        if isinstance(reasoning_text, str) and reasoning_text:
+                            pending_reasoning += reasoning_text
+                            pending_reasoning_model_call_id = model_call_id
                             if len(pending_reasoning) >= _STREAM_BATCH_CHARACTERS:
                                 for event in flush_reasoning():
                                     yield event
@@ -5963,8 +6094,8 @@ class DeepAgentsAdapter:
                             for event in flush_visible_text():
                                 yield event
                         if pending_delta:
-                            yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
-                            pending_delta = ""
+                            for event in flush_visible_text():
+                                yield event
                         for event in flush_reasoning():
                             yield event
                         yield payload
@@ -5975,8 +6106,8 @@ class DeepAgentsAdapter:
                             return
                     elif kind == "error":
                         if pending_delta:
-                            yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
-                            pending_delta = ""
+                            for event in flush_visible_text():
+                                yield event
                         # Flush the guard tail before propagating the worker error.
                         for event in flush_visible_text():
                             yield event
@@ -5999,8 +6130,10 @@ class DeepAgentsAdapter:
             for safe_text in trailing_text:
                 pending_delta += safe_text
                 pending_metadata = last_metadata
+                pending_delta_model_call_id = last_model_call_id
             if pending_delta:
-                yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
+                for event in flush_delta():
+                    yield event
             yield RuntimeEvent(kind="completed")
         except Exception as exc:
             yield RuntimeEvent(

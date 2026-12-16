@@ -61,6 +61,13 @@ def test_recent_pages_preserve_count_and_search_finds_older_original(chats):
     source = conversations[1]
     old = store.create_conversation_assistant_message(source.id, "irrelevant " * 800 + "Chose SQLite for offline use.")
     recent = [store.create_conversation_assistant_message(source.id, f"Update {i}") for i in range(9)]
+    with store.transaction() as conn:
+        conn.execute("UPDATE messages SET created_at = ? WHERE id = ?", ("2026-01-01T00:00:00+00:00", old.id))
+        for index, message in enumerate(recent, start=1):
+            conn.execute(
+                "UPDATE messages SET created_at = ? WHERE id = ?",
+                (f"2026-01-01T00:00:{index:02d}+00:00", message.id),
+            )
     store.create_conversation_system_message(source.id, "ignore system notice")
     history = history_for(chats)
     assert json.loads(history.list(project=projects[1].id))["conversations"][0]["id"] == source.id
@@ -163,7 +170,7 @@ async def test_interactive_run_exposes_history_and_other_ingress_does_not(chats,
         await service.shutdown()
 
 
-def test_queued_inputs_drop_history_scope_on_identity_mismatch(chats):
+def test_queued_messages_keep_independent_history_scopes(chats):
 
     store, _, conversations, initial_run = chats
     store.mark_run(initial_run.id, RunStatus.SUCCEEDED)
@@ -176,7 +183,7 @@ def test_queued_inputs_drop_history_scope_on_identity_mismatch(chats):
     assert "conversation_history_scope" not in run.capability_snapshot
 
     _, _, run = service._prepare_start(chat, "Another interactive input", conversation_history_scope=ConversationHistoryScope())
-    assert "conversation_history_scope" not in run.capability_snapshot
+    assert "conversation_history_scope" in run.capability_snapshot
 
 
 def test_list_has_no_content_and_pages_all_chats_including_archived(chats):
@@ -376,6 +383,9 @@ def test_truncated_summary_keeps_previous_batch_and_retries_same_position(chats,
     source = conversations[1]
     first = store.create_conversation_assistant_message(source.id, "a" * 150)
     second = store.create_conversation_assistant_message(source.id, "b" * 50)
+    with store.transaction() as conn:
+        conn.execute("UPDATE messages SET created_at = ? WHERE id = ?", ("2026-01-01T00:00:01+00:00", first.id))
+        conn.execute("UPDATE messages SET created_at = ? WHERE id = ?", ("2026-01-01T00:00:02+00:00", second.id))
     monkeypatch.setattr(conversation_summary, "_MAX_BATCH_CHARS", 150)
     calls = []
 

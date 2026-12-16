@@ -77,7 +77,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, env, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 64
+SCHEMA_VERSION = 65
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 _UNCHANGED = object()
 
@@ -498,6 +498,21 @@ class Store:
               id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), sequence INTEGER NOT NULL,
               kind TEXT NOT NULL, payload_json TEXT NOT NULL, occurred_at TEXT NOT NULL,
               UNIQUE(run_id, sequence)
+            );
+            CREATE TABLE IF NOT EXISTS run_interjection_windows (
+              run_id TEXT PRIMARY KEY REFERENCES runs(id),
+              accepting INTEGER NOT NULL CHECK (accepting IN (0, 1)),
+              updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS run_interjections (
+              message_id TEXT PRIMARY KEY REFERENCES messages(id),
+              source_run_id TEXT NOT NULL REFERENCES runs(id),
+              target_run_id TEXT NOT NULL REFERENCES runs(id),
+              sequence INTEGER NOT NULL,
+              status TEXT NOT NULL CHECK (status IN ('pending', 'claimed', 'applied', 'failed')),
+              created_at TEXT NOT NULL,
+              applied_at TEXT,
+              UNIQUE(target_run_id, sequence)
             );
             CREATE TABLE IF NOT EXISTS compactions (
               conversation_id TEXT NOT NULL REFERENCES conversations(id), event_key TEXT NOT NULL,
@@ -2120,6 +2135,10 @@ class Store:
             },
             "run_capability_snapshots": {"run_id", "revision", "snapshot_json", "snapshot_hash", "created_at"},
             "events": {"id", "run_id", "sequence", "kind", "payload_json", "occurred_at"},
+            "run_interjection_windows": {"run_id", "accepting", "updated_at"},
+            "run_interjections": {
+                "message_id", "source_run_id", "target_run_id", "sequence", "status", "created_at", "applied_at",
+            },
             "compactions": {
                 "conversation_id", "event_key", "source", "run_id", "summary", "summary_message_id",
                 "notice_message_id", "created_at", "summary_status", "summary_issue", "model_id",
@@ -2456,6 +2475,12 @@ class Store:
             conn.execute(f"DELETE FROM approvals WHERE run_id IN ({project_runs})", (project_id,))
             conn.execute(f"DELETE FROM artifacts WHERE run_id IN ({project_runs})", (project_id,))
             conn.execute(f"DELETE FROM run_capability_snapshots WHERE run_id IN ({project_runs})", (project_id,))
+            conn.execute(
+                f"""DELETE FROM run_interjections
+                    WHERE source_run_id IN ({project_runs}) OR target_run_id IN ({project_runs})""",
+                (project_id, project_id),
+            )
+            conn.execute(f"DELETE FROM run_interjection_windows WHERE run_id IN ({project_runs})", (project_id,))
             conn.execute("DELETE FROM runtime_bindings WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
             conn.execute("DELETE FROM runs WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
             conn.execute("DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
@@ -2621,6 +2646,16 @@ class Store:
             conn.execute("DELETE FROM approvals WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
             conn.execute("DELETE FROM artifacts WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
             conn.execute("DELETE FROM run_capability_snapshots WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
+            conn.execute(
+                """DELETE FROM run_interjections
+                   WHERE source_run_id IN (SELECT id FROM runs WHERE conversation_id = ?)
+                      OR target_run_id IN (SELECT id FROM runs WHERE conversation_id = ?)""",
+                (conversation_id, conversation_id),
+            )
+            conn.execute(
+                "DELETE FROM run_interjection_windows WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)",
+                (conversation_id,),
+            )
             conn.execute("DELETE FROM runs WHERE conversation_id = ?", (conversation_id,))
             conn.execute("DELETE FROM messages WHERE conversation_id = ?", (conversation_id,))
             conn.execute("DELETE FROM runtime_bindings WHERE conversation_id = ?", (conversation_id,))
@@ -2667,6 +2702,7 @@ class Store:
         message_rows = list(
             self.conn.execute(
                 """SELECT messages.*,
+                          run_interjections.status AS queue_state,
                           im_message_sources.provider AS source_provider,
                           im_message_sources.subject_type AS source_subject_type,
                           im_message_sources.subject_id AS source_subject_id,
@@ -2678,7 +2714,8 @@ class Store:
                    LEFT JOIN compactions AS compaction_notice
                      ON compaction_notice.conversation_id = messages.conversation_id
                     AND compaction_notice.notice_message_id = messages.id
-                   WHERE messages.conversation_id = ?
+                   LEFT JOIN run_interjections ON run_interjections.message_id = messages.id
+                   WHERE messages.conversation_id = ? AND messages.state <> 'discarded'
                    ORDER BY COALESCE(
                                direct_run.sequence,
                                triggered_run.sequence,
@@ -2712,7 +2749,13 @@ class Store:
                 side_effect_event_count=self.side_effect_event_count_for_run(r["id"]),
                 reasoning_event_count=self.reasoning_event_count_for_run(r["id"]),
             )
-            for r in self.conn.execute("SELECT * FROM runs WHERE conversation_id = ? ORDER BY sequence DESC", (conversation_id,))
+            for r in self.conn.execute(
+                """SELECT * FROM runs WHERE conversation_id = ?
+                     AND NOT (status = 'interrupted' AND error_code = 'input_interjected')
+                     AND NOT (status = 'cancelled' AND error_code = 'queued_input_deleted')
+                     ORDER BY sequence DESC""",
+                (conversation_id,),
+            )
         ]
         approvals = [self._approval(r) for r in self.conn.execute("SELECT * FROM approvals WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY requested_at DESC", (conversation_id,))]
         artifacts = [self._artifact(r) for r in self.conn.execute("SELECT * FROM artifacts WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY created_at DESC", (conversation_id,))]
@@ -2728,7 +2771,7 @@ class Store:
             self._message(row)
             for row in self.conn.execute(
                 """SELECT * FROM messages
-                   WHERE conversation_id = ? AND role IN ('user', 'assistant')
+                   WHERE conversation_id = ? AND role IN ('user', 'assistant') AND state <> 'discarded'
                    ORDER BY created_at, id""",
                 (conversation_id,),
             )
@@ -2809,30 +2852,351 @@ class Store:
             raise RuntimeError("Run capabilities can only change before execution starts")
         return self.run(run_id)
 
-    def append_queued_run_input(
-        self, run_id: str, content: str, attachment_ids: tuple[str, ...] = (),
-        im_source: dict[str, Any] | None = None,
-    ) -> Message:
-        """Add a supplementary user message to an unstarted queued Run."""
+    def queued_run_for_message(self, message_id: str) -> Run:
+        row = self.conn.execute(
+            """SELECT runs.* FROM runs JOIN messages
+                 ON messages.id = runs.trigger_message_id OR messages.run_id = runs.id
+                 WHERE messages.id = ? AND messages.role = 'user' AND messages.state <> 'discarded'
+                   AND (runs.status = ? OR (runs.status = ? AND runs.error_code = 'runtime_restarted'
+                        AND EXISTS (SELECT 1 FROM run_interjections i WHERE i.message_id = messages.id
+                            AND i.source_run_id = runs.id AND i.status = 'failed')))
+                 ORDER BY runs.sequence LIMIT 1""",
+            (message_id, RunStatus.QUEUED, RunStatus.INTERRUPTED),
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("The selected message is no longer queued")
+        return self._run(row)
 
-        run = self.run(run_id)
-        if run.status != RunStatus.QUEUED:
-            raise RuntimeError("Supplementary messages can only join a queued Run")
-        conversation = self.conversation_summary(run.conversation_id)
-        if conversation.lifecycle_state != ConversationState.ACTIVE:
-            raise RuntimeError("Archived conversations cannot receive messages")
+    def update_queued_run_input(self, run_id: str, message_id: str, content: str) -> Message:
+        """Edit one user input while its Run is still waiting in the queue."""
 
-        message_id, timestamp = uid(), now()
         with self.transaction() as conn:
+            row = conn.execute(
+                """SELECT messages.id FROM messages JOIN runs ON runs.id = ?
+                     WHERE messages.id = ? AND messages.role = 'user'
+                       AND messages.state <> 'discarded'
+                       AND (runs.status = ? OR (runs.status = ? AND runs.error_code = 'runtime_restarted'
+                            AND EXISTS (SELECT 1 FROM run_interjections i WHERE i.message_id = messages.id
+                                AND i.source_run_id = runs.id AND i.status = 'failed')))
+                       AND (messages.run_id = runs.id OR messages.id = runs.trigger_message_id)
+                       AND NOT EXISTS (
+                           SELECT 1 FROM run_interjections
+                            WHERE run_interjections.message_id = messages.id
+                              AND run_interjections.status IN ('pending', 'claimed', 'applied')
+                       )""",
+                (run_id, message_id, RunStatus.QUEUED, RunStatus.INTERRUPTED),
+            ).fetchone()
+            if row is None:
+                raise RuntimeError("Only an unclaimed queued message can be edited")
+            conn.execute("UPDATE messages SET content = ? WHERE id = ?", (content, message_id))
             conn.execute(
-                "INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)",
-                (message_id, run.conversation_id, run_id, MessageRole.USER, content, timestamp, timestamp),
+                """UPDATE conversations SET updated_at = ?
+                     WHERE id = (SELECT conversation_id FROM messages WHERE id = ?)""",
+                (now(), message_id),
             )
-            self._bind_draft_attachments(conn, run.conversation_id, message_id, attachment_ids)
-            if im_source is not None:
-                self._write_im_source(conn, im_source, run.conversation_id, message_id, run_id, timestamp)
-            conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (timestamp, run.conversation_id))
         return self.message(message_id)
+
+    def discard_queued_run_input(self, run_id: str, message_id: str) -> tuple[list[str], list[str]]:
+        """Remove one queued input from the transcript and return its stored files."""
+
+        with self.transaction() as conn:
+            run = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+            message = conn.execute(
+                """SELECT messages.id FROM messages
+                     WHERE messages.id = ? AND messages.role = 'user'
+                       AND messages.state <> 'discarded'
+                       AND (messages.run_id = ? OR messages.id = ?)
+                       AND NOT EXISTS (
+                           SELECT 1 FROM run_interjections
+                            WHERE run_interjections.message_id = messages.id
+                              AND run_interjections.status IN ('pending', 'claimed', 'applied')
+                       )""",
+                (message_id, run_id, run["trigger_message_id"] if run else ""),
+            ).fetchone()
+            if (
+                run is None
+                or run["status"] not in {RunStatus.QUEUED, RunStatus.INTERRUPTED}
+                or (
+                    run["status"] == RunStatus.INTERRUPTED
+                    and (
+                        run["error_code"] != "runtime_restarted"
+                        or not conn.execute(
+                            """SELECT 1 FROM run_interjections
+                                 WHERE message_id = ? AND source_run_id = ? AND status = 'failed'""",
+                            (message_id, run_id),
+                        ).fetchone()
+                    )
+                )
+                or message is None
+            ):
+                raise RuntimeError("Only an unclaimed queued message can be deleted")
+
+            attachment_rows = conn.execute(
+                "SELECT id, storage_key FROM message_attachments WHERE message_id = ?",
+                (message_id,),
+            ).fetchall()
+            attachment_ids = [row["id"] for row in attachment_rows]
+            storage_keys = [row["storage_key"] for row in attachment_rows]
+            extraction_keys = [
+                row["result_storage_key"]
+                for row in conn.execute(
+                    """SELECT result_storage_key FROM attachment_extractions
+                         WHERE attachment_id IN (SELECT id FROM message_attachments WHERE message_id = ?)
+                           AND result_storage_key IS NOT NULL""",
+                    (message_id,),
+                )
+            ]
+            conn.execute("UPDATE messages SET state = 'discarded' WHERE id = ?", (message_id,))
+            if attachment_ids:
+                placeholders = ", ".join("?" for _ in attachment_ids)
+                conn.execute(f"DELETE FROM message_attachments WHERE id IN ({placeholders})", attachment_ids)
+
+            remaining = conn.execute(
+                """SELECT messages.id FROM messages
+                     WHERE messages.role = 'user' AND messages.state <> 'discarded'
+                       AND (messages.run_id = ? OR messages.id = ?)
+                       AND NOT EXISTS (
+                           SELECT 1 FROM run_interjections
+                            WHERE run_interjections.message_id = messages.id
+                              AND run_interjections.status IN ('pending', 'claimed', 'applied')
+                       )
+                     ORDER BY messages.created_at, messages.id LIMIT 1""",
+                (run_id, run["trigger_message_id"]),
+            ).fetchone()
+            if remaining and run["status"] == RunStatus.QUEUED:
+                conn.execute(
+                    "UPDATE runs SET trigger_message_id = ? WHERE id = ?",
+                    (remaining["id"], run_id),
+                )
+            elif not remaining and run["status"] == RunStatus.QUEUED:
+                conn.execute(
+                    """UPDATE runs SET status = ?, error_code = 'queued_input_deleted',
+                              error_message = NULL, finished_at = ? WHERE id = ? AND status = ?""",
+                    (RunStatus.CANCELLED, now(), run_id, RunStatus.QUEUED),
+                )
+            conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now(), run["conversation_id"]))
+        return storage_keys, extraction_keys
+
+    def open_run_interjection_window(self, run_id: str) -> None:
+        with self.transaction() as conn:
+            run = conn.execute("SELECT status FROM runs WHERE id = ?", (run_id,)).fetchone()
+            if run is None or run["status"] not in {RunStatus.RESOLVING, RunStatus.RUNNING}:
+                raise RuntimeError("The Run is not accepting interjections")
+            conn.execute(
+                """INSERT INTO run_interjection_windows (run_id, accepting, updated_at)
+                   VALUES (?, 1, ?) ON CONFLICT(run_id) DO UPDATE SET
+                     accepting = 1, updated_at = excluded.updated_at""",
+                (run_id, now()),
+            )
+
+    def queue_run_interjection(self, source_run_id: str, target_run_id: str, message_id: str) -> Message:
+        """Atomically move one addressable queued message into a live Run inbox."""
+
+        with self.transaction() as conn:
+            source = conn.execute("SELECT * FROM runs WHERE id = ?", (source_run_id,)).fetchone()
+            target = conn.execute("SELECT * FROM runs WHERE id = ?", (target_run_id,)).fetchone()
+            window = conn.execute(
+                "SELECT accepting FROM run_interjection_windows WHERE run_id = ?",
+                (target_run_id,),
+            ).fetchone()
+            message = conn.execute(
+                """SELECT messages.id FROM messages
+                     WHERE messages.id = ? AND messages.role = 'user'
+                       AND messages.state <> 'discarded'
+                       AND (messages.run_id = ? OR messages.id = ?)
+                       AND NOT EXISTS (
+                           SELECT 1 FROM run_interjections
+                            WHERE run_interjections.message_id = messages.id
+                              AND run_interjections.status IN ('pending', 'claimed', 'applied')
+                       )""",
+                (message_id, source_run_id, source["trigger_message_id"] if source else ""),
+            ).fetchone()
+            if (
+                source is None
+                or source["status"] not in {RunStatus.QUEUED, RunStatus.INTERRUPTED}
+                or (
+                    source["status"] == RunStatus.INTERRUPTED
+                    and not (
+                        source["error_code"] == "runtime_restarted"
+                        and conn.execute(
+                            "SELECT 1 FROM run_interjections WHERE message_id = ? AND source_run_id = ? AND status = 'failed'",
+                            (message_id, source_run_id),
+                        ).fetchone()
+                    )
+                )
+                or target is None or target["conversation_id"] != source["conversation_id"]
+                or target["status"] not in {RunStatus.RESOLVING, RunStatus.RUNNING}
+                or window is None or not window["accepting"] or message is None
+            ):
+                raise RuntimeError("The selected message or current Run is no longer available for interjection")
+            if conn.execute("SELECT 1 FROM message_attachments WHERE message_id = ?", (message_id,)).fetchone():
+                raise RuntimeError("Queued attachments require a separate Run")
+
+            sequence = conn.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM run_interjections WHERE target_run_id = ?",
+                (target_run_id,),
+            ).fetchone()[0]
+            conn.execute(
+                """INSERT INTO run_interjections
+                   (message_id, source_run_id, target_run_id, sequence, status, created_at, applied_at)
+                   VALUES (?, ?, ?, ?, 'pending', ?, NULL)
+                   ON CONFLICT(message_id) DO UPDATE SET
+                     source_run_id = excluded.source_run_id,
+                     target_run_id = excluded.target_run_id,
+                     sequence = excluded.sequence,
+                     status = 'pending',
+                     created_at = excluded.created_at,
+                     applied_at = NULL""",
+                (message_id, source_run_id, target_run_id, sequence, now()),
+            )
+            remaining = conn.execute(
+                """SELECT id FROM messages WHERE role = 'user' AND state <> 'discarded'
+                     AND run_id = ? AND id <> ? ORDER BY created_at, id LIMIT 1""",
+                (source_run_id, message_id),
+            ).fetchone()
+            if remaining:
+                conn.execute(
+                    """UPDATE runs SET status = ?, trigger_message_id = ?, error_code = NULL,
+                              error_message = NULL, finished_at = NULL WHERE id = ?""",
+                    (RunStatus.QUEUED, remaining["id"], source_run_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE runs SET status = ?, error_code = 'input_interjected', error_message = NULL, finished_at = ? WHERE id = ?",
+                    (RunStatus.INTERRUPTED, now(), source_run_id),
+                )
+            conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now(), target["conversation_id"]))
+        return self.message(message_id)
+
+    def claim_run_interjections(self, run_id: str) -> list[Message]:
+        with self.transaction() as conn:
+            rows = conn.execute(
+                """SELECT message_id FROM run_interjections
+                     WHERE target_run_id = ? AND status = 'pending' ORDER BY sequence""",
+                (run_id,),
+            ).fetchall()
+            if rows:
+                conn.execute(
+                    "UPDATE run_interjections SET status = 'claimed' WHERE target_run_id = ? AND status = 'pending'",
+                    (run_id,),
+                )
+            message_ids = [row["message_id"] for row in rows]
+            if message_ids:
+                sequence = conn.execute(
+                    "SELECT COALESCE(MAX(sequence), 0) + 1 FROM events WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()[0]
+                conn.execute(
+                    "INSERT INTO events (id, run_id, sequence, kind, payload_json, occurred_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (uid(), run_id, sequence, "user.interjection", json.dumps({"message_ids": message_ids}), now()),
+                )
+        messages = [self.message(message_id) for message_id in message_ids]
+        if messages:
+            self._wake_run_event_waiters(run_id)
+        return messages
+
+    def mark_run_interjections_applied(self, run_id: str, message_ids: list[str]) -> None:
+        if not message_ids:
+            return
+        with self.transaction() as conn:
+            for message_id in message_ids:
+                row = conn.execute(
+                    """SELECT source_run_id FROM run_interjections
+                         WHERE message_id = ? AND target_run_id = ? AND status = 'claimed'""",
+                    (message_id, run_id),
+                ).fetchone()
+                if row is None:
+                    continue
+                source_run_id = row["source_run_id"]
+                conn.execute(
+                    "UPDATE run_interjections SET status = 'applied', applied_at = ? WHERE message_id = ?",
+                    (now(), message_id),
+                )
+                conn.execute("UPDATE messages SET run_id = ? WHERE id = ?", (run_id, message_id))
+                source = conn.execute(
+                    "SELECT trigger_message_id FROM runs WHERE id = ?",
+                    (source_run_id,),
+                ).fetchone()
+                if source is None:
+                    continue
+                remaining = conn.execute(
+                    """SELECT messages.id FROM messages
+                         WHERE messages.role = 'user' AND messages.state <> 'discarded'
+                           AND (messages.run_id = ? OR messages.id = ?)
+                           AND NOT EXISTS (
+                               SELECT 1 FROM run_interjections
+                                WHERE run_interjections.message_id = messages.id
+                                  AND run_interjections.status IN ('pending', 'claimed', 'applied')
+                           )
+                         ORDER BY messages.created_at, messages.id LIMIT 1""",
+                    (source_run_id, source["trigger_message_id"]),
+                ).fetchone()
+                if remaining:
+                    conn.execute(
+                        "UPDATE runs SET trigger_message_id = ? WHERE id = ? AND status = ?",
+                        (remaining["id"], source_run_id, RunStatus.QUEUED),
+                    )
+                else:
+                    conn.execute(
+                        """UPDATE runs SET status = ?, error_code = 'input_interjected',
+                                  error_message = NULL, finished_at = ? WHERE id = ? AND status = ?""",
+                        (RunStatus.INTERRUPTED, now(), source_run_id, RunStatus.QUEUED),
+                    )
+                conn.execute(
+                    "UPDATE conversations SET updated_at = ? WHERE id = (SELECT conversation_id FROM runs WHERE id = ?)",
+                    (now(), run_id),
+                )
+
+    def settle_run_interjections(self, run_id: str, *, applied: bool) -> None:
+        """Close a Run's inbox and release inputs the model never received."""
+
+        if applied:
+            claimed = [
+                row["message_id"]
+                for row in self.conn.execute(
+                    "SELECT message_id FROM run_interjections WHERE target_run_id = ? AND status = 'claimed'",
+                    (run_id,),
+                )
+            ]
+            self.mark_run_interjections_applied(run_id, claimed)
+
+        with self.transaction() as conn:
+            pending_sources = conn.execute(
+                "SELECT DISTINCT source_run_id FROM run_interjections WHERE target_run_id = ? AND status IN ('pending', 'claimed')",
+                (run_id,),
+            ).fetchall()
+            conn.execute(
+                "UPDATE run_interjection_windows SET accepting = 0, updated_at = ? WHERE run_id = ?",
+                (now(), run_id),
+            )
+            conn.execute(
+                """UPDATE run_interjections SET status = ?
+                     WHERE target_run_id = ? AND status IN ('pending', 'claimed')""",
+                ("failed", run_id),
+            )
+            for source in pending_sources:
+                conn.execute(
+                    """UPDATE runs SET status = ?, error_code = NULL, error_message = NULL, finished_at = NULL
+                         WHERE id = ? AND status = ? AND error_code = 'input_interjected'""",
+                    (RunStatus.QUEUED, source["source_run_id"], RunStatus.INTERRUPTED),
+                )
+
+    def run_interjection_window_has_pending(self, run_id: str) -> bool:
+        """Close the acceptance window if empty, or ask the driver to take another step."""
+
+        with self.transaction() as conn:
+            pending = conn.execute(
+                """SELECT 1 FROM run_interjections
+                     WHERE target_run_id = ? AND status = 'pending' LIMIT 1""",
+                (run_id,),
+            ).fetchone()
+            if pending:
+                return True
+            conn.execute(
+                "UPDATE run_interjection_windows SET accepting = 0, updated_at = ? WHERE run_id = ?",
+                (now(), run_id),
+            )
+            return False
 
     @staticmethod
     def _write_im_source(
@@ -4158,8 +4522,13 @@ class Store:
                       im_message_sources.source_json AS source_metadata_json
                FROM messages JOIN runs ON runs.id = ?
                LEFT JOIN im_message_sources ON im_message_sources.message_id = messages.id
-               WHERE messages.role = ?
+               WHERE messages.role = ? AND messages.state <> 'discarded'
                  AND (messages.run_id = runs.id OR messages.id = runs.trigger_message_id)
+                 AND NOT EXISTS (
+                     SELECT 1 FROM run_interjections
+                      WHERE run_interjections.message_id = messages.id
+                        AND run_interjections.status IN ('pending', 'claimed', 'applied')
+                 )
                ORDER BY messages.created_at, messages.id""",
             (run_id, MessageRole.USER),
         ))
@@ -4168,14 +4537,38 @@ class Store:
 
     def next_queued_run(self, conversation_id: str) -> Run | None:
         row = self.conn.execute(
-            "SELECT * FROM runs WHERE conversation_id = ? AND status = ? ORDER BY sequence ASC LIMIT 1",
+            """SELECT * FROM runs
+                 WHERE conversation_id = ? AND status = ?
+                   AND EXISTS (
+                       SELECT 1 FROM messages
+                        WHERE messages.role = 'user' AND messages.state <> 'discarded'
+                          AND (messages.run_id = runs.id OR messages.id = runs.trigger_message_id)
+                          AND NOT EXISTS (
+                              SELECT 1 FROM run_interjections
+                               WHERE run_interjections.message_id = messages.id
+                                 AND run_interjections.status IN ('pending', 'claimed', 'applied')
+                          )
+                   )
+                 ORDER BY sequence ASC LIMIT 1""",
             (conversation_id, RunStatus.QUEUED),
         ).fetchone()
         return self._run(row) if row else None
 
     def queued_runs(self, conversation_id: str) -> list[Run]:
         rows = self.conn.execute(
-            "SELECT * FROM runs WHERE conversation_id = ? AND status = ? ORDER BY sequence ASC",
+            """SELECT * FROM runs
+                 WHERE conversation_id = ? AND status = ?
+                   AND EXISTS (
+                       SELECT 1 FROM messages
+                        WHERE messages.role = 'user' AND messages.state <> 'discarded'
+                          AND (messages.run_id = runs.id OR messages.id = runs.trigger_message_id)
+                          AND NOT EXISTS (
+                              SELECT 1 FROM run_interjections
+                               WHERE run_interjections.message_id = messages.id
+                                 AND run_interjections.status IN ('pending', 'claimed', 'applied')
+                          )
+                   )
+                 ORDER BY sequence ASC""",
             (conversation_id, RunStatus.QUEUED),
         )
         return [self._run(row) for row in rows]
@@ -4636,7 +5029,7 @@ class Store:
                     WHERE events.kind = 'assistant_delta'
                       AND runs.status IN ({placeholders})
                       AND runs.finished_at IS NOT NULL
-                      AND runs.finished_at < ?""",
+                      AND runs.finished_at <= ?""",
                 (*terminal, cutoff),
             ).fetchall()
             compacted = 0
@@ -4652,6 +5045,7 @@ class Store:
                     if not group:
                         return
                     text = ""
+                    model_call_id = None
                     for row in group:
                         try:
                             payload = json.loads(row["payload_json"])
@@ -4659,11 +5053,18 @@ class Store:
                             payload = {}
                         if isinstance(payload, dict) and isinstance(payload.get("text"), str):
                             text += payload["text"]
+                        if model_call_id is None and isinstance(payload, dict):
+                            candidate = payload.get("model_call_id")
+                            if isinstance(candidate, str):
+                                model_call_id = candidate
                     first, *rest = group
                     if text:
+                        compacted_payload = {"text": text, "compacted": True}
+                        if model_call_id is not None:
+                            compacted_payload["model_call_id"] = model_call_id
                         conn.execute(
                             "UPDATE events SET kind = 'assistant.segment', payload_json = ? WHERE id = ?",
-                            (json.dumps({"text": text, "compacted": True}), first["id"]),
+                            (json.dumps(compacted_payload), first["id"]),
                         )
                     else:
                         conn.execute("DELETE FROM events WHERE id = ?", (first["id"],))
@@ -4674,6 +5075,23 @@ class Store:
 
                 for row in rows:
                     if row["kind"] == "assistant_delta":
+                        try:
+                            payload = json.loads(row["payload_json"])
+                        except json.JSONDecodeError:
+                            payload = {}
+                        model_call_id = payload.get("model_call_id") if isinstance(payload, dict) else None
+                        if group:
+                            try:
+                                previous_payload = json.loads(group[-1]["payload_json"])
+                            except json.JSONDecodeError:
+                                previous_payload = {}
+                            previous_model_call_id = (
+                                previous_payload.get("model_call_id")
+                                if isinstance(previous_payload, dict)
+                                else None
+                            )
+                            if previous_model_call_id != model_call_id:
+                                compact_group()
                         group.append(row)
                     else:
                         compact_group()
@@ -4728,13 +5146,72 @@ class Store:
         placeholders = ", ".join("?" for _ in active)
         message = "The local Runtime restarted before this Run completed."
         with self.transaction() as conn:
-            rows = conn.execute(f"SELECT id FROM runs WHERE status IN ({placeholders})", tuple(active)).fetchall()
+            rows = conn.execute(f"SELECT id, status, trigger_message_id FROM runs WHERE status IN ({placeholders})", tuple(active)).fetchall()
             if rows:
                 logger.warning("Interrupting %d incomplete runs from previous Runtime session", len(rows))
             timestamp = now()
+            interrupted_run_ids = [row["id"] for row in rows]
+            interrupted_sources = []
+            if interrupted_run_ids:
+                run_placeholders = ", ".join("?" for _ in interrupted_run_ids)
+                interrupted_sources = [
+                    row["source_run_id"]
+                    for row in conn.execute(
+                        f"""SELECT DISTINCT source_run_id FROM run_interjections
+                             WHERE target_run_id IN ({run_placeholders}) AND status IN ('pending', 'claimed')""",
+                        interrupted_run_ids,
+                    )
+                ]
             conn.execute(
                 f"UPDATE runs SET status = ?, finished_at = ?, error_code = ?, error_message = ? WHERE status IN ({placeholders})",
                 (RunStatus.INTERRUPTED, timestamp, "runtime_restarted", message, *active),
+            )
+            conn.execute(
+                """UPDATE run_interjections SET status = 'failed'
+                     WHERE target_run_id IN (
+                         SELECT id FROM runs WHERE status = ? AND error_code = 'runtime_restarted'
+                     ) AND status IN ('pending', 'claimed')""",
+                (RunStatus.INTERRUPTED,),
+            )
+            for source_run_id in interrupted_sources:
+                conn.execute(
+                    """UPDATE runs SET status = ?, error_code = NULL, error_message = NULL, finished_at = NULL
+                         WHERE id = ? AND status = ? AND error_code = 'input_interjected'""",
+                    (RunStatus.QUEUED, source_run_id, RunStatus.INTERRUPTED),
+                )
+            for run_row in rows:
+                if run_row["status"] != RunStatus.QUEUED:
+                    continue
+                queued_messages = conn.execute(
+                    """SELECT id FROM messages
+                         WHERE role = 'user' AND state <> 'discarded'
+                           AND (run_id = ? OR id = ?)
+                         ORDER BY created_at, id""",
+                    (run_row["id"], run_row["trigger_message_id"]),
+                ).fetchall()
+                for message_row in queued_messages:
+                    existing = conn.execute(
+                        "SELECT 1 FROM run_interjections WHERE message_id = ?",
+                        (message_row["id"],),
+                    ).fetchone()
+                    if existing:
+                        continue
+                    sequence = conn.execute(
+                        "SELECT COALESCE(MAX(sequence), 0) + 1 FROM run_interjections WHERE target_run_id = ?",
+                        (run_row["id"],),
+                    ).fetchone()[0]
+                    conn.execute(
+                        """INSERT INTO run_interjections
+                           (message_id, source_run_id, target_run_id, sequence, status, created_at, applied_at)
+                           VALUES (?, ?, ?, ?, 'failed', ?, NULL)""",
+                        (message_row["id"], run_row["id"], run_row["id"], sequence, timestamp),
+                    )
+            conn.execute(
+                """UPDATE run_interjection_windows SET accepting = 0, updated_at = ?
+                     WHERE run_id IN (
+                         SELECT id FROM runs WHERE status = ? AND error_code = 'runtime_restarted'
+                     )""",
+                (timestamp, RunStatus.INTERRUPTED),
             )
             conn.execute(
                 f"""UPDATE approvals
@@ -6471,6 +6948,7 @@ class Store:
             completed_at=dt(r["completed_at"]),
             attachments=attachments or [],
             source=source,
+            queue_state=r["queue_state"] if "queue_state" in r.keys() else None,
         )
 
     @staticmethod

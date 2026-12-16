@@ -299,7 +299,7 @@ async def _wait_for_run_status(store: Store, run_id: str, status: RunStatus) -> 
     ("decision", "expected_status"),
     [
         (ApprovalDecision.APPROVE, RunStatus.SUCCEEDED),
-        (ApprovalDecision.REJECT, RunStatus.INTERRUPTED),
+        (ApprovalDecision.REJECT, RunStatus.SUCCEEDED),
     ],
 )
 async def test_mcp_tool_approval_decision_is_persisted_and_resumed(tmp_path: Path, decision: ApprovalDecision, expected_status: RunStatus):
@@ -326,14 +326,11 @@ async def test_mcp_tool_approval_decision_is_persisted_and_resumed(tmp_path: Pat
     decided, result = await service.decide_approval(approval.id, decision)
 
     assert decided.decision == decision.value
-    if decision is ApprovalDecision.APPROVE:
-        await _wait_for_run_status(store, run.id, RunStatus.SUCCEEDED)
-        result = store.run(run.id)
-        assert len(adapter.requests) == 2
-        assert adapter.requests[1].resume == {"decisions": [{"type": "approve"}]}
-    else:
-        assert len(adapter.requests) == 1
-        assert result.error_code == "tool_rejected"
+    await _wait_for_run_status(store, run.id, RunStatus.SUCCEEDED)
+    result = store.run(run.id)
+    assert len(adapter.requests) == 2
+    assert adapter.requests[1].resume == {"decisions": [{"type": decision.value}]}
+    assert result.error_code is None
     assert result.status is expected_status
 
 

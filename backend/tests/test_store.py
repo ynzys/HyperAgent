@@ -29,6 +29,64 @@ def test_project_conversation_and_run_are_persistent(tmp_path: Path):
     assert reopened.runs[0].id == run.id
 
 
+def add_failed_interjection_state(store: Store, conversation_id: str) -> None:
+    _, target_run = store.begin_run(conversation_id, "target run", {})
+    source_message, source_run = store.begin_run(conversation_id, "queued interjection", {})
+    timestamp = "2026-12-16T00:00:00+00:00"
+    with store.transaction() as conn:
+        conn.execute(
+            "UPDATE runs SET status = ?, error_code = 'runtime_restarted' WHERE id = ?",
+            (RunStatus.INTERRUPTED, source_run.id),
+        )
+        conn.execute(
+            "UPDATE runs SET status = ? WHERE id = ?",
+            (RunStatus.INTERRUPTED, target_run.id),
+        )
+        for run in (target_run, source_run):
+            conn.execute(
+                "INSERT INTO run_interjection_windows (run_id, accepting, updated_at) VALUES (?, 0, ?)",
+                (run.id, timestamp),
+            )
+        conn.execute(
+            """INSERT INTO run_interjections
+               (message_id, source_run_id, target_run_id, sequence, status, created_at, applied_at)
+               VALUES (?, ?, ?, 1, 'failed', ?, NULL)""",
+            (source_message.id, source_run.id, target_run.id, timestamp),
+        )
+
+
+def test_deleting_conversation_cleans_run_interjection_foreign_keys(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    add_failed_interjection_state(store, conversation.id)
+
+    store.delete_conversation(conversation.id)
+
+    assert store.conn.execute("SELECT COUNT(*) FROM conversations WHERE id = ?", (conversation.id,)).fetchone()[0] == 0
+    assert store.conn.execute("SELECT COUNT(*) FROM run_interjections").fetchone()[0] == 0
+    assert store.conn.execute("SELECT COUNT(*) FROM run_interjection_windows").fetchone()[0] == 0
+    assert store.conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_deleting_project_cleans_run_interjection_foreign_keys(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    add_failed_interjection_state(store, conversation.id)
+
+    store.delete_project(project.id)
+
+    assert store.conn.execute("SELECT COUNT(*) FROM projects WHERE id = ?", (project.id,)).fetchone()[0] == 0
+    assert store.conn.execute("SELECT COUNT(*) FROM run_interjections").fetchone()[0] == 0
+    assert store.conn.execute("SELECT COUNT(*) FROM run_interjection_windows").fetchone()[0] == 0
+    assert store.conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def test_new_conversation_stores_the_requested_title(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -579,14 +637,24 @@ def test_conversation_detail_keeps_a_manual_summary_at_its_write_position(tmp_pa
     conversation = store.create_conversation(project.id)
 
     first_message, first_run = store.begin_run(conversation.id, "first", {})
+    with store.transaction() as conn:
+        conn.execute("UPDATE messages SET created_at = ? WHERE id = ?", ("2026-01-01T00:00:01+00:00", first_message.id))
     first_reply = store.create_assistant_message(first_run.id)
     store.append_message(first_reply.id, "reply: first", complete=True)
+    with store.transaction() as conn:
+        conn.execute("UPDATE messages SET created_at = ? WHERE id = ?", ("2026-01-01T00:00:02+00:00", first_reply.id))
     store.mark_run(first_run.id, RunStatus.SUCCEEDED)
-    store.create_conversation_assistant_message(conversation.id, "Conversation summary\n\nEarlier discussion.")
+    summary = store.create_conversation_assistant_message(conversation.id, "Conversation summary\n\nEarlier discussion.")
+    with store.transaction() as conn:
+        conn.execute("UPDATE messages SET created_at = ? WHERE id = ?", ("2026-01-01T00:00:03+00:00", summary.id))
 
     second_message, second_run = store.begin_run(conversation.id, "second", {})
+    with store.transaction() as conn:
+        conn.execute("UPDATE messages SET created_at = ? WHERE id = ?", ("2026-01-01T00:00:04+00:00", second_message.id))
     second_reply = store.create_assistant_message(second_run.id)
     store.append_message(second_reply.id, "reply: second", complete=True)
+    with store.transaction() as conn:
+        conn.execute("UPDATE messages SET created_at = ? WHERE id = ?", ("2026-01-01T00:00:05+00:00", second_reply.id))
     store.mark_run(second_run.id, RunStatus.SUCCEEDED)
 
     detail = store.conversation_detail(conversation.id)
@@ -1062,6 +1130,27 @@ def test_terminal_assistant_deltas_compact_into_ordered_segments(tmp_path: Path)
     ]
     assert events[0][1] == {"text": "alpha beta", "compacted": True}
     assert events[2][1] == {"text": "gamma", "compacted": True}
+
+
+def test_terminal_assistant_deltas_keep_model_call_segments_separate(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    _message, run = store.begin_run(conversation.id, "first", {"mode": "demo"})
+    store.add_event(run.id, "assistant_delta", {"text": "first ", "model_call_id": "call-a"})
+    store.add_event(run.id, "assistant_delta", {"text": "answer", "model_call_id": "call-a"})
+    store.add_event(run.id, "assistant_delta", {"text": "second", "model_call_id": "call-b"})
+    store.add_event(run.id, "completed", {})
+    store.mark_run(run.id, RunStatus.SUCCEEDED)
+
+    assert store.prune_terminal_assistant_deltas(max_age=timedelta(0)) == 3
+    assert store.events_for_run(run.id) == [
+        ("assistant.segment", {"text": "first answer", "compacted": True, "model_call_id": "call-a"}),
+        ("assistant.segment", {"text": "second", "compacted": True, "model_call_id": "call-b"}),
+        ("completed", {}),
+    ]
 
 
 def test_invalid_model_env_name_is_sanitized_and_incomplete_runs_are_interrupted(tmp_path: Path):

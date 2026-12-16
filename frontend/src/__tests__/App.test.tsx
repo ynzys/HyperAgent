@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { App, mergePendingConversationResults } from "../App";
+import { App, mergePendingConversationResults, queuedMessageCount } from "../App";
 import { ACCENT_STORAGE_KEY, LAYOUT_STORAGE_KEY, THEME_STORAGE_KEY } from "../product";
 import { api, ApiError, type Conversation, type Detail, type ImStatusEvent, type Project, type McpServerDescriptor, type RuntimeRunEvent, type Schedule, type SendResult } from "../api";
 import { createInitialState } from "../app-state";
@@ -118,6 +118,19 @@ describe("pending conversation results", () => {
 
     expect(merged.messages.map((message) => message.content)).toEqual(["Existing response", "Second pending message"]);
     expect(merged.runs.map((run) => run.id)).toEqual(["run-queued"]);
+  });
+
+  it("counts each waiting message in the queue", () => {
+    const first = { id: "message-queued-1", run_id: "run-queued", role: "user" as const, content: "First", state: "complete", created_at: "2026-07-29T00:01:00Z" };
+    const second = { ...first, id: "message-queued-2", content: "Second" };
+    const queuedDetail: Detail = {
+      ...detail,
+      messages: [...detail.messages, first, second],
+      runs: [{ id: "run-queued", trigger_message_id: first.id, status: "queued", sequence: 2, capability_summary: null, side_effect_event_count: 0 }],
+    };
+
+    expect(queuedMessageCount(queuedDetail)).toBe(2);
+    expect(queuedMessageCount(null)).toBe(0);
   });
 });
 
@@ -713,6 +726,53 @@ describe("App transcript scrolling", () => {
     act(() => push({ kind: "workspace.catalog.changed", project_id: project.id, conversation_id: conversation.id }));
     await screen.findByText("This conversation was archived or deleted. The conversation list is up to date.");
     expect(screen.queryByText("Existing response")).not.toBeInTheDocument();
+  });
+
+  it.each(["list", "list_open", "rename"] as const)("handles the %s canvas action without opening the right preview", async (action) => {
+    let push: ((event: RuntimeRunEvent) => void) | null = null;
+    vi.spyOn(api, "runtimeEvents").mockImplementation((handler) => {
+      push = handler;
+      return { close: vi.fn() };
+    });
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(detail);
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "claimCanvasAction").mockResolvedValue({
+      action: action === "rename"
+        ? { action, path: "excalidraw/old.excalidraw", new_name: "new.excalidraw" }
+        : { action },
+      claim_token: `${action}-claim`, remaining_ms: 5_000,
+    });
+    if (action === "rename") {
+      vi.spyOn(api, "resourceMetadata").mockResolvedValue({
+        name: "old.excalidraw", path: "excalidraw/old.excalidraw", kind: "file",
+      });
+      vi.spyOn(api, "renameResource").mockResolvedValue({
+        name: "new.excalidraw", path: "excalidraw/new.excalidraw", kind: "file",
+      });
+    }
+    const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("Existing response");
+    expect(screen.getByRole("button", { name: "Open preview" })).toHaveAttribute("aria-pressed", "false");
+
+    act(() => push?.({
+      kind: "canvas.action",
+      action,
+      conversation_id: conversation.id,
+      project_id: project.id,
+      tool_call_id: `canvas-${action}`,
+    }));
+
+    await waitFor(() => expect(acknowledge).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "Open preview" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("button", { name: "excalidraw" })).not.toBeInTheDocument();
   });
 
   it("refreshes and selects a project and chat created from IM", async () => {

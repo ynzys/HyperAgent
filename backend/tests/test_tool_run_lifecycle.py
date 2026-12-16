@@ -631,7 +631,7 @@ def test_skill_resources_are_resolved_for_each_tool_approval_resume(tmp_path: Pa
     asyncio.run(scenario())
 
 
-def test_rejected_native_tool_call_stops_the_run_without_resuming(tmp_path: Path):
+def test_rejected_native_tool_call_resumes_run_with_rejection_decision(tmp_path: Path):
     async def scenario() -> None:
         service, store, project, conversation, adapter = tool_runtime(tmp_path)
         policy = store.project_permission_policy(project.id)
@@ -640,20 +640,26 @@ def test_rejected_native_tool_call_stops_the_run_without_resuming(tmp_path: Path
         await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
         approval = store.conversation_detail(conversation.id).approvals[0]
         decided, rejected_run = await service.decide_approval(approval.id, ApprovalDecision.REJECT)
+        await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
+        rejected_run = store.run(run.id)
 
         assert decided.status.value == "rejected"
-        assert rejected_run.status is RunStatus.INTERRUPTED
-        assert rejected_run.error_code == "tool_rejected"
+        assert rejected_run.status is RunStatus.SUCCEEDED
+        assert rejected_run.error_code is None
         assert store.project_permission_policy(project.id) == policy
-        assert len(adapter.requests) == 1
+        assert len(adapter.requests) == 2
+        assert adapter.requests[1].resume == {"decisions": [{"type": "reject"}, {"type": "reject"}]}
         assert [kind for kind, _payload in store.events_for_run(run.id)] == [
             "run.status",
             "approval_required",
             "approval_resolved",
+            "run.status",
+            "assistant_delta",
+            "completed",
         ]
         assert [item.status.value for item in store.conversation_detail(conversation.id).approvals] == ["rejected"]
         assert [message.content for message in store.conversation_detail(conversation.id).messages if message.role.value == "assistant"] == [
-            "Tool request rejected. The run was stopped.",
+            "Native tool decision resumed.",
         ]
 
     asyncio.run(scenario())

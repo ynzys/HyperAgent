@@ -1,4 +1,4 @@
-import { Fragment, type ComponentProps, type MouseEvent, type MutableRefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ComponentProps, type FormEvent, type MouseEvent, type MutableRefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, MessageCircle, Paperclip, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus } from "lucide-react";
 import { ConversationAttachments, locateAttachmentMessage } from "./ConversationAttachments";
 import type { Approval, ApprovalDecision, Detail, ImBinding, Message, MessageAttachment, Project, Run } from "./api";
@@ -11,6 +11,8 @@ import { ImBindingsPanel } from "./ImBindingsPanel";
 import { type MessageKey, useI18n } from "./i18n";
 import { MessageView, visibleUserMessageContent } from "./MessageView";
 import { RunTimeline } from "./RunTimeline";
+import { api } from "./api";
+import "./QueuedInputControls.css";
 import { anchorCorrection, captureAnchor, captureVisibleAnchor, isPinnedToBottom, isUsableAnchor, type TranscriptAnchor } from "./transcript-anchor";
 import { activeRun, runAnchorMessageId } from "./useRunLifecycle";
 import type { OpenChatReference } from "./ChatLinkedText";
@@ -49,6 +51,83 @@ function RunActivityIndicator({ status }: { status?: string | null }) {
   </div>;
 }
 
+function QueuedInputControls({
+  message,
+  targetRun,
+  onChanged,
+}: {
+  message: Message;
+  targetRun?: Run;
+  onChanged: () => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const [editing, setEditing] = useState(false);
+  const [content, setContent] = useState(message.content);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const published = message.queue_state === "pending" || message.queue_state === "claimed" || message.queue_state === "applied";
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!content.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.updateQueuedInput(message.id, content);
+      setEditing(false);
+      await onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("chat.queueActionFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteQueuedInput(message.id);
+      await onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("chat.queueActionFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function publish() {
+    if (!targetRun || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.interjectQueuedInput(targetRun.id, message.id);
+      await onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("chat.queueActionFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (published) return <div className="queued-input-status" role="status">{t("chat.queuePublished")}</div>;
+  return <div className="queued-input-controls">
+    {editing ? <form className="queued-input-edit-form" onSubmit={(event) => void save(event)}>
+      <textarea aria-label={t("chat.editQueuedMessage")} value={content} onChange={(event) => setContent(event.target.value)} disabled={busy} autoFocus />
+      <div className="queued-input-actions">
+        <button type="submit" disabled={busy || !content.trim()}>{t("chat.saveQueuedMessage")}</button>
+        <button type="button" onClick={() => { setEditing(false); setContent(message.content); }} disabled={busy}>{t("chat.cancelEditMessage")}</button>
+      </div>
+    </form> : <div className="queued-input-actions">
+      <button type="button" onClick={() => setEditing(true)} disabled={busy}>{t("chat.editQueuedMessage")}</button>
+      <button type="button" onClick={() => void remove()} disabled={busy}>{t("chat.deleteQueuedMessage")}</button>
+      {targetRun && !message.attachments?.length && <button type="button" onClick={() => void publish()} disabled={busy}>{t("chat.insertIntoCurrentRun")}</button>}
+    </div>}
+    {error && <span className="queued-input-error" role="alert">{error}</span>}
+  </div>;
+}
+
 type ConversationWorkbenchProps = {
   project: Project | null;
   detail: Detail | null;
@@ -67,6 +146,7 @@ type ConversationWorkbenchProps = {
   composerProps: ComponentProps<typeof Composer>;
   onOpenProject: () => void;
   onImBindingsChanged: (conversationId: string) => Promise<void>;
+  onQueueChanged: (conversationId: string) => Promise<void>;
   onPreviewImage: (attachment: MessageAttachment) => void;
   onOpenReference: OpenChatReference;
   onDecideApproval: (approvalId: string, decision: ApprovalDecision, fullAccessForRun?: boolean) => void;
@@ -79,7 +159,7 @@ type ConversationWorkbenchProps = {
   onDismissAttachmentChoices?: () => void;
 };
 
-export function ConversationWorkbench({ project, detail, draftMode = false, imBindings, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onOpenProject, onImBindingsChanged, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized, onAttachmentsOpenChange, attachmentChoices, onChooseAttachment, onDismissAttachmentChoices }: ConversationWorkbenchProps) {
+export function ConversationWorkbench({ project, detail, draftMode = false, imBindings, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onOpenProject, onImBindingsChanged, onQueueChanged, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized, onAttachmentsOpenChange, attachmentChoices, onChooseAttachment, onDismissAttachmentChoices }: ConversationWorkbenchProps) {
   const { t } = useI18n();
   const draftPrompt = project ? t("chat.projectDraftPrompt", { project: project.display_name }) : "";
   const draftProjectStart = project ? draftPrompt.indexOf(project.display_name) : -1;
@@ -102,6 +182,27 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
   }, [attachmentsOpen, onAttachmentsOpenChange]);
   const visiblePendingApprovalKeysRef = useRef(new Set<string>());
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [interjectionMessageIds, setInterjectionMessageIds] = useState<Set<string>>(() => new Set());
+  const [visibleTimelineReplyRunIds, setVisibleTimelineReplyRunIds] = useState<Set<string>>(() => new Set());
+  const recordInterjectionEvents = useCallback((messageIds: string[]) => {
+    setInterjectionMessageIds((current) => {
+      if (messageIds.every((id) => current.has(id))) return current;
+      return new Set([...current, ...messageIds]);
+    });
+  }, []);
+  const recordTimelineReply = useCallback((runId: string, visible: boolean) => {
+    setVisibleTimelineReplyRunIds((current) => {
+      if (current.has(runId) === visible) return current;
+      const next = new Set(current);
+      if (visible) next.add(runId);
+      else next.delete(runId);
+      return next;
+    });
+  }, []);
+  useLayoutEffect(() => {
+    setInterjectionMessageIds(new Set());
+    setVisibleTimelineReplyRunIds(new Set());
+  }, [detail?.conversation.id]);
   const approvableRunIds = useMemo(() => new Set(
     detail?.runs.filter((run) => run.status === "waiting_approval").map((run) => run.id) || [],
   ), [detail?.runs]);
@@ -140,7 +241,10 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
     if (!detail) return { byMessage, orphaned };
     const messageIds = new Set(detail.messages.map((message) => message.id));
     for (const run of [...detail.runs].sort((a, b) => a.sequence - b.sequence)) {
-      if (!shouldShowRunTimeline(run)) continue;
+      const hasAppliedInterjection = detail.messages.some((message) => (
+        message.role === "user" && message.run_id === run.id && message.queue_state === "applied"
+      ));
+      if (!shouldShowRunTimeline(run) && !hasAppliedInterjection) continue;
       const anchorId = runAnchorMessageId(run, detail.messages);
       if (messageIds.has(anchorId)) byMessage.set(anchorId, [...(byMessage.get(anchorId) || []), run]);
       else orphaned.push(run);
@@ -168,9 +272,13 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
     }
     return { map, owned };
   }, [detail, runTimelineGroups]);
-  const queuedMessageCount = detail?.messages.filter((message) => (
-    message.role === "user" && detail.runs.some((run) => run.status === "queued" && (message.run_id === run.id || message.id === run.trigger_message_id))
-  )).length || 0;
+  const queuedMessageIds = useMemo(() => new Set(detail?.messages.filter((message) => (
+    message.role === "user" && (
+      ["pending", "claimed", "applied", "failed"].includes(message.queue_state || "")
+      || detail.runs.some((run) => run.status === "queued" && (message.run_id === run.id || message.id === run.trigger_message_id))
+    )
+  )).map((message) => message.id) || []), [detail?.messages, detail?.runs]);
+  const queuedMessageCount = queuedMessageIds.size;
   const archived = detail?.conversation.lifecycle_state === "archived";
   const showRunActivityIndicator = isRunning && visiblePendingApprovals.length === 0 && (!timelineRun || !shouldShowRunTimeline(timelineRun));
   const latestUserMessage = [...(detail?.messages || [])].reverse().find((message) => message.role === "user");
@@ -179,7 +287,7 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
     .filter((message) => message.role === "user")
     .map((message) => visibleUserMessageContent(message.content))
     .filter(Boolean), [detail?.messages]);
-  const editableMessageId = !isRunning && !archived && latestUserMessage && visibleUserMessageContent(latestUserMessage.content)
+  const editableMessageId = !isRunning && !archived && latestUserMessage && !queuedMessageIds.has(latestUserMessage.id) && visibleUserMessageContent(latestUserMessage.content)
     ? latestUserMessage.id
     : undefined;
 
@@ -354,19 +462,25 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
           <div className="transcript-content" ref={transcriptContentRef}>
           {detail.messages.length
             ? detail.messages.map((message) => {
+              if (interjectionMessageIds.has(message.id)) return null;
               if (turnsByMessage.owned.has(message.id)) return null;
               const turns = turnsByMessage.map.get(message.id) || [];
               return <Fragment key={message.id}>
                 <MessageView message={message} projectId={project?.id} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} {...editHandlersFor(message.id)} />
+                {!IS_WEB_MODE && message.role === "user" && queuedMessageIds.has(message.id) && <QueuedInputControls
+                  message={message}
+                  targetRun={detail.runs.find((run) => run.id === currentRunId && Boolean(run.capability_summary?.model_id) && (run.status === "resolving" || run.status === "running"))}
+                  onChanged={() => onQueueChanged(detail.conversation.id)}
+                />}
                 {turns.map(({ run, answers }) => <Fragment key={run.id}>
-                  <RunTimeline run={run} approvals={detail.approvals} density={chatDensity} onOpenPath={openProcessPath} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />
-                  {answers.map((answer) => <MessageView key={answer.id} message={answer} projectId={project?.id} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} />)}
+                  <RunTimeline run={run} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} density={chatDensity} onOpenPath={openProcessPath} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />
+                  {answers.filter((answer) => !(visibleTimelineReplyRunIds.has(run.id) && !answer.attachments?.length)).map((answer) => <MessageView key={answer.id} message={answer} projectId={project?.id} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} hideAssistantBody={visibleTimelineReplyRunIds.has(run.id)} />)}
                 </Fragment>)}
               </Fragment>;
             })
             : <div className="start-copy">{t("chat.ready")}</div>}
-          {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} density={chatDensity} onOpenPath={openProcessPath} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />)}
-          {timelineRun && ![...runTimelineGroups.byMessage.values()].some((runs) => runs.some((run) => run.id === timelineRun.id)) && !runTimelineGroups.orphaned.some((run) => run.id === timelineRun.id) && <RunTimeline run={timelineRun} approvals={detail.approvals} density={chatDensity} onOpenPath={openProcessPath} activity={isRunning ? "thinking" : undefined} />}
+          {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} density={chatDensity} onOpenPath={openProcessPath} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />)}
+          {timelineRun && ![...runTimelineGroups.byMessage.values()].some((runs) => runs.some((run) => run.id === timelineRun.id)) && !runTimelineGroups.orphaned.some((run) => run.id === timelineRun.id) && <RunTimeline run={timelineRun} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} density={chatDensity} onOpenPath={openProcessPath} activity={isRunning ? "thinking" : undefined} />}
           {showRunActivityIndicator && <RunActivityIndicator status={currentRun?.status || detail.conversation.active_run_status} />}
           {visiblePendingApprovals.map((approval: Approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={onDecideApproval} />)}
           </div>

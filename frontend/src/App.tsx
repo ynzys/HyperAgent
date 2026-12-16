@@ -101,6 +101,15 @@ function writeLastConversation(projectId: string, conversationId: string, accoun
   }
 }
 
+export function queuedMessageCount(detail: Detail | null | undefined) {
+  if (!detail) return 0;
+  return detail.messages.filter((message) => (
+    message.role === "user" && detail.runs.some((run) => (
+      run.status === "queued" && (message.run_id === run.id || message.id === run.trigger_message_id)
+    ))
+  )).length;
+}
+
 function attachmentOpenUrl(attachment: MessageAttachment) {
   const previewable = attachment.media_type.startsWith(("image/"))
     || attachment.media_type.startsWith("audio/")
@@ -1945,10 +1954,11 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       chatDensity={state.chatDensity}
       transcriptFollowRef={shouldFollowTranscriptRef}
       onImBindingsChanged={(conversationId) => refreshImBindings([conversationId])}
+      onQueueChanged={refreshSelectedConversation}
       composerProps={{
         conversationId: state.conversation?.conversation.id || "",
         project: state.project,
-        queueCount: 0,
+        queueCount: queuedMessageCount(state.conversation),
         archived: Boolean(isArchivedConversation),
         sendingDisabled: false,
         runActive: isSelectedConversationRunning,

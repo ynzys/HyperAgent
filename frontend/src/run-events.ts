@@ -6,6 +6,7 @@ export const RUN_EVENT_SOURCE_KINDS = [
   "runtime",
   "run.status",
   "assistant_delta",
+  "user.interjection",
   "assistant_reasoning",
   "assistant.segment",
   "context_compacted",
@@ -91,9 +92,10 @@ type SkillLoadedEventPayload = {
 export type RunEvent =
   | SequencedRunEvent<"runtime", Record<string, unknown>>
   | SequencedRunEvent<"run.status", { version?: string; run_id?: string; status?: string }>
-  | SequencedRunEvent<"assistant_delta", { text?: string; metadata?: unknown }>
-  | SequencedRunEvent<"assistant_reasoning", { text?: string }>
-  | SequencedRunEvent<"assistant.segment", { text?: string; compacted?: boolean }>
+  | SequencedRunEvent<"assistant_delta", { text?: string; metadata?: unknown; model_call_id?: string }>
+  | SequencedRunEvent<"user.interjection", { message_ids?: string[] }>
+  | SequencedRunEvent<"assistant_reasoning", { text?: string; model_call_id?: string }>
+  | SequencedRunEvent<"assistant.segment", { text?: string; compacted?: boolean; model_call_id?: string }>
   | SequencedRunEvent<"context_compacted", Record<string, unknown>>
   | SequencedRunEvent<"context_summary", { summary?: string }>
   | SequencedRunEvent<"tool.started", ToolRunEventPayload>

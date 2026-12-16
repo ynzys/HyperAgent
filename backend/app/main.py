@@ -1971,6 +1971,12 @@ class SendMessageRequest(BaseModel):
         return self
 
 
+class QueuedInputEditRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1, max_length=100_000)
+
+
 class ProjectImageAttachmentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -5293,6 +5299,39 @@ async def cancel_run(run_id: str):
         logger.warning("Unable to cancel run run_id=%s: %s", run_id, exc)
         raise HTTPException(409, api_error("run_conflict", str(exc))) from exc
     return {"run": run_summary_response(run)}
+
+
+@app.patch("/messages/{message_id}/queued")
+async def update_queued_message(message_id: str, body: QueuedInputEditRequest):
+    try:
+        message = await service.update_queued_input(message_id, body.content)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("message_not_found", str(exc))) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, api_error("queued_message_unavailable", str(exc))) from exc
+    return {"message": message}
+
+
+@app.delete("/messages/{message_id}/queued")
+async def delete_queued_message(message_id: str):
+    try:
+        await service.delete_queued_input(message_id)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("message_not_found", str(exc))) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, api_error("queued_message_unavailable", str(exc))) from exc
+    return {"ok": True}
+
+
+@app.post("/runs/{run_id}/interjections/{message_id}")
+async def interject_queued_message(run_id: str, message_id: str):
+    try:
+        message = await service.interject_queued_input(run_id, message_id)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("run_or_message_not_found", str(exc))) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, api_error("interjection_unavailable", str(exc))) from exc
+    return {"message": message}
 
 
 @app.get("/model-profiles")

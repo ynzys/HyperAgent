@@ -638,6 +638,35 @@ def test_send_message_returns_public_run_summary(main_app, tmp_path, monkeypatch
     assert_public_run_summary(response.json()["run"])
 
 
+def test_queued_input_endpoints_edit_delete_and_publish_one_message(main_app, tmp_path):
+    workspace = tmp_path / "queue-workspace"
+    workspace.mkdir()
+    project = main_app.store.open_project(str(workspace))
+    conversation = main_app.store.create_conversation(project.id)
+    _active_message, active_run = main_app.store.begin_run(conversation.id, "active", {"mode": "demo"})
+    main_app.store.mark_run(active_run.id, RunStatus.RUNNING)
+    main_app.store.open_run_interjection_window(active_run.id)
+    queued_message, queued_run = main_app.store.begin_run(conversation.id, "first queued", {"mode": "demo"})
+    second_message, second_run = main_app.store.begin_run(conversation.id, "second queued", {"mode": "demo"})
+    client = TestClient(main_app.app)
+
+    edited = client.patch(
+        f"/messages/{second_message.id}/queued",
+        json={"content": "edited second queued"},
+    )
+    assert edited.status_code == 200
+    assert edited.json()["message"]["content"] == "edited second queued"
+
+    published = client.post(f"/runs/{active_run.id}/interjections/{queued_message.id}")
+    assert published.status_code == 200
+    assert main_app.store.claim_run_interjections(active_run.id)[0].id == queued_message.id
+    main_app.store.mark_run_interjections_applied(active_run.id, [queued_message.id])
+
+    deleted = client.delete(f"/messages/{second_message.id}/queued")
+    assert deleted.status_code == 200
+    assert main_app.store.run(second_run.id).status == RunStatus.CANCELLED
+
+
 def test_decide_approval_returns_public_run_summary(main_app, tmp_path, monkeypatch):
     _conversation, run = _project_conversation_run(main_app, tmp_path)
     approval = main_app.store.create_approval(run.id, "deepagents.tool-interrupt", {"interrupt": {"action_requests": [{"name": "read_file"}]}})

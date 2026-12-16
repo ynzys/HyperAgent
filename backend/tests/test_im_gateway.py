@@ -45,19 +45,13 @@ class ControlledService:
 
     async def start(self, conversation_id: str, content: str, *args, **kwargs):
         source = kwargs.get("im_source")
-        if self.run_id:
-            run = await asyncio.to_thread(self.store.run, self.run_id)
-            if run.status == RunStatus.QUEUED:
-                message = await asyncio.to_thread(
-                    self.store.append_queued_run_input, self.run_id, content, (), source,
-                )
-                return message, run, True
-
         message, run = await asyncio.to_thread(
             self.store.begin_run, conversation_id, content, {}, im_source=source,
         )
-        self.run_id = run.id
-        return message, run, False
+        queued = self.run_id is not None
+        if self.run_id is None:
+            self.run_id = run.id
+        return message, run, queued
 
     async def events(self, run_id: str, after_sequence: int = 0):
         self.event_subscriptions += 1
@@ -69,7 +63,7 @@ class ControlledService:
         yield SimpleNamespace(sequence=3, kind="completed", payload={"status": "succeeded"})
 
 
-def test_ingress_deduplicates_persistently_and_reuses_one_queued_run(tmp_path: Path) -> None:
+def test_ingress_deduplicates_persistently_and_keeps_queued_messages_separate(tmp_path: Path) -> None:
     async def scenario() -> None:
         store, conversation_id = create_conversation(tmp_path)
         try:
@@ -102,7 +96,7 @@ def test_ingress_deduplicates_persistently_and_reuses_one_queued_run(tmp_path: P
             assert first["duplicate"] is False
             assert duplicate == {"duplicate": True, "conversation_id": conversation_id}
             assert second["duplicate"] is False
-            assert second["run_id"] == first["run_id"]
+            assert second["run_id"] != first["run_id"]
             assert second["queued"] is True
             assert service.event_subscriptions == 1
 

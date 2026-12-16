@@ -773,101 +773,7 @@ class RuntimeService:
             raise ValueError("Choose a configured reasoning level or the model default, not both")
         if selected_agent_mode != "delegate" and len(agent_refs) > 1:
             raise ValueError("Only one explicit Agent capability may be selected for a Run")
-        queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
         history_scope = conversation_history_scope.snapshot() if conversation_history_scope else None
-        if queued_run:
-            if reasoning_level is not None or use_model_default:
-                queued_capability = queued_run.capability_snapshot.get("model_capability")
-                queued_profile = self._profile_for_run(queued_run)
-                if queued_profile is None:
-                    raise ValueError("The reasoning level cannot be applied to this queued Run")
-                protocol = queued_profile.request_protocol
-                protocol_key = protocol.value if protocol in {RequestProtocol.CHAT_COMPLETIONS, RequestProtocol.RESPONSES} else None
-                if isinstance(queued_capability, dict):
-                    queued_levels = queued_capability.get("reasoning_levels_by_protocol")
-                    queued_level = (
-                        queued_levels.get(protocol_key)
-                        if protocol_key and isinstance(queued_levels, dict) and queued_levels
-                        else queued_capability.get("reasoning_level")
-                    )
-                else:
-                    queued_level = None
-                expected_level = None if use_model_default else reasoning_level
-                if queued_level != expected_level:
-                    raise ValueError("The reasoning level cannot be changed after a Run is queued")
-            if agent_refs:
-                existing_agent = queued_run.capability_snapshot.get("agent")
-                existing_refs = tuple(existing_agent.get("refs", []) if isinstance(existing_agent, dict) else [])
-                if tuple(agent_refs) != existing_refs:
-                    raise ValueError("An Agent Profile cannot be changed after a Run is queued")
-                if (
-                    agent_mode is not None
-                    and isinstance(existing_agent, dict)
-                    and selected_agent_mode != existing_agent.get("mode", "direct")
-                ):
-                    raise ValueError("An Agent Profile mode cannot be changed after a Run is queued")
-                existing_explicit_agent = existing_agent.get("explicit_agent") if isinstance(existing_agent, dict) else None
-                if explicit_agent != existing_explicit_agent:
-                    raise ValueError("The explicit Agent cannot be changed after a Run is queued")
-            if (mcp_refs or builtin_refs or local_tool_refs or billing_account_id
-                    or "web_catalog_admin_id" in queued_run.capability_snapshot
-                    or "conversation_history_scope" in queued_run.capability_snapshot):
-                capability_snapshot = dict(queued_run.capability_snapshot)
-                # A coalesced Run can retain read access only if every input shares the original scope.
-                if capability_snapshot.get("conversation_history_scope") != history_scope:
-                    capability_snapshot.pop("conversation_history_scope", None)
-                # Joined inputs must share the original administrator identity to retain global access.
-                if capability_snapshot.get("web_catalog_admin_id") != web_catalog_admin_id:
-                    capability_snapshot.pop("web_catalog_admin_id", None)
-                if billing_account_id:
-                    capability_snapshot["billing_context"] = {"account_id": billing_account_id}
-                if mcp_refs:
-                    existing_mcp = capability_snapshot.get("mcp")
-                    mcp_snapshot = dict(existing_mcp) if isinstance(existing_mcp, dict) else {}
-                    existing_refs = tuple(ref for ref in mcp_snapshot.get("refs", []) if isinstance(ref, str))
-                    merged_refs = tuple(dict.fromkeys((*existing_refs, *mcp_refs)))
-                    if merged_refs != existing_refs:
-                        mcp_snapshot.setdefault("version", "mcp_capability_refs.v1")
-                        mcp_snapshot["refs"] = list(merged_refs)
-                        capability_snapshot["mcp"] = mcp_snapshot
-                if builtin_refs:
-                    existing_builtin = capability_snapshot.get("builtin")
-                    builtin_snapshot = dict(existing_builtin) if isinstance(existing_builtin, dict) else {}
-                    existing_refs = tuple(ref for ref in builtin_snapshot.get("refs", []) if isinstance(ref, str))
-                    merged_refs = tuple(dict.fromkeys((*existing_refs, *builtin_refs)))
-                    if merged_refs != existing_refs:
-                        builtin_snapshot.setdefault("version", "builtin_capability_refs.v1")
-                        builtin_snapshot["refs"] = list(merged_refs)
-                        capability_snapshot["builtin"] = builtin_snapshot
-                    if WEB_ACCESS_CAPABILITY in merged_refs:
-                        capability_snapshot["web_access"] = self._web_access_snapshot()
-                    if WEB_RESEARCH_CAPABILITY in merged_refs:
-                        capability_snapshot["web_research"] = self._web_research_snapshot()
-                if local_tool_refs:
-                    existing_local_tools = capability_snapshot.get("local_tools")
-                    local_tool_snapshot = dict(existing_local_tools) if isinstance(existing_local_tools, dict) else {}
-                    existing_refs = tuple(ref for ref in local_tool_snapshot.get("refs", []) if isinstance(ref, str))
-                    merged_refs = tuple(dict.fromkeys((*existing_refs, *local_tool_refs)))
-                    existing_resources = [
-                        item for item in local_tool_snapshot.get("resources", []) if isinstance(item, dict)
-                    ]
-                    resources_by_ref = {
-                        item.get("capability_ref"): item
-                        for item in existing_resources
-                        if isinstance(item.get("capability_ref"), str)
-                    }
-                    for item in resolved_local_tool_resources:
-                        resources_by_ref.setdefault(item["capability_ref"], item)
-                    local_tool_snapshot.setdefault("version", "local_tool_refs.v1")
-                    local_tool_snapshot["refs"] = list(merged_refs)
-                    local_tool_snapshot["resources"] = list(resources_by_ref.values())
-                    capability_snapshot["local_tools"] = local_tool_snapshot
-                if capability_snapshot != queued_run.capability_snapshot:
-                    queued_run = self.store.update_run_capability_snapshot(queued_run.id, capability_snapshot)
-            user_message = self.store.append_queued_run_input(queued_run.id, content, attachment_ids, im_source)
-            logger.info("Message joined queued Run %s for conversation %s", queued_run.id, conversation_id)
-            return "queued_join", user_message, queued_run
-
         agent_profiles = [
             self.agent_manager.resolve(ref.removeprefix("agent:"), project)
             for ref in agent_refs
@@ -971,17 +877,6 @@ class RuntimeService:
                 conversation_history_scope=conversation_history_scope,
             )
             prepared_at = time.perf_counter() if timing_enabled else 0.0
-            if kind == "queued_join":
-                if timing_enabled:
-                    logger.warning(
-                        "run_timing run_id=%s stage=message_joined queued=1 lock_wait_ms=%.1f prepare_ms=%.1f total_ms=%.1f",
-                        run.id,
-                        (lock_acquired_at - timing_started) * 1000,
-                        (prepared_at - lock_acquired_at) * 1000,
-                        (prepared_at - timing_started) * 1000,
-                    )
-                return user_message, run, True
-
             started_run = self._start_next_queued_run_locked(conversation_id)
             if started_run is not None and started_run.id == run.id:
                 run = self.store.run(run.id)
@@ -999,6 +894,47 @@ class RuntimeService:
                     (completed_at - timing_started) * 1000,
                 )
             return user_message, run, queued
+
+    async def update_queued_input(self, message_id: str, content: str):
+        message = self.store.message(message_id)
+        async with self._lifecycle_lock(message.conversation_id):
+            source_run = await asyncio.to_thread(self.store.queued_run_for_message, message_id)
+            if source_run.conversation_id != message.conversation_id:
+                raise RuntimeError("The selected message is no longer queued")
+            return await asyncio.to_thread(
+                self.store.update_queued_run_input, source_run.id, message_id, content,
+            )
+
+    async def delete_queued_input(self, message_id: str) -> None:
+        message = self.store.message(message_id)
+        async with self._lifecycle_lock(message.conversation_id):
+            source_run = await asyncio.to_thread(self.store.queued_run_for_message, message_id)
+            storage_keys, extraction_keys = await asyncio.to_thread(
+                self.store.discard_queued_run_input, source_run.id, message_id,
+            )
+        for storage_key in storage_keys:
+            try:
+                self.attachments.storage.delete(storage_key)
+            except Exception:
+                logger.exception("Unable to delete discarded attachment %s", storage_key)
+        for storage_key in extraction_keys:
+            try:
+                self.attachments.extraction_storage.delete(storage_key)
+            except Exception:
+                logger.exception("Unable to delete discarded attachment extraction %s", storage_key)
+
+    async def interject_queued_input(self, target_run_id: str, message_id: str):
+        target = self.store.run(target_run_id)
+        message = self.store.message(message_id)
+        if message.conversation_id != target.conversation_id:
+            raise RuntimeError("The selected message and active Run must belong to the same conversation")
+        async with self._lifecycle_lock(target.conversation_id):
+            source_run = await asyncio.to_thread(self.store.queued_run_for_message, message_id)
+            if source_run.conversation_id != target.conversation_id:
+                raise RuntimeError("The selected message is no longer queued in this conversation")
+            return await asyncio.to_thread(
+                self.store.queue_run_interjection, source_run.id, target_run_id, message_id,
+            )
 
     def subscribe_runtime_events(self) -> asyncio.Queue[dict[str, Any]]:
         """Join the app-level event bus used to push Run lifecycle changes to clients.
@@ -1238,17 +1174,6 @@ class RuntimeService:
                 "approval_resolved",
                 approval_event_payload(decided, actions, tool_sources=tool_sources),
             )
-            if decision is ApprovalDecision.REJECT:
-                self.store.mark_run(
-                    run.id,
-                    RunStatus.INTERRUPTED,
-                    error=("tool_rejected", "The tool request was rejected by the user."),
-                    from_statuses=(RunStatus.WAITING_APPROVAL,),
-                )
-                self.store.create_completed_assistant_message(run.id, "Tool request rejected. The run was stopped.")
-                self._start_next_queued_run_locked(run.conversation_id)
-                return decided, self.store.run(run.id)
-
             snapshot = dict(run.capability_snapshot)
             # Track the checkpoint interrupt, not tool arguments shared by independent calls.
             snapshot["approved_interrupt_id"] = approval.action_payload.get("interrupt_id")
@@ -1542,9 +1467,16 @@ class RuntimeService:
             if self._closing:
                 raise RuntimeError("Runtime is shutting down")
             cancel_event = threading.Event()
+            run = self.store.mark_run(
+                run.id,
+                RunStatus.RESOLVING,
+                from_statuses=(RunStatus.QUEUED,),
+            )
             inputs = self.store.run_input_messages(run.id)
             if not inputs:
                 raise RuntimeError(f"Run {run.id} has no user input messages")
+            # Runs created by the current send path each contain one message.
+            # Preserve stored multi-message Runs created by older versions.
             prompt = _run_input_prompt(inputs[0]) if len(inputs) == 1 else (
                 "The following messages were sent consecutively as additions to one request. "
                 "Treat later messages as clarifications and answer them together.\n\n"
@@ -1555,7 +1487,6 @@ class RuntimeService:
             attachments = tuple(self.store.attachments_for_conversation(run.conversation_id))
             resume = run.capability_snapshot.get("native_resume")
 
-            run = self.store.mark_run(run.id, RunStatus.RESOLVING)
             task = asyncio.create_task(
                 self._execute(
                     run.id, prompt, profile, capability, run.permission_policy,
@@ -1902,6 +1833,9 @@ class RuntimeService:
                 project = self.store.project(conversation.project_id)
                 binding = self.store.binding(conversation.id)
                 self.store.mark_run(run_id, RunStatus.RUNNING)
+                supports_interjections = profile is not None
+                if supports_interjections:
+                    self.store.open_run_interjection_window(run_id)
                 self.store.add_event(run_id, "run.status", {
                     "version": "run_event.v1", "run_id": run_id, "status": RunStatus.RUNNING.value,
                 })
@@ -2247,6 +2181,15 @@ class RuntimeService:
                     agent_mode=agent_mode,
                     explicit_agent_name=explicit_agent if isinstance(explicit_agent, str) else None,
                     enable_general_purpose_subagent=self._general_purpose_enabled_for_run(run),
+                    claim_run_interjections=(
+                        lambda: self.store.claim_run_interjections(run_id)
+                    ) if supports_interjections else None,
+                    apply_run_interjections=(
+                        lambda message_ids: self.store.mark_run_interjections_applied(run_id, message_ids)
+                    ) if supports_interjections else None,
+                    run_interjection_window_has_pending=(
+                        lambda: self.store.run_interjection_window_has_pending(run_id)
+                    ) if supports_interjections else None,
                 )
                 log_execute_timing("runtime_request_ready")
                 async for event in self.adapter.start(request):
@@ -2392,6 +2335,10 @@ class RuntimeService:
                 logger.exception("Run failed conversation_id=%s run_id=%s", run.conversation_id, run_id)
                 self._fail_run(run_id, "service_error", str(exc))
             finally:
+                try:
+                    self.store.settle_run_interjections(run_id, applied=False)
+                except Exception:
+                    logger.exception("Unable to settle Run interjections run_id=%s", run_id)
                 self.store.clear_manual_compaction_notices(run.conversation_id)
 
     _EVENT_NOTIFICATION_FALLBACK_SECONDS = 15.0

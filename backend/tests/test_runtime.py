@@ -947,6 +947,7 @@ def test_model_usage_callback_supports_provider_token_usage_fallback():
         run_id=call_id,
         metadata={"ls_provider": "openai", "ls_agent_type": "subagent"},
     )
+    assert runtime._active_model_call_id() == str(call_id)
     callback.on_llm_end(
         SimpleNamespace(
             generations=[],
@@ -964,6 +965,7 @@ def test_model_usage_callback_supports_provider_token_usage_fallback():
     assert events[0].payload["input_tokens"] == 15
     assert events[0].payload["output_tokens"] == 6
     assert events[0].payload["total_tokens"] == 21
+    assert runtime._active_model_call_id() is None
 
 
 def test_model_usage_callback_persists_usage_even_when_stream_publish_is_cancelled():
@@ -4827,6 +4829,52 @@ def test_tool_run_event_callback_buffers_starts_and_keeps_secrets_out_of_payload
     # Arguments are still summarized only: a credential in the args never lands in the payload.
     assert "secret" not in str(events[0].payload)
     assert "secret" not in str(events[1].payload)
+
+
+def test_tool_run_event_callback_persists_expandable_search_and_shell_results():
+    events: list[Any] = []
+
+    def publish(kind: str, payload: Any = None) -> None:
+        assert kind == "runtime_event"
+        events.append(payload)
+
+    callback = runtime.ToolRunEventCallback(publish, publish_starts_immediately=True)
+    search_run_id = uuid4()
+    callback.on_tool_start(
+        {"name": "glob"},
+        '{"pattern":"**/*.ts","limit":5}',
+        run_id=search_run_id,
+        inputs={"pattern": "**/*.ts", "limit": 5},
+    )
+    callback.on_tool_end("src/App.ts\nsrc/RunTimeline.ts", run_id=search_run_id)
+
+    shell_run_id = uuid4()
+    callback.on_tool_start(
+        {"name": "execute"},
+        "{}",
+        run_id=shell_run_id,
+        inputs={"command": "npm test"},
+    )
+    callback.on_tool_end("2 passed\nAPI_TOKEN=super-secret\nexit code: 0", run_id=shell_run_id)
+
+    search_event, shell_event = [event for event in events if event.kind == "tool.completed"]
+    assert search_event.payload["detail"] == {
+        "kind": "search",
+        "pattern": "**/*.ts",
+        "matches": 2,
+        "preview": [],
+        "truncated": False,
+        "output_hidden": True,
+        "input": [
+            {"label": "pattern", "value": "**/*.ts"},
+            {"label": "limit", "value": "5"},
+        ],
+    }
+    assert shell_event.payload["detail"]["preview"] == []
+    assert shell_event.payload["detail"]["output_lines"] == 3
+    assert shell_event.payload["detail"]["exit_code"] == 0
+    assert shell_event.payload["detail"]["output_hidden"] is True
+    assert "super-secret" not in str(shell_event.payload)
 
 
 def test_tool_run_event_callback_emits_failed_events():

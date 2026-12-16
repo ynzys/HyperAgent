@@ -1,0 +1,75 @@
+.queued-input-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 5px 0 16px 38px;
+}
+
+.queued-input-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.queued-input-actions button {
+  min-height: var(--control-height-inline);
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-control);
+  cursor: pointer;
+}
+
+.queued-input-actions button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.queued-input-actions button:focus-visible,
+.queued-input-edit-form textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.queued-input-actions button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.queued-input-edit-form {
+  display: grid;
+  width: min(100%, 720px);
+  gap: 6px;
+}
+
+.queued-input-edit-form textarea {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-control);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--font-size-body);
+  line-height: 1.5;
+}
+
+.queued-input-status,
+.queued-input-error {
+  color: var(--text-muted);
+  font-size: var(--font-size-help);
+}
+
+.queued-input-error {
+  color: var(--danger-text);
+}
+
+@media (max-width: 640px) {
+  .queued-input-controls { margin-left: 0; }
+}

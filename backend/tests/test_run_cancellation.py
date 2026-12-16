@@ -336,26 +336,22 @@ def test_second_message_is_persisted_and_runs_after_the_active_run(tmp_path: Pat
         assert third_queued
         assert [message.content for message in store.conversation_detail(conversation_id).messages if message.role == "user"] == ["first", "second", "third"]
         assert (first_run.trigger_message_id, second_run.trigger_message_id) == (first_message.id, second_message.id)
-        assert third_run.id == second_run.id
-        assert [message.id for message in store.run_input_messages(second_run.id)] == [second_message.id, third_message.id]
+        assert third_run.id != second_run.id
+        assert [message.id for message in store.run_input_messages(second_run.id)] == [second_message.id]
+        assert [message.id for message in store.run_input_messages(third_run.id)] == [third_message.id]
         assert store.run(second_run.id).status == RunStatus.QUEUED
         assert store.run(second_run.id).capability_snapshot["mcp"]["refs"] == [
             "mcp:global:publisher",
-            "mcp:project:ontology",
         ]
 
         adapter.release_first.set()
-        await wait_for(lambda: store.run(second_run.id).status == RunStatus.SUCCEEDED)
+        await wait_for(lambda: store.run(third_run.id).status == RunStatus.SUCCEEDED)
 
         detail = store.conversation_detail(conversation_id)
-        merged_prompt = (
-            "The following messages were sent consecutively as additions to one request. "
-            "Treat later messages as clarifications and answer them together.\n\n"
-            "Message 1:\nsecond\n\nMessage 2:\nthird"
-        )
-        assert adapter.prompts == ["first", merged_prompt]
-        assert adapter.capability_refs == [(), ("mcp:global:publisher", "mcp:project:ontology")]
-        assert [message.content for message in detail.messages] == ["first", "reply: first", "second", "third", f"reply: {merged_prompt}"]
+        assert adapter.prompts == ["first", "second", "third"]
+        assert adapter.capability_refs[:2] == [(), ("mcp:global:publisher",)]
+        assert set(adapter.capability_refs[2]) == {"mcp:project:ontology", "mcp:global:publisher"}
+        assert [message.content for message in detail.messages] == ["first", "reply: first", "second", "reply: second", "third", "reply: third"]
         assert [event.kind async for event in service.events(first_run.id)] == ["run.status", "assistant_delta", "completed"]
         assert [event.kind async for event in service.events(second_run.id)] == ["run.status", "assistant_delta", "completed"]
 

@@ -55,6 +55,19 @@ describe("MessageView", () => {
     expect(document.querySelector("time")?.dateTime).toBe("2026-08-12T01:02:05.000Z");
   });
 
+  it("can hide the accumulated assistant body while retaining message actions", () => {
+    render(<MessageView message={{
+      id: "timeline-answer",
+      role: "assistant",
+      content: "Already shown in the Run timeline",
+      state: "complete",
+      created_at: new Date().toISOString(),
+    }} hideAssistantBody />);
+
+    expect(screen.queryByText("Already shown in the Run timeline")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy message" })).toBeInTheDocument();
+  });
+
   it("copies visible user and assistant message text from the metadata row", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });

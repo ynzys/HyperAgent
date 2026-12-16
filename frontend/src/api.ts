@@ -420,7 +420,7 @@ export type ImJoinRetryResult = { endpoint_key: string; join_status: "delivered"
 export type ImDeliveryReceipt = { delivery_key?: string; conversation_id: string; endpoint_key: string; generation: number; kind: string; status: "pending" | "delivered" | "failed" | "skipped_unbound"; error: string | null; attempts?: number; next_attempt_at?: string | null; sent_at?: string | null; updated_at?: string; created_at: string };
 export type ImStatusEvent = { sequence: number; instance_id: string; kind: "im.bindings.changed"; conversation_id: string; snapshot: ImBindingSnapshot };
 export type MessageAttachment = { id: string; original_name: string; media_type: string; byte_size: number; kind?: "image" | "file" | "audio" | "video"; width: number | null; height: number | null; created_at: string };
-export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string; completed_at?: string | null; attachments?: MessageAttachment[]; source?: ImMessageSource | null };
+export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string; completed_at?: string | null; attachments?: MessageAttachment[]; source?: ImMessageSource | null; queue_state?: "queued" | "pending" | "claimed" | "applied" | "failed" | null };
 export type RunCapabilitySummary = {
   version: "run_capability_summary.v1" | string;
   snapshot_version: string | null;
@@ -1142,6 +1142,9 @@ function validateMessage(value: unknown, label = "message response"): Message {
       created_at: expectString(attachment, "created_at", itemLabel),
     };
   });
+  const queueState = record.queue_state === "queued" || record.queue_state === "pending" || record.queue_state === "claimed" || record.queue_state === "applied" || record.queue_state === "failed"
+    ? record.queue_state
+    : null;
   return {
     id: expectString(record, "id", label),
     run_id: optionalString(record, "run_id", label),
@@ -1152,6 +1155,7 @@ function validateMessage(value: unknown, label = "message response"): Message {
     completed_at: optionalString(record, "completed_at", label),
     attachments: attachmentValues,
     source,
+    queue_state: queueState,
   };
 }
 
@@ -2242,6 +2246,9 @@ export const api = {
     ? webCatalogRequest<CompactionResult>(`/conversations/${encodeURIComponent(id)}/compact`, { method: "POST" })
     : request<CompactionResult>(`/conversations/${id}/compact`, { method: "POST" }),
   send: sendMessage,
+  updateQueuedInput: (messageId: string, content: string) => request<{ message: Message }>(`/messages/${encodeURIComponent(messageId)}/queued`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content }) }),
+  deleteQueuedInput: (messageId: string) => request<{ ok: boolean }>(`/messages/${encodeURIComponent(messageId)}/queued`, { method: "DELETE" }),
+  interjectQueuedInput: (runId: string, messageId: string) => request<{ message: Message }>(`/runs/${encodeURIComponent(runId)}/interjections/${encodeURIComponent(messageId)}`, { method: "POST" }),
   decideApproval: (id: string, decision: ApprovalDecision, fullAccessForRun = false) => {
     const body = JSON.stringify({ decision, ...(fullAccessForRun ? { full_access_for_run: true } : {}) });
     return IS_WEB_MODE

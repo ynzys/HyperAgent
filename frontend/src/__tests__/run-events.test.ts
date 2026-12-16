@@ -14,6 +14,18 @@ describe("parseRunEventFrame", () => {
     });
   });
 
+  it("parses persisted user interjection frames", () => {
+    expect(parseRunEventFrame("user.interjection", {
+      kind: "user.interjection",
+      sequence: 8,
+      payload: { message_ids: ["queued-message-1"] },
+    })).toEqual({
+      kind: "user.interjection",
+      sequence: 8,
+      payload: { message_ids: ["queued-message-1"] },
+    });
+  });
+
   it("normalizes the terminal end frame", () => {
     expect(parseRunEventFrame("end", {})).toEqual({ kind: "end", sequence: null, payload: {} });
   });

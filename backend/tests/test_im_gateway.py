@@ -42,8 +42,10 @@ class ControlledService:
         self.events_started = asyncio.Event()
         self.release_events = asyncio.Event()
         self.event_subscriptions = 0
+        self.auto_interject_options: list[bool] = []
 
     async def start(self, conversation_id: str, content: str, *args, **kwargs):
+        self.auto_interject_options.append(bool(kwargs.get("auto_interject", False)))
         source = kwargs.get("im_source")
         message, run = await asyncio.to_thread(
             self.store.begin_run, conversation_id, content, {}, im_source=source,
@@ -414,6 +416,7 @@ def test_desktop_run_without_im_bindings_does_not_start_an_im_event_relay(tmp_pa
             await gateway.ingress.start_desktop(conversation_id, "hello")
             await asyncio.sleep(0)
 
+            assert service.auto_interject_options == [True]
             assert service.event_subscriptions == 0
             assert gateway._relay_tasks == {}
         finally:

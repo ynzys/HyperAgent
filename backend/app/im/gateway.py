@@ -116,6 +116,8 @@ class ConversationIngress:
         source: str = "desktop",
         **kwargs,
     ):
+        if source == "desktop":
+            kwargs["auto_interject"] = True
         if not capability_refs and not attachment_ids and not kwargs:
             # Preserve the two-argument seam used by older integrations and
             # test doubles for ordinary desktop messages.

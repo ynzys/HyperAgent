@@ -667,6 +667,32 @@ def test_queued_input_endpoints_edit_delete_and_publish_one_message(main_app, tm
     assert main_app.store.run(second_run.id).status == RunStatus.CANCELLED
 
 
+def test_chat_send_joins_an_accepting_agent_run_instead_of_queueing_a_new_run(main_app, tmp_path):
+    workspace = tmp_path / "interjection-workspace"
+    workspace.mkdir()
+    project = main_app.store.open_project(str(workspace))
+    conversation = main_app.store.create_conversation(project.id)
+    _active_message, active_run = main_app.store.begin_run(conversation.id, "active", {})
+    main_app.store.mark_run(active_run.id, RunStatus.RUNNING)
+    main_app.store.open_run_interjection_window(active_run.id)
+    client = TestClient(main_app.app)
+
+    response = client.post(
+        f"/conversations/{conversation.id}/messages",
+        json={"content": "continue with this detail"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["run"]["id"] == active_run.id
+    assert response.json()["queued"] is False
+    message_id = response.json()["message"]["id"]
+    assert response.json()["message"]["queue_state"] == "pending"
+    message = next(item for item in main_app.store.conversation_detail(conversation.id).messages if item.id == message_id)
+    assert message.run_id == active_run.id
+    assert message.queue_state == "pending"
+    assert [run.id for run in main_app.store.conversation_detail(conversation.id).runs] == [active_run.id]
+
+
 def test_decide_approval_returns_public_run_summary(main_app, tmp_path, monkeypatch):
     _conversation, run = _project_conversation_run(main_app, tmp_path)
     approval = main_app.store.create_approval(run.id, "deepagents.tool-interrupt", {"interrupt": {"action_requests": [{"name": "read_file"}]}})

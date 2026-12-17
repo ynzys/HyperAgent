@@ -1,8 +1,10 @@
+import asyncio
 from pathlib import Path
 
 import pytest
 
 from app.models import RunStatus
+from app.service import RuntimeService
 from app.store import Store
 
 
@@ -69,6 +71,106 @@ def test_published_queue_input_is_claimed_and_moved_to_active_run(tmp_path: Path
     assert store.run(queued_run.id).status == RunStatus.INTERRUPTED
     assert store.run(queued_run.id).error_code == "input_interjected"
     assert store.conversation_detail(conversation.id).messages[-1].id == queued_message.id
+
+
+def test_active_run_inbox_accepts_a_message_without_creating_a_second_run(tmp_path: Path):
+    store = Store(tmp_path / "state.sqlite3")
+    conversation = _conversation(store, tmp_path)
+    active_message, active_run = store.begin_run(conversation.id, "active prompt", {})
+    store.mark_run(active_run.id, RunStatus.RUNNING)
+    store.open_run_interjection_window(active_run.id)
+
+    message = store.add_run_interjection(active_run.id, "continue with this detail")
+    detail_message = next(
+        item for item in store.conversation_detail(conversation.id).messages if item.id == message.id
+    )
+
+    assert message.run_id == active_run.id
+    assert detail_message.queue_state == "pending"
+    assert [run.id for run in store.conversation_detail(conversation.id).runs] == [active_run.id]
+    assert store.accepting_run_for_conversation(conversation.id).id == active_run.id
+    assert store.claim_run_interjections(active_run.id)[0].id == message.id
+    store.mark_run_interjections_applied(active_run.id, [message.id])
+    assert store.message(message.id).run_id == active_run.id
+    assert active_message.id == active_run.trigger_message_id
+
+
+def test_desktop_message_automatically_joins_an_accepting_run(tmp_path: Path):
+    store = Store(tmp_path / "state.sqlite3")
+    conversation = _conversation(store, tmp_path)
+    service = RuntimeService(store)
+    _active_message, active_run = store.begin_run(conversation.id, "active prompt", {})
+    store.mark_run(active_run.id, RunStatus.RUNNING)
+    store.open_run_interjection_window(active_run.id)
+
+    def fail_if_a_new_run_is_prepared(*_args, **_kwargs):
+        raise AssertionError("A direct interjection should not prepare another Run")
+
+    service._prepare_start = fail_if_a_new_run_is_prepared
+
+    message, returned_run, queued = asyncio.run(
+        service.start(conversation.id, "new detail", auto_interject=True)
+    )
+
+    assert returned_run.id == active_run.id
+    assert queued is False
+    assert message.content == "new detail"
+    detail_message = next(
+        item for item in store.conversation_detail(conversation.id).messages if item.id == message.id
+    )
+    assert detail_message.queue_state == "pending"
+    assert [run.id for run in store.conversation_detail(conversation.id).runs] == [active_run.id]
+
+
+def test_active_run_inbox_rejects_messages_after_its_window_closes(tmp_path: Path):
+    store = Store(tmp_path / "state.sqlite3")
+    conversation = _conversation(store, tmp_path)
+    _active_message, active_run = store.begin_run(conversation.id, "active prompt", {})
+    store.mark_run(active_run.id, RunStatus.RUNNING)
+    store.open_run_interjection_window(active_run.id)
+    store.run_interjection_window_has_pending(active_run.id)
+
+    with pytest.raises(RuntimeError, match="no longer accepting"):
+        store.add_run_interjection(active_run.id, "too late")
+
+
+def test_unconsumed_direct_inbox_message_returns_to_the_run_queue(tmp_path: Path):
+    store = Store(tmp_path / "state.sqlite3")
+    conversation = _conversation(store, tmp_path)
+    _active_message, active_run = store.begin_run(conversation.id, "active prompt", {})
+    store.mark_run(active_run.id, RunStatus.RUNNING)
+    store.open_run_interjection_window(active_run.id)
+    message = store.add_run_interjection(active_run.id, "not consumed before failure")
+    store.mark_run(active_run.id, RunStatus.FAILED)
+
+    store.settle_run_interjections(active_run.id, applied=False)
+
+    queued_run = store.queued_run_for_message(message.id)
+    assert queued_run.id != active_run.id
+    assert queued_run.status is RunStatus.QUEUED
+    assert queued_run.trigger_message_id == message.id
+    detail_message = next(
+        item for item in store.conversation_detail(conversation.id).messages if item.id == message.id
+    )
+    assert detail_message.run_id == queued_run.id
+    assert detail_message.queue_state == "failed"
+
+
+def test_runtime_restart_returns_unconsumed_direct_inbox_message_to_queue(tmp_path: Path):
+    store = Store(tmp_path / "state.sqlite3")
+    conversation = _conversation(store, tmp_path)
+    _active_message, active_run = store.begin_run(conversation.id, "active prompt", {})
+    store.mark_run(active_run.id, RunStatus.RUNNING)
+    store.open_run_interjection_window(active_run.id)
+    message = store.add_run_interjection(active_run.id, "preserve this across restart")
+
+    assert store.interrupt_incomplete_runs() == 1
+
+    queued_run = store.queued_run_for_message(message.id)
+    assert queued_run.id != active_run.id
+    assert queued_run.status is RunStatus.QUEUED
+    assert queued_run.trigger_message_id == message.id
+    assert store.message(message.id).run_id == queued_run.id
 
 
 def test_interjection_window_rejects_publish_after_atomic_close(tmp_path: Path):

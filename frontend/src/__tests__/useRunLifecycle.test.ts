@@ -1,12 +1,66 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { createElement, useReducer, useRef } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { api, type Approval, type Detail, type Message, type RunEvent } from "../api";
+import { api, type Approval, type Detail, type Message, type Run, type RunEvent } from "../api";
 import { appReducer, createInitialState } from "../app-state";
-import { approvalFromEventPayload, streamAssistantInsertionIndex, syncPersistedAssistantRun, upsertApproval, useRunLifecycle } from "../useRunLifecycle";
+import { approvalFromEventPayload, runAnchorMessageId, streamAssistantInsertionIndex, syncPersistedAssistantRun, upsertApproval, useRunLifecycle } from "../useRunLifecycle";
 
 const runId = "run-1";
 const user: Message = { id: "user-1", run_id: runId, role: "user", content: "Continue", state: "complete", created_at: "2026-07-29T00:00:00Z" };
+
+describe("runAnchorMessageId", () => {
+  it("keeps interjection messages from moving the Run away from its trigger", () => {
+    const interjection: Message = {
+      id: "interjection-1",
+      run_id: runId,
+      role: "user",
+      content: "One more detail",
+      state: "complete",
+      created_at: "2026-07-29T00:00:01Z",
+      queue_state: "pending",
+    };
+    const run: Run = {
+      id: runId,
+      status: "running",
+      trigger_message_id: user.id,
+      sequence: 1,
+      capability_summary: null,
+      side_effect_event_count: 0,
+    };
+
+    expect(runAnchorMessageId(run, [user, interjection])).toBe(user.id);
+  });
+
+  it("keeps legacy multi-message Runs anchored to their last ordinary input", () => {
+    const continuation: Message = {
+      id: "user-2",
+      run_id: runId,
+      role: "user",
+      content: "A queued clarification",
+      state: "complete",
+      created_at: "2026-07-29T00:00:01Z",
+    };
+    const interjection: Message = {
+      id: "interjection-1",
+      run_id: runId,
+      role: "user",
+      content: "One more detail",
+      state: "complete",
+      created_at: "2026-07-29T00:00:02Z",
+      queue_state: "pending",
+    };
+    const run: Run = {
+      id: runId,
+      status: "running",
+      trigger_message_id: user.id,
+      sequence: 1,
+      capability_summary: null,
+      side_effect_event_count: 0,
+    };
+
+    expect(runAnchorMessageId(run, [user, continuation, interjection])).toBe(continuation.id);
+  });
+});
 
 describe("streamAssistantInsertionIndex", () => {
   it("does not reserve a transient position for compaction events", () => {

@@ -2989,6 +2989,56 @@ class Store:
                 (run_id, now()),
             )
 
+    def accepting_run_for_conversation(self, conversation_id: str) -> Run | None:
+        row = self.conn.execute(
+            """SELECT runs.id FROM runs
+                 JOIN run_interjection_windows ON run_interjection_windows.run_id = runs.id
+                 WHERE runs.conversation_id = ?
+                   AND runs.status IN (?, ?)
+                   AND run_interjection_windows.accepting = 1
+                 ORDER BY runs.sequence DESC LIMIT 1""",
+            (conversation_id, RunStatus.RESOLVING, RunStatus.RUNNING),
+        ).fetchone()
+        return self.run(row["id"]) if row else None
+
+    def add_run_interjection(self, run_id: str, content: str) -> Message:
+        """Append a user message directly to an accepting Agent Run's inbox."""
+
+        timestamp, message_id = now(), uid()
+        with self.transaction() as conn:
+            row = conn.execute(
+                """SELECT runs.conversation_id FROM runs
+                     JOIN run_interjection_windows ON run_interjection_windows.run_id = runs.id
+                     JOIN conversations ON conversations.id = runs.conversation_id
+                     JOIN projects ON projects.id = conversations.project_id
+                     WHERE runs.id = ? AND runs.status IN (?, ?)
+                       AND run_interjection_windows.accepting = 1
+                       AND conversations.lifecycle_state = 'active'
+                       AND projects.archived_at IS NULL AND projects.removed_at IS NULL""",
+                (run_id, RunStatus.RESOLVING, RunStatus.RUNNING),
+            ).fetchone()
+            if row is None:
+                raise RuntimeError("The current Run is no longer accepting interjections")
+            conn.execute(
+                "INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)",
+                (message_id, row["conversation_id"], run_id, MessageRole.USER, content, timestamp, timestamp),
+            )
+            sequence = conn.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM run_interjections WHERE target_run_id = ?",
+                (run_id,),
+            ).fetchone()[0]
+            conn.execute(
+                """INSERT INTO run_interjections
+                   (message_id, source_run_id, target_run_id, sequence, status, created_at, applied_at)
+                   VALUES (?, ?, ?, ?, 'pending', ?, NULL)""",
+                (message_id, run_id, run_id, sequence, timestamp),
+            )
+            conn.execute(
+                "UPDATE conversations SET updated_at = ? WHERE id = ?",
+                (timestamp, row["conversation_id"]),
+            )
+        return self.message(message_id).model_copy(update={"queue_state": "pending"})
+
     def queue_run_interjection(self, source_run_id: str, target_run_id: str, message_id: str) -> Message:
         """Atomically move one addressable queued message into a live Run inbox."""
 
@@ -3147,6 +3197,57 @@ class Store:
                     (now(), run_id),
                 )
 
+    def _release_direct_interjections_to_queue(self, conn: sqlite3.Connection, run_id: str) -> None:
+        source_run = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if source_run is None:
+            return
+        messages = conn.execute(
+            """SELECT message_id FROM run_interjections
+                 WHERE source_run_id = ? AND target_run_id = ? AND status = 'failed'
+                 ORDER BY sequence""",
+            (run_id, run_id),
+        ).fetchall()
+        if not messages:
+            return
+
+        capability_snapshot = json.loads(source_run["capability_snapshot_json"])
+        timestamp = now()
+        for item in messages:
+            message_id = item["message_id"]
+            queued_run_id = uid()
+            sequence = conn.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM runs WHERE conversation_id = ?",
+                (source_run["conversation_id"],),
+            ).fetchone()[0]
+            conn.execute(
+                """INSERT INTO runs
+                   (id, conversation_id, trigger_message_id, sequence, status,
+                    model_snapshot_json, capability_snapshot_json, permission_policy_json,
+                    error_code, error_message, started_at, finished_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)""",
+                (
+                    queued_run_id,
+                    source_run["conversation_id"],
+                    message_id,
+                    sequence,
+                    RunStatus.QUEUED,
+                    source_run["model_snapshot_json"],
+                    source_run["capability_snapshot_json"],
+                    source_run["permission_policy_json"],
+                ),
+            )
+            conn.execute("UPDATE messages SET run_id = ? WHERE id = ?", (queued_run_id, message_id))
+            conn.execute(
+                "UPDATE run_interjections SET source_run_id = ? WHERE message_id = ?",
+                (queued_run_id, message_id),
+            )
+            self._upsert_run_capability_snapshot(conn, queued_run_id, capability_snapshot, timestamp)
+
+        conn.execute(
+            "UPDATE conversations SET updated_at = ? WHERE id = ?",
+            (timestamp, source_run["conversation_id"]),
+        )
+
     def settle_run_interjections(self, run_id: str, *, applied: bool) -> None:
         """Close a Run's inbox and release inputs the model never received."""
 
@@ -3180,6 +3281,7 @@ class Store:
                          WHERE id = ? AND status = ? AND error_code = 'input_interjected'""",
                     (RunStatus.QUEUED, source["source_run_id"], RunStatus.INTERRUPTED),
                 )
+            self._release_direct_interjections_to_queue(conn, run_id)
 
     def run_interjection_window_has_pending(self, run_id: str) -> bool:
         """Close the acceptance window if empty, or ask the driver to take another step."""
@@ -5173,6 +5275,8 @@ class Store:
                      ) AND status IN ('pending', 'claimed')""",
                 (RunStatus.INTERRUPTED,),
             )
+            for run_id in interrupted_run_ids:
+                self._release_direct_interjections_to_queue(conn, run_id)
             for source_run_id in interrupted_sources:
                 conn.execute(
                     """UPDATE runs SET status = ?, error_code = NULL, error_message = NULL, finished_at = NULL

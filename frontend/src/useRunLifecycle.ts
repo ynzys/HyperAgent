@@ -33,8 +33,14 @@ export function activeRunId(runs: Run[]) {
   return activeRun(runs)?.id || null;
 }
 
-export function runAnchorMessageId(run: Run, messages: Message[]) {
-  return messages.filter((message) => message.role === "user" && message.run_id === run.id).at(-1)?.id || run.trigger_message_id;
+export function runAnchorMessageId(run: Run, _messages: Message[]) {
+  // Inbox messages render inside the Run timeline and should not move its transcript anchor.
+  const runMessages = _messages.filter((message) => (
+    message.role === "user"
+    && message.run_id === run.id
+    && !["pending", "claimed", "applied"].includes(message.queue_state || "")
+  ));
+  return runMessages.at(-1)?.id || run.trigger_message_id;
 }
 
 export type PendingConversationResult = {

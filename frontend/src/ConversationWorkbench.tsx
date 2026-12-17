@@ -272,12 +272,18 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
     }
     return { map, owned };
   }, [detail, runTimelineGroups]);
-  const queuedMessageIds = useMemo(() => new Set(detail?.messages.filter((message) => (
-    message.role === "user" && (
-      ["pending", "claimed", "applied", "failed"].includes(message.queue_state || "")
-      || detail.runs.some((run) => run.status === "queued" && (message.run_id === run.id || message.id === run.trigger_message_id))
-    )
-  )).map((message) => message.id) || []), [detail?.messages, detail?.runs]);
+  const queuedMessageIds = useMemo(() => {
+    if (!detail) return new Set<string>();
+    const inboxStates = ["pending", "claimed", "applied"];
+    return new Set(detail.messages.filter((message) => {
+      if (message.role !== "user") return false;
+      const isInRunInbox = inboxStates.includes(message.queue_state || "")
+        && detail.runs.some((run) => run.id === message.run_id);
+      if (isInRunInbox) return false;
+      return ["pending", "claimed", "applied", "failed"].includes(message.queue_state || "")
+        || detail.runs.some((run) => run.status === "queued" && (message.run_id === run.id || message.id === run.trigger_message_id));
+    }).map((message) => message.id));
+  }, [detail?.messages, detail?.runs]);
   const queuedMessageCount = queuedMessageIds.size;
   const archived = detail?.conversation.lifecycle_state === "archived";
   const showRunActivityIndicator = isRunning && visiblePendingApprovals.length === 0 && (!timelineRun || !shouldShowRunTimeline(timelineRun));

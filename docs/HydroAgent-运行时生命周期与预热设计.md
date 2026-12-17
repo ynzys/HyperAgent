@@ -91,7 +91,7 @@ Run
 
 | 顺序 | 优先级 | 问题与当前状态 | 处理与验收 |
 | --- | --- | --- | --- |
-| 1 | P1 产品能力与运行时正确性 | 已实现新消息各自创建 Run、队列项可单独编辑/删除、用户显式选择后可插入当前运行中的 Agent Run。队列与插话状态持久化；`before_model` 在模型步骤边界领取插话并加入 graph state。 | 回归覆盖正常投递、逐条队列操作、接收窗口关闭、Run 失败和 Runtime 重启。关闭窗口或目标 Run 结束时，消息保留为可继续处理的独立队列项；不修改已审批工具参数和 Run 权限快照。实现见 `backend/app/service.py`、`backend/app/runtime.py`、`backend/app/store.py`。 |
+| 1 | P1 产品能力与运行时正确性 | 桌面聊天在当前 Run 接收窗口内发送的纯文本会直接进入该 Run 的 inbox，不再先创建一个等待中的独立 Run；模型调用或工具动作完成后，在下一模型步骤边界领取消息并加入 graph state。附件消息和没有开放 inbox 的 Run 仍走独立 Run 队列。已有队列项仍可单独编辑、删除，显式插入能力继续保留。 | 回归覆盖直接 inbox 投递、正常队列投递、逐条队列操作、接收窗口关闭、Run 失败和 Runtime 重启。关闭窗口或目标 Run 结束时，新消息回退为独立 Run；不修改当前 Run 的权限和工具快照。实现见 `backend/app/service.py`、`backend/app/runtime.py`、`backend/app/store.py`。 |
 | 2 | P1 生命周期前置条件 | 插话复用现有同步 `agent.stream()` worker，不取消当前模型或工具动作。Runtime 在模型边界注入消息，并在 Run 退出时结算未消费项；同一 Conversation 的 Run 仍串行执行。 | 保持取消、超时、关闭、审批恢复和同会话后继 Run 的生命周期回归。继续验证 worker、Conversation 锁、`thread_id`、模型传输和 checkpoint 的所有权，避免资源提前释放或并行访问同一 checkpoint。重点检查 `backend/app/service.py`、`backend/app/runtime.py` 和 `backend/app/main.py`。 |
 | 3 | P2 正确性边界 | 新队列按独立 Run 的 `sequence` 排序。旧版多消息 Run 仍按 `created_at, id` 读取；历史分页也用该二元组作为稳定游标，因此同一时间戳时由 ID 决定先后。 | 测试按实际稳定排序校验分页连续性，并保留旧版多消息 Run 的兼容覆盖。源码见 `backend/app/store.py` 和 `backend/app/conversation_history.py`。 |
 | 4 | P2 持续运行性能 | 每轮可能复制完整 checkpoint 与 writes；当前缺少长会话、多轮和大状态下的恢复耗时、内存与数据库增长基线。 | 先按状态大小和会话轮数测量复制、恢复、持久化成本；验证裁剪或增量方案不丢失恢复语义、工具结果和审批状态，再按证据实施。重点检查 `backend/app/runtime.py`。 |
@@ -102,7 +102,7 @@ Run
 
 **事件展示与工具详情。** 单次 Run 中每次模型调用的正文和思考事件以 `model_call_id` 分段，并按事件序列与工具调用、用户插话自然穿插；最终助手消息仍作为历史记录保留，展开 Run 时间线时避免重复展示正文。Shell、搜索和通用工具结果只持久化安全输入摘要、输出行数及可识别的退出码，不保存原始输出预览；文件写入/编辑详情仍展示经脱敏和长度限制的模型输入内容。
 
-**参考实现记录。** 已审阅 [DeepSeek Harness 官方仓库](https://github.com/deepseek-ai/deepseek-harness) 的 AgentLoop inbox、可寻址队列操作和 Web steer 设计。可借鉴的边界是每个排队项具有稳定身份，编辑/删除只作用于尚未被运行时领取的队列项；显式插话是一次原子投递操作，成功后从普通队列转入当前步骤的待处理输入，若安全接收窗口已关闭则保留原队列项。其 AgentLoop、inbox 投影与持久会话日志模型不能直接移植到 HyperAgent；本项目需以 LangGraph `before_model`、checkpoint 和同步 worker 实现等价的所有权与竞态保证。
+**参考实现记录。** DeepSeek Harness 的 AgentLoop 将 `steer` 输入提交到当前会话的 next-step inbox 并唤醒 driver，`followup` 则进入下一轮输入队列，`inject` 只增加上下文而不唤醒运行。它们都遵循当前步骤完成后再在模型步骤边界消费输入的执行方式，不会取消正在运行的模型调用或工具。HyperAgent 借鉴其“当前 Run inbox 与后续 Run 队列分开”的核心边界，以 LangGraph `before_model`、checkpoint 和同步 worker 保持现有执行所有权与竞态保证；外围队列编辑和管理继续使用 HyperAgent 自身机制。
 
 ## 3. 正确的状态边界
 

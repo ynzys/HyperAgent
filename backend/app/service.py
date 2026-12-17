@@ -848,6 +848,7 @@ class RuntimeService:
         explicit_agent: str | None = None,
         reasoning_level: str | None = None,
         use_model_default: bool = False,
+        auto_interject: bool = False,
         im_source: dict[str, Any] | None = None,
         billing_account_id: str | None = None,
         web_catalog_admin_id: str | None = None,
@@ -860,6 +861,24 @@ class RuntimeService:
         timing_enabled = os.environ.get(env_name("TIMING_LOGS")) == "1"
         timing_started = time.perf_counter() if timing_enabled else 0.0
         async with self._lifecycle_lock(conversation_id):
+            interjection_target = None
+            if auto_interject and not attachment_ids:
+                interjection_target = await asyncio.to_thread(
+                    self.store.accepting_run_for_conversation, conversation_id,
+                )
+                if interjection_target is not None:
+                    try:
+                        user_message = await asyncio.to_thread(
+                            self.store.add_run_interjection, interjection_target.id, content,
+                        )
+                    except RuntimeError:
+                        # The model-step boundary closed while the input was being
+                        # persisted. Keep the normal queued-Run path as the fallback.
+                        interjection_target = None
+                    else:
+                        active_run = await asyncio.to_thread(self.store.run, interjection_target.id)
+                        return user_message, active_run, False
+
             lock_acquired_at = time.perf_counter() if timing_enabled else 0.0
             kind, user_message, run = await asyncio.to_thread(
                 self._prepare_start,

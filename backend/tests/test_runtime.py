@@ -6962,3 +6962,154 @@ def test_read_only_resource_routes_reject_native_delete(tmp_path: Path, async_de
     result = asyncio.run(backend.adelete("/generated.txt")) if async_delete else backend.delete("/generated.txt")
     assert result.error is None
     assert not generated.exists()
+
+
+@pytest.mark.parametrize("scenario", ["batch", "next_boundary", "failure"])
+def test_deep_agents_adapter_delivers_run_interjections_at_model_boundaries(
+    tmp_path: Path,
+    monkeypatch,
+    scenario: str,
+):
+    captured: dict[str, Any] = {"model_inputs": [], "invocations": []}
+    pending_messages = []
+    claimed_messages = []
+    applied_message_ids = []
+
+    first_message = SimpleNamespace(id="interjection-1", content="first thought")
+    second_message = SimpleNamespace(id="interjection-2", content="second thought")
+    if scenario == "batch":
+        pending_messages.extend([first_message, second_message])
+    else:
+        pending_messages.append(first_message)
+
+    def claim_interjections():
+        messages = list(pending_messages)
+        pending_messages.clear()
+        claimed_messages.extend(messages)
+        return messages
+
+    def apply_interjections(message_ids: list[str]):
+        applied_message_ids.extend(message_ids)
+        claimed_messages[:] = [message for message in claimed_messages if message.id not in message_ids]
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeStateBackend:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs: Any):
+            pass
+
+    class FakeChatOpenAI:
+        def __init__(self, **_kwargs: Any):
+            self.profile = None
+
+    class FakeAgent:
+        def stream(self, inputs, *, config, stream_mode):
+            assert stream_mode == "messages"
+            assert config["configurable"]["thread_id"] == "thread-1"
+            captured["invocations"].append(inputs)
+            interjection_middleware = next(
+                middleware
+                for middleware in captured["middleware"]
+                if callable(getattr(middleware, "before_model", None))
+            )
+            state_messages = list(inputs.get("messages", []))
+            command = interjection_middleware.before_model({"messages": state_messages}, object())
+            if command:
+                state_messages.extend(command["messages"])
+            captured["model_inputs"].append(state_messages)
+
+            if scenario == "failure":
+                raise RuntimeError("model failed after claiming an interjection")
+
+            invocation_index = len(captured["invocations"])
+            yield AIMessage(content=f"reply-{invocation_index}"), {}
+            if scenario == "next_boundary" and invocation_index == 1:
+                pending_messages.append(second_message)
+
+    def fake_create_deep_agent(**kwargs: Any):
+        captured["middleware"] = kwargs["middleware"]
+        return _fake_compiled_agent(FakeAgent())
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="original prompt",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        capability=ModelCapability(
+            profile_id="profile-1",
+            model_id="test-model",
+            context_window=10_000,
+            source="manual",
+            discovered_at=now,
+            updated_at=now,
+        ),
+        claim_run_interjections=claim_interjections,
+        apply_run_interjections=apply_interjections,
+        run_interjection_window_has_pending=lambda: bool(pending_messages),
+    )
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", lambda **_kwargs: FakeChatOpenAI())
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            object,
+            object,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose"},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    if scenario == "batch":
+        user_messages = [message for message in captured["model_inputs"][0] if message.get("role") == "user"]
+        assert [message["content"] for message in user_messages] == [
+            "original prompt",
+            "first thought",
+            "second thought",
+        ]
+        assert applied_message_ids == ["interjection-1", "interjection-2"]
+        assert not claimed_messages
+        assert events[-1].kind == "completed"
+    elif scenario == "next_boundary":
+        first_call_messages = [message for message in captured["model_inputs"][0] if message.get("role") == "user"]
+        second_call_messages = [message for message in captured["model_inputs"][1] if message.get("role") == "user"]
+        assert [message["content"] for message in first_call_messages] == ["original prompt", "first thought"]
+        assert [message["content"] for message in second_call_messages] == ["second thought"]
+        assert applied_message_ids == ["interjection-1", "interjection-2"]
+        assert not claimed_messages
+        assert events[-1].kind == "completed"
+    else:
+        errors = [event for event in events if event.kind == "error"]
+        assert errors[-1].payload["exception_type"] == "RuntimeError"
+        assert not applied_message_ids
+        assert [message.id for message in claimed_messages] == ["interjection-1"]

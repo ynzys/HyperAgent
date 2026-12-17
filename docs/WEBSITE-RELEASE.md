@@ -37,6 +37,8 @@ The release records below document historical HydroAgent website packages. New H
 
 官网 `0.1.9` 已完成发布：tag `website-v0.1.9` 指向提交 `20206e8f6d567c8a0cf54d082b1683aaf5b38c9a`，CI run [47030341315](https://github.com/ynzys/HyperAgent/actions/runs/47030341315) 成功，桌面清单生成、Docker 构建与冒烟、OSS 上传、稳定网站镜像、GitHub Release 和保留策略清理均通过。官网包 URL 为 `https://hdupdate.myseek.fun/hyperagent/website/releases/website-v0.1.9/HyperAgent-website-0.1.9.zip`，SHA-256 为 `752e20d93784d40d26a44b71db4e3a0505611f8c12b37cc06b6f53011946b207`，大小为 254,128 字节；GitHub Release 资产摘要、OSS `latest.json` 和下载包 SHA-256 一致。
 
+官网 `0.1.10` 已完成发布：tag `website-v0.1.10` 指向提交 `294a63207313944d1e4d496b943a2bcdddf7fff4`，CI run [50182674199](https://github.com/ynzys/HyperAgent/actions/runs/50182674199) 成功，Docker 冒烟、OSS 上传、稳定网站文件发布、GitHub Release 和保留策略清理均通过。官网包 URL 为 `https://hdupdate.myseek.fun/hyperagent/website/releases/website-v0.1.10/HyperAgent-website-0.1.10.zip`，SHA-256 为 `77673247d87731d2df768c7271a7f74ebe42573f0c68badf2bb5fbb96d67eb23`，大小为 258,711 字节；隐私政策页 `https://hdupdate.myseek.fun/hyperagent/website/privacy.html` 返回 HTTP 200，发布包中包含 `website/privacy.html`。
+
 官网 `0.1.8` 的桌面下载入口使用稳定 OSS 地址 `https://hdupdate.myseek.fun/hydroagent/website/desktop/`。每次桌面发布成功后，`Refresh stable desktop download pages` 工作流会自动重建并上传最近三个桌面版本和安装帮助页，无需重新发布官网 Docker 包。
 
 ## 发布步骤

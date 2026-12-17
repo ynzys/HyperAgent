@@ -60,6 +60,7 @@ The release entries below record the source HydroAgent history. They are not Hyp
 - iOS App `0.2.98` 在 Swift 插件协议校验失败，未生成 IPA 或上传 TestFlight。修复使用新版本 `0.2.99`。[CI 记录](https://github.com/ynzys/HydroAgent/actions/runs/46276122012)
 - iOS App 使用平台专属标签 `ios-vX.Y.Z`；版本号遵循 Android/iOS 共用的移动端版本序列。正式发布记录见 GitHub Release，IPA 同时上传至 TestFlight。
 - 当前官网版本：`0.1.10`
+- 官网 `0.1.10` 指向提交 `294a63207313944d1e4d496b943a2bcdddf7fff4`。CI run [#50182674199](https://github.com/ynzys/HyperAgent/actions/runs/50182674199) 由 `website-v0.1.10` tag push 触发并成功；Docker 冒烟、GitHub Release、OSS 网站包和稳定文件发布均已核验。网站包 SHA-256 为 `77673247d87731d2df768c7271a7f74ebe42573f0c68badf2bb5fbb96d67eb23`，大小为 `258711` bytes；隐私政策页已公开发布。[GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/website-v0.1.10) · [隐私政策](https://hdupdate.myseek.fun/hyperagent/website/privacy.html)
 - 标签 `v0.2.96`、`web-v0.2.96`、`android-v0.2.88` 与 `ios-v0.2.94` 已推送，但一次推送包含 4 个标签，超过 [GitHub push 事件的标签数限制](https://docs.github.com/en/webhooks/webhook-events-and-payloads#push)，因此没有触发构建或生成发布产物；本次使用新版本重新发布。
 - 发布基线提交：`5ba2cb0a2d6edf169d380f258cd33fd435c77d92`（桌面/Web `0.2.83` 发布记录已核验）。
 - Web 发布 tag：`web-v0.2.87`（提交 `5affa4cf666037cf2882f4c2401e6289088def8d`；CI run [46028119730](https://github.com/ynzys/HydroAgent/actions/runs/46028119730) 成功；前后端测试、Linux x86_64/aarch64 构建与冒烟、GitHub Release 和 OSS 清单已核验）。

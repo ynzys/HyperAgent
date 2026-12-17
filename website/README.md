@@ -22,6 +22,8 @@ HYPERAGENT_SITE_PORT=80 docker compose up -d --build
 
 官网桌面下载页的固定地址为 `https://hdupdate.myseek.fun/hyperagent/website/desktop/index.html`。macOS 与 Windows 页面分别位于 `macos-download.html` 和 `windows-download.html`。成功发布桌面版后，GitHub Actions 会自动更新最近三个桌面版本的页面，官网主下载页指向这些稳定地址。
 
+隐私政策页固定地址为 `https://hdupdate.myseek.fun/hyperagent/website/privacy.html`，可用于 App Store Connect 的 App 隐私政策 URL。技术支持入口可使用官网首页的联系区域：`https://hdupdate.myseek.fun/hyperagent/website/index.html#contact`。
+
 ```sh
 docker compose logs -f
 docker compose down

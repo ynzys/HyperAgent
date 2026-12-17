@@ -72,6 +72,7 @@ export const preview = {
   "preview.fitImage": "Fit image to view",
   "preview.resourceWorkspace": "Resource workspace",
   "preview.openResources": "Open resources",
+  "preview.tabActions": "Tab actions",
   "preview.close": "Close {name}",
   "preview.closeAllTabs": "Close all tabs",
   "preview.closeAllDirty": "Close all tabs? Some files have unsaved changes.",

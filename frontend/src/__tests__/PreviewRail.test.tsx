@@ -67,6 +67,11 @@ import { ApiError, api, type Project } from "../api";
 import { IS_DESKTOP_MODE } from "../product";
 import { PreviewRail } from "../preview/PreviewRail";
 
+function clickTabAction(label: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: label }));
+}
+
 const project: Project = {
   id: "project-1",
   canonical_path: "C:/workspace/demo",
@@ -118,7 +123,7 @@ describe("PreviewRail", () => {
     const onNotice = vi.fn();
 
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={onNotice} />);
-    fireEvent.click(screen.getByRole("button", { name: "New canvas" }));
+    clickTabAction("New canvas");
 
     const tab = await screen.findByRole("tab", { name: /canvas-\d+\.excalidraw/ });
     expect(tab).toHaveAttribute("aria-selected", "true");
@@ -191,7 +196,7 @@ describe("PreviewRail", () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
     const { container } = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Open terminal" }));
+    clickTabAction("Open terminal");
 
     expect(screen.getByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "true");
     await waitFor(() => expect(container.querySelector("[data-testid='terminal-session']")).toHaveAttribute("data-directory", project.canonical_path));
@@ -220,7 +225,7 @@ describe("PreviewRail", () => {
     const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
     const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Open terminal" }));
+    clickTabAction("Open terminal");
     expect(await screen.findByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "true");
 
     view.rerender(<PreviewRail
@@ -374,7 +379,7 @@ describe("PreviewRail", () => {
     });
     const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
     const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open terminal" }));
+    clickTabAction("Open terminal");
     view.rerender(<PreviewRail
       project={project}
       open
@@ -409,7 +414,7 @@ describe("PreviewRail", () => {
     });
     const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
     const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "New canvas" }));
+    clickTabAction("New canvas");
     const canvasTab = await screen.findByRole("tab", { name: /canvas-.*\.excalidraw/ });
     const canvasPath = String(createResourceFile.mock.calls[0][1]);
     const canvasName = canvasPath.split("/").at(-1)!;
@@ -454,7 +459,7 @@ describe("PreviewRail", () => {
     });
     const acknowledge = vi.spyOn(api, "acknowledgeCanvasAction").mockResolvedValue({ ok: true });
     const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "New canvas" }));
+    clickTabAction("New canvas");
     await screen.findByRole("tab", { name: /canvas-.*\.excalidraw/ });
     const canvasPath = String(createResourceFile.mock.calls[0][1]);
     resourceMetadata.mockResolvedValue({ name: canvasPath.split("/").at(-1)!, path: canvasPath, kind: "file" });
@@ -540,7 +545,7 @@ describe("PreviewRail", () => {
     fireEvent.click(await screen.findByRole("button", { name: "excalidraw" }));
     fireEvent.click(await screen.findByRole("button", { name: "first.excalidraw" }));
     fireEvent.click(await screen.findByRole("button", { name: "second.excalidraw" }));
-    fireEvent.click(screen.getByRole("button", { name: "Open terminal" }));
+    clickTabAction("Open terminal");
     expect(await screen.findByRole("tab", { name: "Terminal 1" })).toBeInTheDocument();
     expect(screen.getAllByRole("tab")).toHaveLength(3);
 
@@ -841,8 +846,8 @@ describe("PreviewRail", () => {
   it("keeps terminal numbers stable after closing, switches, and continues numbering after all close", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
     const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open terminal" }));
-    fireEvent.click(screen.getByRole("button", { name: "Open terminal" }));
+    clickTabAction("Open terminal");
+    clickTabAction("Open terminal");
     expect(await screen.findByRole("tab", { name: "Terminal 2" })).toHaveAttribute("aria-selected", "true");
 
     view.rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "terminal", action: "close", terminalIndex: 1, requestId: "terminal:close-1" }} />);
@@ -984,11 +989,25 @@ describe("PreviewRail", () => {
     fireEvent.click(await screen.findByRole("button", { name: "second.md" }));
     expect(await screen.findAllByRole("tab")).toHaveLength(2);
 
-    fireEvent.click(screen.getByRole("button", { name: "Close all tabs" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
 
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
     expect(onFileTabsCleared).toHaveBeenCalledWith(false);
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("keeps tab actions at the left edge before the scrollable tabs", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+
+    const actionsButton = screen.getByRole("button", { name: "Tab actions" });
+    const tabList = screen.getByRole("tablist", { name: "Open resources" });
+    expect(actionsButton.parentElement?.nextElementSibling).toBe(tabList);
+
+    fireEvent.click(actionsButton);
+    expect(screen.getByRole("menu")).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "New canvas" })).toBeEnabled();
   });
 
   it("asks before closing all tabs when a file has unsaved changes", async () => {
@@ -1007,11 +1026,13 @@ describe("PreviewRail", () => {
     fireEvent.click(await screen.findByRole("button", { name: "second.md" }));
     expect(await screen.findAllByRole("tab")).toHaveLength(2);
 
-    const closeAllButton = screen.getByRole("button", { name: "Close all tabs" });
+    fireEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+    const closeAllButton = screen.getByRole("menuitem", { name: "Close all tabs" });
     fireEvent.click(closeAllButton);
     expect(screen.getAllByRole("tab")).toHaveLength(2);
 
-    fireEvent.click(closeAllButton);
+    fireEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
     expect(confirm).toHaveBeenCalledTimes(2);
   });
@@ -1037,12 +1058,14 @@ describe("PreviewRail", () => {
     await screen.findByRole("tab", { name: "canvas.excalidraw" });
     fireEvent.click(await screen.findByRole("button", { name: "Make live-only canvas edit" }));
 
-    const closeAllButton = screen.getByRole("button", { name: "Close all tabs" });
+    fireEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+    const closeAllButton = screen.getByRole("menuitem", { name: "Close all tabs" });
     fireEvent.click(closeAllButton);
     expect(screen.getAllByRole("tab")).toHaveLength(2);
     expect(confirm).toHaveBeenCalledOnce();
 
-    fireEvent.click(closeAllButton);
+    fireEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
     expect(confirm).toHaveBeenCalledTimes(2);
   });
@@ -1585,7 +1608,7 @@ describe("PreviewRail", () => {
     const openExternalUrl = vi.spyOn(api, "openExternalUrl").mockResolvedValue({ ok: true });
 
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    clickTabAction("Open web page");
     const address = await screen.findByRole("textbox", { name: "Web address" });
     await waitFor(() => expect(address).toHaveValue("about:blank"));
     expect(address.closest(".resource-context-bar")).toBeInTheDocument();
@@ -1602,7 +1625,7 @@ describe("PreviewRail", () => {
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://example.com/start" });
 
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    clickTabAction("Open web page");
     const address = await screen.findByRole("textbox", { name: "Web address" });
     const createCall = await waitFor(() => {
       const call = nativePreview.invoke.mock.calls.find(([command]) => command === "preview_webview_create");
@@ -1625,7 +1648,7 @@ describe("PreviewRail", () => {
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://example.com/start" });
 
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    clickTabAction("Open web page");
     const address = await screen.findByRole("textbox", { name: "Web address" });
     const createCall = await waitFor(() => {
       const call = nativePreview.invoke.mock.calls.find(([command]) => command === "preview_webview_create");
@@ -1653,7 +1676,7 @@ describe("PreviewRail", () => {
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://example.com/start" });
 
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    clickTabAction("Open web page");
     const createCall = await waitFor(() => {
       const call = nativePreview.invoke.mock.calls.find(([command]) => command === "preview_webview_create");
       expect(call).toBeDefined();
@@ -1700,7 +1723,7 @@ describe("PreviewRail", () => {
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "" });
 
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    clickTabAction("Open web page");
     const address = await screen.findByRole("textbox", { name: "Web address" });
     fireEvent.change(address, { target: { value: "https://example.com/filled" } });
     fireEvent.submit(address.closest("form")!);
@@ -1715,8 +1738,12 @@ describe("PreviewRail", () => {
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://example.com/start" });
 
     const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    clickTabAction("Open web page");
     await waitFor(() => expect(nativePreview.invoke).toHaveBeenCalledWith("preview_webview_create", expect.any(Object)));
+    await waitFor(() => expect(nativePreview.invoke).toHaveBeenCalledWith("preview_webview_layout", expect.objectContaining({ visible: true })));
+    fireEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+    await waitFor(() => expect(nativePreview.invoke).toHaveBeenCalledWith("preview_webview_layout", expect.objectContaining({ visible: false })));
+    fireEvent.click(screen.getByRole("button", { name: "Tab actions" }));
     await waitFor(() => expect(nativePreview.invoke).toHaveBeenCalledWith("preview_webview_layout", expect.objectContaining({ visible: true })));
     const closeCountBeforeHiding = nativePreview.invoke.mock.calls.filter(([command]) => command === "preview_webview_close").length;
 
@@ -1759,7 +1786,7 @@ describe("PreviewRail", () => {
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "about:blank" });
 
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    clickTabAction("Open web page");
     const frame = await waitFor(() => {
       const element = document.querySelector<HTMLIFrameElement>('iframe[title="Web"]');
       expect(element).toBeInTheDocument();
@@ -1782,7 +1809,7 @@ describe("PreviewRail", () => {
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
     await screen.findByRole("button", { name: "Refresh files" });
     expect(document.querySelector(".resource-explorer")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    clickTabAction("Open web page");
     await screen.findByRole("textbox", { name: "Web address" });
     await waitFor(() => expect(document.querySelector(".resource-explorer")).not.toBeInTheDocument());
   });
@@ -1797,7 +1824,7 @@ describe("PreviewRail", () => {
     const fileTab = await screen.findByRole("tab", { name: "notes.md" });
     expect(document.querySelector(".resource-explorer")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    clickTabAction("Open web page");
     await waitFor(() => expect(document.querySelector(".resource-explorer")).not.toBeInTheDocument());
 
     fireEvent.click(fileTab);
@@ -1810,7 +1837,7 @@ describe("PreviewRail", () => {
     vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "# Notes", revision: "1" });
 
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    clickTabAction("Open web page");
     const webTab = await screen.findByRole("tab", { name: "Web" });
     const frame = document.querySelector<HTMLIFrameElement>("iframe[title=\"Web\"]");
     expect(frame).toBeInTheDocument();
@@ -1829,7 +1856,7 @@ describe("PreviewRail", () => {
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "about:blank" });
 
     const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    clickTabAction("Open web page");
     await screen.findByRole("tab", { name: "Web" });
     const frame = document.querySelector<HTMLIFrameElement>("iframe[title=\"Web\"]");
     expect(frame).toBeInTheDocument();
@@ -1848,7 +1875,7 @@ describe("PreviewRail", () => {
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "about:blank" });
 
     const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    clickTabAction("Open web page");
     await screen.findByRole("tab", { name: "Web" });
     const frame = document.querySelector<HTMLIFrameElement>("iframe[title=\"Web\"]");
     expect(frame).toBeInTheDocument();
@@ -1866,7 +1893,7 @@ describe("PreviewRail", () => {
     const onNotice = vi.fn();
 
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={onNotice} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    clickTabAction("Open web page");
     const address = await screen.findByRole("textbox", { name: "Web address" });
     fireEvent.change(address, { target: { value: "javascript:alert(1)" } });
     fireEvent.submit(address.closest("form")!);

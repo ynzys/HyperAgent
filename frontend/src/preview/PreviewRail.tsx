@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileDown, FileImage, FileText, FileVideo, FolderOpen, Globe, ListX, PenTool, Pencil, Plus, RefreshCw, RotateCcw, Save, TerminalSquare, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileDown, FileImage, FileText, FileVideo, FolderOpen, Globe, ListPlus, ListX, PenTool, Pencil, RefreshCw, RotateCcw, Save, TerminalSquare, X, ZoomIn, ZoomOut } from "lucide-react";
 import { ApiError, api, type Project, type TreeItem } from "../api";
 import { ResourceContentView, WebContentView } from "./ResourceContentView";
 import { SavePreviewFileButton } from "./SavePreviewFileButton";
@@ -262,6 +262,7 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
   const activeCanvasEditorRef = useRef<CanvasTabHandle | null>(null);
   const [exportingCanvas, setExportingCanvas] = useState(false);
   const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
+  const [tabActionsOpen, setTabActionsOpen] = useState(false);
   const [tabCloseConfirmation, setTabCloseConfirmation] = useState<{ id: string; name: string } | null>(null);
   const [savingTabCloseId, setSavingTabCloseId] = useState<string | null>(null);
   const [pathCandidates, setPathCandidates] = useState<PathCandidateState | null>(null);
@@ -1703,7 +1704,7 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
           )}
         /></Suspense>
         : tab.kind === "web"
-        ? <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.url || ""} active={active} visible={active && open && !occluded && !renameTarget} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onWebTitleChange={(title) => reflectWebTitle(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, title)} onNativeError={onNotice} />
+        ? <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.url || ""} active={active} visible={active && open && !occluded && !renameTarget && !tabActionsOpen} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onWebTitleChange={(title) => reflectWebTitle(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, title)} onNativeError={onNotice} />
         : ownerKind === "canvas"
           ? !ownerContent || ownerContent.loading
             ? <div className="resource-empty" role="status">{t("preview.loadingFile")}</div>
@@ -1712,7 +1713,7 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
               : <Suspense fallback={<div className="preview-terminal-loading" role="status" />}><CanvasTab ref={active ? setActiveCanvasEditor : undefined} content={ownerContent.content} readOnly={tab.source === "local"} onChange={(value, dirty) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value, dirty)} /></Suspense>
         : ownerKind === "html"
           ? <>
-            <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.source === "local" ? api.localPreviewUrl(tab.path) : api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !((IS_DESKTOP_MODE || IS_WEB_MODE) && ownerWorkspace.editing)} visible={active && !((IS_DESKTOP_MODE || IS_WEB_MODE) && ownerWorkspace.editing) && open && !occluded && !renameTarget} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onNativeError={onNotice} />
+            <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.source === "local" ? api.localPreviewUrl(tab.path) : api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !((IS_DESKTOP_MODE || IS_WEB_MODE) && ownerWorkspace.editing)} visible={active && !((IS_DESKTOP_MODE || IS_WEB_MODE) && ownerWorkspace.editing) && open && !occluded && !renameTarget && !tabActionsOpen} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onNativeError={onNotice} />
             {(IS_DESKTOP_MODE || IS_WEB_MODE) && active && ownerWorkspace.editing && tab.source !== "local" && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} encoding={ownerContent?.encoding} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} showExternalAction={!IS_WEB_MODE} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} onMarkdownLink={(href) => openMarkdownLink(tab.path, href)} />}
           </>
           : <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} blobUrl={tab.source === "local" ? api.localPreviewBlobUrl(tab.path) : undefined} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} encoding={ownerContent?.encoding} editing={(IS_DESKTOP_MODE || IS_WEB_MODE) && active && ownerWorkspace.editing && tab.source !== "local"} imageFit={ownerWorkspace.imageFits?.[tab.id] ?? true} imageZoom={ownerWorkspace.imageZooms[tab.id] || 1} onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onImageZoom={(zoom) => updateWorkspace(ownerWorkspaceKey, ownerWorkspace.projectId, (current) => ({ ...current, imageFits: { ...(current.imageFits || {}), [tab.id]: false }, imageZooms: { ...(current.imageZooms || {}), [tab.id]: Math.round(Math.min(IMAGE_ZOOM_MAX, Math.max(IMAGE_ZOOM_MIN, zoom)) * 100) / 100 } }))} showExternalAction={!IS_WEB_MODE} onOpenExternal={() => void (tab.source === "local" ? openLocalPathExternally(tab.path) : openResourceExternally(ownerWorkspace.projectId, tab.path))} onWebOpenRequest={openWebAtUrl} onMarkdownLink={(href) => openMarkdownLink(tab.path, href)} />}
@@ -1743,10 +1744,21 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
   </> : null;
 
   return <aside className={`preview-rail${open ? " open" : ""}${explorerVisible ? "" : " explorer-hidden"}`} aria-label={t("preview.resourceWorkspace")} onPointerDownCapture={(event) => {
-    if (!resourceMenu || (event.target instanceof Element && event.target.closest(".resource-context-menu"))) return;
-    setResourceMenu(null);
+    const target = event.target instanceof Element ? event.target : null;
+    if (resourceMenu && !target?.closest(".resource-context-menu")) setResourceMenu(null);
+    if (tabActionsOpen && !target?.closest(".resource-tab-actions")) setTabActionsOpen(false);
   }}>
     <div className="resource-tabs-row">
+      <div className="resource-tab-actions">
+        <button type="button" className="resource-tab-add" onClick={() => setTabActionsOpen((current) => !current)} title={t("preview.tabActions")} aria-label={t("preview.tabActions")} aria-haspopup="menu" aria-expanded={tabActionsOpen} aria-controls="resource-tab-actions-menu"><ListPlus size={17} aria-hidden="true" /></button>
+        {tabActionsOpen && <div id="resource-tab-actions-menu" className="resource-tab-actions-menu" role="menu" aria-label={t("preview.tabActions")}>
+          <button type="button" role="menuitem" onClick={() => { setTabActionsOpen(false); void openWeb(); }}><Globe size={15} aria-hidden="true" />{t("preview.openWebPage")}</button>
+          {IS_DESKTOP_MODE && <button type="button" role="menuitem" onClick={() => { setTabActionsOpen(false); openTerminal(); }} disabled={!project}><TerminalSquare size={15} aria-hidden="true" />{t("preview.openTerminal")}</button>}
+          <button type="button" role="menuitem" onClick={() => { setTabActionsOpen(false); void createCanvasFile(); }} disabled={!project}><PenTool size={15} aria-hidden="true" />{t("preview.newCanvas")}</button>
+          <div className="resource-tab-actions-separator" />
+          <button type="button" role="menuitem" className="danger" onClick={() => { setTabActionsOpen(false); closeAllTabs(); }} disabled={!tabs.length}><ListX size={15} aria-hidden="true" />{t("preview.closeAllTabs")}</button>
+        </div>}
+      </div>
       <div className="resource-tabs" role="tablist" aria-label={t("preview.openResources")}>
         {tabs.map((tab) => {
           const name = terminalTabName(tab);
@@ -1757,11 +1769,7 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
             <button type="button" className="resource-tab-close" onClick={() => closeTab(tab.id)} title={t("preview.close", { name })} aria-label={t("preview.close", { name })}><X size={13} /></button>
           </div>;
         })}
-        <button type="button" className="resource-tab-add" onClick={() => void openWeb()} title={t("preview.openWebPage")} aria-label={t("preview.openWebPage")}><Plus size={16} /></button>
-        <button type="button" className="resource-tab-add" onClick={() => void createCanvasFile()} disabled={!project} title={t("preview.newCanvas")} aria-label={t("preview.newCanvas")}><PenTool size={15} /></button>
-        {IS_DESKTOP_MODE && <button type="button" className="resource-tab-add" onClick={() => openTerminal()} disabled={!project} title={t("preview.openTerminal")} aria-label={t("preview.openTerminal")}><TerminalSquare size={15} /></button>}
       </div>
-      {tabs.length > 1 && <button type="button" className="resource-tabs-close-all" onClick={closeAllTabs} title={t("preview.closeAllTabs")} aria-label={t("preview.closeAllTabs")}><ListX size={16} aria-hidden="true" /></button>}
     </div>
     <div className="resource-context-bar">
       {activeTab?.kind === "web" ? <form className="resource-web-toolbar" onSubmit={(event) => { event.preventDefault(); navigateWeb(activeTab.id, (workspace.webDrafts[activeTab.id] ?? activeTab.url ?? "").trim()); }}><button className="resource-web-control" type="button" onClick={() => refreshWeb(activeTab.id)} disabled={!activeTab.url} title={t("preview.refreshPage")} aria-label={t("preview.refreshPage")}><RefreshCw size={15} /></button><input aria-label={t("preview.webAddress")} value={workspace.webDrafts[activeTab.id] ?? activeTab.url ?? ""} onChange={(event) => updateWebDraft(activeTab.id, event.target.value)} placeholder="https://example.com" /><button className="resource-web-control" type="submit" title={t("preview.goToAddress")} aria-label={t("preview.goToAddress")}><ArrowRight size={15} /></button></form> : activeTab?.kind === "terminal" ? <div className="resource-breadcrumb" title={activeTab.path}>{activeTab.path}</div> : activeTab?.kind === "file" ? <div className="resource-breadcrumb">{[...(activeTab.previewUrl ? [t("preview.chatAttachment"), activeTab.name] : activeTab.source === "local" ? [activeTab.path] : [project?.display_name, ...breadcrumb])].filter(Boolean).map((part, index) => <span key={`${part}-${index}`}>{index ? <b>/</b> : null}{part}</span>)}</div> : !explorerVisible ? <div className="resource-breadcrumb">{t("preview.files")}</div> : null}

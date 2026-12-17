@@ -37,6 +37,8 @@
 }
 
 .resource-tabs-row {
+  position: relative;
+  z-index: 46;
   margin-right: var(--preview-control-safe-area, 120px);
 }
 
@@ -68,7 +70,6 @@
 .resource-tab > button:first-child span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .resource-tab-close,
 .resource-tab-add,
-.resource-tabs-close-all,
 .resource-actions button,
 .resource-explorer header button {
   width: var(--icon-button-size-compact);
@@ -84,10 +85,8 @@
 
 .resource-tab-close:hover,
 .resource-tab-add:hover,
-.resource-tabs-close-all:hover,
 .resource-actions button:not(:disabled):hover,
 .resource-explorer header button:hover { background: var(--surface-hover); color: var(--text-strong); }
-.resource-tabs-close-all:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .resource-tab-add:focus-visible,
 .resource-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .resource-tab-close { width: 23px; height: 23px; margin-right: 2px; opacity: 0; transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease; }
@@ -95,6 +94,14 @@
 .resource-tab:hover .resource-tab-close,
 .resource-tab-close:focus-visible { opacity: 1; }
 .resource-tab-add { flex: 0 0 auto; }
+.resource-tab-actions { position: relative; flex: 0 0 auto; padding-left: 7px; }
+.resource-tab-actions-menu { position: absolute; z-index: 45; top: calc(100% + 4px); left: 0; width: 190px; padding: 4px; border: 1px solid var(--border-control); border-radius: var(--radius-lg); background: var(--surface-rail); box-shadow: 0 8px 20px var(--shadow); }
+.resource-tab-actions-menu button { width: 100%; min-height: var(--control-height-compact); display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); font-size: var(--font-size-control); text-align: left; }
+.resource-tab-actions-menu button:not(:disabled):hover { background: var(--surface-hover); color: var(--text-strong); }
+.resource-tab-actions-menu button.danger:not(:disabled):hover { color: var(--danger-text); }
+.resource-tab-actions-menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.resource-tab-actions-menu button:disabled { opacity: .45; }
+.resource-tab-actions-separator { height: 1px; margin: 4px 2px; background: var(--border-subtle); }
 
 .resource-context-bar {
   min-height: 41px;

@@ -72,6 +72,7 @@ export const preview = {
   "preview.fitImage": "图片适应视图",
   "preview.resourceWorkspace": "资源工作区",
   "preview.openResources": "打开的资源",
+  "preview.tabActions": "标签操作",
   "preview.close": "关闭{name}",
   "preview.closeAllTabs": "关闭全部标签",
   "preview.closeAllDirty": "关闭全部标签？部分文件有未保存的更改。",

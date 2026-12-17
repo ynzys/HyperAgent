@@ -27,7 +27,8 @@ describe("PreviewRail Web mode", () => {
     const onNotice = vi.fn();
 
     const { container } = render(<PreviewRail project={project} open onNotice={onNotice} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open web page" }));
 
     expect(await screen.findByRole("tab", { name: "www.deepseek.com" })).toHaveAttribute("aria-selected", "true");
     expect(container.querySelector("iframe")).toHaveAttribute("src", "https://www.deepseek.com/");

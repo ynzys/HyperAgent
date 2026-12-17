@@ -538,7 +538,8 @@
   color: var(--text-muted);
 }
 .model-picker-vision-marker.supported { border-color: var(--accent); background: transparent; color: var(--accent); }
-.model-picker-vision-marker.supported svg { fill: currentColor; }
+.model-picker-vision-marker.supported svg { fill: none; }
+.model-picker-vision-marker.supported svg circle { fill: currentColor; stroke: currentColor; }
 .model-picker-vision-marker.unsupported { border-style: dashed; }
 .model-picker-vision-marker.unknown { border-style: dotted; }
 .model-picker-vision-marker:hover:not(:disabled),

@@ -33,7 +33,8 @@ it("unloads inactive Web frames and recreates them on selection", async () => {
   vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "about:blank" });
   vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "Notes", revision: "1" });
   render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
-  fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+  fireEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open web page" }));
   const webTab = await screen.findByRole("tab", { name: "Web" });
   const original = document.querySelector("iframe");
   expect(original).toBeInTheDocument();

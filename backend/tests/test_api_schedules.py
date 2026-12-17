@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -445,41 +446,43 @@ def test_a_project_cannot_accumulate_unbounded_tasks(tmp_path: Path, monkeypatch
 
 
 def test_runtime_event_bus_hands_run_lifecycle_to_subscribers(tmp_path: Path, monkeypatch):
-    _client, main = runtime_client(tmp_path, monkeypatch)
-    queue = main.service.subscribe_runtime_events()
-    try:
-        main.service._publish_run_event("run.started", "conversation-1", "run-1", "resolving")
-        started = queue.get_nowait()
-        assert started["kind"] == "run.started"
-        assert started["conversation_id"] == "conversation-1"
-        assert started["run_id"] == "run-1"
-        assert started["status"] == "resolving"
-        assert started["occurred_at"]
-        main.service.publish_workspace_event(
-            "workspace.conversation.created",
-            project_id="project-1",
-            conversation_id="conversation-2",
-        )
-        workspace_event = queue.get_nowait()
-        assert workspace_event == {
-            "kind": "workspace.conversation.created",
-            "project_id": "project-1",
-            "conversation_id": "conversation-2",
-            "source": "im",
-            "occurred_at": workspace_event["occurred_at"],
-        }
-        main.service.publish_account_event("billing.updated", account_id="account-1")
-        account_event = queue.get_nowait()
-        assert account_event == {
-            "kind": "billing.updated",
-            "account_id": "account-1",
-            "occurred_at": account_event["occurred_at"],
-        }
-    finally:
-        main.service.unsubscribe_runtime_events(queue)
-    # A client that has gone away must not be left holding a queue.
-    assert main.service._event_subscribers == set()
-    main.service._publish_run_event("run.finished", "conversation-1", "run-1", "succeeded")
+    async def scenario():
+        _client, main = runtime_client(tmp_path, monkeypatch)
+        queue = main.service.subscribe_runtime_events()
+        try:
+            main.service._publish_run_event("run.started", "conversation-1", "run-1", "resolving")
+            started = queue.get_nowait()
+            assert started["kind"] == "run.started"
+            assert started["conversation_id"] == "conversation-1"
+            assert started["run_id"] == "run-1"
+            assert started["status"] == "resolving"
+            assert started["occurred_at"]
+            main.service.publish_workspace_event(
+                "workspace.conversation.created",
+                project_id="project-1",
+                conversation_id="conversation-2",
+            )
+            workspace_event = queue.get_nowait()
+            assert workspace_event == {
+                "kind": "workspace.conversation.created",
+                "project_id": "project-1",
+                "conversation_id": "conversation-2",
+                "source": "im",
+                "occurred_at": workspace_event["occurred_at"],
+            }
+            main.service.publish_account_event("billing.updated", account_id="account-1")
+            account_event = queue.get_nowait()
+            assert account_event == {
+                "kind": "billing.updated",
+                "account_id": "account-1",
+                "occurred_at": account_event["occurred_at"],
+            }
+        finally:
+            main.service.unsubscribe_runtime_events(queue)
+        assert main.service._event_subscribers == set()
+        main.service._publish_run_event("run.finished", "conversation-1", "run-1", "succeeded")
+
+    asyncio.run(scenario())
 
 
 def test_runtime_event_stream_route_is_registered(tmp_path: Path, monkeypatch):

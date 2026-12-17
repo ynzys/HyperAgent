@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -164,13 +164,18 @@ def test_status_hub_coalesces_changes_for_snapshot_reconciliation() -> None:
     asyncio.run(scenario())
 
 
-def test_binding_wizard_expires_and_rejects_non_positive_ttl() -> None:
+def test_binding_wizard_expires_and_rejects_non_positive_ttl(monkeypatch) -> None:
+    from app.im import bindings
+
     wizard = BindingWizardRegistry()
     item = endpoint("user-1")
+    current_time = datetime(2026, 1, 1, tzinfo=UTC)
+    monkeypatch.setattr(bindings, "_now", lambda: current_time)
 
     with pytest.raises(ValueError, match="positive"):
         wizard.begin(item, timedelta())
     wizard.begin(item, timedelta(microseconds=1))
+    monkeypatch.setattr(bindings, "_now", lambda: current_time + timedelta(microseconds=1))
     assert wizard.get(item.key) is None
 
 

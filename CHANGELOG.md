@@ -5,6 +5,12 @@ This changelog retains HydroAgent release history and records HyperAgent changes
 This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
+## [0.2.121] - 2026-12-18（HyperAgent Windows 桌面版）
+
+- 新增项目画布和桌面预览终端，改进运行队列、时间线、工具结果详情与桌面消息处理。
+- Agent 支持指定模型端点与模型，并可声明 MCP 安装依赖。
+- 改进聊天输入区、运行状态提示和工具输出处理。
+- 修复多次手动压缩后提示与摘要在会话记录中的顺序。
 
 ## [0.2.120] - 2026-12-16（HyperAgent Windows 桌面版）
 

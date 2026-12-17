@@ -17,7 +17,7 @@ capabilities:
   inherit: parent
   native:
     allow: []
-    deny: [ls, read_file, glob, grep, write_file, edit_file, delete_file, execute, task]
+    deny: [ls, read_file, glob, grep, write_file, edit_file, delete_file, execute, task, write_todos]
   builtin:
     allow: []
   mcp:
@@ -131,13 +131,13 @@ def test_install_is_app_owned_repeatable_and_used_by_existing_sessions(integrati
 @pytest.mark.parametrize("change", [
     {"agent_content": PROFILE.replace("scope: project", "scope: global")},
     {"agent_content": PROFILE.replace("allow: []", "allow: [execute]", 1)},
-    {"agent_content": PROFILE.replace("deny: [ls, read_file, glob, grep, write_file, edit_file, delete_file, execute, task]", "deny: []")},
+    {"agent_content": PROFILE.replace("deny: [ls, read_file, glob, grep, write_file, edit_file, delete_file, execute, task, write_todos]", "deny: []")},
     {"agent_content": PROFILE.replace("server: geotech-workbench", "server: another-app")},
     {"project_id": "foreign-project"},
     {"scope": "global"},
     {"mcp_url": "https://geo.example/${RUNTIME_SECRET}"},
     {"mcp_bearer": "${RUNTIME_SECRET}"},
-    {"agent_content": PROFILE.replace("deny: [ls, read_file, glob, grep, write_file, edit_file, delete_file, execute, task]", "deny: [{}]")},
+    {"agent_content": PROFILE.replace("deny: [ls, read_file, glob, grep, write_file, edit_file, delete_file, execute, task, write_todos]", "deny: [{}]")},
 ])
 def test_provisioning_rejects_cross_scope_and_native_escalation(integration, change):
     main, client, admin, record, headers, payload, calls = integration

@@ -2765,6 +2765,7 @@ class Store:
                                1000000000
                              ),
                              messages.created_at,
+                             messages.rowid,
                              CASE
                                WHEN compaction_notice.run_id IS NOT NULL THEN 0.5
                                WHEN messages.role = 'system' THEN -1

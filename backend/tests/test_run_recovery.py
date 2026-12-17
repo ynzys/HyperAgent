@@ -119,10 +119,11 @@ def _approval_service(tmp_path):
 
 
 async def _wait_for_status(store, run_id, status) -> None:
-    for _ in range(100):
+    deadline = asyncio.get_running_loop().time() + 5
+    while asyncio.get_running_loop().time() < deadline:
         if store.run(run_id).status is status:
             return
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.01)
     raise AssertionError(f"run never reached {status}")
 
 

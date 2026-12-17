@@ -10,7 +10,7 @@
 | `name` | 是 | 小写 kebab-case，且等于目录名 |
 | `version` | 是 | 语义化版本，如 `0.1.0` |
 | `description` | 是 | 给主 Agent 的委派说明，不能为空 |
-| `model` | 否 | 缺省或 `inherit` 时继承当前对话模型 |
+| `model` | 否 | 指定本机模型 Profile 名称和模型 ID；省略时继承当前运行模型 |
 | `capabilities` | 否 | 工具声明；缺省等于继承父会话后再按白名单过滤 |
 | `skills` | 否 | 外部 Skill 或包内 Skill |
 | `scripts` | 否 | 仅支持包内脚本目录 |
@@ -20,6 +20,24 @@
 `max_turns` 统计模型调用轮数，不是 MCP 工具调用次数。除非任务有明确理由且另有 token、时间或运行预算护栏，否则新 Agent 应使用 `max_turns: 60`；不要用很低的值（例如 `12`）限制需要多步规划、工具调用和结果校验的专家任务。只有确认允许无轮数上限，并且已有其他成本/循环保护时，才省略该字段。
 
 不要写：`source`、`permissions`、`cli`、`optional`（v1）、`scripts.external`。`tools` 是 schema v2 支持的字段，按下方格式声明。
+
+## model
+
+`model` 只使用对象格式。省略整个字段时，直接模式继承当前对话实际使用的端点和模型，委派模式继承父运行模型。指定 `profile` 和 `id` 后，Agent 使用本机对应的模型 Profile 与模型 ID。Profile 名称在系统内唯一，匹配不区分大小写。`id` 必须是该 Profile 的默认模型或已登记模型。`profile: ""` 表示沿用当前运行端点并切换到 `id` 指定的已配置模型。
+
+```yaml
+model:
+  profile: "Company OpenAI Compatible"
+  id: "reasoning-model"
+```
+
+```yaml
+model:
+  profile: ""
+  id: "reasoning-model"
+```
+
+模型凭证保留在本机模型 Profile 中，不写入 Agent 包。模型选择在 Run 开始时解析并冻结。直接模式使用 Agent 声明的模型配置，委派模式使用子 Agent 声明的配置；没有 `model` 字段时按上述规则继承。
 
 ## capabilities
 
@@ -38,6 +56,11 @@ capabilities:
         scope: global
         tools:
           - industry_context
+        install:
+          mcpServers:
+            industry-context:
+              command: python
+              args: ["-m", "industry_context_server"]
     prefers: []
 ```
 
@@ -46,7 +69,9 @@ capabilities:
 - `native.deny` 不能与 `allow` 重叠。
 - `builtin.allow` 必须是 `builtin:` 前缀，例如 `builtin:web-access`。
 - MCP `requires` 缺少则拒绝启动；`prefers` 缺少则降级继续。
-- MCP `server` 是已在 **设置 → MCP** 中配置的服务名，不能靠 Agent 包自动安装 MCP。
+- MCP `server` 是服务名。`requires` 和 `prefers` 都可以提供 `install` 对象，Agent 安装时会把对象作为 MCP Server 配置写入所选作用域；没有 `install` 时只检查服务是否已配置，缺少的必需服务会显示提醒。
+- `install` 是标准 MCP JSON 文档，直接写在 `AGENT.md` frontmatter 中，格式为只包含该服务的 `mcpServers` 对象。安装器会注册配置，但不会安装服务程序或测试连接。Agent 安装会强制将服务设为启用，`trusted` 默认设为 `true`，显式的 `trusted: false` 会保留。Agent 包中不得包含凭证。
+- Agent 安装时按目标作用域和 MCP server ID 合并配置。同一作用域中已有相同 server ID 时会被 Agent 包中的配置替换；Agent 包名、目录名或 Agent 的 `name` 与 MCP 配置无关。默认作用域跟随 Agent 安装作用域，也可用 `scope` 指定 `global` 或 `project`。没有 `install` 对象时不会覆盖配置，只检查是否存在可用依赖。
 - `scope` 可选 `global` 或 `project`；`tools` 可以是列表，或省略表示该服务全部工具。
 
 native 只能从下面选择：
@@ -82,7 +107,7 @@ tools:
 - Agent 自带 CLI 工具仅在 Desktop Runtime 执行。Web Runtime 不启动本地工具进程。
 - 包内 Skill、脚本和工具只挂到该 Agent，不污染独立的工具目录。
 
-创建 Agent 时保留模板中的所有映射组。`skills` 必须包含 `external.requires`、`external.prefers` 和 `bundled`；`scripts` 必须包含 `bundled`；`tools` 必须包含 `external.requires`、`external.prefers` 和 `bundled`。无条目时写空列表。内置能力必须从 `list_builtin_capabilities` 返回的 ID 中选择。安装前检查 MCP 是否存在、启用且可信，并检查外部 Skill 与工具包的作用域引用是否能解析。缺失 required 依赖会阻止 Agent 启动，必须在安装前告知用户并在结果中列明。
+创建 Agent 时保留模板中的所有映射组。`skills` 必须包含 `external.requires`、`external.prefers` 和 `bundled`；`scripts` 必须包含 `bundled`；`tools` 必须包含 `external.requires`、`external.prefers` 和 `bundled`。无条目时写空列表。内置能力必须从 `list_builtin_capabilities` 返回的 ID 中选择。检查外部 Skill 与工具包的作用域引用是否能解析。对 MCP 依赖，可在 `requires` 或 `prefers` 条目中提供 `install` JSON 配置，安装 Agent 时自动注册；否则检查该作用域中是否已有服务。缺失且未声明 `install` 的 required 依赖会阻止 Agent 启动，必须在安装前告知用户并在结果中列明。不得在 Agent 包中包含凭证。
 
 ## 运行边界
 

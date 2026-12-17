@@ -17,9 +17,9 @@ import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .models import Project
 from .product import PRODUCT_NAME, provenance_path, project_state_dir
@@ -34,6 +34,9 @@ from .skills import (
     _tree_fingerprint,
     _validated_git_repository_url,
 )
+
+if TYPE_CHECKING:
+    from .mcp import McpManager
 
 AgentScope = Literal["distribution", "global", "project"]
 MutableAgentScope = Literal["global", "project"]
@@ -90,6 +93,28 @@ class AgentMcpRequirement(BaseModel):
     server: str
     scope: Literal["global", "project"] | None = None
     tools: tuple[str, ...] | None = None
+    install: dict[str, object] | None = None
+
+
+class AgentModelSelection(BaseModel):
+    """A model ID optionally bound to a named local Model Profile."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    profile: str = Field(max_length=256)
+    id: str = Field(min_length=1, max_length=512)
+
+    @field_validator("profile", "id")
+    @classmethod
+    def normalize_reference(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("id")
+    @classmethod
+    def require_model_id(cls, value: str) -> str:
+        if not value:
+            raise ValueError("Agent model selection requires a non-empty model ID")
+        return value
 
 
 class AgentDescriptor(BaseModel):
@@ -107,6 +132,7 @@ class AgentDescriptor(BaseModel):
     capability_hash: str
     resource_count: int = Field(ge=0)
     mcp_requirements: tuple[AgentMcpRequirement, ...] = ()
+    mcp_setup_warnings: list[dict[str, str]] = Field(default_factory=list)
     overrides: AgentScope | None = None
     overridden_by: AgentScope | None = None
     effective: bool = False
@@ -121,7 +147,7 @@ class AgentProfile(AgentDescriptor):
     """The complete, immutable Profile material needed for one queued Run."""
 
     instructions: str
-    model: str | None = None
+    model: AgentModelSelection | None = None
     builtin_capability_refs: tuple[str, ...] = ()
     skill_refs: tuple[str, ...] = ()
     script_paths: tuple[str, ...] = ()
@@ -158,8 +184,14 @@ class _FoundAgent:
 class AgentManager:
     """Own standard Agent roots and resolve their override precedence."""
 
-    def __init__(self, state_root: Path, distribution_root: Path | None = None) -> None:
+    def __init__(
+        self,
+        state_root: Path,
+        distribution_root: Path | None = None,
+        mcp_manager: McpManager | None = None,
+    ) -> None:
         self.state_root = state_root
+        self.mcp_manager = mcp_manager
         self.distribution_root = distribution_root or Path(__file__).with_name("agents")
         self._distribution_container = (
             distribution_root.parent if distribution_root is not None else Path(__file__).parent
@@ -254,6 +286,8 @@ class AgentManager:
         *,
         project: Project | None = None,
         replace: bool = False,
+        replace_mcp: bool | None = None,
+        allowed_mcp_install_scopes: set[MutableAgentScope] | None = None,
         require_existing: bool = False,
     ) -> AgentDescriptor:
         source = Path(source_path).expanduser().resolve()
@@ -267,6 +301,8 @@ class AgentManager:
                 profile,
                 project=project,
                 replace=replace,
+                replace_mcp=replace if replace_mcp is None else replace_mcp,
+                allowed_mcp_install_scopes=allowed_mcp_install_scopes,
                 provenance={"source": "local", "path": str(source)},
                 require_existing=require_existing,
             )
@@ -280,6 +316,8 @@ class AgentManager:
         subdirectory: str | None = None,
         project: Project | None = None,
         replace: bool = False,
+        replace_mcp: bool | None = None,
+        allowed_mcp_install_scopes: set[MutableAgentScope] | None = None,
     ) -> AgentDescriptor:
         with self._mutation_lock(scope, project):
             normalized_url = _validated_git_repository_url(url)
@@ -317,6 +355,8 @@ class AgentManager:
                     profile,
                     project=project,
                     replace=replace,
+                    replace_mcp=replace if replace_mcp is None else replace_mcp,
+                    allowed_mcp_install_scopes=allowed_mcp_install_scopes,
                     provenance={
                         "source": "git",
                         "url": normalized_url,
@@ -326,7 +366,14 @@ class AgentManager:
                     },
                 )
 
-    def refresh_git(self, scope: MutableAgentScope, name: str, project: Project | None = None) -> AgentDescriptor:
+    def refresh_git(
+        self,
+        scope: MutableAgentScope,
+        name: str,
+        project: Project | None = None,
+        *,
+        allowed_mcp_install_scopes: set[MutableAgentScope] | None = None,
+    ) -> AgentDescriptor:
         with self._mutation_lock(scope, project):
             provenance = self._provenance_for(scope, project).get(name)
             if not isinstance(provenance, dict) or provenance.get("source") != "git":
@@ -341,6 +388,7 @@ class AgentManager:
                 subdirectory=_optional_string(provenance.get("subdirectory")),
                 project=project,
                 replace=True,
+                allowed_mcp_install_scopes=allowed_mcp_install_scopes,
             )
 
     def _install_directory(
@@ -351,6 +399,8 @@ class AgentManager:
         *,
         project: Project | None,
         replace: bool,
+        replace_mcp: bool = False,
+        allowed_mcp_install_scopes: set[MutableAgentScope] | None = None,
         provenance: dict[str, object],
         require_existing: bool = False,
     ) -> AgentDescriptor:
@@ -373,24 +423,152 @@ class AgentManager:
                 max_files=None,
                 ignored_paths=_AGENT_GENERATED_DEPENDENCY_PATHS,
             )
-            self._parse_directory(staged, scope)
+            staged_profile = self._parse_directory(staged, scope)
             backup = root / f".{profile.name}.backup"
             if backup.exists():
                 shutil.rmtree(backup)
+            mcp_plan, mcp_warnings = self._plan_mcp_install(
+                staged_profile,
+                scope,
+                project,
+                allowed_mcp_install_scopes=allowed_mcp_install_scopes,
+            )
+            mcp_snapshots = self._snapshot_mcp_files(mcp_plan, project)
+            provenance_path = self._provenance_path(root)
+            prior_provenance = provenance_path.read_bytes() if provenance_path.is_file() else None
             if destination.exists():
                 os.replace(destination, backup)
             try:
                 os.replace(staged, destination)
+                entries = self._provenance_for(scope, project)
+                entries[profile.name] = provenance
+                self._write_provenance(root, entries)
+                self._commit_mcp_install(mcp_plan, project)
+                installed = self._parse_directory(destination, scope, provenance)
             except Exception:
+                if destination.exists():
+                    shutil.rmtree(destination)
                 if backup.exists():
                     os.replace(backup, destination)
+                self._restore_file(provenance_path, prior_provenance)
+                self._restore_mcp_files(mcp_snapshots)
                 raise
             if backup.exists():
                 shutil.rmtree(backup)
-        entries = self._provenance_for(scope, project)
-        entries[profile.name] = provenance
-        self._write_provenance(root, entries)
-        return self._parse_directory(destination, scope, entries[profile.name])
+        return installed.model_copy(update={"mcp_setup_warnings": mcp_warnings})
+
+    def _plan_mcp_install(
+        self,
+        profile: AgentProfile,
+        agent_scope: MutableAgentScope,
+        project: Project | None,
+        *,
+        allowed_mcp_install_scopes: set[MutableAgentScope] | None,
+    ) -> tuple[dict[str, dict[str, dict]], list[dict[str, str]]]:
+        manager = self.mcp_manager
+        if manager is None:
+            return {}, []
+
+        project_path = Path(project.canonical_path) if project is not None else None
+        plan: dict[str, dict[str, dict]] = {"global": {}, "project": {}}
+        warnings: list[dict[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        requirement_groups = (
+            (profile.mcp_requirements, False),
+            (profile.optional_mcp_requirements, True),
+        )
+        for requirements, optional in requirement_groups:
+            for requirement in requirements:
+                scope = requirement.scope or agent_scope
+                if (
+                    requirement.install is not None
+                    and allowed_mcp_install_scopes is not None
+                    and scope not in allowed_mcp_install_scopes
+                ):
+                    raise ValueError(
+                        f"Installing MCP server '{requirement.server}' into {scope} scope is not authorized"
+                    )
+                key = (scope, requirement.server)
+                if key in seen:
+                    raise ValueError(f"Agent MCP requirements repeat '{scope}:{requirement.server}'")
+                seen.add(key)
+                if requirement.install is None:
+                    candidate_scopes = (requirement.scope,) if requirement.scope else (agent_scope, "global" if agent_scope == "project" else "project")
+                    available = any(
+                        item.server_id == requirement.server
+                        and item.status == "ready"
+                        and item.enabled
+                        and item.trusted
+                        for candidate_scope in candidate_scopes
+                        for item in manager.catalog(project_path, scope=candidate_scope).servers
+                    )
+                    if not available and not optional:
+                        warnings.append({"server": requirement.server, "scope": scope})
+                    continue
+
+                from .mcp import _normalize_mcp_document
+
+                normalized = _normalize_mcp_document(requirement.install)
+                servers = normalized["mcpServers"]
+                if set(servers) != {requirement.server}:
+                    raise ValueError(
+                        f"Agent MCP install document must contain only server '{requirement.server}'"
+                    )
+                config = servers[requirement.server]
+                config["enabled"] = True
+                plan[scope][requirement.server] = config
+        return {scope: servers for scope, servers in plan.items() if servers}, warnings
+
+    @staticmethod
+    def _provenance_path(root: Path) -> Path:
+        return provenance_path(root, for_write=True)
+
+    def _snapshot_mcp_files(
+        self,
+        plan: dict[str, dict[str, dict]],
+        project: Project | None,
+    ) -> dict[Path, bytes | None]:
+        if self.mcp_manager is None:
+            return {}
+        project_path = Path(project.canonical_path) if project is not None else None
+        snapshots: dict[Path, bytes | None] = {}
+        for scope in plan:
+            for path in (
+                self.mcp_manager._managed_path(scope, project_path),
+                self.mcp_manager._discovery_path(scope, project_path),
+            ):
+                snapshots[path] = path.read_bytes() if path.is_file() else None
+        return snapshots
+
+    def _commit_mcp_install(
+        self,
+        plan: dict[str, dict[str, dict]],
+        project: Project | None,
+    ) -> None:
+        if self.mcp_manager is None:
+            return
+        project_path = Path(project.canonical_path) if project is not None else None
+        for scope, servers in plan.items():
+            self.mcp_manager.import_document(
+                scope,
+                {"mcpServers": servers},
+                project_path,
+                replace=True,
+            )
+
+    @staticmethod
+    def _restore_file(path: Path, content: bytes | None) -> None:
+        if content is None:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(path.suffix + ".restore")
+        temporary.write_bytes(content)
+        os.replace(temporary, path)
+
+    def _restore_mcp_files(self, snapshots: dict[Path, bytes | None]) -> None:
+        for path, content in snapshots.items():
+            self._restore_file(path, content)
 
     def _scope_entries(self, scope: AgentScope, project: Project | None) -> list[_FoundAgent]:
         root = self._root_for(scope, project)
@@ -484,13 +662,7 @@ class AgentManager:
             raise ValueError("AGENT.md frontmatter requires a semantic version")
         if not isinstance(description, str) or not description.strip():
             raise ValueError("AGENT.md frontmatter requires a description")
-        model = metadata.get("model")
-        if "model" in metadata and (not isinstance(model, str) or not model.strip()):
-            raise ValueError("AGENT.md frontmatter model must be a non-empty model ID or 'inherit'")
-        if isinstance(model, str):
-            model = model.strip()
-            if model == "inherit":
-                model = None
+        model = _parse_agent_model(metadata.get("model"), field_present="model" in metadata)
         schema_version = metadata.get("schema_version")
         if isinstance(schema_version, bool) or schema_version != 2:
             raise ValueError("AGENT.md frontmatter requires schema_version: 2")
@@ -519,6 +691,7 @@ class AgentManager:
             json.dumps(
                 {
                     "schema_version": schema_version,
+                    "model": model.model_dump(mode="json") if model else None,
                     "builtin": builtin_capabilities,
                     "skills": skills,
                     "scripts": scripts,
@@ -742,6 +915,13 @@ def _parse_v2_resources(
         raise ValueError("AGENT.md frontmatter capabilities.mcp requires and prefers must be lists")
     mcp_requires = _mcp_requirements(raw_mcp.get("requires"), "capabilities.mcp.requires")
     mcp_prefers = _mcp_requirements(raw_mcp.get("prefers"), "capabilities.mcp.prefers")
+    for field, requirements in (
+        ("capabilities.mcp.requires", mcp_requires),
+        ("capabilities.mcp.prefers", mcp_prefers),
+    ):
+        for index, requirement in enumerate(requirements):
+            if requirement.install is not None:
+                _validate_mcp_install_config(requirement, f"{field}[{index}].install")
     duplicate_mcp = {(item.scope, item.server) for item in mcp_requires}.intersection(
         {(item.scope, item.server) for item in mcp_prefers}
     )
@@ -768,6 +948,25 @@ def _parse_v2_resources(
     )
 
 
+def _parse_agent_model(value: object, *, field_present: bool) -> AgentModelSelection | None:
+    if not field_present:
+        return None
+    if isinstance(value, str):
+        legacy_model_id = value.strip()
+        if legacy_model_id == "inherit":
+            return None
+        try:
+            return AgentModelSelection(profile="", id=legacy_model_id)
+        except ValueError as exc:
+            raise ValueError(f"AGENT.md frontmatter model is invalid: {exc}") from exc
+    if not isinstance(value, dict) or set(value) != {"profile", "id"}:
+        raise ValueError("AGENT.md frontmatter model must contain exactly profile and id")
+    try:
+        return AgentModelSelection.model_validate(value)
+    except ValueError as exc:
+        raise ValueError(f"AGENT.md frontmatter model is invalid: {exc}") from exc
+
+
 def _mcp_requirements(value: object, field: str) -> list[AgentMcpRequirement]:
     if value is None:
         return []
@@ -776,15 +975,19 @@ def _mcp_requirements(value: object, field: str) -> list[AgentMcpRequirement]:
     result: list[AgentMcpRequirement] = []
     seen: set[tuple[str | None, str]] = set()
     for index, item in enumerate(value):
-        if not isinstance(item, dict) or set(item) - {"server", "scope", "tools"}:
-            raise ValueError(f"AGENT.md frontmatter {field}[{index}] must contain only server, scope, tools")
+        if not isinstance(item, dict) or set(item) - {"server", "scope", "tools", "install"}:
+            raise ValueError(f"AGENT.md frontmatter {field}[{index}] must contain only server, scope, tools, install")
         server = item.get("server")
         scope = item.get("scope")
         tools = item.get("tools", "*")
+        install = item.get("install")
         if not isinstance(server, str) or not _MCP_SERVER_ID.fullmatch(server):
             raise ValueError(f"AGENT.md frontmatter {field}[{index}].server is invalid")
         if scope is not None and scope not in {"global", "project"}:
             raise ValueError(f"AGENT.md frontmatter {field}[{index}].scope must be global or project")
+        if install is not None:
+            if not isinstance(install, dict) or not install:
+                raise ValueError(f"AGENT.md frontmatter {field}[{index}].install must be an MCP server configuration object")
         if tools == "*":
             normalized_tools = None
         else:
@@ -795,8 +998,28 @@ def _mcp_requirements(value: object, field: str) -> list[AgentMcpRequirement]:
         if key in seen:
             raise ValueError(f"AGENT.md frontmatter {field} repeats MCP server '{server}'")
         seen.add(key)
-        result.append(AgentMcpRequirement(server=server, scope=scope, tools=tuple(normalized_tools) if normalized_tools is not None else None))
+        result.append(
+            AgentMcpRequirement(
+                server=server,
+                scope=scope,
+                tools=tuple(normalized_tools) if normalized_tools is not None else None,
+                install=install,
+            )
+        )
     return result
+
+
+def _validate_mcp_install_config(requirement: AgentMcpRequirement, field: str) -> None:
+    try:
+        from .mcp import _normalize_mcp_document
+
+        normalized = _normalize_mcp_document(requirement.install)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"AGENT.md {field} contains an invalid MCP server configuration: {exc}") from exc
+    if set(normalized["mcpServers"]) != {requirement.server}:
+        raise ValueError(
+            f"AGENT.md {field} must contain only MCP server '{requirement.server}'"
+        )
 
 
 def _v2_skills(value: object, directory: Path) -> tuple[list[str], list[str], list[str]]:

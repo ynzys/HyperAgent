@@ -114,6 +114,7 @@ def install_catalog_archive(
     *,
     require_existing: bool = False,
     expected_resource_id: str | None = None,
+    allowed_mcp_install_scopes: set[Literal["global", "project"]] | None = None,
 ):
     with tempfile.TemporaryDirectory(prefix="hyperagent-catalog-upload-") as temporary:
         staging = Path(temporary)
@@ -129,4 +130,6 @@ def install_catalog_archive(
         normalized_source.parent.mkdir()
         shutil.copytree(source, normalized_source)
         install_options = {"require_existing": True} if require_existing else {}
+        if allowed_mcp_install_scopes is not None:
+            install_options["allowed_mcp_install_scopes"] = allowed_mcp_install_scopes
         return manager.install_local(scope, str(normalized_source), project=project, replace=replace, **install_options)

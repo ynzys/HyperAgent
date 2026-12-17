@@ -267,6 +267,7 @@ def create_resource_management_bundle(
 ) -> ToolBundle:
     """Build catalog tools with a shared authorization check for scope."""
 
+    agent_manager.mcp_manager = mcp_manager
     is_web = web_runtime or os.environ.get("HYPERAGENT_MODE", "desktop").strip().lower() == "web"
 
     def require_catalog_admin(operation: str) -> None:
@@ -282,6 +283,11 @@ def create_resource_management_bundle(
         if project is None:
             raise ValueError("Select a project before managing Skills, Agents, or MCP servers")
         return project
+
+    def allowed_agent_mcp_install_scopes() -> set[Literal["global", "project"]] | None:
+        if not is_web or (authorize_web_global_catalog and authorize_web_global_catalog()):
+            return None
+        return {"project"}
 
     def agent_project_for_read(scope: AgentScope) -> Project | None:
         if scope == "distribution":
@@ -351,6 +357,7 @@ def create_resource_management_bundle(
         allow_desktop_zip_path: bool = False,
         require_existing: bool = False,
         expected_resource_id: str | None = None,
+        allowed_mcp_install_scopes: set[Literal["global", "project"]] | None = None,
     ):
         if source_type == "zip":
             attachment = next((item for item in attachments if item.id == source), None)
@@ -376,6 +383,7 @@ def create_resource_management_bundle(
                 manager, scope, data, manifest_name, current, replace_existing,
                 require_existing=require_existing,
                 expected_resource_id=expected_resource_id,
+                allowed_mcp_install_scopes=allowed_mcp_install_scopes,
             )
         if source_type == "directory":
             if is_web:
@@ -398,6 +406,8 @@ def create_resource_management_bundle(
                         raise ValueError(f"Desktop relative {resource_name} paths require an active project")
                     local_directory = Path(project.canonical_path) / local_directory
             install_options = {"require_existing": True} if require_existing else {}
+            if allowed_mcp_install_scopes is not None:
+                install_options["allowed_mcp_install_scopes"] = allowed_mcp_install_scopes
             if expected_resource_id is not None:
                 if not isinstance(manager, ToolManager):
                     raise ValueError("Expected resource ID checks are only supported for Tool packages")
@@ -630,12 +640,19 @@ def create_resource_management_bundle(
         if source_type in ("git", "github"):
             url, git_ref, git_subdirectory = _agent_git_source(source, ref, subdirectory, is_web=is_web)
             descriptor = agent_manager.install_git(
-                scope, url, ref=git_ref, subdirectory=git_subdirectory, project=current, replace=replace_existing,
+                scope,
+                url,
+                ref=git_ref,
+                subdirectory=git_subdirectory,
+                project=current,
+                replace=replace_existing,
+                allowed_mcp_install_scopes=allowed_agent_mcp_install_scopes(),
             )
         else:
             descriptor = install_local_package(
                 agent_manager, "AGENT.md", "Agent", source_type, source, scope, current, replace_existing,
                 allow_desktop_zip_path=True,
+                allowed_mcp_install_scopes=allowed_agent_mcp_install_scopes(),
             )
         return _json({"action": "installed", "agent": descriptor})
 
@@ -643,6 +660,7 @@ def create_resource_management_bundle(
         descriptor = install_local_package(
             agent_manager, "AGENT.md", "Agent", source_type, source, scope, project_for_scope(scope),
             replace_existing=True, allow_desktop_zip_path=True, require_existing=True,
+            allowed_mcp_install_scopes=allowed_agent_mcp_install_scopes(),
         )
         return _json({"action": "updated", "agent": descriptor})
 

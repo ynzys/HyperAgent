@@ -105,6 +105,12 @@ export function AgentSettings({ project, canManageGlobal = true }: { project: Pr
         : await api.installGitAgent({ scope: installScope, url: gitUrl.trim(), ...(gitRef.trim() ? { ref: gitRef.trim() } : {}), ...(gitSubdirectory.trim() ? { subdirectory: gitSubdirectory.trim() } : {}), ...(scope === "project" ? { project_id: projectId } : {}), ...(replace ? { replace: true } : {}) });
       await load();
       await select(descriptor);
+      if (descriptor.mcp_setup_warnings?.length) {
+        setError(descriptor.mcp_setup_warnings.map((warning) => t("agents.mcpDependencyMissing", {
+          ...warning,
+          scope: t(warning.scope === "global" ? "agents.global" : "agents.project"),
+        })).join(" "));
+      }
       setInstallMode(false);
       setArchiveFile(null);
     } catch (reason) {

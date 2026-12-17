@@ -31,7 +31,7 @@ from .image_generation import IMAGE_GENERATION_CAPABILITY, create_image_generati
 from .video_generation import VIDEO_GENERATION_CAPABILITY, create_video_generation_tool_bundle
 from .podcast_generation import PODCAST_GENERATION_CAPABILITY, create_podcast_generation_tool_bundle
 from .attachments.vision import attachment_marker
-from .agents import AgentManager, AgentProfile
+from .agents import AgentManager, AgentModelSelection, AgentProfile
 from pydantic import ValidationError
 
 from .models import (
@@ -124,7 +124,8 @@ class RuntimeService:
         self.billing_store = billing_store
         self.skill_manager = skill_manager or SkillManager(store.path.parent)
         self.mcp_manager = mcp_manager or McpManager(store.path.parent)
-        self.agent_manager = agent_manager or AgentManager(store.path.parent)
+        self.agent_manager = agent_manager or AgentManager(store.path.parent, mcp_manager=self.mcp_manager)
+        self.agent_manager.mcp_manager = self.mcp_manager
         self.tool_manager = tool_manager or ToolManager(store.path.parent)
         self.builtin_tool_catalog = builtin_tool_catalog or BuiltinToolCatalog()
         if CONVERSATION_HISTORY_CAPABILITY not in self.builtin_tool_catalog.capabilities:
@@ -274,6 +275,7 @@ class RuntimeService:
         mode: str,
         skill_sources,
         project,
+        inherited_model_profile: ModelProfile | None = None,
     ) -> dict[str, Any]:
         """Freeze the resolved Profile and its declared dependency result at enqueue time."""
         if mode not in {"direct", "delegate"}:
@@ -433,6 +435,19 @@ class RuntimeService:
             )
 
         frozen_profile = profile.model_dump(mode="json")
+        selected_model_profile = self._resolve_agent_model_selection(
+            profile.model,
+            inherited_model_profile,
+        )
+        if selected_model_profile is not None:
+            frozen_profile["resolved_model_profile"] = selected_model_profile.model_dump(
+                mode="json",
+                exclude={"api_key_configured", "is_default"},
+            )
+            frozen_profile["resolved_model_capability"] = self.store.model_capability_for_profile(
+                selected_model_profile.id,
+                selected_model_profile.model,
+            ).model_dump(mode="json")
         frozen_profile["script_root"] = str(agent_directory)
         frozen_profile["script_resources"] = script_resources
         frozen_profile["bundled_skill_resources"] = bundled_skill_resources
@@ -463,6 +478,7 @@ class RuntimeService:
                 "bundled": list(profile.bundled_tool_paths),
             },
         }
+
         return {
             "version": "agent_capability_refs.v2",
             "refs": [f"agent:{profile.name}"],
@@ -490,6 +506,38 @@ class RuntimeService:
             ],
             "optional_missing": optional_missing,
         }
+
+    def _resolve_agent_model_selection(
+        self,
+        selection: AgentModelSelection | None,
+        inherited_profile: ModelProfile | None,
+    ) -> ModelProfile | None:
+        if selection is None:
+            return None
+
+        selected_profile = inherited_profile
+        if selection.profile:
+            selected_profile = next(
+                (
+                    item
+                    for item in self.store.model_profiles()
+                    if item.name.casefold() == selection.profile.casefold()
+                ),
+                None,
+            )
+            if selected_profile is None:
+                raise ValueError(f"Agent model Profile '{selection.profile}' is not configured")
+        if selected_profile is None:
+            raise ValueError(
+                f"Agent model '{selection.id}' requires a current conversation Model Profile"
+            )
+        configured_models = set(self.store.models_for_profile(selected_profile.id))
+        configured_models.add(selected_profile.model)
+        if selection.id not in configured_models:
+            raise ValueError(
+                f"Model '{selection.id}' is not configured for Model Profile '{selected_profile.name}'"
+            )
+        return selected_profile.model_copy(update={"model": selection.id})
 
     def _profile_with_resolved_capabilities(self, snapshot: dict[str, Any]) -> dict[str, Any]:
         """Copy snapshot-level resolved refs onto a frozen profile for self-contained compile."""
@@ -780,8 +828,8 @@ class RuntimeService:
         ]
         agent_profile = agent_profiles[0] if agent_profiles else None
         profile = self._profile_for_conversation(conversation)
-        if agent_profile and selected_agent_mode == "direct" and agent_profile.model and profile:
-            profile = profile.model_copy(update={"model": agent_profile.model})
+        if agent_profile and selected_agent_mode == "direct" and agent_profile.model:
+            profile = self._resolve_agent_model_selection(agent_profile.model, profile)
         snapshot = self._snapshot(profile)
         capability_snapshot = self._capability_snapshot(
             profile,
@@ -798,6 +846,7 @@ class RuntimeService:
                         mode=selected_agent_mode,
                         skill_sources=skill_sources,
                         project=project,
+                        inherited_model_profile=profile,
                     )
                     for item in agent_profiles
                 ]

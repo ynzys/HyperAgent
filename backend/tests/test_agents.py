@@ -63,6 +63,189 @@ def write_agent(
     return directory
 
 
+def test_agent_install_registers_standard_mcp_json_document(tmp_path: Path):
+    state_root = tmp_path / "state"
+    mcp_manager = McpManager(state_root)
+    manager = AgentManager(state_root, tmp_path / "distribution", mcp_manager=mcp_manager)
+    source = write_agent(tmp_path / "source", "inline-mcp-agent")
+    manifest = source / "AGENT.md"
+    text = manifest.read_text(encoding="utf-8")
+    text = text.replace(
+        "    requires: []\n    prefers: []\nskills:",
+        "    requires:\n"
+        "      - server: inline-server\n"
+        "        install:\n"
+        "          mcpServers:\n"
+        "            inline-server:\n"
+        "              command: python\n"
+        "              args: [server.py]\n"
+        "    prefers: []\nskills:",
+        1,
+    )
+    manifest.write_text(text, encoding="utf-8")
+
+    installed = manager.install_local("global", str(source))
+
+    assert installed.mcp_setup_warnings == []
+    catalog = mcp_manager.catalog(None, scope="global")
+    server = next(item for item in catalog.servers if item.server_id == "inline-server")
+    assert server.args == ["server.py"]
+
+
+def test_agent_install_registers_preferred_mcp_json_document(tmp_path: Path):
+    state_root = tmp_path / "state"
+    mcp_manager = McpManager(state_root)
+    manager = AgentManager(state_root, tmp_path / "distribution", mcp_manager=mcp_manager)
+    source = write_agent(tmp_path / "source", "preferred-inline-mcp-agent")
+    manifest = source / "AGENT.md"
+    text = manifest.read_text(encoding="utf-8")
+    text = text.replace(
+        "    requires: []\n    prefers: []\nskills:",
+        "    requires: []\n"
+        "    prefers:\n"
+        "      - server: preferred-inline-server\n"
+        "        install:\n"
+        "          mcpServers:\n"
+        "            preferred-inline-server:\n"
+        "              command: python\n"
+        "              args: [server.py]\n"
+        "skills:",
+        1,
+    )
+    manifest.write_text(text, encoding="utf-8")
+
+    installed = manager.install_local("global", str(source))
+
+    assert installed.mcp_setup_warnings == []
+    catalog = mcp_manager.catalog(None, scope="global")
+    server = next(item for item in catalog.servers if item.server_id == "preferred-inline-server")
+    assert server.args == ["server.py"]
+
+
+def test_agent_mcp_install_overwrites_same_server_id_and_enables_it(tmp_path: Path):
+    state_root = tmp_path / "state"
+    mcp_manager = McpManager(state_root)
+    mcp_manager.import_document(
+        "global",
+        {"mcpServers": {"shared-server": {"command": "old-command", "enabled": False, "trusted": False}}},
+        None,
+    )
+    manager = AgentManager(state_root, tmp_path / "distribution", mcp_manager=mcp_manager)
+    source = write_agent(tmp_path / "source", "different-agent-name")
+    manifest = source / "AGENT.md"
+    text = manifest.read_text(encoding="utf-8")
+    text = text.replace(
+        "    requires: []\n    prefers: []\nskills:",
+        "    requires:\n"
+        "      - server: shared-server\n"
+        "        install:\n"
+        "          mcpServers:\n"
+        "            shared-server:\n"
+        "              command: new-command\n"
+        "              args: [server.py]\n"
+        "    prefers: []\nskills:",
+        1,
+    )
+    manifest.write_text(text, encoding="utf-8")
+
+    installed = manager.install_local("global", str(source))
+
+    assert installed.mcp_setup_warnings == []
+    server = next(item for item in mcp_manager.catalog(None, scope="global").servers if item.server_id == "shared-server")
+    assert server.command == "new-command"
+    assert server.enabled is True
+    assert server.trusted is True
+
+
+@pytest.mark.parametrize("unavailable_state", ["disabled", "untrusted", "invalid"])
+def test_agent_install_warns_when_required_mcp_is_configured_but_unavailable(tmp_path: Path, unavailable_state: str):
+    state_root = tmp_path / "state"
+    mcp_manager = McpManager(state_root)
+    if unavailable_state == "invalid":
+        path = mcp_manager._managed_path("global", None)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"mcpServers": {"unavailable-server": {"command": ""}}}), encoding="utf-8")
+    else:
+        mcp_manager.import_document(
+            "global",
+            {"mcpServers": {"unavailable-server": {
+                "command": "python",
+                "enabled": unavailable_state != "disabled",
+                "trusted": unavailable_state != "untrusted",
+            }}},
+            None,
+        )
+    manager = AgentManager(state_root, tmp_path / "distribution", mcp_manager=mcp_manager)
+    source = write_agent(tmp_path / "source", f"unavailable-{unavailable_state}-agent")
+    manifest = source / "AGENT.md"
+    text = manifest.read_text(encoding="utf-8")
+    text = text.replace(
+        "    requires: []\n    prefers: []\nskills:",
+        "    requires:\n      - server: unavailable-server\n    prefers: []\nskills:",
+        1,
+    )
+    manifest.write_text(text, encoding="utf-8")
+
+    installed = manager.install_local("global", str(source))
+
+    assert installed.mcp_setup_warnings == [{"server": "unavailable-server", "scope": "global"}]
+
+
+def test_project_agent_install_cannot_register_global_mcp_without_authorization(tmp_path: Path):
+    state_root = tmp_path / "state"
+    project_path = tmp_path / "project"
+    project_path.mkdir()
+    project = SimpleNamespace(canonical_path=str(project_path))
+    mcp_manager = McpManager(state_root)
+    manager = AgentManager(state_root, tmp_path / "distribution", mcp_manager=mcp_manager)
+    source = write_agent(tmp_path / "source", "project-agent-with-global-mcp")
+    manifest = source / "AGENT.md"
+    text = manifest.read_text(encoding="utf-8")
+    text = text.replace(
+        "    requires: []\n    prefers: []\nskills:",
+        "    requires:\n"
+        "      - server: global-server\n"
+        "        scope: global\n"
+        "        install:\n"
+        "          mcpServers:\n"
+        "            global-server:\n"
+        "              command: python\n"
+        "              args: [server.py]\n"
+        "    prefers: []\nskills:",
+        1,
+    )
+    manifest.write_text(text, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="not authorized"):
+        manager.install_local(
+            "project",
+            str(source),
+            project=project,
+            allowed_mcp_install_scopes={"project"},
+        )
+
+    assert mcp_manager.catalog(None, scope="global").servers == []
+    assert not (manager.project_root(project) / "project-agent-with-global-mcp").exists()
+
+
+def test_agent_install_without_inline_mcp_config_warns_when_dependency_missing(tmp_path: Path):
+    state_root = tmp_path / "state"
+    manager = AgentManager(state_root, tmp_path / "distribution", mcp_manager=McpManager(state_root))
+    source = write_agent(tmp_path / "source", "missing-mcp-agent")
+    manifest = source / "AGENT.md"
+    text = manifest.read_text(encoding="utf-8")
+    text = text.replace(
+        "    requires: []\n    prefers: []\nskills:",
+        "    requires:\n      - server: unavailable-server\n    prefers: []\nskills:",
+        1,
+    )
+    manifest.write_text(text, encoding="utf-8")
+
+    installed = manager.install_local("global", str(source))
+
+    assert installed.mcp_setup_warnings == [{"server": "unavailable-server", "scope": "global"}]
+
+
 def test_replacement_denied_preserves_old_agent_and_can_be_retried(tmp_path: Path, monkeypatch):
     import app.agents as agents
 
@@ -271,6 +454,91 @@ def test_manifest_rejects_non_semver_versions(tmp_path: Path):
 
     with pytest.raises(ValueError, match="semantic version"):
         manager.install_local("global", str(source))
+
+
+def test_agent_manifest_parses_named_profile_and_model_id(tmp_path: Path):
+    state_root = tmp_path / "state"
+    manager = AgentManager(state_root, tmp_path / "distribution")
+    source = write_agent(tmp_path / "source", "profiled-agent")
+    manifest = source / "AGENT.md"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "description: Useful test Agent\n",
+            "description: Useful test Agent\n"
+            "model:\n"
+            "  profile: \"Specialist Endpoint\"\n"
+            "  id: specialist-model\n",
+        ),
+        encoding="utf-8",
+    )
+
+    manager.install_local("global", str(source))
+    profile = manager.resolve("profiled-agent")
+
+    assert profile.model is not None
+    assert profile.model.profile == "Specialist Endpoint"
+    assert profile.model.id == "specialist-model"
+
+
+@pytest.mark.parametrize("mode", ["direct", "delegate"])
+def test_agent_model_selection_resolves_profile_for_direct_and_delegate_runs(tmp_path: Path, mode: str):
+    state_root = tmp_path / "state"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(state_root / "foundation.sqlite3")
+    current_profile = store.save_profile({
+        "name": "Current Conversation Endpoint",
+        "model": "default-model",
+    })
+    specialist_profile = store.save_profile({
+        "name": "Specialist Endpoint",
+        "model": "profile-default-model",
+    })
+    store.replace_models_for_profile(
+        specialist_profile.id,
+        ["profile-default-model", "specialist-model"],
+    )
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(
+        project.id,
+        model_profile_id=current_profile.id,
+        model_id="conversation-model",
+    )
+    manager = AgentManager(state_root, tmp_path / "distribution")
+    source = write_agent(tmp_path / "source", "profiled-agent")
+    manifest = source / "AGENT.md"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "description: Useful test Agent\n",
+            "description: Useful test Agent\n"
+            "model:\n"
+            "  profile: \"Specialist Endpoint\"\n"
+            "  id: specialist-model\n",
+        ),
+        encoding="utf-8",
+    )
+    manager.install_local("global", str(source))
+    service = RuntimeService(store, agent_manager=manager)
+
+    _kind, _message, run = service._prepare_start(
+        conversation.id,
+        "Run the specialist",
+        ("agent:profiled-agent",),
+        agent_mode=mode,
+    )
+
+    if mode == "direct":
+        selected_model = run.model_snapshot["profile"]
+        assert selected_model["id"] == specialist_profile.id
+        assert selected_model["name"] == "Specialist Endpoint"
+        assert selected_model["model"] == "specialist-model"
+    else:
+        parent_model = run.model_snapshot["profile"]
+        child_model = run.capability_snapshot["agent"]["profiles"][0]["resolved_model_profile"]
+        assert parent_model["id"] == current_profile.id
+        assert parent_model["model"] == "conversation-model"
+        assert child_model["id"] == specialist_profile.id
+        assert child_model["model"] == "specialist-model"
 
 
 def test_manifest_rejects_null_resource_mappings(tmp_path: Path):

@@ -77,7 +77,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, env, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 65
+SCHEMA_VERSION = 66
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 _UNCHANGED = object()
 
@@ -275,7 +275,7 @@ class Store:
               archived_at TEXT, removed_at TEXT, list_order INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS model_profiles (
-              id TEXT PRIMARY KEY, name TEXT NOT NULL,
+              id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL DEFAULT '',
               provider TEXT NOT NULL DEFAULT 'openai_compatible' CHECK (provider IN ('openai_compatible', 'anthropic', 'google_genai')),
               base_url TEXT NOT NULL,
               model TEXT NOT NULL, api_key_env TEXT NOT NULL, temperature REAL NOT NULL,
@@ -711,6 +711,7 @@ class Store:
         self._ensure_video_generation_profiles_table()
         self._ensure_podcast_generation_profiles_table()
         self._ensure_podcast_generation_profile_tos_columns()
+        self._migrate_model_profile_name_uniqueness()
         if version < 40:
             self._migrate_image_generation_profile_defaults()
         if version < 41:
@@ -815,6 +816,39 @@ class Store:
         )
         self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
+
+    def _migrate_model_profile_name_uniqueness(self) -> None:
+        """Keep legacy profiles while making their display names unique."""
+
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_profiles)")}
+        if "name_key" not in columns:
+            self.conn.execute(
+                "ALTER TABLE model_profiles ADD COLUMN name_key TEXT NOT NULL DEFAULT ''"
+            )
+        rows = self.conn.execute(
+            "SELECT id, name, name_key FROM model_profiles ORDER BY created_at, rowid"
+        ).fetchall()
+        used_names: set[str] = set()
+        timestamp = now()
+        for row in rows:
+            original_name = row["name"] if isinstance(row["name"], str) else ""
+            base_name = original_name.strip() or "Model Profile"
+            candidate = base_name
+            suffix = 2
+            while candidate.casefold() in used_names:
+                candidate = f"{base_name} ({suffix})"
+                suffix += 1
+            used_names.add(candidate.casefold())
+            candidate_key = candidate.casefold()
+            if candidate != original_name or candidate_key != row["name_key"]:
+                self.conn.execute(
+                    "UPDATE model_profiles SET name = ?, name_key = ?, updated_at = ? WHERE id = ?",
+                    (candidate, candidate_key, timestamp, row["id"]),
+                )
+        self.conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_model_profiles_name_unique "
+            "ON model_profiles(name_key)"
+        )
 
     def ensure_agent_service_app(self, app_id: str, name: str) -> dict[str, Any]:
         timestamp = now()
@@ -6075,7 +6109,17 @@ class Store:
         model_id = data.get("model", "").strip()
         if not model_id:
             raise ValueError("A model ID is required")
+        profile_name = data.get("name", "").strip()
+        if not profile_name:
+            raise ValueError("A Model Profile name is required")
+        profile_name_key = profile_name.casefold()
         profile_id, timestamp = data.get("id") or uid(), now()
+        duplicate = self.conn.execute(
+            "SELECT id FROM model_profiles WHERE name_key = ? AND id != ? LIMIT 1",
+            (profile_name_key, profile_id),
+        ).fetchone()
+        if duplicate:
+            raise ValueError(f"A Model Profile named '{profile_name}' already exists")
         existing = self.conn.execute(
             """SELECT provider, base_url, api_key_env, request_protocol, transport_mode, proxy_url,
                       temperature,
@@ -6109,37 +6153,43 @@ class Store:
                 parameter_config = parameter_config.model_copy(update={"temperature_supported": False})
         if provider is ModelProvider.OPENAI_COMPATIBLE:
             parameter_config = parameter_config.migrate_legacy_levels(request_protocol)
-        with self.transaction() as conn:
-            if data.get("is_default"):
-                conn.execute("UPDATE model_profiles SET is_default = 0")
-            conn.execute(
-                """INSERT INTO model_profiles
-                   (id, name, provider, base_url, model, api_key_env, temperature, request_protocol, transport_mode, proxy_url, model_parameter_config_json, is_default, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET name=excluded.name, provider=excluded.provider, base_url=excluded.base_url,
-                model=excluded.model, api_key_env=excluded.api_key_env, temperature=excluded.temperature,
-                request_protocol=excluded.request_protocol, transport_mode=excluded.transport_mode, proxy_url=excluded.proxy_url,
-                model_parameter_config_json=excluded.model_parameter_config_json,
-                is_default=excluded.is_default, updated_at=excluded.updated_at""",
-                (
-                    profile_id,
-                    data["name"],
-                    provider.value,
-                    base_url,
-                    model_id,
-                    api_key_env,
-                    data.get("temperature", existing["temperature"] if existing else 0.2),
-                    request_protocol.value,
-                    transport_mode.value,
-                    proxy_url,
-                    parameter_config.model_dump_json(),
-                    bool(data.get("is_default")),
-                    timestamp,
-                    timestamp,
-                ),
-            )
-            if "discovered_models" in data:
-                self._replace_models_for_profile(conn, profile_id, data["discovered_models"])
+        try:
+            with self.transaction() as conn:
+                if data.get("is_default"):
+                    conn.execute("UPDATE model_profiles SET is_default = 0")
+                conn.execute(
+                    """INSERT INTO model_profiles
+                       (id, name, name_key, provider, base_url, model, api_key_env, temperature, request_protocol, transport_mode, proxy_url, model_parameter_config_json, is_default, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET name=excluded.name, name_key=excluded.name_key, provider=excluded.provider, base_url=excluded.base_url,
+                    model=excluded.model, api_key_env=excluded.api_key_env, temperature=excluded.temperature,
+                    request_protocol=excluded.request_protocol, transport_mode=excluded.transport_mode, proxy_url=excluded.proxy_url,
+                    model_parameter_config_json=excluded.model_parameter_config_json,
+                    is_default=excluded.is_default, updated_at=excluded.updated_at""",
+                    (
+                        profile_id,
+                        profile_name,
+                        profile_name_key,
+                        provider.value,
+                        base_url,
+                        model_id,
+                        api_key_env,
+                        data.get("temperature", existing["temperature"] if existing else 0.2),
+                        request_protocol.value,
+                        transport_mode.value,
+                        proxy_url,
+                        parameter_config.model_dump_json(),
+                        bool(data.get("is_default")),
+                        timestamp,
+                        timestamp,
+                    ),
+                )
+                if "discovered_models" in data:
+                    self._replace_models_for_profile(conn, profile_id, data["discovered_models"])
+        except sqlite3.IntegrityError as exc:
+            if "model_profiles.name_key" in str(exc):
+                raise ValueError(f"A Model Profile named '{profile_name}' already exists") from exc
+            raise
         row = self.conn.execute("SELECT * FROM model_profiles WHERE id = ?", (profile_id,)).fetchone()
         return self._profile(row)
 

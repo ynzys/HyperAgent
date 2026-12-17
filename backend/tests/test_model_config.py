@@ -44,6 +44,47 @@ def test_fresh_database_installs_the_current_schema(tmp_path: Path, monkeypatch)
     assert capability.vision_source is ModelCapabilitySource.MANUAL
 
 
+def test_model_profile_names_must_be_unique_case_insensitively(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    first = store.save_profile({"name": "Company Endpoint", "model": "model-a"})
+
+    with pytest.raises(ValueError, match="already exists"):
+        store.save_profile({"name": "company endpoint", "model": "model-b"})
+
+    renamed = store.save_profile({
+        "id": first.id,
+        "name": "Renamed Endpoint",
+        "model": "model-a",
+    })
+    assert renamed.name == "Renamed Endpoint"
+
+
+def test_migration_renames_legacy_duplicate_model_profile_names(tmp_path: Path):
+    path = tmp_path / "foundation.sqlite3"
+    store = Store(path)
+    first = store.save_profile({"name": "Shared Endpoint", "model": "model-a"})
+    second = store.save_profile({"name": "Other Endpoint", "model": "model-b"})
+    store.conn.execute("DROP INDEX idx_model_profiles_name_unique")
+    store.conn.execute("UPDATE model_profiles SET name = ' shared endpoint ' WHERE id = ?", (second.id,))
+    store.conn.commit()
+    store.close()
+
+    migrated = Store(path)
+
+    assert migrated.profile_or_raise(first.id).name == "Shared Endpoint"
+    assert migrated.profile_or_raise(second.id).name == "shared endpoint (2)"
+    assert migrated.profile_or_raise(second.id).model == "model-b"
+    with pytest.raises(sqlite3.IntegrityError):
+        migrated.conn.execute(
+            "INSERT INTO model_profiles (id, name, name_key, provider, base_url, model, api_key_env, temperature, "
+            "request_protocol, transport_mode, proxy_url, model_parameter_config_json, is_default, created_at, updated_at) "
+            "SELECT 'duplicate-id', name, name_key, provider, base_url, 'model-c', api_key_env, temperature, "
+            "request_protocol, transport_mode, proxy_url, model_parameter_config_json, 0, created_at, updated_at "
+            "FROM model_profiles WHERE id = ?",
+            (first.id,),
+        )
+
+
 def test_supplier_model_parameter_config_and_model_defaults_round_trip(tmp_path: Path):
     path = tmp_path / "foundation.sqlite3"
     store = Store(path)

@@ -5,7 +5,7 @@ import base64
 import contextvars
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import CancelledError as FutureCancelledError, TimeoutError as FutureTimeoutError
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from cProfile import Profile
 from dataclasses import dataclass, field, replace
 import json
@@ -4188,7 +4188,7 @@ class DeepAgentsAdapter:
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
         self._thread_locks: weakref.WeakValueDictionary[str, threading.Lock] = weakref.WeakValueDictionary()
         self._thread_locks_guard = threading.Lock()
-        self._active_clients: dict[str, Any] = {}
+        self._active_clients: dict[str, list[Any]] = {}
         self._active_clients_guard = threading.Lock()
         self._active_tool_bundles: dict[str, ToolBundle] = {}
         self._active_tool_bundles_guard = threading.Lock()
@@ -4547,7 +4547,7 @@ class DeepAgentsAdapter:
         """Interrupt in-flight model and external-tool transports for a cancelled Run."""
 
         with self._active_clients_guard:
-            client = self._active_clients.get(run_id)
+            clients = tuple(self._active_clients.get(run_id, ()))
         with self._active_tool_bundles_guard:
             tool_bundle = self._active_tool_bundles.pop(run_id, None)
         if tool_bundle is not None:
@@ -4557,22 +4557,29 @@ class DeepAgentsAdapter:
                 # Run cancellation remains authoritative even if an external
                 # tool provider is already tearing down.
                 pass
-        close = getattr(client, "close", None)
-        if callable(close):
-            try:
-                close()
-            except Exception:
-                # The Run cancellation state is still authoritative. A client can
-                # already be closing naturally while this best-effort interrupt runs.
-                pass
+        for client in clients:
+            close = getattr(client, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    # The Run cancellation state is still authoritative. A client can
+                    # already be closing naturally while this best-effort interrupt runs.
+                    pass
 
     def _register_active_client(self, run_id: str, client: Any) -> None:
         with self._active_clients_guard:
-            self._active_clients[run_id] = client
+            clients = self._active_clients.setdefault(run_id, [])
+            if client not in clients:
+                clients.append(client)
 
     def _release_active_client(self, run_id: str, client: Any) -> None:
         with self._active_clients_guard:
-            if self._active_clients.get(run_id) is client:
+            clients = self._active_clients.get(run_id)
+            if clients is None:
+                return
+            self._active_clients[run_id] = [item for item in clients if item is not client]
+            if not self._active_clients[run_id]:
                 self._active_clients.pop(run_id, None)
 
     def _register_active_tool_bundle(self, run_id: str, tool_bundle: ToolBundle) -> None:
@@ -5177,7 +5184,7 @@ class DeepAgentsAdapter:
                                 "request": [request_started],
                                 "response": [response_headers_received, reasoning_tap.response_hook],
                             },
-                        ) as http_client:
+                        ) as http_client, ExitStack() as delegated_model_transports:
                             log_timing("model_transport_ready")
                             if http_client is not None:
                                 self._register_active_client(request.run_id, http_client)
@@ -5482,8 +5489,62 @@ class DeepAgentsAdapter:
                                     subagents = []
                                     for profile in delegate_profiles:
                                         agent_model = model
+                                        resolved_model_profile = profile.get("resolved_model_profile")
+                                        if isinstance(resolved_model_profile, dict):
+                                            child_profile = ModelProfile.model_validate(resolved_model_profile)
+                                            raw_capability = profile.get("resolved_model_capability")
+                                            child_capability = (
+                                                ModelCapability.model_validate(raw_capability)
+                                                if isinstance(raw_capability, dict)
+                                                else None
+                                            )
+                                            agent_request = replace(
+                                                request,
+                                                profile=child_profile,
+                                                capability=child_capability,
+                                            )
+                                            child_api_key = (
+                                                os.environ.get(child_profile.api_key_env, "")
+                                                if child_profile.api_key_env
+                                                else ""
+                                            )
+                                            if not child_api_key:
+                                                raise RuntimeError(
+                                                    f"Set {child_profile.api_key_env or 'an API key environment variable'} "
+                                                    f"to run Agent '{profile.get('name', 'unknown')}' with "
+                                                    f"Model Profile '{child_profile.name}'."
+                                                )
+                                            child_http_client = delegated_model_transports.enter_context(
+                                                _model_transport(
+                                                    agent_request,
+                                                    event_hooks={
+                                                        "request": [request_started],
+                                                        "response": [response_headers_received, reasoning_tap.response_hook],
+                                                    },
+                                                )
+                                            )
+                                            if child_http_client is not None:
+                                                self._register_active_client(request.run_id, child_http_client)
+                                                delegated_model_transports.callback(
+                                                    self._release_active_client,
+                                                    request.run_id,
+                                                    child_http_client,
+                                                )
+                                            agent_model = _build_chat_model(
+                                                agent_request,
+                                                child_api_key,
+                                                child_http_client,
+                                            )
+                                            agent_model.profile = {
+                                                **(getattr(agent_model, "profile", None) or {}),
+                                                **capability_model_profile(child_capability),
+                                            }
                                         requested_model = profile.get("model")
-                                        if isinstance(requested_model, str) and requested_model:
+                                        if (
+                                            not isinstance(resolved_model_profile, dict)
+                                            and isinstance(requested_model, str)
+                                            and requested_model
+                                        ):
                                             agent_profile = request.profile.model_copy(update={"model": requested_model})
                                             agent_request = replace(request, profile=agent_profile)
                                             agent_model = _build_chat_model(agent_request, api_key, http_client)

@@ -77,8 +77,9 @@ max_turns: 60
 6. **工具是白名单**。`capabilities.native.allow` 为空时，这个 Agent 没有文件/命令类 native 工具。需要写文件就必须显式允许 `write_file`。
 7. **声明不会扩大权限**。父 Run 是纯聊天或拒绝写入时，Agent 不能因为清单里写了 `write_file` 就获得写入权。
 8. **未知字段会被拒绝**。schema v2 支持 `tools.external` 和 `tools.bundled`，按 `references/manifest.md` 声明。不要写 `source`、`permissions`、`cli` 或 `scripts.external`。
-9. 内置能力 ID 必须来自 `list_builtin_capabilities`。外部 Skill 使用 `global/<name>` 或 `project/<name>` 完整 ID；MCP 依赖必须引用已配置、启用且可信的服务。外部 Tool 包使用 `tools.external` 的 `global/<id>` 或 `project/<id>` 完整 ID；Agent 自带工具放 `tools.bundled`，无需独立安装。包内方法放 `skills.bundled`，包内脚本放 `scripts.bundled`，声明的目录必须真实存在且含有资源文件。
+9. 内置能力 ID 必须来自 `list_builtin_capabilities`。外部 Skill 使用 `global/<name>` 或 `project/<name>` 完整 ID。MCP `requires` 和 `prefers` 都可在依赖项中提供 `install` JSON 配置，Agent 安装时会在指定作用域注册配置，并以该 MCP server ID 覆盖该作用域中已有的同 ID 配置；Agent 安装会强制启用服务，`trusted` 默认设为 `true`，JSON 显式 `trusted: false` 时保留。没有 `install` 时按依赖作用域检查是否已有可用服务，缺少的必需依赖会显示提醒。不得在 Agent 包中写入凭证。外部 Tool 包使用 `tools.external` 的 `global/<id>` 或 `project/<id>` 完整 ID；Agent 自带工具放 `tools.bundled`，无需独立安装。包内方法放 `skills.bundled`，包内脚本放 `scripts.bundled`，声明的目录必须真实存在且含有资源文件。
 10. 文件工具的 `/` 是当前项目根目录，不是操作系统盘符。要写到项目里，使用 `/filename.html` 或 `/subdir/index.html`。
+11. 需要固定模型时，使用 `model: {profile: "本机唯一 Profile 名称", id: "模型 ID"}`。Profile 名称在系统内唯一且匹配不区分大小写。`id` 必须是该 Profile 的默认模型或已登记模型。`profile` 留空字符串表示沿用当前运行端点，只选择 `id` 中的模型。省略 `model` 时，直接模式继承当前对话模型，委派模式继承父运行模型。旧版字符串格式仅为已有 Agent 提供兼容读取，新 Agent 应使用对象格式。不得把 API Key 或端点凭证写进 Agent 包。
 
 需要写文件时，至少允许：
 
@@ -128,7 +129,7 @@ native:
 - 目录名与 `name` 一致
 - `AGENT.md` 能被 HyperAgent 解析，而不是只有 Markdown 预览看起来正常
 - YAML 无重复键，`capabilities`、`skills`、`scripts` 是完整映射，依赖 ID 与作用域有效
-- `scripts.bundled` 路径确实存在，所有 required 依赖可用；缺失依赖必须在报告中列明
+- `scripts.bundled` 路径确实存在。没有 `install` 配置的 required MCP 依赖必须可用；缺失依赖必须在报告中列明
 - 正文能单独看懂交付物，不依赖未声明的工具
 - 若目标是生成文件，清单里已允许 `write_file`，且项目权限不是纯聊天
 

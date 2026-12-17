@@ -57,7 +57,8 @@ export type AgentDescriptor = {
   content_hash: string;
   capability_hash: string;
   resource_count: number;
-  mcp_requirements?: { server: string; scope?: McpScope | null; tools?: string[] | null }[];
+  mcp_requirements?: { server: string; scope?: McpScope | null; tools?: string[] | null; install?: Record<string, unknown> | null }[];
+  mcp_setup_warnings?: { server: string; scope: McpScope }[];
   overrides?: AgentScope | null;
   overridden_by?: AgentScope | null;
   effective: boolean;

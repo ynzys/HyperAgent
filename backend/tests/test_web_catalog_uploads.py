@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.agents import AgentManager
+from app.mcp import McpManager
 from app.models import (
     ExecutionBackend, PermissionDecision, ProjectPermissionPreset, normalize_permission_policy,
     permission_policy_for_preset, preset_for_permission_policy,
@@ -153,6 +154,65 @@ def test_admin_can_install_uploaded_skill_and_agent_archives(tmp_path):
     finally:
         client.close()
         identity.close()
+
+
+def test_project_agent_upload_cannot_register_global_mcp_for_non_admin(tmp_path):
+    identity = WebIdentityStore(tmp_path / "identity.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    project_path = tmp_path / "project"
+    project_path.mkdir()
+    project = runtime.open_project(str(project_path))
+    mcp_manager = McpManager(tmp_path / "data")
+    agent_manager = AgentManager(tmp_path / "data", tmp_path / "distribution", mcp_manager=mcp_manager)
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        identity,
+        public_origin=ORIGIN,
+        secure_cookies=False,
+        runtime_store=runtime,
+        agent_manager=agent_manager,
+        mcp_manager=mcp_manager,
+    ))
+    client = TestClient(app)
+    try:
+        _login(client, identity, "project-user", "user")
+        account = identity.account_for_session(client.cookies.get("hyperagent_dev_session"))
+        identity.set_project_owner(project.id, account.id)
+        identity.set_service_grant(
+            account.id,
+            api_enabled=False,
+            service_enabled=True,
+            allowed_agents=[],
+            allowed_models=[],
+            monthly_quota=0,
+            concurrency_limit=1,
+            all_agents=True,
+            actor_account_id=account.id,
+        )
+        manifest = (
+            "---\nschema_version: 2\nname: project-agent\nversion: 1.0.0\ndescription: Project agent\n"
+            "capabilities:\n  inherit: parent\n  native:\n    allow: []\n  builtin:\n    allow: []\n"
+            "  mcp:\n    requires:\n      - server: shared-server\n        scope: global\n        install:\n"
+            "          mcpServers:\n            shared-server:\n              command: python\n"
+            "              args: [server.py]\n    prefers: []\nskills:\n  external:\n"
+            "    requires: []\n    prefers: []\n  bundled: []\nscripts:\n  bundled: []\n---\n\nProject agent.\n"
+        ).encode()
+        response = client.post(
+            "/api/web/v1/admin/catalog/agents/install-upload",
+            headers={"origin": ORIGIN, "x-hyperagent-csrf": client.cookies.get("hyperagent_dev_csrf")},
+            data={"scope": "project", "project_id": project.id},
+            files={"file": ("agent.zip", _zip_file({"bundle/AGENT.md": manifest}), "application/zip")},
+        )
+
+        assert response.status_code == 422
+        assert "not authorized" in response.text
+        assert mcp_manager.catalog(None, scope="global").servers == []
+        assert not (agent_manager.project_root(project) / "project-agent").exists()
+    finally:
+        client.close()
+        identity.close()
+        runtime.close()
 
 
 def test_ordinary_user_cannot_install_uploaded_catalog_archives(tmp_path):

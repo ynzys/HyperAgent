@@ -3377,7 +3377,16 @@ def create_web_auth_router(
         if body.scope == "project" and project is None:
             raise HTTPException(422, "Project scope requires a project_id")
         try:
-            descriptor = await asyncio.to_thread(agent_manager.install_git, body.scope, body.url, ref=body.ref, subdirectory=body.subdirectory, project=project, replace=body.replace)
+            descriptor = await asyncio.to_thread(
+                agent_manager.install_git,
+                body.scope,
+                body.url,
+                ref=body.ref,
+                subdirectory=body.subdirectory,
+                project=project,
+                replace=body.replace,
+                allowed_mcp_install_scopes=None if account.role == "admin" else {"project"},
+            )
             return descriptor.model_dump(mode="json")
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -3402,7 +3411,14 @@ def create_web_auth_router(
         data = await file.read(MAX_CATALOG_ARCHIVE_BYTES + 1)
         try:
             result = await asyncio.to_thread(
-                install_catalog_archive, agent_manager, scope, data, "AGENT.md", project, replace,
+                install_catalog_archive,
+                agent_manager,
+                scope,
+                data,
+                "AGENT.md",
+                project,
+                replace,
+                allowed_mcp_install_scopes=None if account.role == "admin" else {"project"},
             )
             return result.model_dump(mode="json")
         except ValueError as exc:
@@ -3418,7 +3434,14 @@ def create_web_auth_router(
         if agent_manager is None:
             raise HTTPException(503, "Agent catalog is unavailable")
         try:
-            return (await asyncio.to_thread(agent_manager.refresh_git, scope, name, project)).model_dump(mode="json")
+            descriptor = await asyncio.to_thread(
+                agent_manager.refresh_git,
+                scope,
+                name,
+                project,
+                allowed_mcp_install_scopes=None if account.role == "admin" else {"project"},
+            )
+            return descriptor.model_dump(mode="json")
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 

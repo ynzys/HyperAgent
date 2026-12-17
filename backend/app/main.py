@@ -326,6 +326,7 @@ agent_manager = AgentManager(STATE_ROOT)
 tool_manager = ToolManager(STATE_ROOT)
 app_integration_manager = AppIntegrationManager(STATE_ROOT)
 mcp_manager = McpManager(STATE_ROOT)
+agent_manager.mcp_manager = mcp_manager
 mcp_adapter = McpAdapter(mcp_manager)
 service = RuntimeService(store, skill_manager, mcp_manager, agent_manager=agent_manager, billing_store=WEB_IDENTITY_STORE, tool_manager=tool_manager)
 im_status_hub = ImStatusHub()

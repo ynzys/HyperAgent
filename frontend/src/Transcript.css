@@ -20,6 +20,89 @@
   margin-inline: auto;
 }
 
+.run-navigation-rail {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 2;
+  width: 34px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.run-navigation-rail::-webkit-scrollbar { display: none; }
+
+.run-navigation-list {
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: 12px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.run-navigation-marker {
+  flex: 0 0 12px;
+  width: 32px;
+  height: 12px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  appearance: none;
+  background: transparent;
+  color: var(--text-subtle);
+  cursor: pointer;
+}
+
+.run-navigation-marker > span {
+  width: 9px;
+  height: 1px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  opacity: .68;
+  transition: width 120ms ease, height 120ms ease, background-color 120ms ease, opacity 120ms ease;
+}
+
+.run-navigation-marker:not([data-active]):hover > span { width: 18px; opacity: 1; }
+.run-navigation-marker[data-active] > span { width: 13.5px; height: 2px; opacity: 1; }
+.run-navigation-marker:hover { color: var(--text-secondary); }
+.run-navigation-marker[data-active] { color: var(--accent); }
+.run-navigation-marker:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.run-navigation-preview {
+  position: fixed;
+  z-index: 20;
+  box-sizing: border-box;
+  width: 360px;
+  max-width: calc(100vw - 56px);
+  overflow: hidden;
+  padding: 12px 14px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: 0 10px 24px var(--shadow);
+  color: var(--text);
+  font-size: var(--font-size-control);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+
+.run-navigation-preview-text {
+  display: block;
+  max-height: 6em;
+  overflow: hidden;
+}
+
+@media (max-width: 860px) {
+  .run-navigation-rail { display: none; }
+}
+
 /* A single floating affordance for "take me back to the newest answer". */
 .transcript-scroll-bottom {
   position: absolute;

@@ -1,4 +1,5 @@
-import { Fragment, type ComponentProps, type FormEvent, type MouseEvent, type MutableRefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ComponentProps, type FocusEvent, type FormEvent, type MouseEvent, type MutableRefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ArrowDown, MessageCircle, Paperclip, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus } from "lucide-react";
 import { ConversationAttachments, locateAttachmentMessage } from "./ConversationAttachments";
 import type { Approval, ApprovalDecision, Detail, ImBinding, Message, MessageAttachment, Project, Run } from "./api";
@@ -9,7 +10,7 @@ import hyperagentAppIcon from "./assets/hyperagent-app-icon.svg";
 import { IS_WEB_MODE } from "./product";
 import { ImBindingsPanel } from "./ImBindingsPanel";
 import { type MessageKey, useI18n } from "./i18n";
-import { MessageView, visibleUserMessageContent } from "./MessageView";
+import { MessageView, visibleUserMessageContent, type RunUsageSummary } from "./MessageView";
 import { RunTimeline } from "./RunTimeline";
 import { api } from "./api";
 import "./QueuedInputControls.css";
@@ -159,12 +160,17 @@ type ConversationWorkbenchProps = {
   onDismissAttachmentChoices?: () => void;
 };
 
+type RunNavigationItem = { messageId: string; sequence: number; prompt: string };
+
 export function ConversationWorkbench({ project, detail, draftMode = false, imBindings, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onOpenProject, onImBindingsChanged, onQueueChanged, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized, onAttachmentsOpenChange, attachmentChoices, onChooseAttachment, onDismissAttachmentChoices }: ConversationWorkbenchProps) {
   const { t } = useI18n();
   const draftPrompt = project ? t("chat.projectDraftPrompt", { project: project.display_name }) : "";
   const draftProjectStart = project ? draftPrompt.indexOf(project.display_name) : -1;
   const transcriptRef = useRef<HTMLDivElement>(null);
   const transcriptContentRef = useRef<HTMLDivElement>(null);
+  const runNavigationRailRef = useRef<HTMLElement>(null);
+  const activeRunNavigationMarkerRef = useRef<HTMLButtonElement>(null);
+  const runNavigationPreviewCloseTimerRef = useRef<number | null>(null);
   const clickedAnchorRef = useRef<TranscriptAnchor | null>(null);
   const readerAnchorRef = useRef<TranscriptAnchor | null>(null);
   const smoothScrollRef = useRef(false);
@@ -184,6 +190,9 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [interjectionMessageIds, setInterjectionMessageIds] = useState<Set<string>>(() => new Set());
   const [visibleTimelineReplyRunIds, setVisibleTimelineReplyRunIds] = useState<Set<string>>(() => new Set());
+  const [runUsageById, setRunUsageById] = useState<Map<string, RunUsageSummary>>(() => new Map());
+  const [activeRunNavigationMessageId, setActiveRunNavigationMessageId] = useState<string | null>(null);
+  const [hoveredRunNavigation, setHoveredRunNavigation] = useState<{ item: RunNavigationItem; left: number; top: number } | null>(null);
   const recordInterjectionEvents = useCallback((messageIds: string[]) => {
     setInterjectionMessageIds((current) => {
       if (messageIds.every((id) => current.has(id))) return current;
@@ -199,10 +208,30 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
       return next;
     });
   }, []);
+  const recordRunUsage = useCallback((runId: string, usage: RunUsageSummary | null) => {
+    setRunUsageById((current) => {
+      const previous = current.get(runId);
+      if (usage && previous
+        && previous.input_tokens === usage.input_tokens
+        && previous.output_tokens === usage.output_tokens
+        && previous.total_tokens === usage.total_tokens) return current;
+      if (!usage && !previous) return current;
+      const next = new Map(current);
+      if (usage) next.set(runId, usage);
+      else next.delete(runId);
+      return next;
+    });
+  }, []);
   useLayoutEffect(() => {
     setInterjectionMessageIds(new Set());
     setVisibleTimelineReplyRunIds(new Set());
+    setRunUsageById(new Map());
+    setActiveRunNavigationMessageId(null);
+    setHoveredRunNavigation(null);
   }, [detail?.conversation.id]);
+  useEffect(() => () => {
+    if (runNavigationPreviewCloseTimerRef.current !== null) window.clearTimeout(runNavigationPreviewCloseTimerRef.current);
+  }, []);
   const approvableRunIds = useMemo(() => new Set(
     detail?.runs.filter((run) => run.status === "waiting_approval").map((run) => run.id) || [],
   ), [detail?.runs]);
@@ -285,6 +314,31 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
     }).map((message) => message.id));
   }, [detail?.messages, detail?.runs]);
   const queuedMessageCount = queuedMessageIds.size;
+  const runNavigationSourceKey = JSON.stringify((detail?.messages || [])
+    .filter((message) => message.role === "user")
+    .map((message) => [message.id, message.run_id, message.queue_state, message.content.slice(0, 120)]));
+  const runNavigationItems = useMemo<RunNavigationItem[]>(() => {
+    if (!detail) return [];
+    const runByAnchor = new Map<string, Run>();
+    const runById = new Map(detail.runs.map((run) => [run.id, run]));
+    for (const run of [...detail.runs].sort((left, right) => left.sequence - right.sequence)) {
+      const messageId = runAnchorMessageId(run, detail.messages);
+      if (messageId) runByAnchor.set(messageId, run);
+    }
+    return detail.messages.flatMap((message) => {
+      if (message.role !== "user") return [];
+      const isAppliedInterjection = message.queue_state === "applied" || interjectionMessageIds.has(message.id);
+      const run = (isAppliedInterjection && message.run_id ? runById.get(message.run_id) : undefined)
+        || runByAnchor.get(message.id);
+      if (!run) return [];
+      const prompt = visibleUserMessageContent(message.content).trim();
+      return [{
+        messageId: message.id,
+        sequence: run.sequence,
+        prompt: prompt.slice(0, 120) || t("chat.runNavigationFallback", { sequence: run.sequence }),
+      }];
+    });
+  }, [runNavigationSourceKey, detail?.runs, interjectionMessageIds, t]);
   const archived = detail?.conversation.lifecycle_state === "archived";
   const showRunActivityIndicator = isRunning && visiblePendingApprovals.length === 0 && (!timelineRun || !shouldShowRunTimeline(timelineRun));
   const latestUserMessage = [...(detail?.messages || [])].reverse().find((message) => message.role === "user");
@@ -363,7 +417,8 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
     const content = transcriptContentRef.current;
-    if (!transcript || !content || typeof ResizeObserver === "undefined") return;
+    if (!transcript || !content) return;
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (hidden) return;
       // A just-clicked control outranks following: the reader asked to open that row.
@@ -390,6 +445,16 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
     observer.observe(content);
     return () => observer.disconnect();
   }, [hidden, detail?.conversation.id]);
+
+  useLayoutEffect(() => {
+    const rail = runNavigationRailRef.current;
+    const marker = activeRunNavigationMarkerRef.current;
+    if (!rail || !marker) return;
+    const markerTop = marker.offsetTop;
+    const markerBottom = markerTop + marker.offsetHeight;
+    if (markerTop < rail.scrollTop) rail.scrollTop = markerTop;
+    else if (markerBottom > rail.scrollTop + rail.clientHeight) rail.scrollTop = markerBottom - rail.clientHeight;
+  }, [activeRunNavigationMessageId]);
 
   /** The reader's place is decided in two places at once: a ref shared with the run
    *  lifecycle, and render state that decides whether the "to the bottom" button shows. */
@@ -426,6 +491,53 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
     clickedAnchorRef.current = null;
     const content = transcriptContentRef.current;
     readerAnchorRef.current = !following && content ? captureVisibleAnchor(content, transcript) : null;
+    const focusLine = transcript.getBoundingClientRect().top + Math.min(120, transcript.clientHeight * 0.25);
+    const navigationMessageIds = new Set(runNavigationItems.map((item) => item.messageId));
+    let closestDistance = Number.POSITIVE_INFINITY;
+    let activeMessageId: string | null = null;
+    for (const element of content?.querySelectorAll<HTMLElement>("[data-message-id]") || []) {
+      const messageId = element.dataset.messageId;
+      if (!messageId || !navigationMessageIds.has(messageId)) continue;
+      const distance = Math.abs(element.getBoundingClientRect().top - focusLine);
+      if (distance < closestDistance) {
+        closestDistance = distance;
+        activeMessageId = messageId;
+      }
+    }
+    setActiveRunNavigationMessageId((current) => current === activeMessageId ? current : activeMessageId);
+  }
+
+  function locateRunNavigationMessage(messageId: string) {
+    const transcript = transcriptRef.current;
+    const message = Array.from(transcript?.querySelectorAll<HTMLElement>("[data-message-id]") || [])
+      .find((element) => element.dataset.messageId === messageId);
+    if (!transcript || !message) return;
+    smoothScrollRef.current = false;
+    clickedAnchorRef.current = null;
+    const messageTop = transcript.scrollTop
+      + message.getBoundingClientRect().top
+      - transcript.getBoundingClientRect().top;
+    transcript.scrollTop = Math.max(0, messageTop - transcript.clientHeight * 0.2);
+    setActiveRunNavigationMessageId(messageId);
+    message.focus({ preventScroll: true });
+  }
+
+  function showRunNavigationPreview(event: FocusEvent<HTMLButtonElement> | MouseEvent<HTMLButtonElement>, item: RunNavigationItem) {
+    if (runNavigationPreviewCloseTimerRef.current !== null) window.clearTimeout(runNavigationPreviewCloseTimerRef.current);
+    runNavigationPreviewCloseTimerRef.current = null;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const width = Math.min(360, window.innerWidth - 56);
+    const left = Math.max(8, Math.min(bounds.right + 10, window.innerWidth - width - 8));
+    const top = Math.max(8, Math.min(bounds.top + bounds.height / 2 - 72, window.innerHeight - 152));
+    setHoveredRunNavigation({ item, left, top });
+  }
+
+  function scheduleHideRunNavigationPreview() {
+    if (runNavigationPreviewCloseTimerRef.current !== null) window.clearTimeout(runNavigationPreviewCloseTimerRef.current);
+    runNavigationPreviewCloseTimerRef.current = window.setTimeout(() => {
+      runNavigationPreviewCloseTimerRef.current = null;
+      setHoveredRunNavigation(null);
+    }, 180);
   }
 
   function scrollTranscriptToBottom() {
@@ -464,6 +576,33 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
           onBindingsChanged={onImBindingsChanged}
         />}
       <div className="transcript-shell">
+        {runNavigationItems.length > 0 && <nav
+          ref={runNavigationRailRef}
+          className="run-navigation-rail"
+          aria-label={t("chat.runNavigation")}
+          onScroll={() => {
+            if (runNavigationPreviewCloseTimerRef.current !== null) window.clearTimeout(runNavigationPreviewCloseTimerRef.current);
+            runNavigationPreviewCloseTimerRef.current = null;
+            setHoveredRunNavigation(null);
+          }}
+        >
+          <div className="run-navigation-list">
+            {runNavigationItems.map((item) => <button
+              key={item.messageId}
+              ref={activeRunNavigationMessageId === item.messageId ? activeRunNavigationMarkerRef : undefined}
+              type="button"
+              className="run-navigation-marker"
+              aria-label={t("chat.jumpToRun", { sequence: item.sequence, prompt: item.prompt })}
+              aria-current={activeRunNavigationMessageId === item.messageId ? "location" : undefined}
+              data-active={activeRunNavigationMessageId === item.messageId || undefined}
+              onFocus={(event) => showRunNavigationPreview(event, item)}
+              onBlur={scheduleHideRunNavigationPreview}
+              onMouseEnter={(event) => showRunNavigationPreview(event, item)}
+              onMouseLeave={scheduleHideRunNavigationPreview}
+              onClick={() => { setActiveRunNavigationMessageId(item.messageId); locateRunNavigationMessage(item.messageId); }}
+            ><span aria-hidden="true" /></button>)}
+          </div>
+        </nav>}
         <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)} onClickCapture={rememberClickedAnchor}>
           <div className="transcript-content" ref={transcriptContentRef}>
           {detail.messages.length
@@ -478,15 +617,18 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
                   targetRun={detail.runs.find((run) => run.id === currentRunId && Boolean(run.capability_summary?.model_id) && (run.status === "resolving" || run.status === "running"))}
                   onChanged={() => onQueueChanged(detail.conversation.id)}
                 />}
-                {turns.map(({ run, answers }) => <Fragment key={run.id}>
-                  <RunTimeline run={run} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} density={chatDensity} onOpenPath={openProcessPath} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />
-                  {answers.filter((answer) => !(visibleTimelineReplyRunIds.has(run.id) && !answer.attachments?.length)).map((answer) => <MessageView key={answer.id} message={answer} projectId={project?.id} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} hideAssistantBody={visibleTimelineReplyRunIds.has(run.id)} />)}
-                </Fragment>)}
+                {turns.map(({ run, answers }) => {
+                  const visibleAnswers = answers.filter((answer) => !(visibleTimelineReplyRunIds.has(run.id) && !answer.attachments?.length));
+                  return <Fragment key={run.id}>
+                  <RunTimeline run={run} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} onRunUsage={recordRunUsage} density={chatDensity} onOpenPath={openProcessPath} onOpenReference={onOpenReference} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />
+                  {visibleAnswers.map((answer, index) => <MessageView key={answer.id} message={answer} projectId={project?.id} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} hideAssistantBody={visibleTimelineReplyRunIds.has(run.id)} runUsage={index === visibleAnswers.length - 1 ? runUsageById.get(run.id) || run.latest_usage : undefined} />)}
+                  </Fragment>;
+                })}
               </Fragment>;
             })
             : <div className="start-copy">{t("chat.ready")}</div>}
-          {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} density={chatDensity} onOpenPath={openProcessPath} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />)}
-          {timelineRun && ![...runTimelineGroups.byMessage.values()].some((runs) => runs.some((run) => run.id === timelineRun.id)) && !runTimelineGroups.orphaned.some((run) => run.id === timelineRun.id) && <RunTimeline run={timelineRun} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} density={chatDensity} onOpenPath={openProcessPath} activity={isRunning ? "thinking" : undefined} />}
+          {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} onRunUsage={recordRunUsage} density={chatDensity} onOpenPath={openProcessPath} onOpenReference={onOpenReference} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />)}
+          {timelineRun && ![...runTimelineGroups.byMessage.values()].some((runs) => runs.some((run) => run.id === timelineRun.id)) && !runTimelineGroups.orphaned.some((run) => run.id === timelineRun.id) && <RunTimeline run={timelineRun} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} onRunUsage={recordRunUsage} density={chatDensity} onOpenPath={openProcessPath} onOpenReference={onOpenReference} activity={isRunning ? "thinking" : undefined} />}
           {showRunActivityIndicator && <RunActivityIndicator status={currentRun?.status || detail.conversation.active_run_status} />}
           {visiblePendingApprovals.map((approval: Approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={onDecideApproval} />)}
           </div>
@@ -497,6 +639,21 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
             : <ArrowDown size={16} aria-hidden="true" />}
         </button>}
       </div>
+      {hoveredRunNavigation && createPortal(
+        <div
+          className="run-navigation-preview"
+          role="tooltip"
+          style={{ left: hoveredRunNavigation.left, top: hoveredRunNavigation.top }}
+          onMouseEnter={() => {
+            if (runNavigationPreviewCloseTimerRef.current !== null) window.clearTimeout(runNavigationPreviewCloseTimerRef.current);
+            runNavigationPreviewCloseTimerRef.current = null;
+          }}
+          onMouseLeave={scheduleHideRunNavigationPreview}
+        >
+          <span className="run-navigation-preview-text">{hoveredRunNavigation.item.prompt}</span>
+        </div>,
+        document.querySelector("main.shell[data-theme]") || document.body,
+      )}
       {attachmentsOpen && <ConversationAttachments key={detail.conversation.id} detail={detail} attachmentIds={attachmentChoices} onChoose={attachmentChoices ? onChooseAttachment : undefined} onClose={() => {
         onDismissAttachmentChoices?.();
         setAttachmentsConversationId(null);

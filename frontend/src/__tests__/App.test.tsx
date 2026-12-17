@@ -8,6 +8,7 @@ import { createInitialState } from "../app-state";
 import { RUN_REMINDERS_STORAGE_KEY, type UnreadRunReminder } from "../run-reminders";
 
 const nativeRuntime = vi.hoisted(() => ({ enabled: false }));
+const initialGetBoundingClientRect = Object.getOwnPropertyDescriptor(Element.prototype, "getBoundingClientRect");
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
   ...await importOriginal<typeof import("@tauri-apps/api/core")>(),
   isTauri: () => nativeRuntime.enabled,
@@ -154,6 +155,7 @@ describe("App transcript scrolling", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     window.localStorage.clear();
+    if (initialGetBoundingClientRect) Object.defineProperty(Element.prototype, "getBoundingClientRect", initialGetBoundingClientRect);
     if (scrollHeight) Object.defineProperty(HTMLDivElement.prototype, "scrollHeight", scrollHeight);
     if (clientHeight) Object.defineProperty(HTMLDivElement.prototype, "clientHeight", clientHeight);
     if (scrollTop) Object.defineProperty(HTMLDivElement.prototype, "scrollTop", scrollTop);
@@ -1046,6 +1048,103 @@ describe("App transcript scrolling", () => {
     // The row grew, so the reader's place is restored instead of drifting 200px down.
     for (const callback of resizeCallbacks) callback([], {} as ResizeObserver);
     expect(scrollTo).toHaveBeenCalledWith(700);
+  });
+
+  it("navigates between Runs from their initiating user messages", async () => {
+    let scrollTopValue = 0;
+    const messageOffsets = new Map([["user-1", 200], ["user-2", 1000], ["user-3", 1800]]);
+    Object.defineProperties(HTMLDivElement.prototype, {
+      scrollHeight: { configurable: true, get: () => 2000 },
+      clientHeight: { configurable: true, get: () => 400 },
+      scrollTop: {
+        configurable: true,
+        get: () => scrollTopValue,
+        set: (value: number) => { scrollTopValue = value; },
+      },
+    });
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const transcriptTop = 40;
+      const messageId = (this as HTMLElement).dataset?.messageId;
+      const top = messageId ? transcriptTop + (messageOffsets.get(messageId) || 0) - scrollTopValue : transcriptTop;
+      return { top, bottom: top + 20, left: 0, right: 100, width: 100, height: 20, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+    };
+    const runDetail: Detail = {
+      ...detail,
+      messages: [
+        { id: "user-1", role: "user", content: "First request", state: "complete", created_at: "2026-07-29T00:00:00Z", run_id: "run-1" },
+        { id: "user-2", role: "user", content: "Second request", state: "complete", created_at: "2026-07-29T00:01:00Z", run_id: "run-2" },
+        { id: "user-3", role: "user", content: "Third request", state: "complete", created_at: "2026-07-29T00:02:00Z", run_id: "run-3" },
+        { id: "assistant-3", role: "assistant", content: "Third response", state: "completed", created_at: "2026-07-29T00:02:01Z", run_id: "run-3" },
+      ],
+      runs: [
+        { id: "run-1", trigger_message_id: "user-1", status: "cancelled", sequence: 1, capability_summary: null, side_effect_event_count: 0 },
+        { id: "run-2", trigger_message_id: "user-2", status: "cancelled", sequence: 2, capability_summary: null, side_effect_event_count: 0 },
+        { id: "run-3", trigger_message_id: "user-3", status: "succeeded", sequence: 3, capability_summary: null, side_effect_event_count: 0 },
+      ],
+    };
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(runDetail);
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("First request");
+
+    const navigation = screen.getByRole("navigation", { name: "Run navigation" });
+    expect(within(navigation).getByRole("button", { name: "Jump to Run 1: First request" })).toBeInTheDocument();
+    const secondRunMarker = within(navigation).getByRole("button", { name: "Jump to Run 2: Second request" });
+    expect(within(navigation).getByRole("button", { name: "Jump to Run 3: Third request" })).toBeInTheDocument();
+    fireEvent.mouseEnter(secondRunMarker);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Second request");
+    expect(document.querySelector("main.shell[data-theme]")).toContainElement(screen.getByRole("tooltip"));
+    const transcript = document.querySelector<HTMLDivElement>(".transcript")!;
+    transcript.scrollTop = 0;
+
+    fireEvent.click(secondRunMarker);
+
+    expect(transcript.scrollTop).toBe(920);
+    fireEvent.scroll(transcript);
+    expect(secondRunMarker).toHaveAttribute("aria-current", "location");
+  });
+
+  it("omits user messages without a Run from Run navigation", async () => {
+    const repeatedPrompt = "理解本工程的功能，帮我制作一个视频，请用代码视频生成器来做";
+    const runDetail: Detail = {
+      ...detail,
+      messages: [
+        { id: "user-1", role: "user", content: repeatedPrompt, state: "complete", created_at: "2026-12-14T00:06:00Z", run_id: "run-1" },
+        { id: "user-2", role: "user", content: repeatedPrompt, state: "complete", created_at: "2026-12-14T00:07:00Z" },
+        { id: "user-3", role: "user", content: repeatedPrompt, state: "complete", created_at: "2026-12-14T00:08:00Z" },
+        { id: "user-4", role: "user", content: "再次，构建预览", state: "complete", created_at: "2026-12-14T00:09:00Z", run_id: "run-2" },
+      ],
+      runs: [
+        { id: "run-1", trigger_message_id: "user-1", status: "cancelled", sequence: 1, capability_summary: null, side_effect_event_count: 0 },
+        { id: "run-2", trigger_message_id: "user-4", status: "succeeded", sequence: 2, capability_summary: null, side_effect_event_count: 0 },
+      ],
+    };
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(runDetail);
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findAllByText(repeatedPrompt);
+
+    const navigation = screen.getByRole("navigation", { name: "Run navigation" });
+    const markers = within(navigation).getAllByRole("button");
+    expect(markers).toHaveLength(2);
+    expect(markers.map((marker) => marker.getAttribute("aria-label"))).toEqual([
+      `Jump to Run 1: ${repeatedPrompt}`,
+      "Jump to Run 2: 再次，构建预览",
+    ]);
+    fireEvent.click(markers[1]);
+    expect(document.activeElement).toHaveAttribute("data-message-id", "user-4");
   });
 
   it("offers a jump to the bottom only after the reader scrolls away", async () => {

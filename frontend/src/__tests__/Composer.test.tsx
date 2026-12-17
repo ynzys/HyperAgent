@@ -622,7 +622,7 @@ describe("Composer image attachments", () => {
     execute: "interrupt",
   };
 
-  function renderComposer(onSend = vi.fn().mockResolvedValue(undefined)) {
+  function renderComposer(onSend = vi.fn().mockResolvedValue(undefined), onOpenConversationAttachments?: () => void) {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue(controlledPolicy);
     render(<Composer
@@ -646,6 +646,7 @@ describe("Composer image attachments", () => {
       onCompact={vi.fn().mockResolvedValue(undefined)}
       onCancel={vi.fn()}
       onModelSelect={vi.fn().mockResolvedValue(undefined)}
+      onOpenConversationAttachments={onOpenConversationAttachments}
     />);
     return onSend;
   }
@@ -662,6 +663,24 @@ describe("Composer image attachments", () => {
     expect(upload).toHaveBeenCalledWith("conversation-1", file);
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("", [], [attachment]));
+  });
+
+  it("offers upload and conversation attachment browsing from one composer menu", () => {
+    const onOpenConversationAttachments = vi.fn();
+    renderComposer(undefined, onOpenConversationAttachments);
+    const fileInput = document.querySelector<HTMLInputElement>(".composer-image-input")!;
+    const openFilePicker = vi.spyOn(fileInput, "click");
+
+    fireEvent.click(screen.getByRole("button", { name: "Attachment actions" }));
+    expect(screen.getByRole("menuitem", { name: "Upload attachments" })).toBeEnabled();
+    expect(screen.getByRole("menuitem", { name: "View attachments" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Upload attachments" }));
+    expect(openFilePicker).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Attachment actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "View attachments" }));
+    expect(onOpenConversationAttachments).toHaveBeenCalledOnce();
   });
 
   it("keeps files local in a project draft until the first message is sent", async () => {
@@ -1561,9 +1580,9 @@ describe("Composer agent selection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
     const delegateButtons = await screen.findAllByRole("checkbox", { name: "Allow delegation" });
     fireEvent.click(delegateButtons[0]);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Select Agent" })).toHaveTextContent("html-slide-simple"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Select Agent" })).toHaveClass("delegate-selected"));
     fireEvent.click(delegateButtons[1]);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Select Agent" })).toHaveTextContent("html-slide-simple, html-slide-designer"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Select Agent" })).toHaveClass("delegate-selected"));
     fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
 
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Make slides" } });
@@ -1616,7 +1635,9 @@ describe("Composer agent selection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
     if (mode === "direct") fireEvent.click((await screen.findAllByRole("radio", { name: "Run directly" }))[0]);
     else fireEvent.click((await screen.findAllByRole("checkbox", { name: "Allow delegation" }))[0]);
-    expect(screen.getByRole("button", { name: "Select Agent" })).toHaveTextContent("html-slide-simple");
+    const agentButton = screen.getByRole("button", { name: "Select Agent" });
+    if (mode === "direct") expect(agentButton).toHaveTextContent("html-slide-simple");
+    else expect(agentButton).toHaveClass("delegate-selected");
     expect(mcpServers).not.toHaveBeenCalled();
     expect(screen.queryByText("Preparing Agent tools")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Select trusted MCP servers" })).not.toHaveTextContent("(1)");

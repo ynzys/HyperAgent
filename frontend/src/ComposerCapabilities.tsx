@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Bot, Check, ChevronDown, FileText, Globe, Grid2X2Plus, Hand, Paperclip, Search, Shield, ShieldAlert, Wrench, Zap } from "lucide-react";
+import { Bot, Check, ChevronDown, FileText, Files, Globe, Grid2X2Plus, Hand, Paperclip, Search, Shield, ShieldAlert, Wrench, Zap } from "lucide-react";
 import { api, type AgentCatalog, type AgentDescriptor, type AgentMode, type McpCatalog, type McpServerDescriptor, type PermissionPolicy, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor, type ToolPackageCatalog, type ToolPackageDescriptor } from "./api";
 import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
 import { IS_WEB_MODE } from "./product";
@@ -18,10 +18,11 @@ type ComposerCapabilitiesProps = {
   attachmentUploadCount: number;
   attachmentLimitReached: boolean;
   onImageFiles: (files: File[]) => void;
+  onOpenConversationAttachments?: () => void;
   onFocusDraft: () => void;
 };
 
-export function ComposerCapabilities({ conversationId, project, archived, projectPolicyVersion, submissionId, sessionState, onSessionStateChange, imageInputRef, attachmentUploadCount, attachmentLimitReached, onImageFiles, onFocusDraft }: ComposerCapabilitiesProps) {
+export function ComposerCapabilities({ conversationId, project, archived, projectPolicyVersion, submissionId, sessionState, onSessionStateChange, imageInputRef, attachmentUploadCount, attachmentLimitReached, onImageFiles, onOpenConversationAttachments, onFocusDraft }: ComposerCapabilitiesProps) {
   const { t } = useI18n();
   const [toolMenuOpen, setToolMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
@@ -49,12 +50,14 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
   const [localToolSearch, setLocalToolSearch] = useState("");
   const [webMenuOpen, setWebMenuOpen] = useState(false);
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
+  const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
   const toolMenuRef = useRef<HTMLDivElement>(null);
   const skillMenuRef = useRef<HTMLDivElement>(null);
   const mcpMenuRef = useRef<HTMLDivElement>(null);
   const localToolMenuRef = useRef<HTMLDivElement>(null);
   const webMenuRef = useRef<HTMLDivElement>(null);
   const agentMenuRef = useRef<HTMLDivElement>(null);
+  const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const policyRequestVersionRef = useRef(0);
   const skillCatalogRequestVersionRef = useRef(0);
   const selectedMcpRefs = sessionState.selectedMcpRefs;
@@ -64,13 +67,14 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
   const webSearchEnabled = Boolean(sessionState.webSearchEnabled);
   const webResearchEnabled = Boolean(sessionState.webResearchEnabled);
 
-  function closeOtherMenus(next: "tool" | "skill" | "mcp" | "local-tool" | "web" | "agent") {
+  function closeOtherMenus(next: "tool" | "skill" | "mcp" | "local-tool" | "web" | "agent" | "attachments") {
     if (next !== "tool") setToolMenuOpen(false);
     if (next !== "skill") setSkillMenuOpen(false);
     if (next !== "mcp") setMcpMenuOpen(false);
     if (next !== "local-tool") setLocalToolMenuOpen(false);
     if (next !== "web") setWebMenuOpen(false);
     if (next !== "agent") setAgentMenuOpen(false);
+    if (next !== "attachments") setAttachmentMenuOpen(false);
   }
 
   function loadSkillCatalog() {
@@ -189,7 +193,7 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
     return () => controller.abort();
   }, [conversationId, toolMenuOpen, toolPolicySaving]);
   useEffect(() => {
-    setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen(false); setLocalToolMenuOpen(false); setWebMenuOpen(false); setAgentMenuOpen(false);
+    setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen(false); setLocalToolMenuOpen(false); setWebMenuOpen(false); setAgentMenuOpen(false); setAttachmentMenuOpen(false);
     setToolPolicyError(null);
   }, [conversationId]);
   useEffect(() => { setMcpMenuOpen(false); setLocalToolMenuOpen(false); }, [submissionId]);
@@ -199,7 +203,7 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
     : null;
   const draftDefaultPermissionPreset = draftProjectPolicy ? presetForPolicy(draftProjectPolicy) : null;
   useEffect(() => {
-    if (!toolMenuOpen && !skillMenuOpen && !mcpMenuOpen && !localToolMenuOpen && !webMenuOpen && !agentMenuOpen) return;
+    if (!toolMenuOpen && !skillMenuOpen && !mcpMenuOpen && !localToolMenuOpen && !webMenuOpen && !agentMenuOpen && !attachmentMenuOpen) return;
     const closeOnOutsidePointer = (event: PointerEvent) => {
       if (!(event.target instanceof Node)) return;
       if (!toolMenuRef.current?.contains(event.target)) setToolMenuOpen(false);
@@ -208,11 +212,12 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
       if (!localToolMenuRef.current?.contains(event.target)) setLocalToolMenuOpen(false);
       if (!webMenuRef.current?.contains(event.target)) setWebMenuOpen(false);
       if (!agentMenuRef.current?.contains(event.target)) setAgentMenuOpen(false);
+      if (!attachmentMenuRef.current?.contains(event.target)) setAttachmentMenuOpen(false);
     };
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") { setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen(false); setLocalToolMenuOpen(false); setWebMenuOpen(false); setAgentMenuOpen(false); } };
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") { setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen(false); setLocalToolMenuOpen(false); setWebMenuOpen(false); setAgentMenuOpen(false); setAttachmentMenuOpen(false); } };
     document.addEventListener("pointerdown", closeOnOutsidePointer); document.addEventListener("keydown", closeOnEscape);
     return () => { document.removeEventListener("pointerdown", closeOnOutsidePointer); document.removeEventListener("keydown", closeOnEscape); };
-  }, [toolMenuOpen, skillMenuOpen, mcpMenuOpen, localToolMenuOpen, webMenuOpen, agentMenuOpen]);
+  }, [toolMenuOpen, skillMenuOpen, mcpMenuOpen, localToolMenuOpen, webMenuOpen, agentMenuOpen, attachmentMenuOpen]);
 
   function updateSelectedMcpRefs(next: string[] | ((current: string[]) => string[])) { onSessionStateChange((current) => ({ ...current, selectedMcpRefs: typeof next === "function" ? next(current.selectedMcpRefs) : next })); }
   function toggleLocalTool(reference: string) {
@@ -307,7 +312,7 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
       {toolMenuOpen && conversationId && <div id="session-tool-permissions-menu" className="composer-capability-menu" role="menu" aria-label={t("chat.sessionToolPermissions")}>{PERMISSION_PRESETS.map((preset) => <button type="button" key={preset.id} className={`composer-capability-option${preset.id === "full_access" ? " full-access" : ""}${selectedPermissionPreset === preset.id ? " selected" : ""}`} role="menuitemradio" aria-checked={selectedPermissionPreset === preset.id} disabled={toolPermissionUnavailable} onClick={() => void setConversationPermissionPreset(preset.id)}>{preset.id === "controlled" ? <Hand size={19} aria-hidden="true" /> : <ShieldAlert size={19} aria-hidden="true" />}<span className="composer-capability-copy"><strong>{permissionTitle(preset.id)}</strong><small>{permissionDetail(preset.id)}</small></span>{selectedPermissionPreset === preset.id && <Check className="composer-capability-check" size={18} aria-hidden="true" />}</button>)}{toolPolicyError && <div className="composer-capability-error" role="alert">{toolPolicyError}</div>}</div>}
     </div>
     <div className="composer-skill-menu-anchor" ref={agentMenuRef}>
-      <button type="button" className={`composer-skill-selector${selectedAgents.length ? " selected" : ""}`} onClick={() => { closeOtherMenus("agent"); setAgentMenuOpen((current) => !current); }} disabled={archived || !project} title={t("chat.selectAgent")} aria-label={t("chat.selectAgent")} aria-expanded={agentMenuOpen} aria-haspopup="true" aria-controls="agent-menu"><Bot size={17} aria-hidden="true" />{selectedAgents.length > 0 && <span className="composer-selection-count">({selectedAgents.join(", ")})</span>}</button>
+      <button type="button" className={`composer-skill-selector composer-agent-selector${selectedAgents.length ? " selected" : ""}${agentMode === "delegate" && selectedAgents.length ? " delegate-selected" : ""}`} onClick={() => { closeOtherMenus("agent"); setAgentMenuOpen((current) => !current); }} disabled={archived || !project} title={t("chat.selectAgent")} aria-label={t("chat.selectAgent")} aria-expanded={agentMenuOpen} aria-haspopup="true" aria-controls="agent-menu"><Bot size={17} aria-hidden="true" />{agentMode === "direct" && selectedAgent && <span className="composer-selection-count">({selectedAgent})</span>}</button>
       {agentMenuOpen && <div id="agent-menu" className="composer-skill-menu composer-agent-menu" role="group" aria-label={t("chat.agents")}>
         {!agentCatalogIsCurrent && !agentCatalogError && <div className="composer-skill-menu-status" role="status">{t("chat.loadingAgents")}</div>}
         {!agentCatalogIsCurrent && agentCatalogError && <div className="composer-skill-menu-status error" role="alert">{agentCatalogError}</div>}
@@ -356,7 +361,13 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
       <button type="button" className={`composer-skill-selector${webCapabilitiesSelected ? " selected" : ""}`} onClick={() => { closeOtherMenus("web"); setWebMenuOpen((current) => !current); }} disabled={archived} title={t("chat.networkCapabilities")} aria-label={t("chat.networkCapabilitySelection", { mode: webCapabilitiesSelected ? activeWebModeLabels.join(" + ") : t("chat.networkModeOff") })} aria-pressed={webCapabilitiesSelected} aria-expanded={webMenuOpen} aria-haspopup="menu" aria-controls="network-capabilities-menu"><Globe size={17} aria-hidden="true" /></button>
       {webMenuOpen && <div id="network-capabilities-menu" className="composer-skill-menu composer-network-menu" role="menu" aria-label={t("chat.networkCapabilities")}><button type="button" className={`composer-skill-option composer-network-option${webSearchEnabled ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={webSearchEnabled} onClick={() => updateWebCapability("webSearchEnabled", !webSearchEnabled)}><Search size={16} aria-hidden="true" /><span><strong>{t("chat.networkModeSearch")}</strong><small>{t("chat.networkModeSearchDescription")}</small></span>{webSearchEnabled && <Check size={16} aria-hidden="true" />}</button><button type="button" className={`composer-skill-option composer-network-option${webResearchEnabled ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={webResearchEnabled} onClick={() => updateWebCapability("webResearchEnabled", !webResearchEnabled)}><FileText size={16} aria-hidden="true" /><span><strong>{t("chat.networkModeResearch")}</strong><small>{t("chat.networkModeResearchDescription")}</small></span>{webResearchEnabled && <Check size={16} aria-hidden="true" />}</button></div>}
     </div>
+    <div className="composer-skill-menu-anchor" ref={attachmentMenuRef}>
+      <button type="button" className="composer-skill-selector" onClick={() => { closeOtherMenus("attachments"); setAttachmentMenuOpen((current) => !current); }} title={t("chat.attachmentActions")} aria-label={t("chat.attachmentActions")} aria-expanded={attachmentMenuOpen} aria-haspopup="menu" aria-controls="composer-attachment-menu"><Paperclip size={17} aria-hidden="true" /></button>
+      {attachmentMenuOpen && <div id="composer-attachment-menu" className="composer-skill-menu composer-attachment-menu" role="menu" aria-label={t("chat.attachmentActions")}>
+        <button type="button" className="composer-skill-option composer-attachment-option" role="menuitem" onClick={() => { setAttachmentMenuOpen(false); imageInputRef.current?.click(); }} disabled={archived || attachmentUploadCount > 0 || attachmentLimitReached}><Paperclip size={16} aria-hidden="true" /><span><strong>{t("chat.uploadAttachments")}</strong></span></button>
+        {conversationId && onOpenConversationAttachments && <button type="button" className="composer-skill-option composer-attachment-option" role="menuitem" onClick={() => { setAttachmentMenuOpen(false); onOpenConversationAttachments(); }}><Files size={16} aria-hidden="true" /><span><strong>{t("chat.viewConversationAttachments")}</strong></span></button>}
+      </div>}
+    </div>
     <input ref={imageInputRef} className="composer-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,.txt,.md,.csv,.json,.html,.htm,.pdf,.docx,.xlsx,.pptx,.zip,.aac,.flac,.m4a,.mp3,.oga,.ogg,.opus,.wav,.weba,.avi,.mkv,.mov,.mp4,.mpeg,.mpg,.webm" multiple onChange={(event) => onImageFiles(Array.from(event.target.files || []))} />
-    <button type="button" className="composer-skill-selector" onClick={() => imageInputRef.current?.click()} disabled={archived || attachmentUploadCount > 0 || attachmentLimitReached} title={t("chat.attachFiles")} aria-label={t("chat.attachFiles")}><Paperclip size={17} aria-hidden="true" /></button>
   </>;
 }

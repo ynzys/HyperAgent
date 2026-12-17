@@ -1,6 +1,6 @@
 import { Fragment, type ComponentProps, type FocusEvent, type FormEvent, type MouseEvent, type MutableRefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, MessageCircle, Paperclip, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus } from "lucide-react";
+import { ArrowDown, MessageCircle, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus } from "lucide-react";
 import { ConversationAttachments, locateAttachmentMessage } from "./ConversationAttachments";
 import type { Approval, ApprovalDecision, Detail, ImBinding, Message, MessageAttachment, Project, Run } from "./api";
 import type { ChatDensity } from "./appearance-types";
@@ -564,7 +564,6 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
       <div className="conversation-title"><span className="eyebrow">{project ? project.display_name : t("chat.localWorkspace")}</span><div className="conversation-title-row"><h1>{detail?.conversation.title || t("chat.workspaceChats")}</h1>{!IS_WEB_MODE && imConfigured && detail && <button type="button" className={`conversation-im-toggle${imBindings.length > 0 ? " has-bindings" : ""}`} onClick={() => setImBindingsOpen((open) => !open)} title={imBindingsOpen ? t("chat.imCollapseBindings") : t("chat.imExpandBindings")} aria-label={imBindingsOpen ? t("chat.imCollapseBindings") : t("chat.imExpandBindings")} aria-expanded={imBindingsOpen} disabled={loading}><MessageCircle size={12} aria-hidden="true" /></button>}</div></div>
       <div className="header-actions">
         {previewOpen && <button type="button" className="preview-maximize-toggle" onClick={onTogglePreviewMaximized} title={previewMaximized ? t("chat.restorePreviewSize") : t("chat.maximizePreview")} aria-label={previewMaximized ? t("chat.restorePreviewSize") : t("chat.maximizePreview")} aria-pressed={previewMaximized}>{previewMaximized ? <SquareMinus size={16} /> : <Scan size={16} />}</button>}
-        {detail && <button type="button" className="preview-toggle" aria-label={t("chat.conversationAttachments")} title={t("chat.conversationAttachments")} onClick={() => setAttachmentsConversationId(detail.conversation.id)} disabled={loading}><Paperclip size={17} /></button>}
         <button type="button" className="preview-toggle" onClick={onTogglePreview} title={previewOpen ? t("chat.closePreview") : t("chat.openPreview")} aria-label={previewOpen ? t("chat.closePreview") : t("chat.openPreview")} aria-pressed={previewOpen}>{previewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
       </div>
     </header>
@@ -674,6 +673,6 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
       }} />}
       </div>
     </>}
-    {!loading && (detail || draftMode) && <Composer {...composerProps} queueCount={queuedMessageCount} archived={archived} messageHistory={messageHistory} />}
+    {!loading && (detail || draftMode) && <Composer {...composerProps} queueCount={queuedMessageCount} archived={archived} messageHistory={messageHistory} onOpenConversationAttachments={detail ? () => setAttachmentsConversationId(detail.conversation.id) : undefined} />}
   </section>;
 }

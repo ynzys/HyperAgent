@@ -44,6 +44,7 @@ type ComposerProps = {
   onVisionStateChange?: (profileId: string, modelId: string, visionState: VisionInputState) => Promise<void>;
   sessionState?: ComposerSessionState;
   onSessionStateChange?: ComposerSessionUpdater;
+  onOpenConversationAttachments?: () => void;
 };
 
 const MAX_IMAGE_ATTACHMENT_BYTES = 20 * 1024 * 1024;
@@ -73,7 +74,7 @@ function fileNames(files: File[]) {
   return files.map((file) => file.name || "unnamed file").join(", ");
 }
 
-export function Composer({ conversationId, project, queueCount, archived, sendingDisabled = false, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, reasoningLevels = [], modelDefaultReasoningLevel, contextCapabilityKey, modelSelectionDisabled, onRefreshModelDirectory, conversationRevision, projectPolicyVersion, messageHistory = [], onSend, onCompact, onCancel, onModelSelect, onVisionStateChange, sessionState, onSessionStateChange }: ComposerProps) {
+export function Composer({ conversationId, project, queueCount, archived, sendingDisabled = false, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, reasoningLevels = [], modelDefaultReasoningLevel, contextCapabilityKey, modelSelectionDisabled, onRefreshModelDirectory, conversationRevision, projectPolicyVersion, messageHistory = [], onSend, onCompact, onCancel, onModelSelect, onVisionStateChange, sessionState, onSessionStateChange, onOpenConversationAttachments }: ComposerProps) {
   const { t } = useI18n();
   const [localSessionState, setLocalSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [], selectedToolRefs: [] });
   const [attachmentUploadCount, setAttachmentUploadCount] = useState(0);
@@ -377,7 +378,7 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
       </div>}
       <div className="composer-controls">
         <RealtimeVoiceButton phase={realtimeVoice.phase} disabled={(!conversationId && !project) || archived || sendingDisabled || attachmentUploadCount > 0} start={realtimeVoice.start} stop={realtimeVoice.stop} />
-        <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length + pendingDraftFiles.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onFocusDraft={() => textareaRef.current?.focus()} />
+        <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length + pendingDraftFiles.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onOpenConversationAttachments={onOpenConversationAttachments} onFocusDraft={() => textareaRef.current?.focus()} />
           <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} reasoningLevels={reasoningLevels} modelDefaultReasoningLevel={modelDefaultReasoningLevel} reasoningLevelOverride={reasoningLevelOverride} onReasoningLevelChange={(level) => updateSessionState((current) => ({ ...current, reasoningLevelOverride: level }))} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop && !sendingDisabled} submitDisabled={sendingDisabled || (!draft.trim() && pendingImageAttachments.length === 0 && pendingDraftFiles.length === 0) || archived || attachmentUploadCount > 0 || realtimeVoice.phase !== "idle"} onCancel={onCancel} />
       </div>
     </div>

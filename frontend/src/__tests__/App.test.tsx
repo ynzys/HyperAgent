@@ -551,14 +551,15 @@ describe("App transcript scrolling", () => {
     expect(createConversation).not.toHaveBeenCalled();
   });
 
-  it("opens shared conversation attachments from the desktop header and locates their source", async () => {
+  it("opens shared conversation attachments from the composer menu and locates their source", async () => {
     vi.spyOn(api, "projects").mockResolvedValue([project]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
     vi.spyOn(api, "conversation").mockResolvedValue({ ...detail, messages: [{ ...detail.messages[0], attachments: [{ id: "a1", original_name: "photo.png", media_type: "image/png", byte_size: 1024, width: 10, height: 10, created_at: "2026-11-08T01:00:00Z" }] }] });
     render(<App />);
     fireEvent.click(await screen.findByText("Existing chat"));
-    fireEvent.click(await screen.findByRole("button", { name: "Conversation attachments" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Attachment actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "View attachments" }));
     expect(screen.getByRole("dialog")).toHaveTextContent("photo.png");
     fireEvent.click(screen.getByRole("button", { name: /Go to the message for/ }));
     await waitFor(() => expect(document.activeElement).toHaveAttribute("data-message-id", "message-1"));

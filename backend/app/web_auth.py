@@ -1132,11 +1132,13 @@ def create_web_auth_router(
         runs = []
         for item in detail.runs:
             capability_summary = getattr(item, "capability_summary", None)
+            latest_usage = getattr(item, "latest_usage", None)
             runs.append({
                 key: getattr(item, key, None)
                 for key in ("id", "trigger_message_id", "sequence", "status", "error_code", "error_message", "started_at", "finished_at", "side_effect_event_count", "reasoning_event_count")
             } | {
                 "capability_summary": capability_summary.model_dump(mode="json") if capability_summary is not None else None,
+                "latest_usage": latest_usage.model_dump(mode="json") if latest_usage is not None else None,
             })
         approvals = []
         for item in detail.approvals:

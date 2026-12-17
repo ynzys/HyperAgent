@@ -653,6 +653,12 @@ class RunCapabilitySummary(BaseModel):
         )
 
 
+class RunTokenUsage(BaseModel):
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+
+
 class RunSummary(BaseModel):
     id: str
     trigger_message_id: str
@@ -665,6 +671,7 @@ class RunSummary(BaseModel):
     capability_summary: RunCapabilitySummary | None = None
     side_effect_event_count: int = 0
     reasoning_event_count: int = 0
+    latest_usage: RunTokenUsage | None = None
 
     @classmethod
     def from_run(
@@ -673,6 +680,7 @@ class RunSummary(BaseModel):
         *,
         side_effect_event_count: int = 0,
         reasoning_event_count: int = 0,
+        latest_usage: RunTokenUsage | None = None,
     ) -> "RunSummary":
         return cls(
             id=run.id,
@@ -686,6 +694,7 @@ class RunSummary(BaseModel):
             capability_summary=RunCapabilitySummary.from_run(run),
             side_effect_event_count=side_effect_event_count,
             reasoning_event_count=reasoning_event_count,
+            latest_usage=latest_usage,
         )
 
 

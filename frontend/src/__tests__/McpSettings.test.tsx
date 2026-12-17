@@ -107,6 +107,35 @@ describe("McpSettings environment variables", () => {
     await waitFor(() => expect(refreshMcpServer).toHaveBeenCalledWith("global", server.server_id, undefined));
   });
 
+  it("completes a single-server shorthand into editable JSON before saving", async () => {
+    const importedServer = { ...server, server_id: "hypercua-mcp" };
+    vi.spyOn(api, "mcpServers").mockResolvedValue({ catalog_hash: "empty", servers: [] });
+    const importMcpDocument = vi.spyOn(api, "importMcpDocument").mockResolvedValue({ catalog_hash: "imported", servers: [importedServer] });
+
+    render(<McpSettings project={null} />);
+    const editor = await screen.findByLabelText("MCP JSON");
+    fireEvent.change(editor, {
+      target: { value: JSON.stringify({ command: "npx", args: ["-y", "hypercua-mcp@0.1.0"] }) },
+    });
+    fireEvent.blur(editor);
+
+    const completedText = (editor as HTMLTextAreaElement).value;
+    expect(JSON.parse(completedText)).toEqual({
+      mcpServers: {
+        "hypercua-mcp": { command: "npx", args: ["-y", "hypercua-mcp@0.1.0"] },
+      },
+    });
+
+    fireEvent.change(editor, {
+      target: { value: JSON.stringify({ mcpServers: { "hypercua-mcp": { command: "npx", args: ["-y", "hypercua-mcp@0.1.0", "--custom"] } } }) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save MCP servers" }));
+
+    await waitFor(() => expect(importMcpDocument).toHaveBeenCalledWith(expect.objectContaining({
+      document: { mcpServers: { "hypercua-mcp": { command: "npx", args: ["-y", "hypercua-mcp@0.1.0", "--custom"] } } },
+    })));
+  });
+
   it("does not auto-refresh an imported MCP server that is not trusted", async () => {
     const untrustedServer = { ...server, trusted: false };
     vi.spyOn(api, "mcpServers").mockResolvedValue({ catalog_hash: "empty", servers: [] });

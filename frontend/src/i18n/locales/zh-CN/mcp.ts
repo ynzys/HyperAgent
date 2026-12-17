@@ -47,7 +47,7 @@ export const mcp = {
   "mcp.manualConfiguration": "手动配置",
   "mcp.importJson": "导入 JSON",
   "mcp.json": "MCP JSON",
-  "mcp.importDescription": "粘贴标准 MCP 文档，或上传本地 JSON 文件。将保存到 {target}。",
+  "mcp.importDescription": "粘贴标准 MCP 文档，或上传本地 JSON 文件。单服务器简写会自动补全为可编辑格式。将保存到 {target}。",
   "mcp.localJsonFile": "本地 JSON 文件（可选）",
   "mcp.chooseJsonPath": "点击选择 .json 文件",
   "mcp.chooseJson": "选择 MCP JSON 文件",

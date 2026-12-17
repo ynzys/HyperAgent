@@ -71,7 +71,7 @@ describe("RunTimeline", () => {
   });
 
   it("orders streamed assistant text around an interjection at the Run step boundary", async () => {
-    const interjection = { id: "queued-message-1", role: "user", content: "Add one more detail", state: "complete", created_at: "now" } as const;
+    const interjection = { id: "queued-message-1", role: "user", content: "Add one more detail", state: "complete", created_at: "2026-12-17T00:00:00Z" } as const;
     const onInterjectionEvents = vi.fn();
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
       handler({ kind: "assistant_delta", sequence: 1, payload: { text: "First response." } });
@@ -83,16 +83,22 @@ describe("RunTimeline", () => {
     render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} messages={[interjection]} onInterjectionEvents={onInterjectionEvents} />);
 
     const rows = await screen.findAllByRole("listitem");
-    expect(rows.map((row) => row.textContent)).toEqual([
-      "First response.",
-      "YOUAdd one more detail",
-      "Continuing with that detail.",
+    expect(rows.map((row) => row.className)).toEqual([
+      "run-process-reply message assistant",
+      "run-process-interjection",
+      "run-process-continuation",
+      "run-process-reply message assistant",
     ]);
+    expect(rows[0]).toHaveTextContent("First response.");
+    expect(rows[1].querySelector(".message.user")).toHaveAttribute("data-message-id", interjection.id);
+    expect(rows[1]).toHaveTextContent("Add one more detail");
+    expect(rows[2]).toHaveTextContent("Run continues");
+    expect(rows[3]).toHaveTextContent("Continuing with that detail.");
     expect(onInterjectionEvents).toHaveBeenCalledWith([interjection.id]);
   });
 
   it("replays completed assistant text after an applied interjection", async () => {
-    const interjection = { id: "queued-message-1", run_id: run.id, role: "user", content: "Add one more detail", state: "complete", created_at: "now", queue_state: "applied" } as const;
+    const interjection = { id: "queued-message-1", run_id: run.id, role: "user", content: "Add one more detail", state: "complete", created_at: "2026-12-17T00:00:00Z", queue_state: "applied" } as const;
     vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
       { kind: "user.interjection", sequence: 1, payload: { message_ids: [interjection.id] } },
       { kind: "assistant_delta", sequence: 2, payload: { text: "Final aggregate reply" } },
@@ -101,6 +107,7 @@ describe("RunTimeline", () => {
 
     render(<RunTimeline run={run} approvals={[]} messages={[interjection]} density="compact" />);
 
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
     expect(await screen.findByText("Add one more detail")).toBeInTheDocument();
     expect(await screen.findByText("Final aggregate reply")).toBeInTheDocument();
   });
@@ -190,6 +197,97 @@ describe("RunTimeline", () => {
     rerender(<RunTimeline run={{ ...run, status: "completed" }} approvals={[]} density="standard" />);
     expect(await screen.findByRole("button", { name: "Show process" })).toBeInTheDocument();
     expect(screen.queryByText("execute")).not.toBeInTheDocument();
+  });
+
+  it("folds an interjection Run after completion and allows the reader to reopen it", async () => {
+    let receive!: (event: RunEvent) => void;
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      receive = handler;
+      return { close: vi.fn() };
+    });
+    const interjection = {
+      id: "queued-message-1",
+      run_id: run.id,
+      role: "user",
+      content: "Check this detail",
+      state: "complete",
+      created_at: "2026-12-17T00:00:00Z",
+      queue_state: "applied",
+    } as const;
+    const { rerender } = render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} messages={[interjection]} />);
+
+    act(() => receive({ kind: "user.interjection", sequence: 1, payload: { message_ids: [interjection.id] } }));
+    expect(await screen.findByRole("button", { name: "Hide process (2)" })).toHaveAttribute("aria-expanded", "true");
+
+    rerender(<RunTimeline run={{ ...run, status: "completed" }} approvals={[]} messages={[interjection]} />);
+    expect(await screen.findByRole("button", { name: "Show process" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Check this detail")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+    expect(screen.getByRole("button", { name: "Hide process (2)" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Check this detail")).toBeInTheDocument();
+  });
+
+  it("uses the standard assistant message body classes for timeline text", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "assistant_delta", sequence: 1, payload: { text: "A formatted answer" } },
+      { kind: "completed", sequence: 2, payload: {} },
+    ] });
+
+    render(<RunTimeline run={run} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+
+    const timelineBody = await screen.findByText("A formatted answer");
+    expect(timelineBody.closest(".message.assistant .message-content")).toBeInTheDocument();
+  });
+
+  it("keeps model usage metadata from splitting the assistant response", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "assistant_delta", sequence: 1, payload: { text: "The first part " } },
+      { kind: "model_usage", sequence: 2, payload: { input_tokens: 12, output_tokens: 4, total_tokens: 16 } },
+      { kind: "assistant_delta", sequence: 3, payload: { text: "continues after usage." } },
+      { kind: "model_usage", sequence: 4, payload: { input_tokens: 30, output_tokens: 8, total_tokens: 38 } },
+      { kind: "completed", sequence: 5, payload: {} },
+    ] });
+
+    render(<RunTimeline run={run} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+
+    const rows = await screen.findAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "The first part continues after usage.",
+      "Usage: 30 in · 8 out · 38 total",
+    ]);
+    expect(rows[0]).toHaveClass("run-process-reply");
+  });
+
+  it("opens markdown references from the response while a Run is active", async () => {
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      handler({ kind: "assistant_delta", sequence: 1, payload: { text: "See [the plan](docs/plan.md)." } });
+      return { close: vi.fn() };
+    });
+    const onOpenReference = vi.fn();
+
+    render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} onOpenReference={onOpenReference} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open docs/plan.md" }));
+
+    expect(onOpenReference).toHaveBeenCalledWith(
+      { kind: "path", value: "docs/plan.md" },
+      expect.any(HTMLElement),
+    );
+  });
+
+  it("reports the latest usage event for the final-answer metadata", async () => {
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      handler({ kind: "model_usage", sequence: 1, payload: { input_tokens: 100, output_tokens: 10, total_tokens: 110 } });
+      handler({ kind: "model_usage", sequence: 2, payload: { input_tokens: 200, output_tokens: 20, total_tokens: 220 } });
+      return { close: vi.fn() };
+    });
+    const onRunUsage = vi.fn();
+
+    render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} onRunUsage={onRunUsage} />);
+
+    expect(onRunUsage).toHaveBeenLastCalledWith(run.id, { input_tokens: 200, output_tokens: 20, total_tokens: 220 });
   });
 
   it("shows model activity while a Run is active and keeps the tool name visible during tool calls", () => {
@@ -390,11 +488,12 @@ describe("RunTimeline", () => {
     render(<RunTimeline run={{ ...run, side_effect_event_count: 2 }} approvals={[]} />);
     fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
-    expect((await screen.findByText((_, element) => element?.textContent === "Main Agent · task"))).toBeInTheDocument();
+    expect(await screen.findByText("task")).toBeInTheDocument();
+    expect(screen.queryByText(/Main Agent/)).not.toBeInTheDocument();
     expect(screen.getByText((_, element) => element?.textContent === "Child Agent · web_search")).toBeInTheDocument();
   });
 
-  it("hides the default parent-agent name while preserving child agent names", async () => {
+  it("omits the parent-agent label while preserving child agent names", async () => {
     vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
       { kind: "tool.started", sequence: 1, payload: { tool_call_id: "parent", tool: { name: "glob" }, agent_role: "parent", agent_name: "parent-agent" } },
       { kind: "tool.started", sequence: 2, payload: { tool_call_id: "child", tool: { name: "read_file" }, agent_role: "child", agent_name: "research-agent" } },
@@ -403,7 +502,8 @@ describe("RunTimeline", () => {
     render(<RunTimeline run={{ ...run, side_effect_event_count: 2 }} approvals={[]} />);
     fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
-    expect(await screen.findByText("Main Agent · glob")).toBeInTheDocument();
+    expect(await screen.findByText("glob")).toBeInTheDocument();
+    expect(screen.queryByText(/Main Agent/)).not.toBeInTheDocument();
     expect(screen.queryByText(/parent-agent/)).not.toBeInTheDocument();
     expect(screen.getByText("Child Agent: research-agent · read_file")).toBeInTheDocument();
   });
@@ -541,7 +641,7 @@ describe("RunTimeline", () => {
     expect(expanded?.hasAttribute("hidden")).toBe(false);
   });
 
-  it("expands safe shell metadata and explains that raw output is not retained", async () => {
+  it("expands shell metadata and shows the bounded output preview", async () => {
     vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
       {
         kind: "tool.completed",
@@ -554,9 +654,9 @@ describe("RunTimeline", () => {
             kind: "shell",
             output_lines: 2,
             exit_code: 0,
-            preview: [],
+            preview: ["first output", "second output"],
             truncated: false,
-            output_hidden: true,
+            output_hidden: false,
             input: [{ label: "command", value: "pwd" }],
           },
         },
@@ -574,7 +674,8 @@ describe("RunTimeline", () => {
     fireEvent.click(screen.getByRole("button", { name: /execute/ }));
     expect(await screen.findByText("Input")).toBeInTheDocument();
     expect(screen.getByText("Output")).toBeInTheDocument();
-    expect(screen.getByText("Tool output is not stored in Run history to protect privacy.")).toBeInTheDocument();
+    expect(screen.getByText(/first output/)).toBeInTheDocument();
+    expect(screen.getByText(/second output/)).toBeInTheDocument();
     expect(expanded?.hasAttribute("hidden")).toBe(false);
   });
 

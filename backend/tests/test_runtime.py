@@ -4862,18 +4862,18 @@ def test_tool_run_event_callback_persists_expandable_search_and_shell_results():
         "kind": "search",
         "pattern": "**/*.ts",
         "matches": 2,
-        "preview": [],
+        "preview": ["src/App.ts", "src/RunTimeline.ts"],
         "truncated": False,
-        "output_hidden": True,
+        "output_hidden": False,
         "input": [
             {"label": "pattern", "value": "**/*.ts"},
             {"label": "limit", "value": "5"},
         ],
     }
-    assert shell_event.payload["detail"]["preview"] == []
+    assert shell_event.payload["detail"]["preview"] == ["2 passed", "API_TOKEN=[REDACTED]", "exit code: 0"]
     assert shell_event.payload["detail"]["output_lines"] == 3
     assert shell_event.payload["detail"]["exit_code"] == 0
-    assert shell_event.payload["detail"]["output_hidden"] is True
+    assert shell_event.payload["detail"]["output_hidden"] is False
     assert "super-secret" not in str(shell_event.payload)
 
 

@@ -49,7 +49,7 @@ _MCP_TOOL_NAME = re.compile(r"^mcp__(?:global|project)__")
 # `KEY=value` or `key: value`, and models paste bare tokens into code. These patterns are
 # deliberately precise so ordinary prose and paths stay readable.
 _SENSITIVE_CONTENT_ASSIGNMENT = re.compile(
-    r"(?i)\b([a-z0-9_-]*?(?:api[_-]?key|token|secret|password|passwd|credential|authorization))"
+    r"(?i)\b([a-z0-9_-]*?(?:api[_-]?key|token|secret|password|passwd|credential|authorization|database[_-]?url|db[_-]?url|connection[_-]?string|cookie|sessionid))"
     r"(\s*[:=]\s*)([\"']?)((?:bearer|basic|digest)\s+)?([^\s\"',;]+)"
 )
 _KNOWN_TOKEN_SHAPES = re.compile(
@@ -86,12 +86,15 @@ def _bounded_lines(lines: list[str], *, limit: int) -> tuple[list[str], bool]:
 
 
 def _bounded_text(lines: list[str], *, char_budget: int) -> tuple[list[str], bool]:
-    """Keep whole lines until the character budget is reached."""
+    """Keep lines up to the character budget, clipping a single oversized line."""
 
     kept: list[str] = []
     used = 0
     for line in lines:
-        if used + len(line) > char_budget and kept:
+        remaining = char_budget - used
+        if len(line) > remaining:
+            if remaining > 0:
+                kept.append(line[:remaining])
             return kept, True
         kept.append(line)
         used += len(line) + 1
@@ -227,6 +230,16 @@ def _output_line_count(output: Any) -> int | None:
     return line_breaks + 1 if has_content else 0
 
 
+def _bounded_output_preview(output: Any) -> tuple[list[str], bool]:
+    content = _output_text(output)
+    if content is None:
+        return [], False
+    lines = redact_detail_lines(_text_lines(content))
+    lines, line_truncated = _bounded_lines(lines, limit=DETAIL_PREVIEW_LINES)
+    preview, char_truncated = _bounded_text(lines, char_budget=DETAIL_MAX_CHARS)
+    return preview, line_truncated or char_truncated
+
+
 def _safe_tool_input_details(inputs: Any) -> tuple[list[dict[str, str]], bool]:
     if not isinstance(inputs, dict):
         return [], False
@@ -270,11 +283,12 @@ def file_tool_read_result(detail: dict[str, Any] | None, output: Any) -> dict[st
 
 
 def shell_tool_detail(tool_name: str, output: Any, inputs: Any = None) -> dict[str, Any] | None:
-    """Carry shell metadata and safe arguments without persisting command output."""
+    """Carry bounded, redacted shell output with safe command metadata."""
 
     if tool_name not in SHELL_TOOLS:
         return None
     output_lines = _output_line_count(output)
+    preview, output_truncated = _bounded_output_preview(output)
     input_details, input_truncated = _safe_tool_input_details(inputs)
     exit_code = None
     for text in _output_text_parts(output):
@@ -286,15 +300,15 @@ def shell_tool_detail(tool_name: str, output: Any, inputs: Any = None) -> dict[s
         "kind": "shell",
         "output_lines": output_lines,
         "exit_code": exit_code,
-        "preview": [],
-        "truncated": input_truncated,
-        "output_hidden": True,
+        "preview": preview,
+        "truncated": input_truncated or output_truncated,
+        "output_hidden": not any(line.strip() for line in preview) and output_lines != 0,
         "input": input_details,
     }
 
 
 def search_tool_detail(tool_name: str, inputs: Any, output: Any) -> dict[str, Any] | None:
-    """Carry search metadata without persisting arbitrary matched content."""
+    """Carry bounded, redacted search output with safe search metadata."""
 
     if tool_name not in SEARCH_TOOLS:
         return None
@@ -303,35 +317,37 @@ def search_tool_detail(tool_name: str, inputs: Any, output: Any) -> dict[str, An
         truncate=True,
     )
     matches = _output_line_count(output)
+    preview, output_truncated = _bounded_output_preview(output)
     input_details, input_truncated = _safe_tool_input_details(inputs)
     return {
         "kind": "search",
         "pattern": pattern,
         "matches": matches,
-        "preview": [],
-        "truncated": input_truncated,
-        "output_hidden": True,
+        "preview": preview,
+        "truncated": input_truncated or output_truncated,
+        "output_hidden": not any(line.strip() for line in preview) and matches != 0,
         "input": input_details,
     }
 
 
 def tool_result_detail(tool_name: str, inputs: Any, output: Any) -> dict[str, Any] | None:
-    """Return bounded details for tool results without a specialized file card."""
+    """Return bounded, redacted previews for results without specialized file cards."""
 
     if tool_name in SHELL_TOOLS:
         return shell_tool_detail(tool_name, output, inputs)
     if tool_name in SEARCH_TOOLS:
         return search_tool_detail(tool_name, inputs, output)
     output_lines = _output_line_count(output)
+    preview, output_truncated = _bounded_output_preview(output)
     input_details, input_truncated = _safe_tool_input_details(inputs)
     if output is None and not input_details:
         return None
     return {
         "kind": "result",
-        "preview": [],
+        "preview": preview,
         "output_lines": output_lines,
-        "truncated": input_truncated,
-        "output_hidden": True,
+        "truncated": input_truncated or output_truncated,
+        "output_hidden": not any(line.strip() for line in preview) and output_lines != 0,
         "input": input_details,
     }
 

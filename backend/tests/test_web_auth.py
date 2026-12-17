@@ -372,7 +372,7 @@ class _ProjectCatalog:
         return SimpleNamespace(
             conversation=self.conversation_summary(conversation_id),
             messages=[SimpleNamespace(id="message-a", conversation_id=conversation_id, run_id=None, role="user", content="hello", state="complete", created_at=None, completed_at=None, attachments=[], source={"provider": "private"})],
-            runs=[SimpleNamespace(id="run-a", trigger_message_id="m", sequence=1, status="completed", started_at=None, finished_at=None, error_code=None, error_message=None, side_effect_event_count=3, capability_summary=SimpleNamespace(model_dump=lambda mode="json": {"version": "run_capability_summary.v1", "snapshot_version": "capability_snapshot.v1", "snapshot_revision": 2, "tool_runtime_version": "native-v1", "execution_backend": "filesystem", "model_id": "model-a", "model_context_window": 32768, "model_capability_source": "manual", "permission_preset": "controlled", "approval_required": True, "tool_permissions": [{"id": "workspace.read", "decision": "interrupt"}]}), capability_snapshot={"secret": True})],
+            runs=[SimpleNamespace(id="run-a", trigger_message_id="m", sequence=1, status="completed", started_at=None, finished_at=None, error_code=None, error_message=None, side_effect_event_count=3, latest_usage=SimpleNamespace(model_dump=lambda mode="json": {"input_tokens": 12, "output_tokens": 3, "total_tokens": 15}), capability_summary=SimpleNamespace(model_dump=lambda mode="json": {"version": "run_capability_summary.v1", "snapshot_version": "capability_snapshot.v1", "snapshot_revision": 2, "tool_runtime_version": "native-v1", "execution_backend": "filesystem", "model_id": "model-a", "model_context_window": 32768, "model_capability_source": "manual", "permission_preset": "controlled", "approval_required": True, "tool_permissions": [{"id": "workspace.read", "decision": "interrupt"}]}), capability_snapshot={"secret": True})],
             approvals=[SimpleNamespace(id="approval-a", run_id="run-a", status="pending", action_kind="tool", decision=None, requested_at=None, decided_at=None, action_payload={"interrupt": {"action_requests": [{"name": "read_file", "args": {"file_path": "C:/private.txt", "api_key": "never expose"}, "private": "never expose"}]}, "checkpoint": "never expose"})],
             artifacts=[SimpleNamespace(id="artifact-a", run_id="run-a", kind="file", display_name="result", created_at=None, locator="private-path", metadata={"secret": True})],
         )
@@ -1090,6 +1090,7 @@ def test_web_project_and_conversation_catalog_is_scoped_to_owner(tmp_path):
         assert "source" not in detail["messages"][0]
         assert "capability_snapshot" not in detail["runs"][0]
         assert detail["runs"][0]["side_effect_event_count"] == 3
+        assert detail["runs"][0]["latest_usage"] == {"input_tokens": 12, "output_tokens": 3, "total_tokens": 15}
         assert detail["runs"][0]["capability_summary"]["model_id"] == "model-a"
         assert "capability_snapshot" not in detail["runs"][0]
         safe_payload = detail["approvals"][0]["action_payload"]

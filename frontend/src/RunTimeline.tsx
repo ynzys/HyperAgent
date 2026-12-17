@@ -2,10 +2,11 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { api, type Approval, type Message, type Run, type RunEvent } from "./api";
 import type { ChatDensity } from "./appearance-types";
-import { ChatMarkdown } from "./ChatMarkdown";
 import { approvalToolActions, approvalToolListSummary } from "./approval-details";
 import { type MessageKey, useI18n } from "./i18n";
 import { enUS } from "./i18n/locales/en-US";
+import type { OpenChatReference } from "./ChatLinkedText";
+import { AssistantMessageMarkdown, MessageView, type RunUsageSummary } from "./MessageView";
 import "./RunTimeline.css";
 
 type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
@@ -79,9 +80,8 @@ function eventAgentLabel(payload: Record<string, unknown>, translate: Translate)
   const role = payloadString(payload, ["agent_role"]);
   const name = payloadString(payload, ["agent_name"]);
   if (!role && !name) return null;
-  const roleLabel = role === "child" ? translate("chat.childAgent") : translate("chat.parentAgent");
-  const displayName = role !== "child" && name?.toLowerCase() === "parent-agent" ? null : name;
-  return `${roleLabel}${displayName ? `: ${displayName}` : ""}`;
+  if (role !== "child") return null;
+  return `${translate("chat.childAgent")}${name ? `: ${name}` : ""}`;
 }
 
 function resourceAgentLabel(payload: Record<string, unknown>, translate: Translate) {
@@ -730,13 +730,13 @@ export function toolCallRows(events: RunEvent[], translate: Translate): ToolCall
         if (delegateIds.has(ancestor)) { delegated = true; break; }
         ancestor = drafts.get(ancestor)?.parent ?? null;
       }
-      draft.agent = delegated ? translate("chat.childAgent") : draft.name === "task" ? translate("chat.parentAgent") : null;
+      draft.agent = delegated ? translate("chat.childAgent") : null;
     }
     return { ...draft, depth: depthOf(callId) };
   });
 }
 
-export const RunTimeline = memo(function RunTimeline({ run, approvals, messages = [], onInterjectionEvents, onAssistantReplyEvents, onOpenPath, density = "standard", showCapabilitySummary = true, activity, showReasoning = true }: { run: Run; approvals: Approval[]; messages?: Message[]; onInterjectionEvents?: (messageIds: string[]) => void; onAssistantReplyEvents?: (runId: string, visible: boolean) => void; onOpenPath?: (path: string, anchor?: HTMLElement) => void; density?: ChatDensity; showCapabilitySummary?: boolean; activity?: "thinking" | "responding"; showReasoning?: boolean }) {
+export const RunTimeline = memo(function RunTimeline({ run, approvals, messages = [], onInterjectionEvents, onAssistantReplyEvents, onRunUsage, onOpenPath, onOpenReference, density = "standard", showCapabilitySummary = true, activity, showReasoning = true }: { run: Run; approvals: Approval[]; messages?: Message[]; onInterjectionEvents?: (messageIds: string[]) => void; onAssistantReplyEvents?: (runId: string, visible: boolean) => void; onRunUsage?: (runId: string, usage: RunUsageSummary | null) => void; onOpenPath?: (path: string, anchor?: HTMLElement) => void; onOpenReference?: OpenChatReference; density?: ChatDensity; showCapabilitySummary?: boolean; activity?: "thinking" | "responding"; showReasoning?: boolean }) {
   const { t } = useI18n();
   const active = ACTIVE_RUN_STATUSES.has(run.status);
   const hasAppliedInterjection = messages.some((message) => (
@@ -747,7 +747,7 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
   const defaultProcessOpen = density === "compact"
     ? false
     : ACTIVE_RUN_STATUSES.has(run.status) || run.status === "failed" || run.status === "interrupted";
-  const [processOpen, setProcessOpen] = useState(defaultProcessOpen || hasAppliedInterjection);
+  const [processOpen, setProcessOpen] = useState(defaultProcessOpen);
   const manuallyCollapsedRef = useRef(false);
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -759,9 +759,9 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
   const permissions = capabilityPermissions(run);
 
   useEffect(() => {
-    setProcessOpen(defaultProcessOpen || hasAppliedInterjection);
+    setProcessOpen(defaultProcessOpen);
     manuallyCollapsedRef.current = false;
-  }, [run.id, run.status, defaultProcessOpen, hasAppliedInterjection]);
+  }, [run.id, run.status, defaultProcessOpen]);
 
   useEffect(() => {
     const active = ACTIVE_RUN_STATUSES.has(run.status);
@@ -813,15 +813,28 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
   }, [processOpen, loaded, run.id, run.status]);
 
   const visibleEvents = useMemo(() => userVisibleTimelineEvents(events), [events]);
+  const latestUsage = useMemo<RunUsageSummary | null>(() => {
+    const event = visibleEvents
+      .filter((item) => item.kind === "model_usage")
+      .reduce<Extract<RunEvent, { kind: "model_usage" }> | null>((latest, item) => (
+        item.kind === "model_usage" && (!latest || (item.sequence ?? -1) > (latest.sequence ?? -1)) ? item : latest
+      ), null);
+    if (!event) return null;
+    const value = (key: "input_tokens" | "output_tokens" | "total_tokens") => (
+      typeof event.payload[key] === "number" && Number.isFinite(event.payload[key]) ? event.payload[key]! : null
+    );
+    return { input_tokens: value("input_tokens"), output_tokens: value("output_tokens"), total_tokens: value("total_tokens") };
+  }, [visibleEvents]);
   const messageById = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages]);
   useEffect(() => {
     const ids = events.flatMap((event) => event.kind === "user.interjection" ? event.payload.message_ids || [] : []);
     if (ids.length) onInterjectionEvents?.(ids);
     onAssistantReplyEvents?.(run.id, processOpen && events.some((event) => assistantReplyText(event)));
   }, [events, onInterjectionEvents, onAssistantReplyEvents, processOpen, run.id]);
+  useEffect(() => onRunUsage?.(run.id, latestUsage), [latestUsage, onRunUsage, run.id]);
   useEffect(() => () => onAssistantReplyEvents?.(run.id, false), [onAssistantReplyEvents, run.id]);
   useEffect(() => {
-    if (density === "compact" && (active || hasAppliedInterjection) && !manuallyCollapsedRef.current
+    if (density === "compact" && active && !manuallyCollapsedRef.current
       && events.some((event) => event.kind === "assistant_delta" || event.kind === "user.interjection")) {
       setProcessOpen(true);
     }
@@ -839,11 +852,17 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
     || (event.kind === "runtime" && isRecord(event.payload) && (event.payload.phase === "mcp_loaded" || event.payload.phase === "agent_loaded"))
   )), [visibleEvents]);
   const processItems = useMemo(() => {
-    const items: { seq: number; key: string; row: ToolCallRow | null; event: RunEvent | null; reasoning: ReasoningGroup | null; replyText?: string; interjection?: Message }[] = [];
+    const items: { seq: number; key: string; row: ToolCallRow | null; event: RunEvent | null; reasoning: ReasoningGroup | null; replyText?: string; interjection?: Message; continuation?: true }[] = [];
+    const latestUsageEvent = noteEvents
+      .filter((event) => event.kind === "model_usage")
+      .sort((left, right) => (left.sequence ?? -1) - (right.sequence ?? -1))
+      .at(-1);
     for (const row of toolRows) {
       items.push({ seq: row.seq, key: `call:${row.callId}`, row, event: null, reasoning: null });
     }
-    for (const event of noteEvents) items.push({ seq: event.sequence ?? Number.MAX_SAFE_INTEGER, key: `note:${event.sequence ?? event.kind}`, row: null, event, reasoning: null });
+    for (const event of noteEvents) {
+      if (event.kind !== "model_usage") items.push({ seq: event.sequence ?? Number.MAX_SAFE_INTEGER, key: `note:${event.sequence ?? event.kind}`, row: null, event, reasoning: null });
+    }
     for (const group of reasoningList) items.push({ seq: group.seq, key: group.key, row: null, event: null, reasoning: group });
     const hasAssistantReplyEvents = visibleEvents.some((event) => assistantReplyText(event));
     if (active || hasAppliedInterjection || hasAssistantReplyEvents) {
@@ -868,17 +887,23 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
           }
           continue;
         }
+        if (event.kind === "model_usage") continue;
         flushReply();
         if (event.kind === "user.interjection") {
           for (const messageId of event.payload.message_ids || []) {
             const message = messageById.get(messageId);
             if (message) items.push({ seq: event.sequence ?? Number.MAX_SAFE_INTEGER, key: `interjection:${messageId}`, row: null, event, reasoning: null, interjection: message });
           }
+          if ((event.payload.message_ids || []).some((messageId) => messageById.has(messageId))) {
+            items.push({ seq: event.sequence ?? Number.MAX_SAFE_INTEGER, key: `continuation:${event.sequence ?? event.kind}`, row: null, event, reasoning: null, continuation: true });
+          }
         }
       }
       flushReply();
     }
-    return items.sort((a, b) => a.seq - b.seq);
+    const orderedItems = items.sort((a, b) => a.seq - b.seq);
+    if (latestUsageEvent) orderedItems.push({ seq: latestUsageEvent.sequence ?? Number.MAX_SAFE_INTEGER, key: `usage:${latestUsageEvent.sequence ?? latestUsageEvent.kind}`, row: null, event: latestUsageEvent, reasoning: null });
+    return orderedItems;
   }, [active, hasAppliedInterjection, toolRows, noteEvents, reasoningList, visibleEvents, messageById]);
   const hasProcessContent = toolRows.length > 0 || noteEvents.length > 0 || reasoningList.length > 0 || processItems.some((item) => item.replyText || item.interjection);
   const streamingReasoningKey = active ? reasoningList.at(-1)?.key ?? null : null;
@@ -925,15 +950,19 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
             return <ToolRow key={item.key} row={row} parts={parts} onOpenPath={onOpenPath} t={t} />;
           }
           if (item.replyText) {
-            return <li key={item.key} className="run-process-reply">
-              <ChatMarkdown content={item.replyText} copyLabel={t("chat.copyCode")} copiedLabel={t("chat.copiedCode")} referenceLabel={(value) => value} imageLabel={(value) => value} />
+            return <li key={item.key} className="run-process-reply message assistant">
+              <div className="message-content">
+                <AssistantMessageMarkdown content={item.replyText} streaming={active} onOpenReference={onOpenReference} />
+              </div>
             </li>;
           }
           if (item.interjection) {
             return <li key={item.key} className="run-process-interjection">
-              <span className="run-process-interjection-label">{t("chat.you")}</span>
-              <span>{item.interjection.content}</span>
+              <MessageView message={item.interjection} />
             </li>;
+          }
+          if (item.continuation) {
+            return <li key={item.key} className="run-process-continuation">{t("chat.runContinues")}</li>;
           }
           if (item.reasoning) {
             const group = item.reasoning;

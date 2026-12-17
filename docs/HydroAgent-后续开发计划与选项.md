@@ -32,6 +32,7 @@
 | H | Runtime Registry / Agent 池化 | 条件性后续 | 降低每 Run 初始化开销，改善高频运行体验 | 必须先有生命周期治理和真实测量证据 |
 | I | M5b 自定义 Tool、MCP OAuth、深度审计、跨 Provider Research | 后续架构项 | 扩展外部 Agent 和企业级集成能力 | 不属于当前实验 Web App 的必要闭环 |
 | J | 网页功能、语音识别、视频理解、PDF OCR 独立服务计费 | 后续版本候选，暂不实施 | 补齐主对话之外的厂商调用成本统计和用户扣费 | 各服务计量单位不同，需确认用量来源、定价、预留和幂等结算 |
+| K | 独立本地 Computer Use MCP | 后续候选，待验证后立项 | 让 HyperAgent 桌面版在用户明确授权下观察和操作本机应用 | 原生 helper 跨平台集成、应用授权、截图回传和输入清理需要单独设计，不依赖 DSH 整套运行时 |
 
 ## 3. 推进优先级
 
@@ -189,3 +190,33 @@ OpenAI Chat Completions 仅在官方默认端点且未设置 `OPENAI_BASE_URL`�
 - 试用运行明确记录实际 Agent、Skill、MCP、工具和权限；拒绝授权时不能通过 Agent 配置绕过。
 - 市场条目能展示发布者、精确版本、依赖、运行时兼容性、权限和凭证要求；安装失败不留下半成品。
 - 桌面与 Web 的可安装范围、用户隔离和凭证处理分别验证后，再决定市场首发范围。
+
+## 10. 独立本地 Computer Use MCP（后续候选）
+
+### 目标与架构
+
+为 HyperAgent 桌面版提供独立于 DSH 的本地 stdio MCP Server，使模型能够在用户授权下观察和操作本机应用。HyperAgent 作为 MCP Client 管理 Run 选择、现有 MCP 工具审批和运行记录。本地 MCP Server 管理连接级应用/窗口状态、应用授权、操作校验、截图回传和输入清理。macOS 与 Windows 原生 helper 执行系统 API 操作。Web 部署不控制用户个人电脑，因为 MCP 子进程运行在 HyperAgent 后端所在主机。
+
+实现复用 HyperAgent 现有 MCP Server 配置、信任、allowlist、Run 工具装配和会话清理。不得依赖 DSH profile、Cordis、DSH Agent、Session 或 PTC runtime。可参考 DSH CUA 的操作协议和平台 helper，但必须验证 helper 能否脱离 DSH provider 独立启动；否则抽取或重写所需 Host 侧进程与传输层。
+
+### 首版工具范围
+
+使用显式应用 ID、窗口 ID 和观察快照 ID，避免依赖隐式焦点窗口。首版提供应用发现与选择、窗口枚举、无障碍树读取、截图、无障碍默认动作、点击、文本输入、按键和输入释放。坐标操作、拖拽、差异树和更完整的平台动作后续按实际需求扩展。工具直接表达单步操作，不开放 `cua_run_code` 形式的任意代码执行；Deep Agents 负责多步规划。
+
+每条 MCP 连接独立持有原生连接、应用和窗口句柄、最近观察快照、截图坐标映射、当前授权及按下的输入。句柄和快照只在连接有效期间可用；过期快照、窗口变化和 helper 断连返回稳定错误，不自动重放输入。取消、Run 终止、MCP 断开及 helper 崩溃路径都要尝试释放输入；无法确认清理时使该连接失效并要求重新观察桌面。
+
+截图以 MCP image content 返回，不返回本机路径，限制尺寸和编码大小。实现前验证 MCP image result 是否能通过当前 Python MCP adapter 与 Deep Agents 工具消息链路进入下一次模型请求；若不能，增加到 HyperAgent 附件系统的显式转换。默认不记录截图、无障碍树全文、输入/粘贴文本或凭据。
+
+### 授权与审批
+
+分别处理 MCP Server 信任、HyperAgent 的 Run 工具审批和具体应用授权。首版应用授权限于当前连接，不默认保存永久授权。先验证 HyperAgent MCP Client 是否支持服务端 elicitation。若不支持，第一版通过现有工具审批或明确的应用允许列表完成用户确认，不能假定 MCP Server 可以自行弹出 HyperAgent 确认界面。拒绝和撤销不得重放操作，后续调用必须重新请求。
+
+HyperAgent 当前将 MCP 工具标记为需要审批，首版沿用现有策略。连续操作可能因此需要多次确认，是否增加 Run 级授权或应用 allowlist 应在单步审批可用性测试后另行决定。应用永久授权、撤销 UI 与持久身份绑定不纳入首版。
+
+### 立项前验证与分期
+
+立项前先验证四项。MCP 图片结果是否进入模型下一轮，客户端是否支持服务端 elicitation 及取消，原生 helper 能否脱离 DSH provider 独立启动、操作和清理，以及 HyperAgent Windows 桌面后端是否与交互桌面处于同一用户会话。
+
+首期优先验证 Windows 桌面版，完成最小单步工具集、连接级隔离、临时应用授权、MCP 工具审批、截图回传、取消和输入释放。Windows 闭环稳定后再接入 macOS Accessibility/Screen Recording 权限流程。之后才评估坐标操作、系统级输入开关、持久授权和会话级 MCP 复用。
+
+验收需覆盖未授权应用拒绝、审批拒绝、过期快照、窗口关闭/尺寸变化、截图超限、取消、helper 崩溃、断连、输入释放失败、Run 结束与重复调用。验证 stdout 仅承载 MCP 协议，诊断写入 stderr，并确认用户数据不会进入日志。该事项是后续候选，不改变 Runtime 与第二消费者当前主线，实施前另建详细设计并核实平台 helper 的许可、打包和更新方式。

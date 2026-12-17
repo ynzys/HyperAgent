@@ -629,6 +629,26 @@ def test_conversation_detail_orders_historical_runs_as_complete_turns(tmp_path: 
     ]
 
 
+def test_conversation_detail_includes_latest_run_usage_without_loading_event_logs(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    _, run = store.begin_run(conversation.id, "prompt", {})
+    store.add_event(run.id, "model_usage", {"input_tokens": 100, "output_tokens": 10, "total_tokens": 110})
+    store.add_event(run.id, "model_usage", {"input_tokens": 200, "output_tokens": 20, "total_tokens": 220})
+
+    detail = store.conversation_detail(conversation.id)
+
+    assert detail.runs[0].latest_usage is not None
+    assert detail.runs[0].latest_usage.model_dump() == {
+        "input_tokens": 200,
+        "output_tokens": 20,
+        "total_tokens": 220,
+    }
+
+
 def test_conversation_detail_keeps_a_manual_summary_at_its_write_position(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

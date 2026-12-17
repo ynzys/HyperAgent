@@ -448,6 +448,7 @@ export type Run = {
   capability_summary: RunCapabilitySummary | null;
   side_effect_event_count: number;
   reasoning_event_count?: number;
+  latest_usage?: { input_tokens: number | null; output_tokens: number | null; total_tokens: number | null } | null;
 };
 export type ApprovalDecision = "approve" | "reject";
 export type Approval = { id: string; run_id: string; status: "pending" | "approved" | "rejected"; action_kind: string; action_payload: Record<string, unknown>; decision?: string | null; requested_at: string; decided_at?: string | null };
@@ -1192,6 +1193,9 @@ function validateRunCapabilitySummary(value: unknown, label: string): RunCapabil
 
 function validateRun(value: unknown, label = "run response"): Run {
   const record = expectRecord(value, label);
+  const latestUsage = record.latest_usage === null || record.latest_usage === undefined
+    ? null
+    : expectRecord(record.latest_usage, `${label} latest_usage`);
   return {
     id: expectString(record, "id", label),
     trigger_message_id: expectString(record, "trigger_message_id", label),
@@ -1204,6 +1208,11 @@ function validateRun(value: unknown, label = "run response"): Run {
     capability_summary: validateRunCapabilitySummary(record.capability_summary, `${label} capability_summary`),
     side_effect_event_count: optionalNumber(record, "side_effect_event_count", label) ?? 0,
     reasoning_event_count: optionalNumber(record, "reasoning_event_count", label) ?? 0,
+    latest_usage: latestUsage ? {
+      input_tokens: optionalNumber(latestUsage, "input_tokens", `${label} latest_usage`),
+      output_tokens: optionalNumber(latestUsage, "output_tokens", `${label} latest_usage`),
+      total_tokens: optionalNumber(latestUsage, "total_tokens", `${label} latest_usage`),
+    } : null,
   };
 }
 

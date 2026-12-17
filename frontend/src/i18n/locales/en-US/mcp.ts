@@ -47,7 +47,7 @@ export const mcp = {
   "mcp.manualConfiguration": "Manual configuration",
   "mcp.importJson": "Import JSON",
   "mcp.json": "MCP JSON",
-  "mcp.importDescription": "Paste a standard MCP document or upload a local JSON file. Saving targets {target}.",
+  "mcp.importDescription": "Paste a standard MCP document or upload a local JSON file. A single-server shorthand is expanded into an editable document. Saving targets {target}.",
   "mcp.localJsonFile": "Local JSON file (optional)",
   "mcp.chooseJsonPath": "Click to choose a .json file",
   "mcp.chooseJson": "Choose MCP JSON file",

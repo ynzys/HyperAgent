@@ -9,6 +9,8 @@ import { useI18n } from "./i18n";
 import { ChatLinkedText, type OpenChatReference } from "./ChatLinkedText";
 import { ChatMarkdown } from "./ChatMarkdown";
 
+export type RunUsageSummary = { input_tokens: number | null; output_tokens: number | null; total_tokens: number | null };
+
 function trimLeadingBlankLines(content: string) {
   return content.replace(/^(?:[ \t]*\r?\n)+/, "");
 }
@@ -97,6 +99,18 @@ export function visibleAssistantMessageContent(message: Message) {
     : visibleAssistantContent(message.content);
 }
 
+export const AssistantMessageMarkdown = memo(function AssistantMessageMarkdown({ content, streaming = false, onOpenReference }: {
+  content: string;
+  streaming?: boolean;
+  onOpenReference?: OpenChatReference;
+}) {
+  const { t } = useI18n();
+  const referenceLabel = useCallback((value: string) => t("chat.openReference", { value }), [t]);
+  const imageLabel = useCallback((value: string) => t("chat.openImage", { value }), [t]);
+
+  return <ChatMarkdown content={content} streaming={streaming} onOpenReference={onOpenReference} referenceLabel={referenceLabel} imageLabel={imageLabel} copyLabel={t("chat.copyCode")} copiedLabel={t("chat.copiedCode")} />;
+});
+
 function messageTimestamp(message: Message) {
   if (message.role === "assistant") {
     return message.state === "streaming" ? null : message.completed_at || message.created_at;
@@ -144,12 +158,11 @@ function imSourceLabel(source: NonNullable<Message["source"]>, t: ReturnType<typ
  * Memoized alongside its markdown body: a conversation re-render (streaming delta, theme
  * switch, state flip) must only redo the rows whose data actually changed.
  */
-export const MessageView = memo(function MessageView({ message, projectId, onPreviewImage, onOpenReference, editable = false, editing = false, hideAssistantBody = false, onStartEdit, onCancelEdit, onSubmitEdit }: { message: Message; projectId?: string | null; onPreviewImage?: (attachment: MessageAttachment) => void; onOpenReference?: OpenChatReference; editable?: boolean; editing?: boolean; hideAssistantBody?: boolean; onStartEdit?: () => void; onCancelEdit?: () => void; onSubmitEdit?: (content: string) => Promise<void> }) {
+export const MessageView = memo(function MessageView({ message, projectId, onPreviewImage, onOpenReference, runUsage, editable = false, editing = false, hideAssistantBody = false, onStartEdit, onCancelEdit, onSubmitEdit }: { message: Message; projectId?: string | null; onPreviewImage?: (attachment: MessageAttachment) => void; onOpenReference?: OpenChatReference; runUsage?: RunUsageSummary | null; editable?: boolean; editing?: boolean; hideAssistantBody?: boolean; onStartEdit?: () => void; onCancelEdit?: () => void; onSubmitEdit?: (content: string) => Promise<void> }) {
   const { t, formatDateTime } = useI18n();
   // Stable label callbacks: the markdown body is memoized, so unstable props would force
   // every message in the conversation to re-parse on each unrelated render.
   const referenceLabel = useCallback((value: string) => t("chat.openReference", { value }), [t]);
-  const imageLabel = useCallback((value: string) => t("chat.openImage", { value }), [t]);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [exportFeedback, setExportFeedback] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -245,7 +258,7 @@ export const MessageView = memo(function MessageView({ message, projectId, onPre
           </form>
           : renderedContent
             ? assistant
-              ? <ChatMarkdown content={renderedContent} streaming={message.state === "streaming"} onOpenReference={onOpenReference} referenceLabel={referenceLabel} imageLabel={imageLabel} copyLabel={t("chat.copyCode")} copiedLabel={t("chat.copiedCode")} />
+              ? <AssistantMessageMarkdown content={renderedContent} streaming={message.state === "streaming"} onOpenReference={onOpenReference} />
               : <ChatLinkedText content={renderedContent} onOpenReference={onOpenReference} referenceLabel={referenceLabel} />
             : message.state === "streaming" && !hideAssistantBody ? <span className="typing">{t("chat.thinking")}</span> : null}
         <MessageAttachments attachments={message.attachments || []} onOpen={onPreviewImage} />
@@ -260,6 +273,11 @@ export const MessageView = memo(function MessageView({ message, projectId, onPre
           <button type="button" className="message-export" onClick={() => void exportMessage("md")} title={t("chat.saveMessageMarkdown")} aria-label={t("chat.saveMessageMarkdown")} disabled={exporting}><FileText size={14} aria-hidden="true" /></button>
           {exportFeedback && <span className="message-export-feedback" role="status" aria-live="polite">{exportFeedback}</span>}
         </>}
+        {!editing && assistant && content && runUsage && <span className="message-run-usage">{t("chat.usageLine", {
+          input: runUsage.input_tokens?.toLocaleString() ?? "-",
+          output: runUsage.output_tokens?.toLocaleString() ?? "-",
+          total: runUsage.total_tokens?.toLocaleString() ?? "-",
+        })}</span>}
         {!editing && editable && content && <button type="button" className="message-edit" onClick={startEdit} title={t("chat.editMessage")} aria-label={t("chat.editMessage")}>
           <Pencil size={14} aria-hidden="true" />
         </button>}

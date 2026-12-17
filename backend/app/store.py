@@ -2777,11 +2777,35 @@ class Store:
         )
         attachments_by_message = self._message_attachments([row["id"] for row in message_rows])
         messages = [self._message(row, attachments_by_message.get(row["id"], [])) for row in message_rows]
+        usage_rows = self.conn.execute(
+            """SELECT run_id, payload_json FROM (
+                   SELECT events.run_id, events.payload_json,
+                          ROW_NUMBER() OVER (PARTITION BY events.run_id ORDER BY events.sequence DESC) AS usage_rank
+                   FROM events
+                   JOIN runs ON runs.id = events.run_id
+                   WHERE runs.conversation_id = ? AND events.kind = 'model_usage'
+               ) WHERE usage_rank = 1""",
+            (conversation_id,),
+        )
+        latest_usage_by_run = {}
+        for row in usage_rows:
+            payload = json.loads(row["payload_json"])
+            if not isinstance(payload, dict):
+                continue
+            usage = {
+                key: value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+                for key in ("input_tokens", "output_tokens", "total_tokens")
+                if (value := payload.get(key)) is not None
+            }
+            if usage and any(value is not None for value in usage.values()):
+                latest_usage_by_run[row["run_id"]] = usage
+
         runs = [
             RunSummary.from_run(
                 self._run(r),
                 side_effect_event_count=self.side_effect_event_count_for_run(r["id"]),
                 reasoning_event_count=self.reasoning_event_count_for_run(r["id"]),
+                latest_usage=latest_usage_by_run.get(r["id"]),
             )
             for r in self.conn.execute(
                 """SELECT * FROM runs WHERE conversation_id = ?

@@ -418,6 +418,7 @@ def test_conversation_detail_returns_public_run_summaries(main_app, tmp_path):
     conversation, run = _project_conversation_run(main_app, tmp_path)
     main_app.store.add_event(run.id, "approval_required", {"version": "run_event.v1"})
     main_app.store.add_event(run.id, "assistant_reasoning", {"text": "Checking the constraints"})
+    main_app.store.add_event(run.id, "model_usage", {"input_tokens": 12, "output_tokens": 3, "total_tokens": 15})
     client = TestClient(main_app.app)
 
     response = client.get(f"/conversations/{conversation.id}")
@@ -427,6 +428,7 @@ def test_conversation_detail_returns_public_run_summaries(main_app, tmp_path):
     assert_public_run_summary(payload)
     assert payload["side_effect_event_count"] == 1
     assert payload["reasoning_event_count"] == 1
+    assert payload["latest_usage"] == {"input_tokens": 12, "output_tokens": 3, "total_tokens": 15}
 
 
 def test_reasoning_only_run_is_available_to_the_historical_process_timeline(main_app, tmp_path):

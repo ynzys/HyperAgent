@@ -321,6 +321,8 @@
 .message-edit:disabled,
 .message-export:disabled { opacity: .55; cursor: not-allowed; }
 
+.message-run-usage { color: var(--text-muted); font-size: var(--font-size-meta); white-space: nowrap; }
+
 .message-export-feedback {
   color: var(--text-muted);
   font-size: var(--font-size-meta);

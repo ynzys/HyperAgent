@@ -1,4 +1,4 @@
-"""Tool detail payloads: bounded, structural, and silent about shell output."""
+"""Tool detail payloads: bounded, structural, and redacted."""
 
 from __future__ import annotations
 
@@ -108,9 +108,9 @@ def test_shell_detail_never_persists_raw_output():
         "kind": "shell",
         "output_lines": 4,
         "exit_code": 0,
-        "preview": [],
+        "preview": ["API_KEY=[REDACTED]", "line two", "", "exit code: 0"],
         "truncated": False,
-        "output_hidden": True,
+        "output_hidden": False,
         "input": [],
     }
     assert "super-secret" not in str(detail)
@@ -121,18 +121,18 @@ def test_shell_detail_extracts_exit_status_variants():
         "kind": "shell",
         "output_lines": 2,
         "exit_code": 2,
-        "preview": [],
+        "preview": ["done", "exit status: 2"],
         "truncated": False,
-        "output_hidden": True,
+        "output_hidden": False,
         "input": [],
     }
     assert shell_tool_detail("pwsh", "plain output") == {
         "kind": "shell",
         "output_lines": 1,
         "exit_code": None,
-        "preview": [],
+        "preview": ["plain output"],
         "truncated": False,
-        "output_hidden": True,
+        "output_hidden": False,
         "input": [],
     }
     assert shell_tool_detail("write", "not a shell tool") is None
@@ -145,15 +145,15 @@ def test_search_detail_is_structural():
         "kind": "search",
         "pattern": "needle",
         "matches": 2,
-        "preview": [],
+        "preview": ["a.md:1: needle", "b.md:9: needle"],
         "truncated": False,
-        "output_hidden": True,
+        "output_hidden": False,
         "input": [{"label": "pattern", "value": "needle"}],
     }
     assert search_tool_detail("read_file", {}, "text") is None
 
 
-def test_generic_tool_detail_keeps_safe_inputs_without_persisting_result_values():
+def test_generic_tool_detail_keeps_safe_inputs_and_bounded_result_preview():
     detail = tool_result_detail(
         "web.open",
         {"url": "https://example.test", "limit": 3},
@@ -162,10 +162,10 @@ def test_generic_tool_detail_keeps_safe_inputs_without_persisting_result_values(
 
     assert detail == {
         "kind": "result",
-        "preview": [],
+        "preview": ["first line", "second line"],
         "output_lines": 2,
         "truncated": False,
-        "output_hidden": True,
+        "output_hidden": False,
         "input": [{"label": "limit", "value": "3"}],
     }
 
@@ -178,35 +178,48 @@ def test_generic_tool_detail_extracts_text_blocks_from_mcp_results():
     )
 
     assert detail is not None
-    assert detail["preview"] == []
+    assert detail["preview"] == ["first result", "second result"]
     assert detail["output_lines"] == 2
-    assert detail["output_hidden"] is True
+    assert detail["output_hidden"] is False
 
 
-def test_tool_result_detail_never_persists_unrecognized_secrets_or_large_outputs():
+def test_tool_result_detail_redacts_credentials_and_bounds_large_outputs():
     secret = "postgres://app:correct-horse-battery-staple@db.internal/prod"
     output = f"DATABASE_URL={secret}\n" + "x" * (DETAIL_MAX_CHARS + 100)
 
     detail = tool_result_detail("execute", {"pattern": "**/*"}, output)
 
     assert detail is not None
-    assert detail["preview"] == []
-    assert detail["output_hidden"] is True
+    assert detail["preview"][0] == "DATABASE_URL=[REDACTED]"
+    assert sum(len(line) for line in detail["preview"]) <= DETAIL_MAX_CHARS
+    assert detail["output_hidden"] is False
+    assert detail["truncated"] is True
     assert detail["output_lines"] == 2
     assert secret not in str(detail)
 
 
 @pytest.mark.parametrize("tool_name", ["execute", "grep", "mcp__global__docs__search", "custom_tool"])
-def test_tool_result_events_never_store_raw_tool_output(tool_name: str):
+def test_tool_result_previews_redact_common_session_credentials(tool_name: str):
     secret = "sessionid=unrecognized-private-value"
     output = {"content": f"Set-Cookie: {secret}", "metadata": {"private": secret}}
 
     detail = tool_result_detail(tool_name, {"limit": 1}, output)
 
     assert detail is not None
-    assert detail["output_hidden"] is True
-    assert detail["preview"] == []
+    assert detail["output_hidden"] is False
+    assert "[REDACTED]" in "\n".join(detail["preview"])
     assert secret not in str(detail)
+
+
+def test_tool_result_preview_is_bounded_by_line_and_character_limits():
+    output = "\n".join(["x" * (DETAIL_MAX_CHARS + 100), *[f"line {index}" for index in range(DETAIL_MAX_LINES)]])
+
+    detail = tool_result_detail("custom_tool", {}, output)
+
+    assert detail is not None
+    assert len(detail["preview"]) <= 12
+    assert sum(len(line) for line in detail["preview"]) <= DETAIL_MAX_CHARS
+    assert detail["truncated"] is True
 
 
 def test_file_detail_masks_credentials_that_the_argument_summary_hides():

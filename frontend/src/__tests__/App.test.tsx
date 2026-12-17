@@ -3,7 +3,7 @@ import { within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, mergePendingConversationResults, queuedMessageCount } from "../App";
 import { ACCENT_STORAGE_KEY, LAYOUT_STORAGE_KEY, THEME_STORAGE_KEY } from "../product";
-import { api, ApiError, type Conversation, type Detail, type ImStatusEvent, type Project, type McpServerDescriptor, type RuntimeRunEvent, type Schedule, type SendResult } from "../api";
+import { api, ApiError, type Conversation, type Detail, type ImFeishuChannel, type ImStatusEvent, type Project, type McpServerDescriptor, type RuntimeRunEvent, type Schedule, type SendResult } from "../api";
 import { createInitialState } from "../app-state";
 import { RUN_REMINDERS_STORAGE_KEY, type UnreadRunReminder } from "../run-reminders";
 
@@ -54,6 +54,19 @@ const secondConversation: Conversation = {
   title: "Second chat",
   lifecycle_state: "active",
   updated_at: "2026-07-29T01:00:00Z",
+};
+
+const configuredImChannel: ImFeishuChannel = {
+  provider: "feishu",
+  channel_id: "bot-a",
+  name: "Bot A",
+  app_id: "app-a",
+  enabled: true,
+  app_secret_configured: true,
+  status: "running",
+  status_error: null,
+  discovered_endpoint_count: 0,
+  updated_at: "2026-09-23T00:00:00Z",
 };
 
 const archivedConversation: Conversation = {
@@ -569,6 +582,7 @@ describe("App transcript scrolling", () => {
   it("reconciles IM snapshots after reconnect and renders the current binding state", async () => {
     let pushImEvent: ((event: ImStatusEvent | null) => void) | null = null;
     const imBindings = vi.spyOn(api, "imBindingsMany").mockResolvedValue([{ conversation_id: conversation.id, revision: 0, bindings: [] }]);
+    vi.spyOn(api, "imChannels").mockResolvedValue({ channels: [configuredImChannel] });
     vi.spyOn(api, "imEvents").mockImplementation((handler) => {
       pushImEvent = handler;
       return { close: vi.fn() };
@@ -620,6 +634,37 @@ describe("App transcript scrolling", () => {
     expect(screen.queryByText("User A")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Expand IM connections" }));
     expect(await screen.findByText(/User A/)).toBeInTheDocument();
+  });
+
+  it("hides conversation IM controls unless a channel is enabled and has configured credentials", async () => {
+    vi.spyOn(api, "imChannels").mockResolvedValue({ channels: [
+      { ...configuredImChannel, enabled: false },
+      { ...configuredImChannel, channel_id: "bot-b", enabled: true, app_secret_configured: false },
+    ] });
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(detail);
+    vi.spyOn(api, "imBindingsMany").mockResolvedValue([{ conversation_id: conversation.id, revision: 1, bindings: [{
+      endpoint: { provider: "feishu", channel_id: "bot-a", subject_type: "direct", subject_id: "user-a", display_name: "User A" },
+      conversation_id: conversation.id,
+      generation: 1,
+      state: "active",
+      bound_at: "2026-09-23T00:00:00Z",
+    }] }]);
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    const conversationRow = (await screen.findByText("Existing chat")).closest("button");
+    expect(conversationRow).not.toBeNull();
+    expect(screen.queryByLabelText("Feishu · User A")).not.toBeInTheDocument();
+    fireEvent.click(conversationRow!);
+    await screen.findByText("Existing response");
+    expect(screen.queryByRole("button", { name: "Expand IM connections" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Chat actions for Existing chat" }));
+    expect(screen.queryByRole("menuitem", { name: "Manage IM connections" })).not.toBeInTheDocument();
   });
 
   it("edits only the latest user message in place and sends its replacement", async () => {
@@ -1439,7 +1484,8 @@ describe("App transcript scrolling", () => {
     await screen.findByText("Existing response");
 
     fireEvent.click(screen.getByRole("button", { name: "Open preview" }));
-    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open web page" }));
     const webTab = await screen.findByRole("tab", { name: "Web" });
     const frame = await waitFor(() => {
       const element = document.querySelector<HTMLIFrameElement>('iframe[title="Web"]');

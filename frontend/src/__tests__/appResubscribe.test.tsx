@@ -68,6 +68,18 @@ describe("App run resubscription", () => {
     }));
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "imBindingsMany").mockResolvedValue([]);
+    vi.spyOn(api, "imChannels").mockResolvedValue({ channels: [{
+      provider: "feishu",
+      channel_id: "bot-a",
+      name: "Bot A",
+      app_id: "app-a",
+      enabled: true,
+      app_secret_configured: true,
+      status: "running",
+      status_error: null,
+      discovered_endpoint_count: 0,
+      updated_at: "2026-09-23T00:00:00Z",
+    }] });
 
     render(<App />);
     const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);

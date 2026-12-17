@@ -447,6 +447,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const [startupError, setStartupError] = useState<string | null>(null);
   const [modelSetupPromptOpen, setModelSetupPromptOpen] = useState(false);
   const [imBindingsByConversation, setImBindingsByConversation] = useState<Record<string, ImBinding[]>>({});
+  const [imConfigured, setImConfigured] = useState(false);
   const imBindingRevisionsRef = useRef<Record<string, number>>({});
   // A scheduled task opened from a project's menu (create), a chat's menu (create in that
   // chat, or view/edit the task it already has).
@@ -598,6 +599,25 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     () => [...new Set(Object.values(state.conversationLists).flatMap((lists) => Object.values(lists).flatMap((items) => (items || []).map((item) => item.id))))].sort(),
     [state.conversationLists],
   );
+
+  useEffect(() => {
+    if (IS_WEB_MODE) {
+      setImConfigured(false);
+      return;
+    }
+    if (state.showSettings) {
+      setImConfigured(false);
+      return;
+    }
+    if (!runtimeReady) return;
+    let active = true;
+    void api.imChannels().then(({ channels }) => {
+      if (active) setImConfigured(channels.some((channel) => channel.enabled && channel.app_secret_configured));
+    }).catch(() => {
+      if (active) setImConfigured(false);
+    });
+    return () => { active = false; };
+  }, [runtimeReady, state.showSettings]);
 
   useEffect(() => {
     if (IS_WEB_MODE) return;
@@ -1884,6 +1904,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         schedulesByConversation={schedulesByConversation}
         busyScheduleIds={scheduleIndex.busyIds}
         imBindingsByConversation={imBindingsByConversation}
+        imConfigured={imConfigured}
         activeProjectDragId={activeProjectDragId}
         activeConversationDrag={activeConversationDrag}
         projectActionId={state.projectActionId}
@@ -1943,6 +1964,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       detail={workbenchDetail}
       draftMode={!transitionDisplay && isProjectDraft}
       imBindings={workbenchDetail ? imBindingsByConversation[workbenchDetail.conversation.id] || [] : []}
+      imConfigured={imConfigured}
       loading={state.isLoadingConversation || projectNavigationPending || Boolean(transitionDisplay)}
       hidden={state.showSettings}
       sidebarCollapsed={shellLayout.sidebarCollapsed}

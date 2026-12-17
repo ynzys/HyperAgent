@@ -134,6 +134,7 @@ type ConversationWorkbenchProps = {
   detail: Detail | null;
   draftMode?: boolean;
   imBindings: ImBinding[];
+  imConfigured: boolean;
   loading: boolean;
   hidden: boolean;
   sidebarCollapsed: boolean;
@@ -162,7 +163,7 @@ type ConversationWorkbenchProps = {
 
 type RunNavigationItem = { messageId: string; sequence: number; prompt: string };
 
-export function ConversationWorkbench({ project, detail, draftMode = false, imBindings, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onOpenProject, onImBindingsChanged, onQueueChanged, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized, onAttachmentsOpenChange, attachmentChoices, onChooseAttachment, onDismissAttachmentChoices }: ConversationWorkbenchProps) {
+export function ConversationWorkbench({ project, detail, draftMode = false, imBindings, imConfigured, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onOpenProject, onImBindingsChanged, onQueueChanged, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized, onAttachmentsOpenChange, attachmentChoices, onChooseAttachment, onDismissAttachmentChoices }: ConversationWorkbenchProps) {
   const { t } = useI18n();
   const draftPrompt = project ? t("chat.projectDraftPrompt", { project: project.display_name }) : "";
   const draftProjectStart = project ? draftPrompt.indexOf(project.display_name) : -1;
@@ -180,6 +181,9 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
   const correctionRemainderRef = useRef(0);
   const [atBottom, setAtBottom] = useState(true);
   const [imBindingsOpen, setImBindingsOpen] = useState(false);
+  useEffect(() => {
+    if (!imConfigured) setImBindingsOpen(false);
+  }, [imConfigured]);
   const [attachmentsConversationId, setAttachmentsConversationId] = useState<string | null>(null);
   const attachmentsOpen = !hidden && !loading && Boolean(detail && (attachmentChoices || attachmentsConversationId === detail.conversation.id));
   useEffect(() => {
@@ -557,7 +561,7 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
   return <section className="workbench" aria-busy={loading}>
     <header className={`conversation-header${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
       {sidebarCollapsed && <button type="button" className="sidebar-expand-button" onClick={onToggleSidebar} title={t("chat.expandSidebar")} aria-label={t("chat.expandSidebar")}><PanelLeftOpen size={17} /></button>}
-      <div className="conversation-title"><span className="eyebrow">{project ? project.display_name : t("chat.localWorkspace")}</span><div className="conversation-title-row"><h1>{detail?.conversation.title || t("chat.workspaceChats")}</h1>{!IS_WEB_MODE && detail && <button type="button" className={`conversation-im-toggle${imBindings.length > 0 ? " has-bindings" : ""}`} onClick={() => setImBindingsOpen((open) => !open)} title={imBindingsOpen ? t("chat.imCollapseBindings") : t("chat.imExpandBindings")} aria-label={imBindingsOpen ? t("chat.imCollapseBindings") : t("chat.imExpandBindings")} aria-expanded={imBindingsOpen} disabled={loading}><MessageCircle size={12} aria-hidden="true" /></button>}</div></div>
+      <div className="conversation-title"><span className="eyebrow">{project ? project.display_name : t("chat.localWorkspace")}</span><div className="conversation-title-row"><h1>{detail?.conversation.title || t("chat.workspaceChats")}</h1>{!IS_WEB_MODE && imConfigured && detail && <button type="button" className={`conversation-im-toggle${imBindings.length > 0 ? " has-bindings" : ""}`} onClick={() => setImBindingsOpen((open) => !open)} title={imBindingsOpen ? t("chat.imCollapseBindings") : t("chat.imExpandBindings")} aria-label={imBindingsOpen ? t("chat.imCollapseBindings") : t("chat.imExpandBindings")} aria-expanded={imBindingsOpen} disabled={loading}><MessageCircle size={12} aria-hidden="true" /></button>}</div></div>
       <div className="header-actions">
         {previewOpen && <button type="button" className="preview-maximize-toggle" onClick={onTogglePreviewMaximized} title={previewMaximized ? t("chat.restorePreviewSize") : t("chat.maximizePreview")} aria-label={previewMaximized ? t("chat.restorePreviewSize") : t("chat.maximizePreview")} aria-pressed={previewMaximized}>{previewMaximized ? <SquareMinus size={16} /> : <Scan size={16} />}</button>}
         {detail && <button type="button" className="preview-toggle" aria-label={t("chat.conversationAttachments")} title={t("chat.conversationAttachments")} onClick={() => setAttachmentsConversationId(detail.conversation.id)} disabled={loading}><Paperclip size={17} /></button>}
@@ -568,7 +572,7 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
       {loading && <div className="conversation-loading-status" role="status" aria-live="polite"><span className="project-transition-indicator" aria-hidden="true" />{t("chat.loadingChat")}</div>}
       <div className="conversation-content" inert={loading}>
       {archived && <div className="archived-conversation-notice" role="status">{t("chat.archivedNotice")}</div>}
-      {!IS_WEB_MODE && imBindingsOpen && <ImBindingsPanel
+      {!IS_WEB_MODE && imConfigured && imBindingsOpen && <ImBindingsPanel
           conversationId={detail.conversation.id}
           canBind={detail.conversation.lifecycle_state === "active"}
           bindings={imBindings}

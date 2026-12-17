@@ -101,6 +101,13 @@ describe("ConversationRow IM binding marker", () => {
     renderRow();
     expect(document.querySelector(".conversation-im-status")).toBeNull();
   });
+
+  it("hides IM status and management when IM is not configured", () => {
+    renderRow({ imConfigured: false, imBindings: [binding], menuOpen: true, onManageImBindings: vi.fn() });
+
+    expect(document.querySelector(".conversation-im-status")).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Manage IM connections" })).not.toBeInTheDocument();
+  });
 });
 
 describe("ConversationRow saved title", () => {

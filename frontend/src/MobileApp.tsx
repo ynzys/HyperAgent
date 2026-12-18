@@ -35,6 +35,7 @@ type ModelChoice = { profileId: string; modelId: string };
 type MobilePreferences = { agent: string; skill: string; mcpRefs: string[]; webSearch: boolean };
 type MobileSessionCapabilities = { agentMode: AgentMode; selectedAgents: string[]; skill: string; mcpRefs: string[]; webSearch: boolean; webResearch: boolean };
 const MOBILE_THEME_KEY = `${THEME_STORAGE_KEY}:mobile-app`;
+const IS_IOS_APP = import.meta.env[viteEnvName("IOS_APP")] === "true";
 type MobileTheme = "light" | "dark" | "system";
 const EMPTY_PREFERENCES: MobilePreferences = { agent: "", skill: "", mcpRefs: [], webSearch: true };
 const EMPTY_SESSION_CAPABILITIES: MobileSessionCapabilities = { agentMode: "direct", selectedAgents: [], skill: "", mcpRefs: [], webSearch: true, webResearch: false };
@@ -1315,7 +1316,7 @@ export function MobileApp() {
         <button type="button" className={settingsSection === "account" ? "selected" : ""} onClick={() => setSettingsSection("account")}>{t("mobile.account")}</button>
         <button type="button" className={settingsSection === "models" ? "selected" : ""} onClick={() => setSettingsSection("models")}>{t("mobile.models")}</button>
         <button type="button" className={settingsSection === "tools" ? "selected" : ""} onClick={() => setSettingsSection("tools")}>{t("mobile.toolsCapabilities")}</button>
-        <button type="button" className={settingsSection === "myBilling" ? "selected" : ""} onClick={() => setSettingsSection("myBilling")}>{t("settings.myBillingNav")}</button>
+        {!IS_IOS_APP && <button type="button" className={settingsSection === "myBilling" ? "selected" : ""} onClick={() => setSettingsSection("myBilling")}>{t("settings.myBillingNav")}</button>}
       </nav>
       <section className="mobile-settings-content">
         {settingsSection === "models" && <>
@@ -1369,7 +1370,7 @@ export function MobileApp() {
           <button type="button" className="mobile-logout-button" onClick={() => void logout()} disabled={busy}><LogOut size={18} /> {t("mobile.signOut")}</button>
           {logoutError && <p className="mobile-error" role="alert">{t("mobile.signOutFailed")}</p>}
         </>}
-        {settingsSection === "myBilling" && <div className="mobile-billing-settings"><WebBillingSettings /></div>}
+        {!IS_IOS_APP && settingsSection === "myBilling" && <div className="mobile-billing-settings"><WebBillingSettings /></div>}
       </section>
     </>}
 

@@ -65,6 +65,7 @@ from .attachments.audio_video_validation import media_kind_for_name
 from .catalog_archive import MAX_CATALOG_ARCHIVE_BYTES, install_catalog_archive
 from .catalog_archive import extract_catalog_archive
 from .tool_packages import ToolManager
+from .canvas_tools import CANVAS_CAPABILITY, create_canvas_tool_bundle
 from .im import BindingRegistry, BindingWizardRegistry, FakeImTransport, ImBinding, ImEndpoint, ImStatusHub
 from .im.binding_wizard import ImBindingWizard
 from .im.approval_interactions import parse_feishu_card_callback
@@ -89,6 +90,8 @@ from .mcp_adapter import McpAdapter, McpConnectionError
 from .models import (
     ApprovalDecision,
     ConversationState,
+    PermissionDecision,
+    PermissionPolicy,
     MAX_WEB_SEARCH_MAX_CALLS_PER_RUN,
     ModelCapabilitySource,
     ModelParameterConfig,
@@ -3193,13 +3196,50 @@ def _builtin_tool_catalog(project) -> list[dict[str, Any]]:
                 }
                 for binding in bundle.bindings
             ]
-            result.append({"id": capability, "status": "ready", "tools": tools})
+            state = tool_manager.builtin_catalog_state(capability, [tool["name"] for tool in tools])
+            result.append({
+                "id": capability,
+                "status": "ready",
+                "enabled": state["enabled"],
+                "tools": [
+                    {**tool, "enabled": state["tools"][tool["name"]]["enabled"]}
+                    for tool in tools
+                ],
+            })
         except Exception:
             logger.exception("Unable to inspect built-in capability %s", capability)
-            result.append({"id": capability, "status": "unavailable", "tools": []})
+            result.append({"id": capability, "status": "unavailable", "enabled": False, "tools": []})
         finally:
             if bundle is not None:
                 bundle.close()
+    canvas_bundle = None
+    try:
+        canvas_bundle = create_canvas_tool_bundle(
+            permission_policy=PermissionPolicy(filesystem_read=PermissionDecision.ALLOW),
+            request_action=lambda _payload: "",
+        )
+        state = tool_manager.builtin_catalog_state(CANVAS_CAPABILITY, [binding.name for binding in canvas_bundle.bindings])
+        result.append({
+            "id": CANVAS_CAPABILITY,
+            "status": "ready",
+            "enabled": state["enabled"],
+            "tools": [
+                {
+                    "name": binding.name,
+                    "description": str(getattr(binding.tool, "description", "") or ""),
+                    "requires_approval": binding.requires_approval,
+                    "input_schema": _tool_input_schema(binding.tool),
+                    "enabled": state["tools"][binding.name]["enabled"],
+                }
+                for binding in canvas_bundle.bindings
+            ],
+        })
+    except Exception:
+        logger.exception("Unable to inspect built-in capability %s", CANVAS_CAPABILITY)
+        result.append({"id": CANVAS_CAPABILITY, "status": "unavailable", "enabled": False, "tools": []})
+    finally:
+        if canvas_bundle is not None:
+            canvas_bundle.close()
     return result
 
 
@@ -3321,6 +3361,29 @@ if not WEB_MODE:
             return descriptor.model_dump(mode="json")
         except (OSError, ValueError) as exc:
             raise _tool_http_error(exc if isinstance(exc, ValueError) else ValueError(str(exc))) from exc
+
+    @app.post("/builtin-tools/{capability_id}/enabled")
+    def enable_builtin_capability(capability_id: str, body: ToolPackageStateRequest):
+        if capability_id not in (*service.builtin_tool_catalog.capabilities, CANVAS_CAPABILITY):
+            raise HTTPException(status_code=404, detail=f"Unknown built-in capability '{capability_id}'")
+        return {
+            "capability_id": capability_id,
+            **tool_manager.set_builtin_capability_enabled(capability_id, enabled=body.value),
+        }
+
+    @app.post("/builtin-tools/{capability_id}/tools/{tool_name}/enabled")
+    def enable_builtin_tool(capability_id: str, tool_name: str, body: ToolPackageStateRequest):
+        if capability_id not in (*service.builtin_tool_catalog.capabilities, CANVAS_CAPABILITY):
+            raise HTTPException(status_code=404, detail=f"Unknown built-in capability '{capability_id}'")
+        catalog = _builtin_tool_catalog(_skill_project(body.project_id))
+        capability = next(item for item in catalog if item["id"] == capability_id)
+        if tool_name not in {tool["name"] for tool in capability["tools"]}:
+            raise HTTPException(status_code=404, detail=f"Unknown built-in tool '{tool_name}'")
+        return {
+            "capability_id": capability_id,
+            "tool_name": tool_name,
+            **tool_manager.set_builtin_tool_enabled(capability_id, tool_name, enabled=body.value),
+        }
 
     @app.post("/tools/{scope}/{package_id}/refresh")
     def refresh_git_tool_package(scope: Literal["global", "project"], package_id: str, body: ToolPackageStateRequest):

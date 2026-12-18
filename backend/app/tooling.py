@@ -203,14 +203,36 @@ class BuiltinToolCatalog:
         self._factories[normalized] = factory
 
     def resolve(self, capabilities: Iterable[str], **kwargs: Any) -> ToolBundle:
+        enabled_capabilities = kwargs.pop("enabled_capabilities", None)
+        tool_filter = kwargs.pop("tool_filter", None)
+        enabled_capability_set = set(enabled_capabilities) if enabled_capabilities is not None else None
         bundles: list[ToolBundle] = []
         try:
             for capability in capabilities:
+                if enabled_capability_set is not None and capability not in enabled_capability_set:
+                    continue
                 try:
                     factory = self._factories[capability]
                 except KeyError as exc:
                     raise ValueError(f"Unknown built-in capability '{capability}'") from exc
                 bundle = factory(**kwargs)
+                if tool_filter is not None:
+                    bindings = tuple(
+                        binding for binding in bundle.bindings
+                        if tool_filter(capability, binding.name)
+                    )
+                    if not bindings:
+                        bundle.close()
+                        continue
+                    bundle = ToolBundle(
+                        bindings=bindings,
+                        base_chat_tool_names={
+                            name for name in bundle.base_chat_tool_names
+                            if any(binding.name == name for binding in bindings)
+                        },
+                        system_prompt_instructions=bundle.system_prompt_instructions,
+                        close_callback=bundle.close,
+                    )
                 bundles.append(
                     ToolBundle(
                         bindings=tuple(

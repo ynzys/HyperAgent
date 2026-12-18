@@ -24,7 +24,7 @@ from .conversation_history import (
     create_conversation_history_bundle,
 )
 from .desktop_ui import DESKTOP_UI_CAPABILITY, create_desktop_ui_bundle
-from .canvas_tools import CanvasActionBridge, create_canvas_tool_bundle
+from .canvas_tools import CANVAS_CAPABILITY, CanvasActionBridge, create_canvas_tool_bundle
 from .attachments.service import AttachmentService
 from .attachments.tools import ATTACHMENT_CAPABILITY, create_attachment_tool_bundle
 from .image_generation import IMAGE_GENERATION_CAPABILITY, create_image_generation_tool_bundle
@@ -1958,6 +1958,11 @@ class RuntimeService:
                     ))
                 if attachments and ATTACHMENT_CAPABILITY not in builtin_capability_refs:
                     builtin_capability_refs = (*builtin_capability_refs, ATTACHMENT_CAPABILITY)
+                enabled_builtin_capabilities = frozenset(
+                    ref for ref in (*builtin_capability_refs, *agent_builtin_capability_refs)
+                    if self.tool_manager.builtin_capability_enabled(ref)
+                )
+                builtin_tool_filter = self.tool_manager.builtin_tool_enabled
                 web_access_snapshot = run.capability_snapshot.get("web_access")
                 web_search_limit = DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN
                 web_search_provider = WebSearchProvider.DUCKDUCKGO
@@ -2104,6 +2109,8 @@ class RuntimeService:
                 stage_started = time.perf_counter() if timing_enabled else 0.0
                 builtin_bundle = self.builtin_tool_catalog.resolve(
                     builtin_capability_refs,
+                    enabled_capabilities=enabled_builtin_capabilities,
+                    tool_filter=builtin_tool_filter,
                     project=project,
                     web_runtime=self.billing_store is not None,
                     authorize_web_global_catalog=authorize_web_global_catalog,
@@ -2129,17 +2136,39 @@ class RuntimeService:
                     conversation_history=conversation_history,
                 ) if builtin_capability_refs else ToolBundle()
                 if project is not None and self.billing_store is None and not isolated_direct_agent:
-                    builtin_bundle = ToolBundle.combine(builtin_bundle, create_canvas_tool_bundle(
-                        permission_policy=permission_policy,
-                        request_action=lambda payload: self.request_canvas_action(
-                            payload, project_id=project.id, conversation_id=run.conversation_id,
-                            run_id=run_id, cancel_event=cancel_event,
-                        ),
-                    ))
+                    canvas_bundle = ToolBundle()
+                    if self.tool_manager.builtin_capability_enabled(CANVAS_CAPABILITY):
+                        canvas_bundle = create_canvas_tool_bundle(
+                            permission_policy=permission_policy,
+                            request_action=lambda payload: self.request_canvas_action(
+                                payload, project_id=project.id, conversation_id=run.conversation_id,
+                                run_id=run_id, cancel_event=cancel_event,
+                            ),
+                        )
+                        canvas_bindings = tuple(
+                            binding for binding in canvas_bundle.bindings
+                            if self.tool_manager.builtin_tool_enabled(CANVAS_CAPABILITY, binding.name)
+                        )
+                        if canvas_bindings:
+                            canvas_bundle = ToolBundle(
+                                bindings=canvas_bindings,
+                                base_chat_tool_names={
+                                    name for name in canvas_bundle.base_chat_tool_names
+                                    if any(binding.name == name for binding in canvas_bindings)
+                                },
+                                system_prompt_instructions=canvas_bundle.system_prompt_instructions,
+                                close_callback=canvas_bundle.close,
+                            )
+                        else:
+                            canvas_bundle.close()
+                            canvas_bundle = ToolBundle()
+                    builtin_bundle = ToolBundle.combine(builtin_bundle, canvas_bundle)
                 log_execute_duration("builtin_bundle_built", stage_started)
                 stage_started = time.perf_counter() if timing_enabled else 0.0
                 agent_builtin_bundle = self.builtin_tool_catalog.resolve(
                     agent_builtin_capability_refs,
+                    enabled_capabilities=enabled_builtin_capabilities,
+                    tool_filter=builtin_tool_filter,
                     project=project,
                     web_runtime=self.billing_store is not None,
                     authorize_web_global_catalog=authorize_web_global_catalog,

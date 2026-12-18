@@ -97,11 +97,13 @@ export type ToolPackageDescriptor = {
 export type BuiltinToolCatalogItem = {
   id: string;
   status: "ready" | "unavailable";
+  enabled: boolean;
   tools: Array<{
     name: string;
     description: string;
     requires_approval: boolean;
     input_schema: Record<string, unknown>;
+    enabled: boolean;
   }>;
 };
 export type ToolPackageCatalog = {
@@ -2464,6 +2466,12 @@ export const api = {
   toolPackages: (projectId?: string) => IS_WEB_MODE
     ? Promise.reject(new Error("Local Tool packages are unavailable in Web mode"))
     : request<ToolPackageCatalog>(`/tools${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  setBuiltinCapabilityEnabled: (capabilityId: string, value: boolean, projectId?: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Built-in Tool settings are unavailable in Web mode"))
+    : request<{ capability_id: string; enabled: boolean }>(`/builtin-tools/${encodeURIComponent(capabilityId)}/enabled`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value, project_id: projectId }) }),
+  setBuiltinToolEnabled: (capabilityId: string, toolName: string, value: boolean, projectId?: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Built-in Tool settings are unavailable in Web mode"))
+    : request<{ capability_id: string; tool_name: string; enabled: boolean }>(`/builtin-tools/${encodeURIComponent(capabilityId)}/tools/${encodeURIComponent(toolName)}/enabled`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value, project_id: projectId }) }),
   installLocalToolPackage: (input: LocalToolInstall) => IS_WEB_MODE
     ? Promise.reject(new Error("Local Tool package installation is unavailable in Web mode"))
     : request<ToolPackageDescriptor>("/tools/install/local", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),

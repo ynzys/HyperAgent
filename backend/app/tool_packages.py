@@ -49,6 +49,10 @@ _GENERIC_CLI_SCHEMA = {
     },
 }
 
+# Terminal control is intentionally opt-in for model Runs. The right-side
+# preview terminal remains available to the user independently of this state.
+_DEFAULT_DISABLED_BUILTIN_TOOLS = frozenset({"manage_terminal"})
+
 
 class ToolPackageDescriptor(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -232,6 +236,74 @@ class ToolManager:
 
     def _settings_path(self, scope: ToolScope, project: Project | None) -> Path:
         return self._root(scope, project) / ".tool-settings.json"
+
+    @property
+    def _builtin_settings_path(self) -> Path:
+        return self.state_root / ".builtin-tool-settings.json"
+
+    def _builtin_settings(self) -> dict[str, dict[str, Any]]:
+        try:
+            value = json.loads(self._builtin_settings_path.read_text(encoding="utf-8"))
+            capabilities = value.get("capabilities", {}) if isinstance(value, dict) else {}
+            if isinstance(capabilities, dict):
+                return {
+                    capability: state
+                    for capability, state in capabilities.items()
+                    if isinstance(capability, str) and isinstance(state, dict)
+                }
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+        return {}
+
+    def _write_builtin_settings(self, capabilities: dict[str, dict[str, Any]]) -> None:
+        path = self._builtin_settings_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(
+            json.dumps({"version": 1, "capabilities": capabilities}, ensure_ascii=False, indent=2, sort_keys=True),
+            encoding="utf-8",
+            newline="\n",
+        )
+        os.replace(temporary, path)
+
+    def builtin_capability_enabled(self, capability: str) -> bool:
+        return bool(self._builtin_settings().get(capability, {}).get("enabled", True))
+
+    def builtin_tool_enabled(self, capability: str, tool_name: str) -> bool:
+        state = self._builtin_settings().get(capability, {})
+        tools = state.get("tools", {})
+        if isinstance(tools, dict) and tool_name in tools:
+            return bool(tools[tool_name])
+        return tool_name not in _DEFAULT_DISABLED_BUILTIN_TOOLS
+
+    def builtin_catalog_state(self, capability: str, tool_names: list[str] | tuple[str, ...]) -> dict[str, Any]:
+        return {
+            "enabled": self.builtin_capability_enabled(capability),
+            "tools": {
+                name: {"enabled": self.builtin_tool_enabled(capability, name)}
+                for name in tool_names
+            },
+        }
+
+    def set_builtin_capability_enabled(self, capability: str, *, enabled: bool) -> dict[str, Any]:
+        with self._lock("builtin", None):
+            capabilities = self._builtin_settings()
+            state = capabilities.setdefault(capability, {})
+            state["enabled"] = enabled
+            self._write_builtin_settings(capabilities)
+        return {"enabled": enabled}
+
+    def set_builtin_tool_enabled(self, capability: str, tool_name: str, *, enabled: bool) -> dict[str, Any]:
+        with self._lock("builtin", None):
+            capabilities = self._builtin_settings()
+            state = capabilities.setdefault(capability, {})
+            tools = state.setdefault("tools", {})
+            if not isinstance(tools, dict):
+                tools = {}
+                state["tools"] = tools
+            tools[tool_name] = enabled
+            self._write_builtin_settings(capabilities)
+        return {"enabled": enabled}
 
     def _registered_clis_path(self, scope: ToolScope, project: Project | None) -> Path:
         return self._root(scope, project) / ".registered-clis.json"

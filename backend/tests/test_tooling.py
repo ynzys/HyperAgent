@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.tooling import BUILTIN_TOOL_SOURCE, BuiltinToolCatalog, ToolBinding, ToolBundle
+from app.tool_packages import ToolManager
 from app.service import RuntimeService
 from app.store import Store
 from app.web_access import WEB_ACCESS_CAPABILITY
@@ -176,6 +177,32 @@ def test_builtin_catalog_uses_static_factories_and_rejects_unknown_or_duplicate_
         catalog.register("web-access", lambda: ToolBundle())
 
 
+def test_builtin_catalog_filters_disabled_capabilities_and_tools():
+    catalog = BuiltinToolCatalog()
+    catalog.register(
+        "builtin:sample",
+        lambda **_kwargs: ToolBundle.from_tools(
+            [_tool("sample.one"), _tool("sample.two")],
+            source="builtin",
+            requires_approval=False,
+            base_chat_tool_names=("sample.one", "sample.two"),
+            system_prompt_instructions=("Use sample tools when requested.",),
+        ),
+    )
+
+    filtered = catalog.resolve(
+        ("builtin:sample",),
+        tool_filter=lambda _capability, name: name == "sample.two",
+    )
+    assert [tool.name for tool in filtered.tools] == ["sample.two"]
+    assert filtered.base_chat_tool_names == {"sample.two"}
+    assert filtered.system_prompt_instructions == ("Use sample tools when requested.",)
+
+    disabled = catalog.resolve(("builtin:sample",), enabled_capabilities=())
+    assert disabled.tools == []
+    assert disabled.system_prompt_instructions == ()
+
+
 def test_runtime_service_keeps_core_web_capability_when_catalog_is_injected(tmp_path):
     catalog = BuiltinToolCatalog()
     catalog.register(
@@ -204,6 +231,22 @@ def test_runtime_service_keeps_core_web_capability_when_catalog_is_injected(tmp_
     }
     builtin_tool = next(tool for tool in resolved.tools if tool.name == "list_builtin_capabilities")
     assert set(json.loads(builtin_tool.invoke({}))) == set(catalog.capabilities)
+
+
+def test_builtin_tool_switches_are_persisted_and_terminal_is_off_by_default(tmp_path):
+    manager = ToolManager(tmp_path / "state")
+    assert manager.builtin_capability_enabled("builtin:desktop-ui") is True
+    assert manager.builtin_tool_enabled("builtin:desktop-ui", "manage_terminal") is False
+    assert manager.builtin_tool_enabled("builtin:desktop-ui", "other_tool") is True
+
+    manager.set_builtin_capability_enabled("builtin:desktop-ui", enabled=False)
+    manager.set_builtin_tool_enabled("builtin:desktop-ui", "manage_terminal", enabled=True)
+    reloaded = ToolManager(tmp_path / "state")
+    assert reloaded.builtin_capability_enabled("builtin:desktop-ui") is False
+    assert reloaded.builtin_tool_enabled("builtin:desktop-ui", "manage_terminal") is True
+
+    reloaded.set_builtin_capability_enabled("builtin:desktop-ui", enabled=True)
+    assert reloaded.builtin_capability_enabled("builtin:desktop-ui") is True
 
 
 def test_desktop_ui_tool_opens_only_in_desktop_runtime():

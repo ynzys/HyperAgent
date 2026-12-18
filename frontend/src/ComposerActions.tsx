@@ -1,4 +1,4 @@
-import { ArrowUp, Check, ChevronDown, CircleStop } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ModelCapability, Profile, ReasoningLevelOption, VisionInputState } from "./api";
 import { ModelPicker, type ModelDirectorySnapshot } from "./ModelPicker";
@@ -98,7 +98,7 @@ export function ComposerActions({ conversationId, profiles, modelIdsByProfile, s
     {runActive
       ? (cancelling
         ? <button type="button" className="composer-btn cancelling" disabled title={t("chat.stopping")} aria-label={t("chat.stopping")}>{t("chat.stopping")}</button>
-        : <button type="button" className="composer-btn stop" onClick={onCancel} disabled={!canStop} title={t("chat.stopRun")} aria-label={t("chat.stopRun")}><CircleStop size={28} strokeWidth={1.5} /></button>)
+        : <button type="button" className="composer-btn stop" onClick={onCancel} disabled={!canStop} title={t("chat.stopRun")} aria-label={t("chat.stopRun")}><Square size={12} fill="currentColor" strokeWidth={1.5} /></button>)
       : <button type="submit" className="composer-btn send" disabled={submitDisabled} title={t("chat.sendMessage")} aria-label={t("chat.sendMessage")}><ArrowUp size={18} strokeWidth={2.25} /></button>}
   </div>;
 }

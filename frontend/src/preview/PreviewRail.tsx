@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { createPortal } from "react-dom";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileDown, FileImage, FileText, FileVideo, FolderOpen, Globe, ListPlus, ListX, PenTool, Pencil, RefreshCw, RotateCcw, Save, TerminalSquare, X, ZoomIn, ZoomOut } from "lucide-react";
 import { ApiError, api, type Project, type TreeItem } from "../api";
 import { ResourceContentView, WebContentView } from "./ResourceContentView";
@@ -65,6 +67,8 @@ const WORKSPACE_REFRESH_DEBOUNCE_MS = 300;
 const MAX_WORKSPACES = 12;
 const MAX_PREVIEW_TABS = 32;
 const MAX_PREVIEW_CONTENT_BYTES = 16 * 1024 * 1024;
+const PREVIEW_TAB_ACTIONS_POPUP_WIDTH = 190;
+const PREVIEW_TAB_ACTIONS_POPUP_HEIGHT = 200;
 const workspacePathSearchIndexes = new Map<string, { expiresAt: number; result: Promise<WorkspacePathSearchIndex> }>();
 
 function limitPreviewWorkspace(workspace: ProjectPreviewWorkspace): ProjectPreviewWorkspace {
@@ -279,6 +283,11 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
   const contentSaveRevisionsRef = useRef(new Map<string, { previousRevision: string | null; revision: string | null }>());
   const nativeLayoutEpochRef = useRef({ scope: "", value: 0 });
   const resourceBodyRef = useRef<HTMLDivElement | null>(null);
+  const tabActionsButtonRef = useRef<HTMLButtonElement | null>(null);
+  const tabActionsOpenRef = useRef(false);
+  const nativeTabActionsPopupSessionRef = useRef<string | null>(null);
+  const nativeTabActionsPopupSequenceRef = useRef(0);
+  const nativeTabActionsPopupQueueRef = useRef<Promise<unknown>>(Promise.resolve());
   const resourceExplorerNavRef = useRef<HTMLElement | null>(null);
   const pathCandidatesDialogRef = useRef<HTMLElement | null>(null);
   const pathOpenRequestVersionRef = useRef(0);
@@ -291,6 +300,56 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
   const webZooms = workspace.webZooms || {};
   const imageFits = workspace.imageFits || {};
   const imageZooms = workspace.imageZooms || {};
+  // Tauri child webviews sit above the main DOM, so their popup menu needs its own top-level window.
+  const useNativeTabActionsPopup = IS_DESKTOP_MODE && isTauri();
+
+  function enqueueNativeTabActionsPopupCommand(command: string, args?: Record<string, unknown>) {
+    const next = nativeTabActionsPopupQueueRef.current.then(() => invoke(command, args));
+    nativeTabActionsPopupQueueRef.current = next.catch(() => undefined);
+    return next;
+  }
+
+  function closeTabActions(closeNativePopup = true) {
+    const sessionId = nativeTabActionsPopupSessionRef.current;
+    nativeTabActionsPopupSessionRef.current = null;
+    nativeTabActionsPopupSequenceRef.current += 1;
+    tabActionsOpenRef.current = false;
+    setTabActionsOpen(false);
+    if (closeNativePopup && useNativeTabActionsPopup && sessionId) {
+      void enqueueNativeTabActionsPopupCommand("preview_tab_actions_popup_close", { sessionId }).catch(() => undefined);
+    }
+  }
+
+  function openTabActions() {
+    const button = tabActionsButtonRef.current;
+    if (!button) return;
+    tabActionsOpenRef.current = true;
+    setTabActionsOpen(true);
+    if (!useNativeTabActionsPopup) return;
+
+    const sequence = ++nativeTabActionsPopupSequenceRef.current;
+    const sessionId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    nativeTabActionsPopupSessionRef.current = sessionId;
+    const bounds = button.getBoundingClientRect();
+    const shell = document.querySelector<HTMLElement>(".shell");
+    void enqueueNativeTabActionsPopupCommand("preview_tab_actions_popup_open", {
+      x: bounds.left,
+      y: bounds.bottom + 4,
+      width: PREVIEW_TAB_ACTIONS_POPUP_WIDTH,
+      height: PREVIEW_TAB_ACTIONS_POPUP_HEIGHT,
+      theme: shell?.dataset.theme || "dark",
+      accent: shell?.dataset.accent || "neutral",
+      sessionId,
+      hasProject: Boolean(project),
+      hasTabs: tabs.length > 0,
+    }).catch((error: unknown) => {
+      if (nativeTabActionsPopupSequenceRef.current !== sequence) return;
+      nativeTabActionsPopupSessionRef.current = null;
+      tabActionsOpenRef.current = false;
+      setTabActionsOpen(false);
+      onNotice(error instanceof Error ? error.message : String(error));
+    });
+  }
 
   function terminalTabName(tab: ResourceTab) {
     if (tab.kind !== "terminal") return tab.name;
@@ -1384,6 +1443,53 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
     onClose?.();
   }
 
+  const nativeTabActionHandlersRef = useRef({ openWeb, openTerminal, createCanvasFile, closeAllTabs });
+  nativeTabActionHandlersRef.current = { openWeb, openTerminal, createCanvasFile, closeAllTabs };
+
+  useEffect(() => {
+    if (!useNativeTabActionsPopup) return;
+    let cancelled = false;
+    const unlisteners: Array<() => void> = [];
+    const selected = listen<{ sessionId: string; action: string }>("preview-tab-actions-selected", (event) => {
+      if (nativeTabActionsPopupSessionRef.current !== event.payload.sessionId) return;
+      closeTabActions(false);
+      switch (event.payload.action) {
+        case "open-web": void nativeTabActionHandlersRef.current.openWeb(); break;
+        case "open-terminal": nativeTabActionHandlersRef.current.openTerminal(); break;
+        case "new-canvas": void nativeTabActionHandlersRef.current.createCanvasFile(); break;
+        case "close-all": nativeTabActionHandlersRef.current.closeAllTabs(); break;
+      }
+    });
+    const closed = listen<{ sessionId: string }>("preview-tab-actions-closed", (event) => {
+      if (nativeTabActionsPopupSessionRef.current === event.payload.sessionId) closeTabActions(false);
+    });
+    void Promise.all([selected, closed]).then((listeners) => {
+      if (cancelled) listeners.forEach((unlisten) => unlisten());
+      else unlisteners.push(...listeners);
+    });
+    return () => {
+      cancelled = true;
+      unlisteners.forEach((unlisten) => unlisten());
+      const sessionId = nativeTabActionsPopupSessionRef.current;
+      if (tabActionsOpenRef.current && sessionId) {
+        void enqueueNativeTabActionsPopupCommand("preview_tab_actions_popup_close", { sessionId }).catch(() => undefined);
+      }
+    };
+  }, [useNativeTabActionsPopup]);
+
+  useEffect(() => {
+    if (!useNativeTabActionsPopup || !tabActionsOpen) return;
+    const dismissOnPointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(".resource-tab-actions")) return;
+      if (tabActionsOpenRef.current) closeTabActions();
+    };
+    document.addEventListener("pointerdown", dismissOnPointerDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOnPointerDown, true);
+    };
+  }, [tabActionsOpen, useNativeTabActionsPopup]);
+
   function updateContent(targetWorkspaceKey: string, targetProjectId: string, path: string, value: string, dirty = true) {
     updateWorkspace(targetWorkspaceKey, targetProjectId, (current) => {
       const existing = current.contents[path];
@@ -1704,7 +1810,7 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
           )}
         /></Suspense>
         : tab.kind === "web"
-        ? <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.url || ""} active={active} visible={active && open && !occluded && !renameTarget && !tabActionsOpen} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onWebTitleChange={(title) => reflectWebTitle(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, title)} onNativeError={onNotice} />
+        ? <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.url || ""} active={active} visible={active && open && !occluded && !renameTarget} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onWebTitleChange={(title) => reflectWebTitle(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, title)} onNativeError={onNotice} />
         : ownerKind === "canvas"
           ? !ownerContent || ownerContent.loading
             ? <div className="resource-empty" role="status">{t("preview.loadingFile")}</div>
@@ -1713,7 +1819,7 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
               : <Suspense fallback={<div className="preview-terminal-loading" role="status" />}><CanvasTab ref={active ? setActiveCanvasEditor : undefined} content={ownerContent.content} readOnly={tab.source === "local"} onChange={(value, dirty) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value, dirty)} /></Suspense>
         : ownerKind === "html"
           ? <>
-            <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.source === "local" ? api.localPreviewUrl(tab.path) : api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !((IS_DESKTOP_MODE || IS_WEB_MODE) && ownerWorkspace.editing)} visible={active && !((IS_DESKTOP_MODE || IS_WEB_MODE) && ownerWorkspace.editing) && open && !occluded && !renameTarget && !tabActionsOpen} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onNativeError={onNotice} />
+            <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.source === "local" ? api.localPreviewUrl(tab.path) : api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !((IS_DESKTOP_MODE || IS_WEB_MODE) && ownerWorkspace.editing)} visible={active && !((IS_DESKTOP_MODE || IS_WEB_MODE) && ownerWorkspace.editing) && open && !occluded && !renameTarget} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onNativeError={onNotice} />
             {(IS_DESKTOP_MODE || IS_WEB_MODE) && active && ownerWorkspace.editing && tab.source !== "local" && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} encoding={ownerContent?.encoding} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} showExternalAction={!IS_WEB_MODE} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} onMarkdownLink={(href) => openMarkdownLink(tab.path, href)} />}
           </>
           : <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} blobUrl={tab.source === "local" ? api.localPreviewBlobUrl(tab.path) : undefined} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} encoding={ownerContent?.encoding} editing={(IS_DESKTOP_MODE || IS_WEB_MODE) && active && ownerWorkspace.editing && tab.source !== "local"} imageFit={ownerWorkspace.imageFits?.[tab.id] ?? true} imageZoom={ownerWorkspace.imageZooms[tab.id] || 1} onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onImageZoom={(zoom) => updateWorkspace(ownerWorkspaceKey, ownerWorkspace.projectId, (current) => ({ ...current, imageFits: { ...(current.imageFits || {}), [tab.id]: false }, imageZooms: { ...(current.imageZooms || {}), [tab.id]: Math.round(Math.min(IMAGE_ZOOM_MAX, Math.max(IMAGE_ZOOM_MIN, zoom)) * 100) / 100 } }))} showExternalAction={!IS_WEB_MODE} onOpenExternal={() => void (tab.source === "local" ? openLocalPathExternally(tab.path) : openResourceExternally(ownerWorkspace.projectId, tab.path))} onWebOpenRequest={openWebAtUrl} onMarkdownLink={(href) => openMarkdownLink(tab.path, href)} />}
@@ -1746,17 +1852,16 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
   return <aside className={`preview-rail${open ? " open" : ""}${explorerVisible ? "" : " explorer-hidden"}`} aria-label={t("preview.resourceWorkspace")} onPointerDownCapture={(event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (resourceMenu && !target?.closest(".resource-context-menu")) setResourceMenu(null);
-    if (tabActionsOpen && !target?.closest(".resource-tab-actions")) setTabActionsOpen(false);
   }}>
-    <div className="resource-tabs-row">
+    <div className={`resource-tabs-row${tabActionsOpen ? " tab-actions-open" : ""}`}>
       <div className="resource-tab-actions">
-        <button type="button" className="resource-tab-add" onClick={() => setTabActionsOpen((current) => !current)} title={t("preview.tabActions")} aria-label={t("preview.tabActions")} aria-haspopup="menu" aria-expanded={tabActionsOpen} aria-controls="resource-tab-actions-menu"><ListPlus size={17} aria-hidden="true" /></button>
-        {tabActionsOpen && <div id="resource-tab-actions-menu" className="resource-tab-actions-menu" role="menu" aria-label={t("preview.tabActions")}>
-          <button type="button" role="menuitem" onClick={() => { setTabActionsOpen(false); void openWeb(); }}><Globe size={15} aria-hidden="true" />{t("preview.openWebPage")}</button>
-          {IS_DESKTOP_MODE && <button type="button" role="menuitem" onClick={() => { setTabActionsOpen(false); openTerminal(); }} disabled={!project}><TerminalSquare size={15} aria-hidden="true" />{t("preview.openTerminal")}</button>}
-          <button type="button" role="menuitem" onClick={() => { setTabActionsOpen(false); void createCanvasFile(); }} disabled={!project}><PenTool size={15} aria-hidden="true" />{t("preview.newCanvas")}</button>
+        <button ref={tabActionsButtonRef} type="button" className="resource-tab-add" onClick={() => tabActionsOpen ? closeTabActions() : openTabActions()} title={t("preview.tabActions")} aria-label={t("preview.tabActions")} aria-haspopup="menu" aria-expanded={tabActionsOpen} aria-controls={useNativeTabActionsPopup ? undefined : "resource-tab-actions-menu"}><ListPlus size={17} aria-hidden="true" /></button>
+        {tabActionsOpen && !useNativeTabActionsPopup && <div id="resource-tab-actions-menu" className="resource-tab-actions-menu" role="menu" aria-label={t("preview.tabActions")}>
+          <button type="button" role="menuitem" onClick={() => { closeTabActions(); void openWeb(); }}><Globe size={15} aria-hidden="true" />{t("preview.openWebPage")}</button>
+          {IS_DESKTOP_MODE && <button type="button" role="menuitem" onClick={() => { closeTabActions(); openTerminal(); }} disabled={!project}><TerminalSquare size={15} aria-hidden="true" />{t("preview.openTerminal")}</button>}
+          <button type="button" role="menuitem" onClick={() => { closeTabActions(); void createCanvasFile(); }} disabled={!project}><PenTool size={15} aria-hidden="true" />{t("preview.newCanvas")}</button>
           <div className="resource-tab-actions-separator" />
-          <button type="button" role="menuitem" className="danger" onClick={() => { setTabActionsOpen(false); closeAllTabs(); }} disabled={!tabs.length}><ListX size={15} aria-hidden="true" />{t("preview.closeAllTabs")}</button>
+          <button type="button" role="menuitem" className="danger" onClick={() => { closeTabActions(); closeAllTabs(); }} disabled={!tabs.length}><ListX size={15} aria-hidden="true" />{t("preview.closeAllTabs")}</button>
         </div>}
       </div>
       <div className="resource-tabs" role="tablist" aria-label={t("preview.openResources")}>

@@ -59,6 +59,7 @@ function previewWebviewLabel(previewKey: string) {
 export function WebContentView({ tabId, previewKey, title, url, active, visible, layoutEpoch, reloadKey, zoom, sandbox, onWebNavigation, onWebOpenRequest, onWebTitleChange, onNativeError }: WebContentViewProps) {
   const { t } = useI18n();
   const hostRef = useRef<HTMLDivElement>(null);
+  const layoutCommandQueueRef = useRef<Promise<void>>(Promise.resolve());
   const navigationCallbackRef = useRef(onWebNavigation);
   const openRequestCallbackRef = useRef(onWebOpenRequest);
   const titleCallbackRef = useRef(onWebTitleChange);
@@ -215,12 +216,16 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
       const signature = JSON.stringify(layout);
       if (signature === previousLayout) return;
       previousLayout = signature;
-      void invoke("preview_webview_layout", layout).catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        if (recoverUnavailableNativeWebview(message)) return;
-        setNativeError(message);
-        errorCallbackRef.current?.(t("preview.nativeLayoutFailed", { message }));
-      });
+      layoutCommandQueueRef.current = layoutCommandQueueRef.current
+        .catch(() => undefined)
+        .then(() => invoke("preview_webview_layout", layout))
+        .then(() => undefined)
+        .catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error);
+          if (recoverUnavailableNativeWebview(message)) return;
+          setNativeError(message);
+          errorCallbackRef.current?.(t("preview.nativeLayoutFailed", { message }));
+        });
     };
     const scheduleLayout = () => {
       cancelAnimationFrame(animationFrame);
@@ -242,10 +247,12 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
     : <div className="resource-empty"><Globe2 size={24} /><strong>{t("preview.enterWebAddress")}</strong><span>{t("preview.webAddressHint")}</span></div>;
 
   if (!usingNativeWebview) {
-    return <div className={`resource-web${active ? "" : " resource-content-hidden"}`} aria-hidden={!active}>{fallbackFrame}</div>;
+    const contentVisible = active && visible;
+    return <div className={`resource-web${contentVisible ? "" : " resource-content-hidden"}`} aria-hidden={!contentVisible}>{fallbackFrame}</div>;
   }
 
-  return <div ref={hostRef} className={`resource-web resource-native-web${active ? "" : " resource-content-hidden"}`} aria-hidden={!active}>{nativeError && <div className="resource-empty"><FileWarning size={24} /><strong>{t("preview.nativeUnavailable")}</strong><span>{nativeError}</span></div>}</div>;
+  const contentVisible = active && visible;
+  return <div ref={hostRef} className={`resource-web resource-native-web${contentVisible ? "" : " resource-content-hidden"}`} aria-hidden={!contentVisible}>{nativeError && <div className="resource-empty"><FileWarning size={24} /><strong>{t("preview.nativeUnavailable")}</strong><span>{nativeError}</span></div>}</div>;
 }
 
 type PanState = { pointerId: number; originX: number; originY: number; scrollLeft: number; scrollTop: number };

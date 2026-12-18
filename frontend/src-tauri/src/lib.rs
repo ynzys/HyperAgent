@@ -19,8 +19,8 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 #[cfg(desktop)]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    webview::PageLoadEvent, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, State,
-    WebviewBuilder, WebviewUrl,
+    webview::PageLoadEvent, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager,
+    PhysicalPosition, Rect, State, WebviewBuilder, WebviewUrl,
 };
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_shell::process::CommandChild;
@@ -32,6 +32,8 @@ mod product;
 use product::{env_name, home_data_dir, product};
 
 const PREVIEW_WEBVIEW_PREFIX: &str = "preview-";
+#[cfg(desktop)]
+const PREVIEW_TAB_ACTIONS_POPUP: &str = "preview-tab-actions-popup";
 const MAX_PREVIEW_WEBVIEWS: usize = 16;
 const PARKED_PREVIEW_COORDINATE: f64 = -10_000.0;
 static IS_QUITTING: AtomicBool = AtomicBool::new(false);
@@ -473,6 +475,219 @@ struct PreviewWebviewState {
     webviews: HashMap<String, tauri::Webview>,
     active_label: Option<String>,
     latest_layout_epoch: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewTabActionsOptions {
+    theme: String,
+    accent: String,
+    session_id: String,
+    has_project: bool,
+    has_tabs: bool,
+}
+
+#[cfg(desktop)]
+#[derive(Default)]
+struct PreviewTabActionsPopupSession(Mutex<Option<String>>);
+
+#[cfg(desktop)]
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewTabActionsPopupClosed {
+    session_id: String,
+}
+
+#[cfg(desktop)]
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewTabActionsPopupSelected {
+    session_id: String,
+    action: String,
+}
+
+fn preview_tab_actions_options(
+    theme: &str,
+    accent: &str,
+    session_id: String,
+    has_project: bool,
+    has_tabs: bool,
+) -> PreviewTabActionsOptions {
+    let theme = if theme == "light" { "light" } else { "dark" };
+    let accent = match accent {
+        "purple" | "warm" | "mono" | "teal" | "rose" | "coral" => accent,
+        _ => "neutral",
+    };
+    PreviewTabActionsOptions {
+        theme: theme.to_string(),
+        accent: accent.to_string(),
+        session_id,
+        has_project,
+        has_tabs,
+    }
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+async fn preview_tab_actions_popup_open(
+    app: AppHandle,
+    session: State<'_, PreviewTabActionsPopupSession>,
+    // The main app uses a child webview, whose command context exposes a Window rather than a WebviewWindow.
+    window: tauri::Window,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    theme: String,
+    accent: String,
+    session_id: String,
+    has_project: bool,
+    has_tabs: bool,
+) -> Result<(), String> {
+    if !x.is_finite()
+        || !y.is_finite()
+        || !width.is_finite()
+        || !height.is_finite()
+        || width <= 0.0
+        || height <= 0.0
+        || width > 500.0
+        || height > 500.0
+    {
+        return Err("Invalid preview tab actions popup bounds".into());
+    }
+    let options =
+        preview_tab_actions_options(&theme, &accent, session_id.clone(), has_project, has_tabs);
+    // These bounds come from the invoking webview's DOM, so use its window as the coordinate origin.
+    let scale = window.scale_factor().map_err(|error| error.to_string())?;
+    let origin = window.inner_position().map_err(|error| error.to_string())?;
+    let physical = PhysicalPosition::new(
+        origin.x + (x * scale).round() as i32,
+        origin.y + (y * scale).round() as i32,
+    );
+    let popup_url = format!(
+        "index.html?previewTabActionsPopup=1&theme={}&accent={}&sessionId={}&hasProject={}&hasTabs={}",
+        options.theme, options.accent, options.session_id, options.has_project, options.has_tabs,
+    );
+    let popup = if let Some(popup) = app.get_webview_window(PREVIEW_TAB_ACTIONS_POPUP) {
+        popup
+            .set_position(physical)
+            .map_err(|error| error.to_string())?;
+        popup
+            .set_size(LogicalSize::new(width, height))
+            .map_err(|error| error.to_string())?;
+        popup
+    } else {
+        let parent = app.get_webview_window("main").ok_or_else(|| {
+            "Main window is unavailable for preview tab actions popup".to_string()
+        })?;
+        let popup_builder = tauri::WebviewWindowBuilder::new(
+            &app,
+            PREVIEW_TAB_ACTIONS_POPUP,
+            WebviewUrl::App(popup_url.into()),
+        )
+        .parent(&parent)
+        .map_err(|error| error.to_string())?
+        .title("Preview actions")
+        .position(physical.x as f64 / scale, physical.y as f64 / scale)
+        .inner_size(width, height)
+        .decorations(false)
+        .shadow(false)
+        .skip_taskbar(true)
+        .resizable(false)
+        .focused(true)
+        .visible(false);
+        #[cfg(not(target_os = "macos"))]
+        let popup_builder = popup_builder.transparent(true);
+        let popup = popup_builder.build().map_err(|error| error.to_string())?;
+        popup
+    };
+    *session.0.lock().map_err(|error| error.to_string())? = Some(session_id.clone());
+    let _ = app.emit_to(
+        PREVIEW_TAB_ACTIONS_POPUP,
+        "preview-tab-actions-options",
+        options,
+    );
+    if let Err(error) = popup.show().and_then(|()| popup.set_focus()) {
+        if let Ok(mut active_session) = session.0.lock() {
+            if active_session
+                .as_ref()
+                .is_some_and(|active| active == &session_id)
+            {
+                *active_session = None;
+            }
+        }
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+async fn preview_tab_actions_popup_close(
+    app: AppHandle,
+    session: State<'_, PreviewTabActionsPopupSession>,
+    session_id: String,
+) -> Result<(), String> {
+    let is_current = session
+        .0
+        .lock()
+        .map_err(|error| error.to_string())?
+        .as_ref()
+        .is_some_and(|active| active == &session_id);
+    if !is_current {
+        return Ok(());
+    }
+    if let Some(popup) = app.get_webview_window(PREVIEW_TAB_ACTIONS_POPUP) {
+        popup.hide().map_err(|error| error.to_string())?;
+    }
+    let mut active_session = session.0.lock().map_err(|error| error.to_string())?;
+    if active_session
+        .as_ref()
+        .is_some_and(|active| active == &session_id)
+    {
+        *active_session = None;
+        drop(active_session);
+        let _ = app.emit_to(
+            "main",
+            "preview-tab-actions-closed",
+            PreviewTabActionsPopupClosed { session_id },
+        );
+    }
+    Ok(())
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+async fn preview_tab_actions_popup_select(
+    app: AppHandle,
+    session: State<'_, PreviewTabActionsPopupSession>,
+    session_id: String,
+    action: String,
+) -> Result<(), String> {
+    if !matches!(
+        action.as_str(),
+        "open-web" | "open-terminal" | "new-canvas" | "close-all"
+    ) {
+        return Err("Invalid preview tab action".into());
+    }
+    let mut active_session = session.0.lock().map_err(|error| error.to_string())?;
+    if !active_session
+        .as_ref()
+        .is_some_and(|active| active == &session_id)
+    {
+        return Ok(());
+    }
+    *active_session = None;
+    drop(active_session);
+    if let Some(popup) = app.get_webview_window(PREVIEW_TAB_ACTIONS_POPUP) {
+        let _ = popup.hide();
+    }
+    app.emit_to(
+        "main",
+        "preview-tab-actions-selected",
+        PreviewTabActionsPopupSelected { session_id, action },
+    )
+    .map_err(|error| error.to_string())
 }
 
 #[derive(Default)]
@@ -1381,6 +1596,8 @@ pub fn run() {
         .manage(DownloadedUpdate::default());
     #[cfg(desktop)]
     let builder = builder.manage(TerminalSessions::default());
+    #[cfg(desktop)]
+    let builder = builder.manage(PreviewTabActionsPopupSession::default());
 
     builder
         .plugin(
@@ -1403,6 +1620,12 @@ pub fn run() {
             terminal_resize,
             #[cfg(desktop)]
             terminal_stop,
+            #[cfg(desktop)]
+            preview_tab_actions_popup_open,
+            #[cfg(desktop)]
+            preview_tab_actions_popup_close,
+            #[cfg(desktop)]
+            preview_tab_actions_popup_select,
             preview_webview_create,
             preview_webview_layout,
             preview_webview_navigate,
@@ -1423,6 +1646,30 @@ pub fn run() {
             runtime_startup_failure,
         ])
         .on_window_event(|window, event| {
+            #[cfg(desktop)]
+            if window.label() == PREVIEW_TAB_ACTIONS_POPUP {
+                if let tauri::WindowEvent::Focused(false) = event {
+                    let still_visible = window.is_visible().unwrap_or(false);
+                    let has_focus = window.is_focused().unwrap_or(false);
+                    if still_visible && !has_focus {
+                        if let Some(session_id) = window
+                            .state::<PreviewTabActionsPopupSession>()
+                            .0
+                            .lock()
+                            .ok()
+                            .and_then(|mut active| active.take())
+                        {
+                            let _ = window.hide();
+                            let _ = window.app_handle().emit_to(
+                                "main",
+                                "preview-tab-actions-closed",
+                                PreviewTabActionsPopupClosed { session_id },
+                            );
+                        }
+                    }
+                }
+                return;
+            }
             #[cfg(any(target_os = "windows", target_os = "macos"))]
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if IS_QUITTING.load(Ordering::SeqCst) {

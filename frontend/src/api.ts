@@ -2463,9 +2463,12 @@ export const api = {
   refreshGitAgent: (scope: MutableAgentScope, name: string, projectId?: string) => IS_WEB_MODE
     ? webCatalogRequest<AgentDescriptor>(`/admin/catalog/agents/${scope}/${encodeURIComponent(name)}/refresh${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" })
     : request<AgentDescriptor>(`/agents/${scope}/${encodeURIComponent(name)}/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId }) }),
-  toolPackages: (projectId?: string) => IS_WEB_MODE
+  toolPackages: (projectId?: string, includeBuiltinCapabilities = true) => IS_WEB_MODE
     ? Promise.reject(new Error("Local Tool packages are unavailable in Web mode"))
-    : request<ToolPackageCatalog>(`/tools${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+    : request<ToolPackageCatalog>(`/tools?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), include_builtin_capabilities: String(includeBuiltinCapabilities) })}`),
+  builtinToolCatalog: (projectId?: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Built-in Tool settings are unavailable in Web mode"))
+    : request<BuiltinToolCatalogItem[]>(`/builtin-tools/catalog${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
   setBuiltinCapabilityEnabled: (capabilityId: string, value: boolean, projectId?: string) => IS_WEB_MODE
     ? Promise.reject(new Error("Built-in Tool settings are unavailable in Web mode"))
     : request<{ capability_id: string; enabled: boolean }>(`/builtin-tools/${encodeURIComponent(capabilityId)}/enabled`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value, project_id: projectId }) }),

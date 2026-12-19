@@ -3633,10 +3633,10 @@ def test_routed_grep_null_stdout_is_a_recoverable_error(tmp_path: Path, monkeypa
     failed_root = skills if route == "skills" else history
     original_ripgrep_search = FilesystemBackend._ripgrep_search
 
-    def null_output(backend, pattern, base_full, include_glob, max_count=None):
+    def null_output(backend, pattern, base_full, include_glob, max_count=None, **kwargs):
         if base_full == failed_root:
             raise AttributeError("'NoneType' object has no attribute 'splitlines'")
-        return original_ripgrep_search(backend, pattern, base_full, include_glob, max_count)
+        return original_ripgrep_search(backend, pattern, base_full, include_glob, max_count, **kwargs)
 
     monkeypatch.setattr(FilesystemBackend, "_ripgrep_search", null_output)
     result = asyncio.run(backend.agrep("A", glob="*.txt")) if async_search else backend.grep("A", glob="*.txt")

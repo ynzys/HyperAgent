@@ -171,12 +171,14 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const permissionDetail = (preset: ProjectPermissionPreset) => IS_WEB_MODE
     ? t(preset === "controlled" ? "settings.permissionControlledDetailWeb" : "settings.permissionFullAccessDetailWeb")
     : t(preset === "controlled" ? "settings.permissionControlledDetail" : "settings.permissionFullAccessDetail");
-  const initialSettingsSection = initialSection ?? (IS_WEB_MODE ? "account" : "models");
+  const initialSettingsSection = initialSection === "environment"
+    ? (IS_WEB_MODE ? "account" : "models")
+    : initialSection ?? (IS_WEB_MODE ? "account" : "models");
   const [section, setSectionState] = useState<SettingsSection>(initialSettingsSection);
   const [expandedAdminNavGroups, setExpandedAdminNavGroups] = useState(() => ({
     account: ["account", "myBilling", "accessKeys"].includes(initialSettingsSection),
     administration: ["users", "invitations", "billing", "configManagement"].includes(initialSettingsSection),
-    service: ["models", "context", "permissions", "web", "im", "audio", "video", "ocr", "imageGeneration", "videoGeneration", "podcastGeneration", "environment"].includes(initialSettingsSection),
+    service: ["models", "context", "permissions", "web", "im", "audio", "video", "ocr", "imageGeneration", "videoGeneration", "podcastGeneration"].includes(initialSettingsSection),
     extensions: ["skills", "agents", "tools", "mcp", "schedules", "appearance", "updates"].includes(initialSettingsSection),
   }));
   const [managedAccountId, setManagedAccountId] = useState("");
@@ -197,8 +199,11 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const userVisibleSections = new Set(["permissions", "appearance", "account", "accessKeys", "password", "schedules", "myBilling", "updates", "skills", "agents", "mcp"]);
 
   function setSection(nextSection: SettingsSection) {
-    setSectionState(nextSection);
-    onSectionChange?.(nextSection);
+    const visibleSection = nextSection === "environment"
+      ? (IS_WEB_MODE ? "account" : "models")
+      : nextSection;
+    setSectionState(visibleSection);
+    onSectionChange?.(visibleSection);
   }
 
   useEffect(() => {
@@ -1474,7 +1479,6 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
                 <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>{t("settings.models")}</span></button>
                 <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>{t("settings.context")}</span></button>
                 <button type="button" className={section === "permissions" ? "selected" : ""} onClick={() => setSection("permissions")} aria-current={section === "permissions" ? "page" : undefined}><ShieldCheck size={16} /><span>{t("settings.permissions")}</span></button>
-                {!IS_WEB_MODE && <button type="button" className={section === "environment" ? "selected" : ""} onClick={() => setSection("environment")} aria-current={section === "environment" ? "page" : undefined}><KeyRound size={16} /><span>{t("settings.environment")}</span></button>}
                 <button type="button" className={section === "web" ? "selected" : ""} onClick={() => setSection("web")} aria-current={section === "web" ? "page" : undefined}><Globe size={16} /><span>{t("settings.web")}</span></button>
                 <button type="button" className={section === "audio" ? "selected" : ""} onClick={() => setSection("audio")} aria-current={section === "audio" ? "page" : undefined}><Mic size={16} /><span>{t("settings.audioTranscription")}</span></button>
                 <button type="button" className={section === "video" ? "selected" : ""} onClick={() => setSection("video")} aria-current={section === "video" ? "page" : undefined}><Video size={16} /><span>{t("settings.videoUnderstanding")}</span></button>
@@ -1504,7 +1508,6 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             {canManageServiceSettings && <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>{t("settings.models")}</span></button>}
             {canManageServiceSettings && <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>{t("settings.context")}</span></button>}
             <button type="button" className={section === "permissions" ? "selected" : ""} onClick={() => setSection("permissions")} aria-current={section === "permissions" ? "page" : undefined}><ShieldCheck size={16} /><span>{t("settings.permissions")}</span></button>
-            {canManageServiceSettings && !IS_WEB_MODE && <button type="button" className={section === "environment" ? "selected" : ""} onClick={() => setSection("environment")} aria-current={section === "environment" ? "page" : undefined}><KeyRound size={16} /><span>{t("settings.environment")}</span></button>}
             {canManageServiceSettings && <button type="button" className={section === "web" ? "selected" : ""} onClick={() => setSection("web")} aria-current={section === "web" ? "page" : undefined}><Globe size={16} /><span>{t("settings.web")}</span></button>}
             {canManageServiceSettings && <button type="button" className={section === "audio" ? "selected" : ""} onClick={() => setSection("audio")} aria-current={section === "audio" ? "page" : undefined}><Mic size={16} /><span>{t("settings.audioTranscription")}</span></button>}
             {canManageServiceSettings && <button type="button" className={section === "video" ? "selected" : ""} onClick={() => setSection("video")} aria-current={section === "video" ? "page" : undefined}><Video size={16} /><span>{t("settings.videoUnderstanding")}</span></button>}
@@ -1785,6 +1788,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           </section>
         </div>
       </section> : section === "im" && !IS_WEB_MODE ? <ImSettings /> : section === "environment" ? <section className="settings-page environment-settings-page">
+        {/* 暂时隐藏的管理页：导航和 section 入口均已关闭。保留此代码是有意的，后续整理设置页时不要误恢复，重新启用前需评估变量引用和删除风险。 */}
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.environment")}</h1><p>{t("settings.environmentDescription")}</p></div></header>
         <div className="environment-settings-form">
           <section className="appearance-section web-settings-section" aria-labelledby="environment-managed-heading">

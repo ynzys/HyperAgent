@@ -1958,6 +1958,10 @@ class RuntimeService:
                     ))
                 if attachments and ATTACHMENT_CAPABILITY not in builtin_capability_refs:
                     builtin_capability_refs = (*builtin_capability_refs, ATTACHMENT_CAPABILITY)
+                if isinstance(run.capability_snapshot.get("conversation_history_scope"), dict):
+                    builtin_capability_refs = tuple(dict.fromkeys(
+                        (*builtin_capability_refs, CONVERSATION_HISTORY_CAPABILITY),
+                    ))
                 enabled_builtin_capabilities = frozenset(
                     ref for ref in (*builtin_capability_refs, *agent_builtin_capability_refs)
                     if self.tool_manager.builtin_capability_enabled(ref)
@@ -2051,7 +2055,7 @@ class RuntimeService:
                 scope = ConversationHistoryScope(**history_scope) if isinstance(history_scope, dict) else None
                 thread_id, history_seed = self._checkpoint_for_run(run, binding["thread_id"], scope, resume is not None)
                 log_execute_timing("checkpoint_context_ready")
-                if scope is not None and (agent_mode != "direct" or inherits_parent):
+                if scope is not None:
                     conversation_history = ConversationHistory(
                         self.store, self.billing_store, scope, conversation_id=conversation.id,
                         project_id=project.id, run_id=run_id,
@@ -2067,9 +2071,6 @@ class RuntimeService:
                         ),
                         cancel_event=cancel_event,
                     )
-                    builtin_capability_refs = tuple(dict.fromkeys(
-                        (*builtin_capability_refs, CONVERSATION_HISTORY_CAPABILITY),
-                    ))
                 web_catalog_admin_id = run.capability_snapshot.get("web_catalog_admin_id")
 
                 def authorize_web_global_catalog() -> bool:

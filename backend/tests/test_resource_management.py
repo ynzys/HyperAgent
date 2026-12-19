@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from datetime import UTC, datetime
 from io import BytesIO
@@ -15,6 +16,15 @@ from app.mcp import McpManager, McpServerRequest
 from app.resource_management import create_resource_management_bundle
 from app.skills import SkillManager
 from app.tool_packages import ToolManager
+
+
+def _git_test_env_without_config_overrides() -> dict[str, str]:
+    """Keep ambient Git config injection from contaminating local test repositories."""
+    env = dict(os.environ)
+    for key in tuple(env):
+        if key == "GIT_CONFIG_COUNT" or key.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
+            env.pop(key)
+    return env
 
 
 AGENT_CONTENT = (
@@ -623,7 +633,10 @@ def test_install_agent_copies_complete_package(tmp_path: Path, monkeypatch, mode
             ("init", "-b", "main"), ("add", "."),
             ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "Agent package"),
         ):
-            subprocess.run(["git", "-C", str(repository), *args], check=True, capture_output=True)
+            subprocess.run(
+                ["git", "-C", str(repository), *args], check=True, capture_output=True,
+                env=_git_test_env_without_config_overrides(),
+            )
         remote = "https://github.com/example/agents.git"
         monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
         monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{repository.as_uri()}.insteadOf")
@@ -1026,7 +1039,10 @@ def test_install_skill_git_requires_explicit_same_name_replacement(tmp_path: Pat
         ("init", "-b", "main"), ("add", "."),
         ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "Skill package"),
     ):
-        subprocess.run(["git", "-C", str(repository), *args], check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(repository), *args], check=True, capture_output=True,
+            env=_git_test_env_without_config_overrides(),
+        )
     remote = "https://github.com/example/skills.git"
     monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
     monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{repository.as_uri()}.insteadOf")

@@ -26,6 +26,33 @@ def main_app(tmp_path, monkeypatch):
     return importlib.reload(main)
 
 
+def test_tool_catalog_loads_builtin_capabilities_on_demand(main_app, monkeypatch):
+    capabilities = [{"id": "builtin:sample", "status": "ready", "enabled": True, "tools": []}]
+    calls = []
+
+    def catalog(project):
+        calls.append(project)
+        return capabilities
+
+    monkeypatch.setattr(main_app, "_builtin_tool_catalog", catalog)
+    client = TestClient(main_app.app)
+
+    local_catalog = client.get("/tools?include_builtin_capabilities=false")
+    assert local_catalog.status_code == 200
+    assert local_catalog.json()["builtin_capabilities"] == []
+    assert calls == []
+
+    builtin_catalog = client.get("/builtin-tools/catalog")
+    assert builtin_catalog.status_code == 200
+    assert builtin_catalog.json() == capabilities
+    assert calls == [None]
+
+    legacy_catalog = client.get("/tools")
+    assert legacy_catalog.status_code == 200
+    assert legacy_catalog.json()["builtin_capabilities"] == capabilities
+    assert calls == [None, None]
+
+
 def test_web_profile_allowlists_admin_project_owner_transfer_only(main_app, monkeypatch):
     monkeypatch.setattr(main_app, "WEB_MODE", True)
 

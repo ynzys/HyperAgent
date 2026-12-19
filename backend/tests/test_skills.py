@@ -1,6 +1,7 @@
 import asyncio
 import importlib
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -29,8 +30,19 @@ def write_skill(directory: Path, name: str, *, description: str = "Useful test S
     return skill_directory
 
 
+def _git_test_env_without_config_overrides() -> dict[str, str]:
+    env = dict(os.environ)
+    for key in tuple(env):
+        if key == "GIT_CONFIG_COUNT" or key.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
+            env.pop(key)
+    return env
+
+
 def git(repository: Path, *arguments: str) -> None:
-    subprocess.run(["git", "-C", str(repository), *arguments], check=True, capture_output=True, text=True)
+    subprocess.run(
+        ["git", "-C", str(repository), *arguments], check=True, capture_output=True, text=True,
+        env=_git_test_env_without_config_overrides(),
+    )
 
 
 def make_junction(link: Path, target: Path) -> None:
@@ -193,7 +205,10 @@ def test_git_install_and_refresh_retain_subdirectory_provenance(tmp_path: Path):
     git(repository, "commit", "-m", "initial skill")
 
     manager = SkillManager(tmp_path / "data")
-    branch = subprocess.run(["git", "-C", str(repository), "branch", "--show-current"], check=True, capture_output=True, text=True).stdout.strip()
+    branch = subprocess.run(
+        ["git", "-C", str(repository), "branch", "--show-current"], check=True, capture_output=True, text=True,
+        env=_git_test_env_without_config_overrides(),
+    ).stdout.strip()
     installed = manager.install_git("global", str(repository), ref=branch, subdirectory="nested/release-notes")
     assert installed.source == "git"
     assert installed.git_ref == branch

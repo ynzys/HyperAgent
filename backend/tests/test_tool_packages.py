@@ -124,6 +124,39 @@ def test_registered_cli_uses_generic_argument_array_and_keeps_its_original_path(
     bundle.close()
 
 
+def test_registered_cli_catalog_reuses_hash_until_executable_changes(tmp_path: Path, monkeypatch) -> None:
+    manager = ToolManager(tmp_path / "state")
+    executable = tmp_path / "git.exe"
+    executable.write_bytes(b"registered executable contents")
+    manager.register_cli("global", "git", str(executable), description="Run git.")
+
+    hash_calls = 0
+    original_hash = manager._file_hash
+
+    def counting_file_hash(path: Path) -> str:
+        nonlocal hash_calls
+        hash_calls += 1
+        return original_hash(path)
+
+    monkeypatch.setattr(manager, "_file_hash", counting_file_hash)
+
+    first = manager.catalog("global")[0]
+    second = manager.catalog("global")[0]
+
+    assert first.trusted and second.trusted
+    assert hash_calls == 1
+
+    executable.write_bytes(b"changed executable contents")
+    changed = manager.catalog("global")[0]
+
+    assert hash_calls == 2
+    assert not changed.trusted
+    assert not changed.enabled
+    with pytest.raises(ValueError, match="missing, disabled, or untrusted"):
+        manager.resolve(["global/git"])
+    assert hash_calls == 3
+
+
 def test_bundled_cli_entrypoint_runs_with_generic_arguments(tmp_path: Path) -> None:
     agent_root = tmp_path / "agent"
     cli = agent_root / "tools" / "video_cli.py"

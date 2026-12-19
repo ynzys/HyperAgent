@@ -14,7 +14,7 @@ import inspect
 from packaging.version import Version
 import pytest
 
-TARGET_DEEPAGENTS_VERSION = "0.7.28"
+TARGET_DEEPAGENTS_VERSION = "0.7.53"
 
 
 def test_deepagents_version_is_within_the_pinned_range():
@@ -59,9 +59,9 @@ def test_general_purpose_subagent_keeps_expected_shape():
 
 
 def test_messages_delta_reducer_is_callable():
-    from deepagents import _messages_reducer
+    from langgraph.graph import message
 
-    assert callable(getattr(_messages_reducer, "_messages_delta_reducer", None))
+    assert callable(getattr(message, "_messages_delta_reducer", None))
 
 
 def test_filesystem_permission_keeps_expected_fields_and_modes():

@@ -60,6 +60,7 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
   const [archiveFile, setArchiveFile] = useState<File | null>(null);
   const archiveInputRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(true);
+  const [builtinCatalogLoadedFor, setBuiltinCatalogLoadedFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [busyBuiltinToggles, setBusyBuiltinToggles] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
@@ -83,7 +84,31 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
     setLoading(true);
     setError(null);
     try {
-      setCatalog(await api.toolPackages(projectId));
+      const localCatalog = await api.toolPackages(projectId, false);
+      setCatalog((current) => ({
+        ...localCatalog,
+        ...(current?.builtin_capabilities ? { builtin_capabilities: current.builtin_capabilities } : {}),
+      }));
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadBuiltinCatalog(force = false) {
+    const projectKey = projectId || "";
+    if (!force && builtinCatalogLoadedFor === projectKey) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const builtinCapabilities = await api.builtinToolCatalog(projectId);
+      setCatalog((current) => current ? { ...current, builtin_capabilities: builtinCapabilities } : {
+        global_tools: [],
+        project_tools: [],
+        builtin_capabilities: builtinCapabilities,
+      });
+      setBuiltinCatalogLoadedFor(projectKey);
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -95,7 +120,10 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
     setSelection(null);
     setBuiltinSelection(null);
     setInstallMode(true);
+    setCatalog(null);
+    setBuiltinCatalogLoadedFor(null);
     void load();
+    if (scope === "builtin") void loadBuiltinCatalog(true);
   }, [projectId]);
 
   function select(item: ToolPackageDescriptor) {
@@ -266,10 +294,10 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
   return <section className="settings-page agent-settings-page tool-settings-page">
     <header className="settings-page-header agent-settings-header">
       <div><span className="eyebrow">{t("tools.eyebrow")}</span><h1>{t("tools.title")}</h1><p>{t("tools.description")}</p></div>
-      <button type="button" className="skill-icon-button" onClick={() => void load()} disabled={loading} title={t("tools.refresh")} aria-label={t("tools.refresh")}><RefreshCw size={16} /></button>
+      <button type="button" className="skill-icon-button" onClick={() => scope === "builtin" ? void loadBuiltinCatalog(true) : void load()} disabled={loading} title={t("tools.refresh")} aria-label={t("tools.refresh")}><RefreshCw size={16} /></button>
     </header>
     <div className="skill-scope-tabs" role="tablist" aria-label={t("tools.scope")}>
-      {([...(canManageGlobal ? ["global"] : []), "project", "builtin"] as ToolSettingsScope[]).map((item) => <button type="button" role="tab" key={item} aria-selected={scope === item} className={scope === item ? "selected" : ""} disabled={item === "project" && !projectId} onClick={() => { setScope(item); setSelection(null); setBuiltinSelection(null); setInstallMode(item !== "builtin"); }}>{item === "global" ? t("tools.global") : item === "project" ? t("tools.project", { suffix: project?.display_name ? `: ${project.display_name}` : "" }) : t("tools.builtinsTitle")}</button>)}
+      {([...(canManageGlobal ? ["global"] : []), "project", "builtin"] as ToolSettingsScope[]).map((item) => <button type="button" role="tab" key={item} aria-selected={scope === item} className={scope === item ? "selected" : ""} disabled={item === "project" && !projectId} onClick={() => { setScope(item); setSelection(null); setBuiltinSelection(null); setInstallMode(item !== "builtin"); if (item === "builtin") void loadBuiltinCatalog(); }}>{item === "global" ? t("tools.global") : item === "project" ? t("tools.project", { suffix: project?.display_name ? `: ${project.display_name}` : "" }) : t("tools.builtinsTitle")}</button>)}
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="skill-settings-layout agent-settings-layout">

@@ -299,6 +299,42 @@ def test_catalog_discovers_builtin_global_and_project_agents_with_precedence(tmp
     ]
 
 
+def test_catalog_caches_unchanged_agent_trees_and_invalidates_file_changes(tmp_path: Path, monkeypatch):
+    import app.agents as agents
+
+    distribution_root = tmp_path / "distribution"
+    manager = AgentManager(tmp_path / "data", distribution_root)
+    directory = write_agent(distribution_root, "cached-agent")
+    resource = directory / "resources" / "notes.md"
+    resource.parent.mkdir()
+    resource.write_text("First version", encoding="utf-8")
+
+    original_fingerprint = agents._tree_fingerprint
+    fingerprint_calls = 0
+
+    def count_fingerprints(*args, **kwargs):
+        nonlocal fingerprint_calls
+        fingerprint_calls += 1
+        return original_fingerprint(*args, **kwargs)
+
+    monkeypatch.setattr(agents, "_tree_fingerprint", count_fingerprints)
+    first = manager.catalog()
+    first_hash = first.effective_agents[0].content_hash
+    calls_after_first_catalog = fingerprint_calls
+    second = manager.catalog()
+
+    assert second.effective_agents[0].content_hash == first_hash
+    assert fingerprint_calls == calls_after_first_catalog
+
+    resource.write_text("Updated version with a different length", encoding="utf-8")
+    updated = manager.catalog()
+    assert updated.effective_agents[0].content_hash != first_hash
+    assert fingerprint_calls == calls_after_first_catalog + 1
+
+    resource.write_text("Changed again before resolution", encoding="utf-8")
+    assert manager.resolve("cached-agent").content_hash != updated.effective_agents[0].content_hash
+
+
 def test_deleting_override_falls_back_to_distribution_profile(tmp_path: Path):
     distribution_root = tmp_path / "distribution"
     manager = AgentManager(tmp_path / "data", distribution_root)

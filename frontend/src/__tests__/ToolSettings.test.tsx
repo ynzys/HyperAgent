@@ -32,11 +32,14 @@ describe("ToolSettings built-in tools", () => {
         ],
       }],
     };
-    vi.spyOn(api, "toolPackages").mockResolvedValue(catalog);
+    vi.spyOn(api, "toolPackages").mockResolvedValue({ global_tools: [], project_tools: [] });
+    const builtinToolCatalog = vi.spyOn(api, "builtinToolCatalog").mockResolvedValue(catalog.builtin_capabilities || []);
 
     render(<ToolSettings project={null} />);
-
-    fireEvent.click(await screen.findByRole("tab", { name: "Built-in tools" }));
+    const builtInTab = await screen.findByRole("tab", { name: "Built-in tools" });
+    expect(builtinToolCatalog).not.toHaveBeenCalled();
+    fireEvent.click(builtInTab);
+    expect(builtinToolCatalog).toHaveBeenCalledWith(undefined);
     const search = await screen.findByRole("searchbox", { name: "Filter by tool name or capability" });
     fireEvent.change(search, { target: { value: "VIDEO-GENERATION" } });
     fireEvent.click(screen.getByRole("button", { name: /Video generation/ }));
@@ -71,7 +74,8 @@ describe("ToolSettings built-in tools", () => {
         tools: [{ name: "sample_tool", description: "A sample tool", requires_approval: false, input_schema: { type: "object" }, enabled: true }],
       }],
     };
-    vi.spyOn(api, "toolPackages").mockResolvedValue(catalog);
+    vi.spyOn(api, "toolPackages").mockResolvedValue({ global_tools: [], project_tools: [] });
+    vi.spyOn(api, "builtinToolCatalog").mockResolvedValue(catalog.builtin_capabilities || []);
     const setGroup = vi.spyOn(api, "setBuiltinCapabilityEnabled")
       .mockResolvedValueOnce({ capability_id: "builtin:sample", enabled: false })
       .mockResolvedValueOnce({ capability_id: "builtin:sample", enabled: true });

@@ -3258,13 +3258,17 @@ def _tool_input_schema(tool: Any) -> dict[str, Any]:
 
 if not WEB_MODE:
     @app.get("/tools")
-    def list_tool_packages(project_id: str | None = None):
+    def list_tool_packages(project_id: str | None = None, include_builtin_capabilities: bool = True):
         project = _skill_project(project_id)
         return {
             "global_tools": [item.model_dump(mode="json") for item in tool_manager.catalog("global")],
             "project_tools": [item.model_dump(mode="json") for item in tool_manager.catalog("project", project)] if project else [],
-            "builtin_capabilities": _builtin_tool_catalog(project),
+            "builtin_capabilities": _builtin_tool_catalog(project) if include_builtin_capabilities else [],
         }
+
+    @app.get("/builtin-tools/catalog")
+    def list_builtin_tool_catalog(project_id: str | None = None):
+        return _builtin_tool_catalog(_skill_project(project_id))
 
     @app.post("/tools/choose-directory")
     def choose_tool_package_directory():

@@ -25,6 +25,7 @@ from .models import Project
 from .product import PRODUCT_NAME, provenance_path, project_state_dir
 from .skills import (
     _MAX_SKILL_FILE_BYTES,
+    _assert_path_is_safe,
     _assert_skill_root_is_safe,
     _assert_tree_is_safe,
     _copy_skill_tree,
@@ -199,6 +200,8 @@ class AgentManager:
         self.global_root = state_root / "agents"
         self._mutation_locks: dict[str, threading.RLock] = {}
         self._mutation_locks_guard = threading.Lock()
+        self._catalog_cache: dict[str, tuple[tuple[tuple[object, ...], ...], str, _FoundAgent]] = {}
+        self._catalog_cache_lock = threading.RLock()
 
     @staticmethod
     def project_root(project: Project) -> Path:
@@ -584,27 +587,27 @@ class AgentManager:
             if child.name.startswith(".") or not child.is_dir():
                 continue
             try:
-                profile = self._parse_directory(child, scope, provenance.get(child.name))
+                signature = _agent_tree_signature(child)
             except ValueError as exc:
-                found.append(
-                    _FoundAgent(
-                        AgentDescriptor(
-                            name=child.name,
-                            version="",
-                            description="Invalid Agent directory",
-                            scope=scope,
-                            source=_source_from_provenance(scope, provenance.get(child.name)),
-                            status="invalid",
-                            content_hash="",
-                            capability_hash="",
-                            resource_count=0,
-                            error=str(exc),
-                        ),
-                        child,
-                    )
-                )
+                found.append(_invalid_agent_entry(child, scope, provenance.get(child.name), str(exc)))
+                continue
+            cache_key = os.path.normcase(str(child.absolute()))
+            entry_provenance = provenance.get(child.name)
+            serialized_provenance = json.dumps(entry_provenance, sort_keys=True, default=str)
+            with self._catalog_cache_lock:
+                cached = self._catalog_cache.get(cache_key)
+                if cached and cached[0] == signature and cached[1] == serialized_provenance:
+                    found.append(cached[2])
+                    continue
+            try:
+                profile = self._parse_directory(child, scope, entry_provenance)
+            except ValueError as exc:
+                entry = _invalid_agent_entry(child, scope, entry_provenance, str(exc))
             else:
-                found.append(_FoundAgent(profile, child))
+                entry = _FoundAgent(profile, child)
+            with self._catalog_cache_lock:
+                self._catalog_cache[cache_key] = (signature, serialized_provenance, entry)
+            found.append(entry)
         return found
 
     def _parse_directory(
@@ -806,6 +809,63 @@ class AgentManager:
             newline="\n",
         )
         os.replace(temporary, target)
+
+
+def _agent_tree_signature(directory: Path) -> tuple[tuple[object, ...], ...]:
+    """Return a cheap, safety-checked signature for list-catalog cache entries."""
+    signature: list[tuple[object, ...]] = []
+    stack = [directory]
+    while stack:
+        current = stack.pop()
+        _assert_path_is_safe(current)
+        try:
+            with os.scandir(current) as entries:
+                children = sorted(entries, key=lambda item: item.name.lower())
+        except OSError as exc:
+            raise ValueError(f"Unable to inspect Agent directory: {exc}") from exc
+        for entry in children:
+            if entry.name == ".git":
+                continue
+            child = Path(entry.path)
+            relative = child.relative_to(directory).as_posix()
+            if relative in _AGENT_GENERATED_DEPENDENCY_PATHS or relative.startswith("runtime/node_modules/"):
+                continue
+            _assert_path_is_safe(child)
+            try:
+                metadata = entry.stat(follow_symlinks=False)
+            except OSError as exc:
+                raise ValueError(f"Unable to inspect Agent directory: {exc}") from exc
+            if entry.is_dir(follow_symlinks=False):
+                signature.append((relative, "dir", metadata.st_mtime_ns, metadata.st_ctime_ns))
+                stack.append(child)
+            elif entry.is_file(follow_symlinks=False):
+                signature.append((relative, "file", metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns))
+            else:
+                signature.append((relative, "other", metadata.st_mode, metadata.st_mtime_ns))
+    return tuple(sorted(signature))
+
+
+def _invalid_agent_entry(
+    directory: Path,
+    scope: AgentScope,
+    provenance: object | None,
+    error: str,
+) -> _FoundAgent:
+    return _FoundAgent(
+        AgentDescriptor(
+            name=directory.name,
+            version="",
+            description="Invalid Agent directory",
+            scope=scope,
+            source=_source_from_provenance(scope, provenance),
+            status="invalid",
+            content_hash="",
+            capability_hash="",
+            resource_count=0,
+            error=error,
+        ),
+        directory,
+    )
 
 
 def _resolve_overrides(

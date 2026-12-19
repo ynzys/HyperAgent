@@ -39,7 +39,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-deepagents = ["deepagents==0.7.28"]
+deepagents = ["deepagents==0.7.53"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "httpx>=0.27"]
 release = ["pyinstaller>=6.0,<7"]
 

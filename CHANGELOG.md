@@ -5,6 +5,9 @@ This changelog retains HydroAgent release history and records HyperAgent changes
 This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
+
+- DeepAgents 升级至 `0.7.53`，同步满足其 LangChain/LangGraph 最低版本要求，并更新消息 Delta reducer 导入路径与 SDK 契约测试。
+
 ## [0.2.121] - 2026-12-18（Windows 桌面版构建失败，未发布）
 
 - 发布标签因前端依赖锁文件不完整而在 `npm ci` 阶段失败，标签已占用。修复后使用 `0.2.122` 发布。

@@ -4785,7 +4785,7 @@ class DeepAgentsAdapter:
                     if isinstance(cutoff, bool) or not isinstance(cutoff, int) or summary_message is None:
                         context = None
                     else:
-                        from deepagents._messages_reducer import _messages_delta_reducer
+                        from langgraph.graph.message import _messages_delta_reducer
 
                         history = checkpointer.get_delta_channel_history(
                             config=checkpoint_tuple.config,

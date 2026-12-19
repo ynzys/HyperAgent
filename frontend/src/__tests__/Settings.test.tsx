@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Settings } from "../Settings";
+import { Settings, type SettingsSection } from "../Settings";
 import { ModelCapabilityEditor } from "../ModelCapabilityEditor";
 import { SkillSettings } from "../SkillSettings";
 import { ADMIN_ACTION_FEEDBACK_EVENT, api, ApiError, type ModelCatalog, type ModelCapability, type PermissionPolicy, type Profile, type Project, type ReasoningTemplateRecord, type SkillCatalog } from "../api";
@@ -79,10 +79,10 @@ const builtInTemplates: ReasoningTemplateRecord[] = [
 describe("Settings model capabilities", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  function renderSettings(activeProject?: Project, onModelCapabilitySaved?: (profileId: string, nextCapability: ModelCapability) => void, initialTab: "basic" | "provider" | "models" = "basic", profiles: Profile[] = [profile], onSaved = vi.fn().mockResolvedValue(undefined)) {
+  function renderSettings(activeProject?: Project, onModelCapabilitySaved?: (profileId: string, nextCapability: ModelCapability) => void, initialTab: "basic" | "provider" | "models" = "basic", profiles: Profile[] = [profile], onSaved = vi.fn().mockResolvedValue(undefined), initialSection?: SettingsSection) {
     vi.spyOn(api, "publisherServiceStatus").mockResolvedValue({ state: "stopped", port: 8870 });
     vi.spyOn(api, "reasoningTemplates").mockResolvedValue({ templates: builtInTemplates });
-    const view = render(<Settings profiles={profiles} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onModelCapabilitySaved={onModelCapabilitySaved} onPermissionSaved={vi.fn()} />);
+    const view = render(<Settings profiles={profiles} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onModelCapabilitySaved={onModelCapabilitySaved} onPermissionSaved={vi.fn()} initialSection={initialSection} />);
     if (initialTab !== "basic") fireEvent.click(screen.getByRole("tab", { name: initialTab === "models" ? "Model capabilities" : "Provider parameters" }));
     return view;
   }
@@ -1930,43 +1930,14 @@ describe("Settings model capabilities", () => {
     expect(key).toHaveAttribute("type", "password");
   });
 
-  it("keeps generic Runtime values masked until shown and can copy one without revealing it", async () => {
+  it("hides generic Runtime environment management and redirects legacy direct entry", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
-    vi.spyOn(api, "environmentSettings").mockResolvedValue({ variables: [{ name: "MCP_TOKEN", configured: true, value_length: "secret-value".length }], storage: "local_runtime_env" });
-    const environmentVariableValue = vi.spyOn(api, "environmentVariableValue").mockResolvedValue({ value: "secret-value" });
-    const deleteEnvironmentVariable = vi.spyOn(api, "deleteEnvironmentVariable").mockResolvedValue({ variables: [], storage: "local_runtime_env" });
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    renderSettings();
+    const environmentSettings = vi.spyOn(api, "environmentSettings").mockResolvedValue({ variables: [], storage: "local_runtime_env" });
+    renderSettings(undefined, undefined, "basic", [profile], undefined, "environment");
 
-    fireEvent.click(screen.getByRole("button", { name: "Environment" }));
-    expect(await screen.findByText("Name")).toBeInTheDocument();
-    expect(screen.getByText("Value")).toBeInTheDocument();
-    expect(screen.getByLabelText("Name for MCP_TOKEN")).toHaveValue("MCP_TOKEN");
-    expect(screen.queryByText("Configured; value hidden.")).not.toBeInTheDocument();
-    const variableValue = await screen.findByLabelText("Value for MCP_TOKEN");
-    expect(variableValue).toHaveAttribute("type", "password");
-    expect(variableValue).not.toHaveValue("secret-value");
-    expect(variableValue).toHaveValue("*".repeat("secret-value".length));
-    expect(environmentVariableValue).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Copy value for MCP_TOKEN" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("secret-value"));
-    expect(variableValue).toHaveAttribute("type", "password");
-    expect(environmentVariableValue).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "Show value for MCP_TOKEN" }));
-    await waitFor(() => expect(environmentVariableValue).toHaveBeenCalledTimes(2));
-    expect(variableValue).toHaveAttribute("type", "text");
-    expect(variableValue).toHaveValue("secret-value");
-
-    fireEvent.click(screen.getByRole("button", { name: "Hide value for MCP_TOKEN" }));
-    expect(variableValue).toHaveAttribute("type", "password");
-    expect(variableValue).not.toHaveValue("secret-value");
-
-    fireEvent.click(screen.getByRole("button", { name: "Delete MCP_TOKEN" }));
-    await waitFor(() => expect(deleteEnvironmentVariable).toHaveBeenCalledWith("MCP_TOKEN"));
-    expect(screen.queryByLabelText("Name for MCP_TOKEN")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Managed environment variables")).not.toBeInTheDocument();
+    expect(environmentSettings).not.toHaveBeenCalled();
   });
 
   it("edits only the current project's new-chat default without exposing native fields", async () => {

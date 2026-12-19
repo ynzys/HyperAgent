@@ -217,6 +217,7 @@ class ToolManager:
         self.global_root = state_root / "tools"
         self._locks_guard = threading.Lock()
         self._locks: dict[str, threading.RLock] = {}
+        self._cli_catalog_hashes: dict[tuple[str, int, int, int], str] = {}
 
     @staticmethod
     def project_root(project: Project) -> Path:
@@ -459,10 +460,35 @@ class ToolManager:
         package_id: str,
         scope: ToolScope,
         record: dict[str, Any],
+        *,
+        use_catalog_hash_cache: bool = False,
     ) -> ToolPackageDescriptor:
         executable_path = Path(str(record.get("executable", "")))
+        current_hash = ""
         try:
-            current_hash = self._file_hash(executable_path) if executable_path.is_file() else ""
+            if executable_path.is_file():
+                if use_catalog_hash_cache:
+                    stat = executable_path.stat()
+                    signature = (
+                        str(executable_path.resolve()),
+                        stat.st_size,
+                        stat.st_mtime_ns,
+                        stat.st_ctime_ns,
+                    )
+                    with self._locks_guard:
+                        current_hash = self._cli_catalog_hashes.get(signature, "")
+                    if not current_hash:
+                        current_hash = self._file_hash(executable_path)
+                        with self._locks_guard:
+                            self._cli_catalog_hashes = {
+                                key: value
+                                for key, value in self._cli_catalog_hashes.items()
+                                if key[0] != signature[0]
+                            }
+                            self._cli_catalog_hashes[signature] = current_hash
+                else:
+                    # Runtime resolution and trust changes always verify the current bytes.
+                    current_hash = self._file_hash(executable_path)
         except OSError:
             current_hash = ""
         trusted = bool(record.get("trusted")) and current_hash == record.get("content_hash")
@@ -560,7 +586,7 @@ class ToolManager:
                         error=str(exc),
                     ))
         descriptors.extend(
-            self._registered_cli_descriptor(package_id, scope, record)
+            self._registered_cli_descriptor(package_id, scope, record, use_catalog_hash_cache=True)
             for package_id, record in sorted(self._registered_clis(scope, project).items())
         )
         return descriptors

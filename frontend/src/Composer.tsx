@@ -1,6 +1,6 @@
-import { LoaderCircle, Mic } from "lucide-react";
+import { Inbox, LoaderCircle, Mic, Send } from "lucide-react";
 import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, type AgentMode, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectPermissionPreset, type ReasoningLevelOption, type VisionInputState } from "./api";
+import { api, type AgentMode, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectPermissionPreset, type QueuedInputDraft, type ReasoningLevelOption, type VisionInputState } from "./api";
 import { ComposerActions } from "./ComposerActions";
 import type { ModelDirectorySnapshot } from "./ModelPicker";
 import { ComposerCapabilities } from "./ComposerCapabilities";
@@ -11,6 +11,7 @@ import { useRealtimeVoiceInput } from "./useRealtimeVoiceInput";
 import type { ComposerSessionState, ComposerSessionUpdater } from "./composer-types";
 import { useI18n } from "./i18n";
 import { IS_WEB_MODE } from "./product";
+import { ConversationQueuePanel } from "./ConversationQueuePanel";
 
 export type { ComposerSessionState } from "./composer-types";
 
@@ -18,6 +19,8 @@ type ComposerProps = {
   conversationId: string;
   project: Project | null;
   queueCount: number;
+  stagedDrafts?: QueuedInputDraft[];
+  onQueueChanged?: () => Promise<void>;
   archived: boolean;
   sendingDisabled?: boolean;
   runActive: boolean;
@@ -38,6 +41,7 @@ type ComposerProps = {
   projectPolicyVersion: number;
   messageHistory?: string[];
   onSend: (content: string, capabilityRefs?: string[], attachments?: MessageAttachment[], agentMode?: AgentMode, explicitAgent?: string, reasoningLevel?: string, useModelDefault?: boolean, draftFiles?: File[], permissionPreset?: ProjectPermissionPreset) => Promise<void>;
+  onStage?: (content: string, capabilityRefs?: string[], attachments?: MessageAttachment[], agentMode?: AgentMode, explicitAgent?: string, reasoningLevel?: string, useModelDefault?: boolean) => Promise<void>;
   onCompact: () => Promise<void>;
   onCancel: () => void;
   onModelSelect: (profileId: string, modelId: string) => Promise<void>;
@@ -58,6 +62,17 @@ const isSupportedImage = (file: File) => SUPPORTED_IMAGE_MEDIA_TYPES.has(file.ty
 const SUPPORTED_FILE_EXTENSIONS = new Set([".txt", ".md", ".csv", ".json", ".html", ".htm", ".pdf", ".docx", ".xlsx", ".pptx", ".zip"]);
 const SUPPORTED_MEDIA_EXTENSIONS = new Set([".aac", ".flac", ".m4a", ".mp3", ".oga", ".ogg", ".opus", ".wav", ".weba", ".avi", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".webm"]);
 const VIDEO_MEDIA_EXTENSIONS = new Set([".avi", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".webm"]);
+const QUEUE_MODE_STORAGE_KEY = "hyperagent.queue-mode.v1";
+
+type QueueMode = "immediate" | "staged";
+
+function readQueueMode(): QueueMode {
+  try {
+    return window.localStorage.getItem(QUEUE_MODE_STORAGE_KEY) === "staged" ? "staged" : "immediate";
+  } catch {
+    return "immediate";
+  }
+}
 
 function attachmentLimit(file: File) {
   const extension = `.${file.name.split(".").pop()?.toLowerCase() || ""}`;
@@ -74,11 +89,23 @@ function fileNames(files: File[]) {
   return files.map((file) => file.name || "unnamed file").join(", ");
 }
 
-export function Composer({ conversationId, project, queueCount, archived, sendingDisabled = false, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, reasoningLevels = [], modelDefaultReasoningLevel, contextCapabilityKey, modelSelectionDisabled, onRefreshModelDirectory, conversationRevision, projectPolicyVersion, messageHistory = [], onSend, onCompact, onCancel, onModelSelect, onVisionStateChange, sessionState, onSessionStateChange, onOpenConversationAttachments }: ComposerProps) {
+export function Composer({ conversationId, project, queueCount: initialQueueCount, stagedDrafts, onQueueChanged = async () => undefined, archived, sendingDisabled = false, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, reasoningLevels = [], modelDefaultReasoningLevel, contextCapabilityKey, modelSelectionDisabled, onRefreshModelDirectory, conversationRevision, projectPolicyVersion, messageHistory = [], onSend, onStage, onCompact, onCancel, onModelSelect, onVisionStateChange, sessionState, onSessionStateChange, onOpenConversationAttachments }: ComposerProps) {
   const { t } = useI18n();
   const [localSessionState, setLocalSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [], selectedToolRefs: [] });
   const [attachmentUploadCount, setAttachmentUploadCount] = useState(0);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [queueMode, setQueueMode] = useState<QueueMode>(readQueueMode);
+  const [outgoingIds, setOutgoingIds] = useState<string[]>([]);
+  const visibleDrafts = stagedDrafts?.filter((draft) => !outgoingIds.includes(draft.id));
+  const queueCount = visibleDrafts?.length ?? initialQueueCount;
+
+  useEffect(() => {
+    if (!outgoingIds.length) return;
+    const remaining = outgoingIds.filter((id) => stagedDrafts?.some((draft) => draft.id === id));
+    if (remaining.length !== outgoingIds.length) setOutgoingIds(remaining);
+  }, [stagedDrafts, outgoingIds]);
+
+  const queueModeLabel = t(queueMode === "staged" ? "chat.queueModeStaged" : "chat.queueModeImmediate");
   const [submissionId, setSubmissionId] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -99,6 +126,14 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
   if (!draftVoiceSessionIdRef.current) draftVoiceSessionIdRef.current = globalThis.crypto?.randomUUID?.() || `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const contextModelKey = `${selectedProfileId}:${selectedModelId}:${contextCapabilityKey}`;
   const messageHistoryKey = messageHistory.join("\u0000");
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(QUEUE_MODE_STORAGE_KEY, queueMode);
+    } catch {
+      // The mode preference is best-effort when browser storage is unavailable.
+    }
+  }, [queueMode]);
 
   const updateSessionState: ComposerSessionUpdater = (updater) => {
     if (usesExternalSessionState) onSessionStateChange!(updater);
@@ -271,7 +306,18 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
           permissionPreset,
         );
       };
-      if (attachments.length) {
+      if (conversationId && queueMode === "staged") {
+        if (!onStage) throw new Error(t("chat.queueActionFailed"));
+        await onStage(
+          content,
+          refs,
+          attachments,
+          selectedAgents.length ? agentMode : undefined,
+          explicitAgent,
+          reasoningLevels.length ? reasoningLevelOverride || undefined : undefined,
+          reasoningLevels.length ? !reasoningLevelOverride : false,
+        );
+      } else if (attachments.length) {
         if (selectedAgents.length) {
           if (explicitAgent) await sendWithReasoningLevel([content, refs, attachments, agentMode, explicitAgent]);
           else await sendWithReasoningLevel([content, refs, attachments, agentMode]);
@@ -369,7 +415,24 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
   }
 
   return <form className="composer" onSubmit={submit}>
-    <div className="composer-status-row"><div className="composer-status-primary"><div className="queue-status" role="status">{sendingDisabled ? "Web 消息发送与 Agent 运行接入中" : t("chat.queue", { count: queueCount, noun: queueCount === 1 ? t("chat.queueMessage") : t("chat.queueMessages") })}</div>{runActive && <div className="composer-run-indicator"><LoaderCircle size={16} aria-hidden="true" /><span>{t("chat.runActive")}</span></div>}</div>{conversationId && <ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive && !sendingDisabled} compacting={compacting} onCompact={() => void onCompact()} />}</div>
+    <div className="composer-status-row"><div className="composer-status-primary"><div className="queue-status-group"><div className="queue-status" role="status">{sendingDisabled ? "Web 消息发送与 Agent 运行接入中" : t("chat.queue", { count: queueCount, noun: queueCount === 1 ? t("chat.queueMessage") : t("chat.queueMessages") })}</div>{conversationId && !IS_WEB_MODE && <button
+          type="button"
+          className="queue-mode-toggle"
+          aria-pressed={queueMode === "staged"}
+          aria-label={queueModeLabel}
+          title={`${queueModeLabel} · ${t("chat.queueModeHelp")}`}
+          onClick={() => setQueueMode((mode) => mode === "immediate" ? "staged" : "immediate")}
+        >
+          {queueMode === "staged" ? <Inbox size={16} aria-hidden="true" /> : <Send size={16} aria-hidden="true" />}
+        </button>}</div>{runActive && <div className="composer-run-indicator"><LoaderCircle size={16} aria-hidden="true" /><span>{t("chat.runActive")}</span></div>}</div>{conversationId && <ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive && !sendingDisabled} compacting={compacting} onCompact={() => void onCompact()} />}</div>
+    {conversationId && !IS_WEB_MODE && <ConversationQueuePanel
+      key={conversationId}
+      conversationId={conversationId}
+      stagedDrafts={visibleDrafts ?? []}
+      onSending={(id) => setOutgoingIds((ids) => [...ids, id])}
+      onSendFailed={(id) => setOutgoingIds((ids) => ids.filter((item) => item !== id))}
+      onChanged={onQueueChanged}
+    />}
     <div className="composer-input-wrap">
       <ComposerInput draft={draft} realtimePreview={realtimeVoice.interim} realtimeActive={realtimeVoice.phase !== "idle"} archived={archived} runActive={runActive} textareaRef={textareaRef} onDraftChange={handleDraftChange} onPaste={pasteImages} onHistoryNavigate={navigateMessageHistory} delegateMentionCandidates={delegateMentionCandidates} onCompleteDelegateMention={completeDelegateMention} pendingImageAttachments={pendingImageAttachments} pendingDraftFiles={pendingDraftFiles} attachmentUploadCount={attachmentUploadCount} attachmentError={attachmentError} onRemoveImage={(attachment) => void removeImageAttachment(attachment)} onRemoveDraftFile={removeDraftFile} />
       {realtimeVoice.phase !== "idle" && <div className={`realtime-voice-status ${realtimeVoice.phase === "recording" ? "recording" : ""}`} role="status" aria-live="polite">

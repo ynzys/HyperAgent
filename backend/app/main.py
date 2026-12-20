@@ -4576,6 +4576,74 @@ def get_conversation(conversation_id: str):
         raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
 
 
+@app.post("/conversations/{conversation_id}/queued-drafts")
+async def create_queued_input_draft(conversation_id: str, body: SendMessageRequest):
+    if WEB_MODE:
+        raise HTTPException(404, "Queued input drafts are available in Desktop Runtime")
+    try:
+        draft = await service.create_queued_input_draft(
+            conversation_id, body.model_dump(mode="json"),
+        )
+    except KeyError as exc:
+        raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
+    except ValueError as exc:
+        raise HTTPException(400, api_error("invalid_queued_draft", str(exc))) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, api_error("conversation_unavailable", str(exc))) from exc
+    return {"draft": draft}
+
+
+@app.patch("/conversations/{conversation_id}/queued-drafts/{draft_id}")
+async def update_queued_input_draft(conversation_id: str, draft_id: str, body: QueuedInputEditRequest):
+    if WEB_MODE:
+        raise HTTPException(404, "Queued input drafts are available in Desktop Runtime")
+    try:
+        draft = await service.update_queued_input_draft(conversation_id, draft_id, body.content)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("queued_draft_not_found", str(exc))) from exc
+    return {"draft": draft}
+
+
+@app.delete("/conversations/{conversation_id}/queued-drafts/{draft_id}")
+async def delete_queued_input_draft(conversation_id: str, draft_id: str):
+    if WEB_MODE:
+        raise HTTPException(404, "Queued input drafts are available in Desktop Runtime")
+    try:
+        await service.delete_queued_input_draft(conversation_id, draft_id)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("queued_draft_not_found", str(exc))) from exc
+    return {"ok": True}
+
+
+@app.post("/conversations/{conversation_id}/queued-drafts/{draft_id}/send")
+async def send_queued_input_draft(conversation_id: str, draft_id: str):
+    if WEB_MODE:
+        raise HTTPException(404, "Queued input drafts are available in Desktop Runtime")
+    try:
+        draft = await asyncio.to_thread(store.queued_input_draft, conversation_id, draft_id)
+        payload = draft.payload
+        message, run, queued = await conversation_ingress.start_desktop(
+            conversation_id,
+            payload["content"],
+            tuple(payload.get("capability_refs", [])),
+            tuple(payload.get("attachment_ids", [])),
+            source="desktop",
+            conversation_history_scope=ConversationHistoryScope(),
+            agent_mode=payload.get("agent_mode"),
+            explicit_agent=payload.get("explicit_agent"),
+            reasoning_level=payload.get("reasoning_level"),
+            use_model_default=payload.get("use_model_default", False),
+            queued_draft_id=draft_id,
+        )
+    except KeyError as exc:
+        raise HTTPException(404, api_error("queued_draft_not_found", str(exc))) from exc
+    except ValueError as exc:
+        raise HTTPException(400, api_error("invalid_queued_draft", str(exc))) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, api_error("queued_draft_unavailable", str(exc))) from exc
+    return {"message": message, "run": run_summary_response(run), "queued": queued}
+
+
 @app.post("/conversations/{conversation_id}/context-usage")
 def get_context_usage(conversation_id: str, body: ContextUsageRequest):
     try:

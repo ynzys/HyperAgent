@@ -47,6 +47,7 @@ from .models import (
     ProjectPermissionPreset,
     PermissionPolicy,
     ProjectState,
+    QueuedInputDraft,
     Run,
     RunSummary,
     RunStatus,
@@ -77,7 +78,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, env, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 66
+SCHEMA_VERSION = 67
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 _UNCHANGED = object()
 
@@ -513,6 +514,15 @@ class Store:
               created_at TEXT NOT NULL,
               applied_at TEXT,
               UNIQUE(target_run_id, sequence)
+            );
+            CREATE TABLE IF NOT EXISTS queued_input_drafts (
+              id TEXT PRIMARY KEY,
+              conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+              sequence INTEGER NOT NULL,
+              payload_json TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              UNIQUE(conversation_id, sequence)
             );
             CREATE TABLE IF NOT EXISTS compactions (
               conversation_id TEXT NOT NULL REFERENCES conversations(id), event_key TEXT NOT NULL,
@@ -2818,7 +2828,111 @@ class Store:
         ]
         approvals = [self._approval(r) for r in self.conn.execute("SELECT * FROM approvals WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY requested_at DESC", (conversation_id,))]
         artifacts = [self._artifact(r) for r in self.conn.execute("SELECT * FROM artifacts WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY created_at DESC", (conversation_id,))]
-        return ConversationDetail(conversation=conversation, messages=messages, runs=runs, approvals=approvals, artifacts=artifacts)
+        queued_input_drafts = self.queued_input_drafts(conversation_id)
+        return ConversationDetail(
+            conversation=conversation,
+            messages=messages,
+            runs=runs,
+            approvals=approvals,
+            artifacts=artifacts,
+            queued_input_drafts=queued_input_drafts,
+        )
+
+    def queued_input_drafts(self, conversation_id: str) -> list[QueuedInputDraft]:
+        self.conversation_summary(conversation_id)
+        rows = self.conn.execute(
+            "SELECT * FROM queued_input_drafts WHERE conversation_id = ? ORDER BY sequence",
+            (conversation_id,),
+        ).fetchall()
+        drafts = []
+        for row in rows:
+            payload = json.loads(row["payload_json"])
+            attachments = [
+                self.attachment(attachment_id).descriptor()
+                for attachment_id in payload.get("attachment_ids", [])
+            ]
+            drafts.append(QueuedInputDraft(
+                id=row["id"],
+                conversation_id=row["conversation_id"],
+                payload=payload,
+                attachments=attachments,
+                created_at=dt(row["created_at"]),
+            ))
+        return drafts
+
+    def queued_input_draft(self, conversation_id: str, draft_id: str) -> QueuedInputDraft:
+        draft = next((item for item in self.queued_input_drafts(conversation_id) if item.id == draft_id), None)
+        if draft is None:
+            raise KeyError("Queued draft not found")
+        return draft
+
+    def create_queued_input_draft(self, conversation_id: str, payload: dict[str, Any]) -> QueuedInputDraft:
+        conversation = self.conversation_summary(conversation_id)
+        if conversation.lifecycle_state != ConversationState.ACTIVE:
+            raise RuntimeError("Archived conversations cannot queue a draft")
+        attachment_ids = tuple(dict.fromkeys(payload.get("attachment_ids", [])))
+        timestamp, draft_id = now(), uid()
+        with self.transaction() as conn:
+            if attachment_ids:
+                placeholders = ", ".join("?" for _ in attachment_ids)
+                available = conn.execute(
+                    f"SELECT id FROM message_attachments WHERE conversation_id = ? AND message_id IS NULL AND id IN ({placeholders})",
+                    (conversation_id, *attachment_ids),
+                ).fetchall()
+                if len(available) != len(attachment_ids):
+                    raise ValueError("One or more attachments are no longer available for this chat")
+            sequence = conn.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM queued_input_drafts WHERE conversation_id = ?",
+                (conversation_id,),
+            ).fetchone()[0]
+            conn.execute(
+                "INSERT INTO queued_input_drafts (id, conversation_id, sequence, payload_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (draft_id, conversation_id, sequence, json.dumps(payload, ensure_ascii=False), timestamp, timestamp),
+            )
+            conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (timestamp, conversation_id))
+        return self.queued_input_draft(conversation_id, draft_id)
+
+    def update_queued_input_draft(self, conversation_id: str, draft_id: str, content: str) -> QueuedInputDraft:
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM queued_input_drafts WHERE id = ? AND conversation_id = ?",
+                (draft_id, conversation_id),
+            ).fetchone()
+            if row is None:
+                raise KeyError("Queued draft not found")
+            payload = json.loads(row["payload_json"])
+            payload["content"] = content
+            conn.execute(
+                "UPDATE queued_input_drafts SET payload_json = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(payload, ensure_ascii=False), now(), draft_id),
+            )
+        return self.queued_input_draft(conversation_id, draft_id)
+
+    def delete_queued_input_draft(self, conversation_id: str, draft_id: str) -> list[str]:
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM queued_input_drafts WHERE id = ? AND conversation_id = ?",
+                (draft_id, conversation_id),
+            ).fetchone()
+            if row is None:
+                raise KeyError("Queued draft not found")
+            payload = json.loads(row["payload_json"])
+            attachment_ids = list(payload.get("attachment_ids", []))
+            conn.execute("DELETE FROM queued_input_drafts WHERE id = ?", (draft_id,))
+            conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now(), conversation_id))
+            remaining_payloads = [
+                json.loads(item["payload_json"])
+                for item in conn.execute(
+                    "SELECT payload_json FROM queued_input_drafts WHERE conversation_id = ?",
+                    (conversation_id,),
+                )
+            ]
+            still_referenced = {
+                attachment_id
+                for item in remaining_payloads
+                for attachment_id in item.get("attachment_ids", [])
+            }
+        return [attachment_id for attachment_id in attachment_ids if attachment_id not in still_referenced]
 
     def conversation_user_assistant_messages(self, conversation_id: str) -> list[Message]:
         """Return only user/assistant messages for context-usage estimation.
@@ -2845,6 +2959,7 @@ class Store:
         permission_policy: PermissionPolicy | None = None,
         attachment_ids: tuple[str, ...] = (),
         im_source: dict[str, Any] | None = None,
+        queued_draft_id: str | None = None,
     ) -> tuple[Message, Run]:
         conversation = self.conversation_summary(conversation_id)
         if conversation.lifecycle_state != ConversationState.ACTIVE:
@@ -2858,6 +2973,11 @@ class Store:
         capability_snapshot_payload = capability_snapshot or {}
         capability_snapshot_json = json.dumps(capability_snapshot_payload)
         with self.transaction() as conn:
+            if queued_draft_id is not None and conn.execute(
+                "SELECT 1 FROM queued_input_drafts WHERE id = ? AND conversation_id = ?",
+                (queued_draft_id, conversation_id),
+            ).fetchone() is None:
+                raise RuntimeError("Queued draft is no longer available")
             sequence = conn.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM runs WHERE conversation_id = ?", (conversation_id,)).fetchone()[0]
             conn.execute("INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)", (message_id, conversation_id, run_id, MessageRole.USER, content, timestamp, timestamp))
             self._bind_draft_attachments(conn, conversation_id, message_id, attachment_ids)
@@ -2881,6 +3001,11 @@ class Store:
             self._upsert_run_capability_snapshot(conn, run_id, capability_snapshot_payload, timestamp)
             if im_source is not None:
                 self._write_im_source(conn, im_source, conversation_id, message_id, run_id, timestamp)
+            if queued_draft_id is not None:
+                conn.execute(
+                    "DELETE FROM queued_input_drafts WHERE id = ? AND conversation_id = ?",
+                    (queued_draft_id, conversation_id),
+                )
             conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (timestamp, conversation_id))
         return self.message(message_id), self.run(run_id)
 
@@ -3060,7 +3185,10 @@ class Store:
         ).fetchone()
         return self.run(row["id"]) if row else None
 
-    def add_run_interjection(self, run_id: str, content: str) -> Message:
+    def add_run_interjection(
+        self, run_id: str, content: str, queued_draft_id: str | None = None,
+        attachment_ids: tuple[str, ...] = (),
+    ) -> Message:
         """Append a user message directly to an accepting Agent Run's inbox."""
 
         timestamp, message_id = now(), uid()
@@ -3078,10 +3206,16 @@ class Store:
             ).fetchone()
             if row is None:
                 raise RuntimeError("The current Run is no longer accepting interjections")
+            if queued_draft_id is not None and conn.execute(
+                "SELECT 1 FROM queued_input_drafts WHERE id = ? AND conversation_id = ?",
+                (queued_draft_id, row["conversation_id"]),
+            ).fetchone() is None:
+                raise RuntimeError("Queued draft is no longer available")
             conn.execute(
                 "INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)",
                 (message_id, row["conversation_id"], run_id, MessageRole.USER, content, timestamp, timestamp),
             )
+            self._bind_draft_attachments(conn, row["conversation_id"], message_id, attachment_ids)
             sequence = conn.execute(
                 "SELECT COALESCE(MAX(sequence), 0) + 1 FROM run_interjections WHERE target_run_id = ?",
                 (run_id,),
@@ -3096,6 +3230,11 @@ class Store:
                 "UPDATE conversations SET updated_at = ? WHERE id = ?",
                 (timestamp, row["conversation_id"]),
             )
+            if queued_draft_id is not None:
+                conn.execute(
+                    "DELETE FROM queued_input_drafts WHERE id = ? AND conversation_id = ?",
+                    (queued_draft_id, row["conversation_id"]),
+                )
         return self.message(message_id).model_copy(update={"queue_state": "pending"})
 
     def queue_run_interjection(self, source_run_id: str, target_run_id: str, message_id: str) -> Message:
@@ -4611,8 +4750,13 @@ class Store:
             """SELECT * FROM message_attachments
                  WHERE message_id IS NULL AND created_at < ?""",
             (cutoff.isoformat(),),
-        )
-        return [self._stored_attachment(row) for row in rows]
+        ).fetchall()
+        referenced = {
+            attachment_id
+            for row in self.conn.execute("SELECT payload_json FROM queued_input_drafts")
+            for attachment_id in json.loads(row["payload_json"]).get("attachment_ids", [])
+        }
+        return [self._stored_attachment(row) for row in rows if row["id"] not in referenced]
 
     def delete_attachments(self, attachment_ids: list[str]) -> None:
         if not attachment_ids:

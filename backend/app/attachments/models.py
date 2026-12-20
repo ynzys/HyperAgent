@@ -1,9 +1,23 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Iterable, Iterator
 from datetime import datetime
 
 from ..models import MessageAttachment
+
+
+class RunAttachments:
+    """Share only attachments delivered to this run with its tools and model."""
+
+    def __init__(self, initial: Iterable[StoredAttachment]):
+        self.indexed = {item.id: item for item in initial}
+
+    def __iter__(self) -> Iterator[StoredAttachment]:
+        return iter(tuple(self.indexed.values()))
+
+    def __len__(self) -> int:
+        return len(self.indexed)
 
 
 @dataclass(frozen=True)

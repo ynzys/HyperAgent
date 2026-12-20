@@ -4,7 +4,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { CanvasActionRequest } from "./preview/canvas-tool-types";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, type AgentMode, type ApprovalDecision, type Conversation, type Detail, type ImBinding, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type ProjectPermissionPreset, type ReasoningLevelOption, type ReasoningProtocol, type RuntimeRunEvent, type Schedule, type VisionInputState, type WebAccount } from "./api";
+import { api, type AgentMode, type ApprovalDecision, type Conversation, type Detail, type ImBinding, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type ProjectPermissionPreset, type QueuedInputDraftPayload, type ReasoningLevelOption, type ReasoningProtocol, type RuntimeRunEvent, type Schedule, type VisionInputState, type WebAccount } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import { CreateProjectDialog } from "./CreateProjectDialog";
 import type { PendingDeletion } from "./DeleteDialog";
@@ -102,12 +102,7 @@ function writeLastConversation(projectId: string, conversationId: string, accoun
 }
 
 export function queuedMessageCount(detail: Detail | null | undefined) {
-  if (!detail) return 0;
-  return detail.messages.filter((message) => (
-    message.role === "user" && detail.runs.some((run) => (
-      run.status === "queued" && (message.run_id === run.id || message.id === run.trigger_message_id)
-    ))
-  )).length;
+  return detail?.queued_input_drafts?.length ?? 0;
 }
 
 function attachmentOpenUrl(attachment: MessageAttachment) {
@@ -1608,6 +1603,32 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     }
   }
 
+  async function stageComposerMessage(
+    content: string,
+    capabilityRefs: string[] = [],
+    attachments: MessageAttachment[] = [],
+    agentMode?: AgentMode,
+    explicitAgent?: string,
+    reasoningLevel?: string,
+    useModelDefault = false,
+  ) {
+    const conversationId = state.conversation?.conversation.id;
+    if (!conversationId) throw new Error(t("chat.queueDraftRequiresConversation"));
+    const payload: QueuedInputDraftPayload = {
+      content: content.trim(),
+      capability_refs: capabilityRefs,
+      attachment_ids: attachments.map((attachment) => attachment.id),
+      agent_mode: agentMode,
+      explicit_agent: explicitAgent,
+      reasoning_level: reasoningLevel,
+      use_model_default: useModelDefault,
+    };
+    await api.createQueuedInputDraft(conversationId, payload);
+    await refreshSelectedConversation(conversationId).catch((error) => {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    });
+  }
+
   const { compactConversation, isCompacting } = useManualCompaction({
     state,
     dispatch,
@@ -2000,6 +2021,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         conversationRevision: contextRevision,
         projectPolicyVersion: state.projectPolicyVersion,
         onSend: sendComposerMessage,
+        onStage: stageComposerMessage,
         onCompact: compactConversation,
         onCancel: () => void cancel(),
         onModelSelect: updateConversationModel,

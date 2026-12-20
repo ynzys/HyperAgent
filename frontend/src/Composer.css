@@ -678,6 +678,36 @@
   line-height: 1.25;
 }
 
+.queue-status-group > .queue-status {
+  padding-block: 0;
+  line-height: var(--control-height-inline);
+}
+
+.queue-status-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.queue-mode-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: var(--icon-button-size-compact);
+  height: var(--icon-button-size-compact);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.queue-mode-toggle:enabled:hover { background: var(--surface-hover); color: var(--text-strong); }
+.queue-mode-toggle[aria-pressed="true"]:enabled { color: var(--accent); }
+.queue-mode-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.queue-mode-toggle:disabled { opacity: 0.5; cursor: not-allowed; }
+
 .composer-status-primary {
   display: flex;
   align-items: flex-start;

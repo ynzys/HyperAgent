@@ -1,75 +1,104 @@
-.queued-input-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin: 5px 0 16px 38px;
-}
-
-.queued-input-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.queued-input-actions button {
-  min-height: var(--control-height-inline);
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-control);
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--font-size-control);
-  cursor: pointer;
-}
-
-.queued-input-actions button:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text-strong);
-}
-
-.queued-input-actions button:focus-visible,
-.queued-input-edit-form textarea:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.queued-input-actions button:disabled {
-  opacity: .55;
-  cursor: not-allowed;
-}
-
-.queued-input-edit-form {
+.conversation-queue-panel {
   display: grid;
-  width: min(100%, 720px);
-  gap: 6px;
-}
-
-.queued-input-edit-form textarea {
-  width: 100%;
-  min-height: 72px;
-  resize: vertical;
-  padding: 8px 10px;
+  gap: 5px;
+  margin: 4px 0 8px;
+  padding: 6px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface-control);
-  color: var(--text-strong);
-  font: inherit;
-  font-size: var(--font-size-body);
-  line-height: 1.5;
 }
 
-.queued-input-status,
-.queued-input-error {
+.queue-panel-expand {
+  justify-self: center;
+  min-height: var(--control-height-inline);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--font-size-help);
+  cursor: pointer;
+}
+
+.queue-panel-expand:hover { background: var(--surface-hover); color: var(--text-strong); }
+.queue-panel-expand:focus-visible,
+.queue-panel-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.queue-panel-items { display: grid; gap: 5px; min-width: 0; }
+
+.queue-panel-item {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 3px 2px;
   color: var(--text-muted);
   font-size: var(--font-size-help);
 }
 
-.queued-input-error {
-  color: var(--danger-text);
+.queue-panel-content {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: grid;
+  gap: 2px;
+  text-align: right;
 }
 
+.queue-panel-content > span,
+.queue-panel-content > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-panel-content > small { color: var(--text-muted); font-size: var(--font-size-meta); }
+
+.queue-panel-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
+
+.queue-panel-action {
+  width: var(--control-height-inline);
+  height: var(--control-height-inline);
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.queue-panel-action:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-strong); }
+.queue-panel-action:disabled { opacity: .55; cursor: not-allowed; }
+
+.queue-panel-edit-form { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+
+.queue-panel-edit-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  max-height: 144px;
+  resize: vertical;
+  padding: 7px 9px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--font-size-body);
+  line-height: 1.4;
+}
+
+.queue-panel-edit-form textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.queue-panel-error { color: var(--danger-text); font-size: var(--font-size-help); }
+
 @media (max-width: 640px) {
-  .queued-input-controls { margin-left: 0; }
+  .queue-panel-item { align-items: flex-start; }
+  .queue-panel-edit-form { grid-template-columns: minmax(0, 1fr); }
+  .queue-panel-edit-form .queue-panel-actions { justify-content: flex-end; }
 }

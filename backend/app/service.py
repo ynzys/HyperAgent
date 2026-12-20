@@ -26,6 +26,7 @@ from .conversation_history import (
 from .desktop_ui import DESKTOP_UI_CAPABILITY, create_desktop_ui_bundle
 from .canvas_tools import CANVAS_CAPABILITY, CanvasActionBridge, create_canvas_tool_bundle
 from .attachments.service import AttachmentService
+from .attachments.models import RunAttachments
 from .attachments.tools import ATTACHMENT_CAPABILITY, create_attachment_tool_bundle
 from .image_generation import IMAGE_GENERATION_CAPABILITY, create_image_generation_tool_bundle
 from .video_generation import VIDEO_GENERATION_CAPABILITY, create_video_generation_tool_bundle
@@ -783,6 +784,7 @@ class RuntimeService:
         billing_account_id: str | None = None,
         web_catalog_admin_id: str | None = None,
         conversation_history_scope: ConversationHistoryScope | None = None,
+        queued_draft_id: str | None = None,
     ):
         """Synchronous SQLite work for start(), run off the event loop."""
 
@@ -883,6 +885,7 @@ class RuntimeService:
             permission_policy,
             attachment_ids,
             im_source,
+            queued_draft_id,
         )
         return "begin", user_message, run
 
@@ -902,6 +905,7 @@ class RuntimeService:
         billing_account_id: str | None = None,
         web_catalog_admin_id: str | None = None,
         conversation_history_scope: ConversationHistoryScope | None = None,
+        queued_draft_id: str | None = None,
     ):
         """Persist a Run and start it when it reaches the front of the queue."""
         if self._closing:
@@ -911,14 +915,15 @@ class RuntimeService:
         timing_started = time.perf_counter() if timing_enabled else 0.0
         async with self._lifecycle_lock(conversation_id):
             interjection_target = None
-            if auto_interject and not attachment_ids:
+            if auto_interject:
                 interjection_target = await asyncio.to_thread(
                     self.store.accepting_run_for_conversation, conversation_id,
                 )
                 if interjection_target is not None:
                     try:
                         user_message = await asyncio.to_thread(
-                            self.store.add_run_interjection, interjection_target.id, content,
+                            self.store.add_run_interjection, interjection_target.id, content, queued_draft_id,
+                            attachment_ids,
                         )
                     except RuntimeError:
                         # The model-step boundary closed while the input was being
@@ -943,6 +948,7 @@ class RuntimeService:
                 billing_account_id=billing_account_id,
                 web_catalog_admin_id=web_catalog_admin_id,
                 conversation_history_scope=conversation_history_scope,
+                queued_draft_id=queued_draft_id,
             )
             prepared_at = time.perf_counter() if timing_enabled else 0.0
             started_run = self._start_next_queued_run_locked(conversation_id)
@@ -972,6 +978,31 @@ class RuntimeService:
             return await asyncio.to_thread(
                 self.store.update_queued_run_input, source_run.id, message_id, content,
             )
+
+    async def create_queued_input_draft(self, conversation_id: str, payload: dict[str, Any]):
+        async with self._lifecycle_lock(conversation_id):
+            return await asyncio.to_thread(
+                self.store.create_queued_input_draft, conversation_id, payload,
+            )
+
+    async def update_queued_input_draft(self, conversation_id: str, draft_id: str, content: str):
+        async with self._lifecycle_lock(conversation_id):
+            return await asyncio.to_thread(
+                self.store.update_queued_input_draft, conversation_id, draft_id, content,
+            )
+
+    async def delete_queued_input_draft(self, conversation_id: str, draft_id: str) -> None:
+        async with self._lifecycle_lock(conversation_id):
+            attachment_ids = await asyncio.to_thread(
+                self.store.delete_queued_input_draft, conversation_id, draft_id,
+            )
+        for attachment_id in attachment_ids:
+            try:
+                await asyncio.to_thread(self.attachments.delete_draft, attachment_id, conversation_id)
+            except KeyError:
+                pass
+            except Exception:
+                logger.exception("Unable to delete queued draft attachment %s", attachment_id)
 
     async def delete_queued_input(self, message_id: str) -> None:
         message = self.store.message(message_id)
@@ -1903,7 +1934,21 @@ class RuntimeService:
                 self.store.mark_run(run_id, RunStatus.RUNNING)
                 supports_interjections = profile is not None
                 if supports_interjections:
+                    attachments = RunAttachments(attachments)
                     self.store.open_run_interjection_window(run_id)
+
+                def claim_inputs():
+                    messages = self.store.claim_run_interjections(run_id)
+                    for message in messages:
+                        for item in message.attachments:
+                            attachment = self.store.attachment(item.id)
+                            if attachment.message_id != message.id or attachment.conversation_id != message.conversation_id:
+                                raise ValueError("Attachment does not belong to the claimed message")
+                            attachments.indexed[item.id] = attachment
+                        if message.attachments:
+                            message.content = _run_input_prompt(message)
+                    return messages
+
                 self.store.add_event(run_id, "run.status", {
                     "version": "run_event.v1", "run_id": run_id, "status": RunStatus.RUNNING.value,
                 })
@@ -2279,9 +2324,7 @@ class RuntimeService:
                     agent_mode=agent_mode,
                     explicit_agent_name=explicit_agent if isinstance(explicit_agent, str) else None,
                     enable_general_purpose_subagent=self._general_purpose_enabled_for_run(run),
-                    claim_run_interjections=(
-                        lambda: self.store.claim_run_interjections(run_id)
-                    ) if supports_interjections else None,
+                    claim_run_interjections=claim_inputs if supports_interjections else None,
                     apply_run_interjections=(
                         lambda message_ids: self.store.mark_run_interjections_applied(run_id, message_ids)
                     ) if supports_interjections else None,

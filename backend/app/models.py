@@ -537,6 +537,14 @@ class Message(BaseModel):
     queue_state: str | None = None
 
 
+class QueuedInputDraft(BaseModel):
+    id: str
+    conversation_id: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    attachments: list[MessageAttachment] = Field(default_factory=list)
+    created_at: datetime
+
+
 class Run(BaseModel):
     id: str
     conversation_id: str
@@ -725,6 +733,7 @@ class ConversationDetail(BaseModel):
     runs: list[RunSummary]
     approvals: list[Approval]
     artifacts: list[Artifact]
+    queued_input_drafts: list[QueuedInputDraft] = Field(default_factory=list)
 
 
 class ReasoningLevelOption(BaseModel):

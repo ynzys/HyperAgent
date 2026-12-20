@@ -134,7 +134,7 @@ describe("pending conversation results", () => {
     expect(merged.runs.map((run) => run.id)).toEqual(["run-queued"]);
   });
 
-  it("counts each waiting message in the queue", () => {
+  it("counts only unsent drafts while submitted messages wait for a run", () => {
     const first = { id: "message-queued-1", run_id: "run-queued", role: "user" as const, content: "First", state: "complete", created_at: "2026-07-29T00:01:00Z" };
     const second = { ...first, id: "message-queued-2", content: "Second" };
     const queuedDetail: Detail = {
@@ -143,7 +143,11 @@ describe("pending conversation results", () => {
       runs: [{ id: "run-queued", trigger_message_id: first.id, status: "queued", sequence: 2, capability_summary: null, side_effect_event_count: 0 }],
     };
 
-    expect(queuedMessageCount(queuedDetail)).toBe(2);
+    expect(queuedMessageCount(queuedDetail)).toBe(0);
+    expect(queuedMessageCount({ ...queuedDetail, queued_input_drafts: [{
+      id: "draft", conversation_id: "conversation-1", created_at: first.created_at, attachments: [],
+      payload: { content: "Unsent", attachment_ids: [], capability_refs: [], use_model_default: false },
+    }] })).toBe(1);
     expect(queuedMessageCount(null)).toBe(0);
   });
 });

@@ -67,7 +67,7 @@ from .mcp import McpManager
 from .mcp_adapter import McpRunToolSet
 from .tooling import BUILTIN_TOOL_SOURCE, ToolBundle
 from .project_scripts import build_project_script_tool
-from .attachments.models import StoredAttachment
+from .attachments.models import RunAttachments, StoredAttachment
 from .attachments.vision import (
     ATTACHMENT_TOOL_AVAILABILITY_NOTICE,
     attachment_marker,
@@ -886,7 +886,7 @@ class RunRequest:
     agent_mcp_tool_filters: dict[str, tuple[str, ...]] = field(default_factory=dict)
     agent_builtin_tool_bundle: ToolBundle | None = None
     agent_skill_sources: SkillSources | None = None
-    attachments: tuple[StoredAttachment, ...] = ()
+    attachments: tuple[StoredAttachment, ...] | RunAttachments = ()
     attachment_reader: Callable[[str], bytes] | None = None
     # This is the serialized Agent Profile frozen by RuntimeService at enqueue
     # time. Runtime deliberately never reads AGENT.md.
@@ -1257,10 +1257,11 @@ def _attachment_aware_mcp_tools(
     attachment_reader: Callable[[str], bytes] | None,
     transports: Mapping[str, str] | None,
     project_path: Path,
+    dynamic: bool = False,
 ) -> list[Any]:
     """Preserve raw MCP schemas while resolving current-chat attachment references at invocation time."""
 
-    if not aliases or attachment_reader is None:
+    if (not aliases and not dynamic) or attachment_reader is None:
         return mcp_tools
 
     from langchain_core.tools import StructuredTool
@@ -1309,7 +1310,7 @@ def _attachment_aware_mcp_tools(
         return StructuredTool.from_function(
             func=invoke_with_current_attachments,
             name=name,
-            description=f"{description}\n\n{reference_note}",
+            description=f"{description}\n\n{reference_note}" if aliases else description,
             args_schema=args_schema,
         )
 
@@ -3847,7 +3848,7 @@ def _tool_name_compatibility_policy(AgentMiddleware: Any) -> Any:
 def _attachment_hydration_policy(
     AgentMiddleware: Any,
     *,
-    attachments: tuple[StoredAttachment, ...],
+    attachments: tuple[StoredAttachment, ...] | RunAttachments,
     read_attachment: Callable[[str], bytes] | None,
     allow_image_input: bool,
     attachment_references: Mapping[str, str] | None = None,
@@ -3859,11 +3860,13 @@ def _attachment_hydration_policy(
     payloads. This middleware creates disposable message copies for the provider.
     """
 
-    if not attachments or read_attachment is None:
+    if read_attachment is None or (not attachments and not isinstance(attachments, RunAttachments)):
         return None
 
     class AttachmentHydrationMiddleware(AgentMiddleware):
         def wrap_model_call(self, model_request, handler):
+            if not attachments:
+                return handler(model_request)
             latest_user_index = next(
                 (
                     index
@@ -5295,7 +5298,9 @@ class DeepAgentsAdapter:
 
                                 agent_prompt = request.prompt
                                 attachment_references: dict[str, str] = {}
-                                if not allow_image_input and request.attachments:
+                                image_aliases: dict[str, StoredAttachment] = {}
+                                live_attachments = isinstance(request.attachments, RunAttachments)
+                                if not allow_image_input and (request.attachments or live_attachments):
                                     current_attachment_ids = set(attachment_ids_in_content(agent_prompt))
                                     current_attachments = tuple(
                                         attachment
@@ -5303,17 +5308,18 @@ class DeepAgentsAdapter:
                                         if attachment.id in current_attachment_ids
                                         and attachment.media_type.startswith("image/")
                                     )
-                                    if current_attachments and mcp_tools and request.attachment_reader is not None:
+                                    if (current_attachments or live_attachments) and mcp_tools and request.attachment_reader is not None:
                                         attachment_references = {
                                             attachment.id: f"current_image_{index}"
                                             for index, attachment in enumerate(current_attachments, start=1)
                                         }
+                                        image_aliases = {
+                                            attachment_references[item.id]: item for item in current_attachments
+                                        }
                                         mcp_tools = _attachment_aware_mcp_tools(
                                             mcp_tools=mcp_tools,
-                                            aliases={
-                                                f"current_image_{index}": attachment
-                                                for index, attachment in enumerate(current_attachments, start=1)
-                                            },
+                                            aliases=image_aliases,
+                                            dynamic=live_attachments,
                                             attachment_reader=request.attachment_reader,
                                             transports=getattr(mcp_run_tools, "server_transports", None),
                                             project_path=request.project_path,
@@ -5449,11 +5455,22 @@ class DeepAgentsAdapter:
                                         middleware.append(agent_turn_limit)
                                 claimed_interjection_ids: list[str] = []
                                 if request.claim_run_interjections is not None:
+                                    def claim_messages():
+                                        messages = request.claim_run_interjections()
+                                        if messages and not allow_image_input and mcp_tools and live_attachments:
+                                            for message in messages:
+                                                for item in message.attachments:
+                                                    if item.media_type.startswith("image/") and item.id not in attachment_references:
+                                                        alias = f"current_image_{len(image_aliases) + 1}"
+                                                        image_aliases[alias] = request.attachments.indexed[item.id]
+                                                        attachment_references[item.id] = alias
+                                        return messages
+
                                     class RunInterjectionMiddleware(AgentMiddleware):
                                         """Add explicitly published queue items at model-step boundaries."""
 
                                         def before_model(self, state, runtime):
-                                            messages = request.claim_run_interjections()
+                                            messages = claim_messages()
                                             if not messages:
                                                 return None
                                             claimed_interjection_ids.extend(message.id for message in messages)
@@ -5885,7 +5902,7 @@ class DeepAgentsAdapter:
                                                     return
                                                 if not request.run_interjection_window_has_pending():
                                                     return
-                                                queued_messages = request.claim_run_interjections()
+                                                queued_messages = claim_messages()
                                                 if not queued_messages:
                                                     continue
                                                 claimed_interjection_ids.extend(message.id for message in queued_messages)

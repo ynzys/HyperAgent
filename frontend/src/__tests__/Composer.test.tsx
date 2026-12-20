@@ -603,6 +603,51 @@ describe("Composer message history", () => {
   });
 });
 
+describe("Composer queue mode", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.setItem("hyperagent.queue-mode.v1", "immediate");
+  });
+
+  it("stages the message on Enter when the user selects staged mode", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    window.localStorage.setItem("hyperagent.queue-mode.v1", "immediate");
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    const onStage = vi.fn().mockResolvedValue(undefined);
+
+    render(<Composer
+      conversationId="conversation-1"
+      project={null}
+      queueCount={0}
+      archived={false}
+      runActive={false}
+      compacting={false}
+      cancelling={false}
+      canStop={false}
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId=""
+      selectedModelId=""
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      onSend={onSend}
+      onStage={onStage}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Enter sends now" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Save for later" } });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", code: "Enter" });
+
+    await waitFor(() => expect(onStage).toHaveBeenCalledWith("Save for later", [], [], undefined, undefined, undefined, false));
+    expect(onSend).not.toHaveBeenCalled();
+  });
+});
+
 describe("Composer image attachments", () => {
   afterEach(() => vi.restoreAllMocks());
 

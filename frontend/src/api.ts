@@ -424,6 +424,8 @@ export type ImDeliveryReceipt = { delivery_key?: string; conversation_id: string
 export type ImStatusEvent = { sequence: number; instance_id: string; kind: "im.bindings.changed"; conversation_id: string; snapshot: ImBindingSnapshot };
 export type MessageAttachment = { id: string; original_name: string; media_type: string; byte_size: number; kind?: "image" | "file" | "audio" | "video"; width: number | null; height: number | null; created_at: string };
 export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string; completed_at?: string | null; attachments?: MessageAttachment[]; source?: ImMessageSource | null; queue_state?: "queued" | "pending" | "claimed" | "applied" | "failed" | null };
+export type QueuedInputDraftPayload = { content: string; capability_refs: string[]; attachment_ids: string[]; agent_mode?: AgentMode | null; explicit_agent?: string | null; reasoning_level?: string | null; use_model_default: boolean };
+export type QueuedInputDraft = { id: string; conversation_id: string; payload: QueuedInputDraftPayload; attachments: MessageAttachment[]; created_at: string };
 export type RunCapabilitySummary = {
   version: "run_capability_summary.v1" | string;
   snapshot_version: string | null;
@@ -454,7 +456,7 @@ export type Run = {
 };
 export type ApprovalDecision = "approve" | "reject";
 export type Approval = { id: string; run_id: string; status: "pending" | "approved" | "rejected"; action_kind: string; action_payload: Record<string, unknown>; decision?: string | null; requested_at: string; decided_at?: string | null };
-export type Detail = { conversation: Conversation; messages: Message[]; runs: Run[]; approvals: Approval[]; artifacts: unknown[] };
+export type Detail = { conversation: Conversation; messages: Message[]; runs: Run[]; approvals: Approval[]; artifacts: unknown[]; queued_input_drafts?: QueuedInputDraft[] };
 export type RunEventStream = Pick<EventSource, "close">;
 export type RuntimeEventConnectionStatus = "connected" | "reconnecting" | "disconnected";
 export type { RunEvent };
@@ -794,6 +796,11 @@ function optionalEnum<T extends string>(record: Record<string, unknown>, key: st
 function expectArray<T>(value: unknown, label: string, validate: (item: unknown, itemLabel: string) => T) {
   if (!Array.isArray(value)) invalidRuntimeResponse(label);
   return value.map((item, index) => validate(item, `${label} item ${index + 1}`));
+}
+
+function expectStringValue(value: unknown, label: string) {
+  if (typeof value !== "string") invalidRuntimeResponse(label);
+  return value;
 }
 
 function optionalStringOrNull(record: Record<string, unknown>, key: string): string | null {
@@ -1257,6 +1264,46 @@ function validateDetail(value: unknown): Detail {
     runs: expectArray(record.runs, "chat detail runs", validateRun),
     approvals: expectArray(record.approvals, "chat detail approvals", validateApproval),
     artifacts: Array.isArray(record.artifacts) ? record.artifacts : invalidRuntimeResponse("chat detail artifacts"),
+    queued_input_drafts: record.queued_input_drafts === undefined
+      ? []
+      : expectArray(record.queued_input_drafts, "chat detail queued drafts", validateQueuedInputDraft),
+  };
+}
+
+function validateQueuedInputDraft(value: unknown, label = "queued input draft"): QueuedInputDraft {
+  const record = expectRecord(value, label);
+  const payload = expectRecord(record.payload, `${label} payload`);
+  const agentMode = payload.agent_mode;
+  if (agentMode !== undefined && agentMode !== null && agentMode !== "direct" && agentMode !== "delegate") {
+    invalidRuntimeResponse(`${label} payload agent_mode`);
+  }
+  const attachments = expectArray(record.attachments, `${label} attachments`, (item, itemLabel) => {
+    const attachment = expectRecord(item, itemLabel);
+    return {
+      id: expectString(attachment, "id", itemLabel),
+      original_name: expectString(attachment, "original_name", itemLabel),
+      media_type: expectString(attachment, "media_type", itemLabel),
+      byte_size: expectNumber(attachment, "byte_size", itemLabel),
+      kind: (attachment.kind === "audio" || attachment.kind === "video" ? attachment.kind : attachment.kind === "file" ? "file" : "image") as MessageAttachment["kind"],
+      width: typeof attachment.width === "number" ? attachment.width : null,
+      height: typeof attachment.height === "number" ? attachment.height : null,
+      created_at: expectString(attachment, "created_at", itemLabel),
+    };
+  });
+  return {
+    id: expectString(record, "id", label),
+    conversation_id: expectString(record, "conversation_id", label),
+    payload: {
+      content: expectText(payload, "content", `${label} payload`),
+      capability_refs: expectArray(payload.capability_refs, `${label} payload capability_refs`, (item, itemLabel) => expectStringValue(item, itemLabel)),
+      attachment_ids: expectArray(payload.attachment_ids, `${label} payload attachment_ids`, (item, itemLabel) => expectStringValue(item, itemLabel)),
+      agent_mode: agentMode as AgentMode | null | undefined,
+      explicit_agent: optionalString(payload, "explicit_agent", `${label} payload`),
+      reasoning_level: optionalString(payload, "reasoning_level", `${label} payload`),
+      use_model_default: payload.use_model_default === undefined ? false : expectBoolean(payload, "use_model_default", `${label} payload`),
+    },
+    attachments,
+    created_at: expectString(record, "created_at", label),
   };
 }
 
@@ -2258,6 +2305,32 @@ export const api = {
     ? webCatalogRequest<CompactionResult>(`/conversations/${encodeURIComponent(id)}/compact`, { method: "POST" })
     : request<CompactionResult>(`/conversations/${id}/compact`, { method: "POST" }),
   send: sendMessage,
+  createQueuedInputDraft: async (conversationId: string, payload: QueuedInputDraftPayload) => {
+    const value = await request<unknown>(`/conversations/${encodeURIComponent(conversationId)}/queued-drafts`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+    });
+    const record = expectRecord(value, "queued input draft create response");
+    return validateQueuedInputDraft(record.draft, "queued input draft create response draft");
+  },
+  updateQueuedInputDraft: async (conversationId: string, draftId: string, content: string) => {
+    const value = await request<unknown>(`/conversations/${encodeURIComponent(conversationId)}/queued-drafts/${encodeURIComponent(draftId)}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content }),
+    });
+    const record = expectRecord(value, "queued input draft update response");
+    return validateQueuedInputDraft(record.draft, "queued input draft update response draft");
+  },
+  deleteQueuedInputDraft: (conversationId: string, draftId: string) => request<{ ok: boolean }>(
+    `/conversations/${encodeURIComponent(conversationId)}/queued-drafts/${encodeURIComponent(draftId)}`,
+    { method: "DELETE" },
+  ),
+  sendQueuedInputDraft: async (conversationId: string, draftId: string) => {
+    const value = await request<unknown>(`/conversations/${encodeURIComponent(conversationId)}/queued-drafts/${encodeURIComponent(draftId)}/send`, { method: "POST" });
+    const record = expectRecord(value, "queued input draft send response");
+    const message = validateMessage(record.message, "queued input draft send response message");
+    const run = validateRun(record.run, "queued input draft send response run");
+    const queued = expectBoolean(record, "queued", "queued input draft send response");
+    return { message, run, queued } satisfies SendResult;
+  },
   updateQueuedInput: (messageId: string, content: string) => request<{ message: Message }>(`/messages/${encodeURIComponent(messageId)}/queued`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content }) }),
   deleteQueuedInput: (messageId: string) => request<{ ok: boolean }>(`/messages/${encodeURIComponent(messageId)}/queued`, { method: "DELETE" }),
   interjectQueuedInput: (runId: string, messageId: string) => request<{ message: Message }>(`/runs/${encodeURIComponent(runId)}/interjections/${encodeURIComponent(messageId)}`, { method: "POST" }),

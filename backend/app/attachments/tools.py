@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field
 
-from .models import StoredAttachment
+from .models import RunAttachments, StoredAttachment
 from .audio_video_validation import media_kind_for_name, validate_audio_video
 from .file_validation import MAX_FILE_BYTES, MAX_VIDEO_FILE_BYTES
 from .extraction import EXTRACTOR_VERSION, MAX_OFFICE_DOCUMENT_SIZE_MIB
@@ -111,7 +111,9 @@ def create_attachment_tool_bundle(
 ) -> ToolBundle:
     """Create read-only tools scoped to this Run's persisted conversation attachments."""
 
-    indexed = {attachment.id: attachment for attachment in attachments}
+    indexed = attachments.indexed if isinstance(attachments, RunAttachments) else {
+        attachment.id: attachment for attachment in attachments
+    }
     if attachment_service is None:
         return ToolBundle.from_tools((), source=BUILTIN_TOOL_SOURCE, requires_approval=False)
     lock = threading.Lock()
@@ -159,7 +161,7 @@ def create_attachment_tool_bundle(
                     "transcribable": media_kind_for_name(item.original_name) in {"audio", "video"},
                     "understandable": media_kind_for_name(item.original_name) == "video",
                 }
-                for item in indexed.values()
+                for item in tuple(indexed.values())
             ]
         }
 
@@ -241,7 +243,7 @@ def create_attachment_tool_bundle(
         scanned_characters = 0
         started_at = time.monotonic()
         truncated = False
-        for attachment in indexed.values():
+        for attachment in tuple(indexed.values()):
             if scanned_attachments >= MAX_SEARCH_ATTACHMENTS_SCANNED or scanned_characters >= MAX_SEARCH_TEXT_CHARS or time.monotonic() - started_at >= MAX_SEARCH_SECONDS:
                 truncated = True
                 break

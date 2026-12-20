@@ -1,4 +1,4 @@
-import { Fragment, type ComponentProps, type FocusEvent, type FormEvent, type MouseEvent, type MutableRefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ComponentProps, type FocusEvent, type MouseEvent, type MutableRefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown, MessageCircle, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus } from "lucide-react";
 import { ConversationAttachments, locateAttachmentMessage } from "./ConversationAttachments";
@@ -6,6 +6,7 @@ import type { Approval, ApprovalDecision, Detail, ImBinding, Message, MessageAtt
 import type { ChatDensity } from "./appearance-types";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer } from "./Composer";
+import { ConversationQueuePanel } from "./ConversationQueuePanel";
 import hyperagentAppIcon from "./assets/hyperagent-app-icon.svg";
 import { IS_WEB_MODE } from "./product";
 import { ImBindingsPanel } from "./ImBindingsPanel";
@@ -13,7 +14,6 @@ import { type MessageKey, useI18n } from "./i18n";
 import { MessageView, visibleUserMessageContent, type RunUsageSummary } from "./MessageView";
 import { RunTimeline } from "./RunTimeline";
 import { api } from "./api";
-import "./QueuedInputControls.css";
 import { anchorCorrection, captureAnchor, captureVisibleAnchor, isPinnedToBottom, isUsableAnchor, type TranscriptAnchor } from "./transcript-anchor";
 import { activeRun, runAnchorMessageId } from "./useRunLifecycle";
 import type { OpenChatReference } from "./ChatLinkedText";
@@ -49,83 +49,6 @@ function RunActivityIndicator({ status }: { status?: string | null }) {
     <span className="pulse" aria-hidden="true" />
     <strong>{t("chat.runActive")}</strong>
     <span>{runActivityDetail(status, t)}</span>
-  </div>;
-}
-
-function QueuedInputControls({
-  message,
-  targetRun,
-  onChanged,
-}: {
-  message: Message;
-  targetRun?: Run;
-  onChanged: () => Promise<void>;
-}) {
-  const { t } = useI18n();
-  const [editing, setEditing] = useState(false);
-  const [content, setContent] = useState(message.content);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const published = message.queue_state === "pending" || message.queue_state === "claimed" || message.queue_state === "applied";
-
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!content.trim() || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.updateQueuedInput(message.id, content);
-      setEditing(false);
-      await onChanged();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("chat.queueActionFailed"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function remove() {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.deleteQueuedInput(message.id);
-      await onChanged();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("chat.queueActionFailed"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function publish() {
-    if (!targetRun || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.interjectQueuedInput(targetRun.id, message.id);
-      await onChanged();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("chat.queueActionFailed"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (published) return <div className="queued-input-status" role="status">{t("chat.queuePublished")}</div>;
-  return <div className="queued-input-controls">
-    {editing ? <form className="queued-input-edit-form" onSubmit={(event) => void save(event)}>
-      <textarea aria-label={t("chat.editQueuedMessage")} value={content} onChange={(event) => setContent(event.target.value)} disabled={busy} autoFocus />
-      <div className="queued-input-actions">
-        <button type="submit" disabled={busy || !content.trim()}>{t("chat.saveQueuedMessage")}</button>
-        <button type="button" onClick={() => { setEditing(false); setContent(message.content); }} disabled={busy}>{t("chat.cancelEditMessage")}</button>
-      </div>
-    </form> : <div className="queued-input-actions">
-      <button type="button" onClick={() => setEditing(true)} disabled={busy}>{t("chat.editQueuedMessage")}</button>
-      <button type="button" onClick={() => void remove()} disabled={busy}>{t("chat.deleteQueuedMessage")}</button>
-      {targetRun && !message.attachments?.length && <button type="button" onClick={() => void publish()} disabled={busy}>{t("chat.insertIntoCurrentRun")}</button>}
-    </div>}
-    {error && <span className="queued-input-error" role="alert">{error}</span>}
   </div>;
 }
 
@@ -305,19 +228,7 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
     }
     return { map, owned };
   }, [detail, runTimelineGroups]);
-  const queuedMessageIds = useMemo(() => {
-    if (!detail) return new Set<string>();
-    const inboxStates = ["pending", "claimed", "applied"];
-    return new Set(detail.messages.filter((message) => {
-      if (message.role !== "user") return false;
-      const isInRunInbox = inboxStates.includes(message.queue_state || "")
-        && detail.runs.some((run) => run.id === message.run_id);
-      if (isInRunInbox) return false;
-      return ["pending", "claimed", "applied", "failed"].includes(message.queue_state || "")
-        || detail.runs.some((run) => run.status === "queued" && (message.run_id === run.id || message.id === run.trigger_message_id));
-    }).map((message) => message.id));
-  }, [detail?.messages, detail?.runs]);
-  const queuedMessageCount = queuedMessageIds.size;
+  const transcriptMessages = detail?.messages ?? [];
   const runNavigationSourceKey = JSON.stringify((detail?.messages || [])
     .filter((message) => message.role === "user")
     .map((message) => [message.id, message.run_id, message.queue_state, message.content.slice(0, 120)]));
@@ -351,7 +262,7 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
     .filter((message) => message.role === "user")
     .map((message) => visibleUserMessageContent(message.content))
     .filter(Boolean), [detail?.messages]);
-  const editableMessageId = !isRunning && !archived && latestUserMessage && !queuedMessageIds.has(latestUserMessage.id) && visibleUserMessageContent(latestUserMessage.content)
+  const editableMessageId = !isRunning && !archived && latestUserMessage && visibleUserMessageContent(latestUserMessage.content)
     ? latestUserMessage.id
     : undefined;
 
@@ -608,18 +519,13 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
         </nav>}
         <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)} onClickCapture={rememberClickedAnchor}>
           <div className="transcript-content" ref={transcriptContentRef}>
-          {detail.messages.length
-            ? detail.messages.map((message) => {
+          {transcriptMessages.length
+            ? transcriptMessages.map((message) => {
               if (interjectionMessageIds.has(message.id)) return null;
               if (turnsByMessage.owned.has(message.id)) return null;
               const turns = turnsByMessage.map.get(message.id) || [];
               return <Fragment key={message.id}>
                 <MessageView message={message} projectId={project?.id} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} {...editHandlersFor(message.id)} />
-                {!IS_WEB_MODE && message.role === "user" && queuedMessageIds.has(message.id) && <QueuedInputControls
-                  message={message}
-                  targetRun={detail.runs.find((run) => run.id === currentRunId && Boolean(run.capability_summary?.model_id) && (run.status === "resolving" || run.status === "running"))}
-                  onChanged={() => onQueueChanged(detail.conversation.id)}
-                />}
                 {turns.map(({ run, answers }) => {
                   const visibleAnswers = answers.filter((answer) => !(visibleTimelineReplyRunIds.has(run.id) && !answer.attachments?.length));
                   return <Fragment key={run.id}>
@@ -673,6 +579,13 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
       }} />}
       </div>
     </>}
-    {!loading && (detail || draftMode) && <Composer {...composerProps} queueCount={queuedMessageCount} archived={archived} messageHistory={messageHistory} onOpenConversationAttachments={detail ? () => setAttachmentsConversationId(detail.conversation.id) : undefined} />}
+    {!loading && (detail || draftMode) && <Composer
+      {...composerProps}
+      archived={archived}
+      messageHistory={messageHistory}
+      stagedDrafts={IS_WEB_MODE ? [] : detail?.queued_input_drafts || []}
+      onQueueChanged={() => detail ? onQueueChanged(detail.conversation.id) : Promise.resolve()}
+      onOpenConversationAttachments={detail ? () => setAttachmentsConversationId(detail.conversation.id) : undefined}
+    />}
   </section>;
 }

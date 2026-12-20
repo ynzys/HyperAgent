@@ -969,6 +969,38 @@ class RuntimeService:
                 )
             return user_message, run, queued
 
+    async def try_interject(
+        self,
+        conversation_id: str,
+        content: str,
+        attachment_ids: tuple[str, ...] = (),
+        *,
+        expected_billing_account_id: str | None = None,
+    ):
+        """Append input to an accepting Run without creating or reserving a new Run."""
+
+        async with self._lifecycle_lock(conversation_id):
+            target = await asyncio.to_thread(self.store.accepting_run_for_conversation, conversation_id)
+            if target is None:
+                return None
+            if expected_billing_account_id is not None:
+                billing_context = target.capability_snapshot.get("billing_context")
+                if not isinstance(billing_context, dict) or billing_context.get("account_id") != expected_billing_account_id:
+                    return None
+            try:
+                message = await asyncio.to_thread(
+                    self.store.add_run_interjection,
+                    target.id,
+                    content,
+                    None,
+                    attachment_ids,
+                )
+            except RuntimeError:
+                # The model-step boundary can close between lookup and persistence.
+                return None
+            run = await asyncio.to_thread(self.store.run, target.id)
+            return message, run
+
     async def update_queued_input(self, message_id: str, content: str):
         message = self.store.message(message_id)
         async with self._lifecycle_lock(message.conversation_id):

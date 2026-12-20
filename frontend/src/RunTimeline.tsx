@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { api, type Approval, type Message, type Run, type RunEvent } from "./api";
 import type { ChatDensity } from "./appearance-types";
@@ -786,7 +786,7 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
   }, [run.id, run.status]);
 
   useEffect(() => {
-    if (ACTIVE_RUN_STATUSES.has(run.status) || !processOpen) return;
+    if (ACTIVE_RUN_STATUSES.has(run.status) || (!processOpen && !hasAppliedInterjection)) return;
     if (loaded) return;
     setLoading(true);
     setError(null);
@@ -810,7 +810,7 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
         setLoading(false);
       };
     }
-  }, [processOpen, loaded, run.id, run.status]);
+  }, [processOpen, hasAppliedInterjection, loaded, run.id, run.status]);
 
   const visibleEvents = useMemo(() => userVisibleTimelineEvents(events), [events]);
   const latestUsage = useMemo<RunUsageSummary | null>(() => {
@@ -826,11 +826,10 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
     return { input_tokens: value("input_tokens"), output_tokens: value("output_tokens"), total_tokens: value("total_tokens") };
   }, [visibleEvents]);
   const messageById = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const ids = events.flatMap((event) => event.kind === "user.interjection" ? event.payload.message_ids || [] : []);
     if (ids.length) onInterjectionEvents?.(ids);
-    onAssistantReplyEvents?.(run.id, processOpen && events.some((event) => assistantReplyText(event)));
-  }, [events, onInterjectionEvents, onAssistantReplyEvents, processOpen, run.id]);
+  }, [events, onInterjectionEvents]);
   useEffect(() => onRunUsage?.(run.id, latestUsage), [latestUsage, onRunUsage, run.id]);
   useEffect(() => () => onAssistantReplyEvents?.(run.id, false), [onAssistantReplyEvents, run.id]);
   useEffect(() => {
@@ -905,6 +904,12 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
     if (latestUsageEvent) orderedItems.push({ seq: latestUsageEvent.sequence ?? Number.MAX_SAFE_INTEGER, key: `usage:${latestUsageEvent.sequence ?? latestUsageEvent.kind}`, row: null, event: latestUsageEvent, reasoning: null });
     return orderedItems;
   }, [active, hasAppliedInterjection, toolRows, noteEvents, reasoningList, visibleEvents, messageById]);
+  const compactConversationItems = useMemo(() => processItems.filter((item) => item.replyText || item.interjection), [processItems]);
+  const showCompactConversation = !active && hasAppliedInterjection && loaded && compactConversationItems.length > 0;
+  useLayoutEffect(() => {
+    const hasReply = events.some((event) => assistantReplyText(event));
+    onAssistantReplyEvents?.(run.id, hasReply && (processOpen || showCompactConversation));
+  }, [events, onAssistantReplyEvents, processOpen, run.id, showCompactConversation]);
   const hasProcessContent = toolRows.length > 0 || noteEvents.length > 0 || reasoningList.length > 0 || processItems.some((item) => item.replyText || item.interjection);
   const streamingReasoningKey = active ? reasoningList.at(-1)?.key ?? null : null;
   const mayHaveProcess = active || hasProcessContent || processOpen || (!loaded && (run.side_effect_event_count > 0 || (run.reasoning_event_count ?? 0) > 0));
@@ -931,6 +936,19 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
     {mayHaveProcess && <button type="button" className="run-timeline-toggle" aria-expanded={processOpen} onClick={() => setProcessOpen((value) => { const next = !value; if (!next) manuallyCollapsedRef.current = true; return next; })}>
       {processOpen ? t("chat.hideProcess", { count: processItems.length }) : t("chat.showProcess")}
     </button>}
+    {!processOpen && showCompactConversation && <ol className="run-tool-rows run-timeline-conversation">
+      {compactConversationItems.map((item) => item.replyText
+        ? <li key={item.key} className="run-process-reply message assistant">
+          <div className="message-content">
+            <AssistantMessageMarkdown content={item.replyText} streaming={false} onOpenReference={onOpenReference} />
+          </div>
+        </li>
+        : item.interjection
+          ? <li key={item.key} className="run-process-interjection">
+            <MessageView message={item.interjection} />
+          </li>
+          : null)}
+    </ol>}
     {processOpen && <div className="run-timeline-process">
       {(permissions.length > 0 || run.error_message) && <div className="run-timeline-process-meta">
         {permissions.length > 0 && <span className="run-timeline-permissions" aria-label={t("chat.permissions")}>

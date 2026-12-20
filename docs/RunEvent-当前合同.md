@@ -13,6 +13,7 @@
 | `assistant_delta` | 助手可见文本增量 | 是 |
 | `assistant_reasoning` | 助手推理增量（走推理通道披露，不进入正文） | 否 |
 | `assistant.segment` | 助手流式文本压缩后的正文段落 | 是（与 `assistant_delta` 同等） |
+| `user.interjection` | 当前 Run 已领取的用户插话消息 ID | 否（消息正文保存在 Message 中） |
 | `context_compacted` | 自动上下文压缩发生 | 否 |
 | `context_summary` | 自动压缩摘要已记录 | 否 |
 | `tool.started` | 工具调用开始 | 否 |
@@ -57,6 +58,16 @@
 ```
 
 该事件使用标准 SSE sequence，支持断线回放和 event-log 查询，不进入正文，也不是工具副作用。客户端只推进当前 Run 的 `queued/resolving/resuming/running` 状态，同时更新会话详情和列表缓存；不会覆盖待审批、终态或其他活动 Run。旧服务缺少该事件时，非空 `assistant_delta` / `assistant_reasoning` 可作相同的推进依据。回放不能用历史 `running` 事件恢复已结束或待审批的 Run；审批恢复仍以服务端详情同步为准。
+
+## 用户插话事件
+
+`user.interjection` 在当前 Run 领取一批待处理插话时写入，payload 只包含对应的 Message ID：
+
+```json
+{ "message_ids": ["message-id-1", "message-id-2"] }
+```
+
+用户消息正文和附件仍以 Message 为准，不复制进事件 payload。该事件不区分桌面、Web 或移动端来源。各端发送入口先尝试进入当前 Run；接收窗口关闭时由普通消息入口调度新 Run，Web 还需匹配当前账号与 Run 的计费归属。桌面暂存草稿只有显式发布后才进入消息/Run 流程。事件的 Run sequence 用于让时间线把插话与该 Run 的助手正文片段按发生顺序排列。Run 收起后，若存在已应用插话，紧凑视图仍显示插话以及其前后正文片段；展开过程时由完整时间线呈现同一批内容，避免另行重复显示最终助手正文。
 
 ## 内部事件边界
 

@@ -91,7 +91,7 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 | Agent Profile M5a | 已完成基础闭环 | `AGENT.md` 发现/本地或 Git 安装、direct 单选、delegate 多选、显式 `@agent` 指定、Run 冻结 `profiles[]`、Timeline `agent_loaded`。委派时默认不插入 `general-purpose`，可在 Settings → Agents 打开。 |
 | 终态助手正文保留 | 已完成（`v0.2.35`） | 超过保留窗口的终态 Run 将连续助手增量合并为保持原 Timeline 位置的 `assistant.segment`，不再删除助手正文。 |
 | MCP M3 基础版 | 已完成（`v0.1.7`） | 全局/项目受信任 Server 管理、标准 JSON 导入、stdio/SSE/Streamable HTTP、发现目录、Composer 按需选择、Run 级 session、Approval、取消清理和 `mcp_loaded` / `source=mcp` Timeline 溯源；已完成真实 stdio 用户手测及 stdio/Streamable HTTP 自动化验证。 |
-| 运行时复用/预热 | 部分完成 | 后端启动时预热 Runtime 依赖栈，避免首个 Run 才加载；仍按 Run 构建 Agent、checkpointer 与 HTTP client，尚未实现 Runtime Registry 或池化。 |
+| 运行时复用/预热 | 部分完成 | 后端启动时预热 Runtime 依赖栈和 Agent 目录 catalog；Agent 目录安全检查与文件清单共用一次扫描快照，并基于快照计算内容指纹与资源数量。仍按 Run 构建 Agent、checkpointer 与 HTTP client，尚未实现 Runtime Registry 或池化。 |
 | Web 多用户 profile | 已实现 P2–P6 | `HYDROAGENT_MODE=web` 使用独立数据/项目目录及启动脚本；账号登录、项目/会话/Run/附件 owner 隔离、服务授权、统一访问 Key、账号清理、撤销恢复保护和管理员 MFA 已实现。桌面启动与数据根不变；Linux/HTTPS 公开部署演练仍待完成。 |
 | 统一访问 Key 与 Agent Service | 已实现 P4 | 新 Key 为 `ha.<key-id>.<secret>`，只保存摘要，支持 scope、Agent/项目收窄、到期、撤销和账号授权求交。客户端通过 `/api/web/v1/*` 的 Bearer Key 调用项目/会话/Run，并通过 Agent Service integration 路由同步项目级 Agent/MCP；旧 `/agent/v1/*` App Key 入口在 Web profile 下 fail-closed。 |
 | 外接客户端数据 | 已实现 Web API 合同 | 客户端同步产生的 Agent Profile、MCP 配置、会话和 Run 归同步 Key 所属账号及目标项目；客户端凭据和 MCP Bearer 不返回到浏览器。 |
@@ -104,7 +104,7 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 | DENY 执行期兜底（2026-08-07） | 已完成 | local_shell 后端包装为策略守卫子类：execute/filesystem read/write 的 DENY 在执行前返回拒绝结果，不触碰宿主；异步路径经协议层默认委托到 sync 覆盖同样生效。 |
 | 容量与索引（2026-08-07） | 已完成 | context usage 不走完整 detail、只读估算所需消息（`conversation_user_assistant_messages`）；预计算 `system_tokens` 模块常量 + 算术求和消除重复 tokenize（`count_tokens_approximately` 可加性）；tree 同路径 mtime 短期缓存 sorted entries（256 条上限整表清空）；SQLite 补 5 个二级索引（messages/approvals/artifacts/conversations）；SSE 空轮询退避 0.05→0.5s。 |
 | 质量门禁与可复现（2026-08-07） | 已完成 | 根级 `scripts/check.ps1`（backend pytest + frontend test/build）固化正确 cwd；README 验证命令改正；vitest setup 拦截未 mock fetch/EventSource；依赖固定为 lockfile 实际版本，typescript/vite 移入 devDependencies。 |
-| 聊天区显示：正文与过程时间线（2026-09-18） | 已完成 | 助手正文按 GFM 渲染（标题/列表/表格/围栏代码，代码块带语言与复制），用户消息保持纯文本气泡；一轮变成 `用户 → 推理行 → 工具行* → 正文` 的时间线，工具行按调用合并显示状态、耗时、路径与错误，行本身可收展，文件类行携带**有界**结果卡片（4000 字符 / 40 行 / 读取预览 12 行，超出标 `truncated`）；旧的独立事件日志视图已移除。路径与 URL 命中收紧后仍可点击，点击路径打开右侧预览且不顺带展开卡片。 |
+| 聊天区显示、Run 插话与消息暂存 | 已完成 | 助手正文按 GFM 渲染；每次模型调用的正文片段、推理、工具和已接收插话按 Run 事件顺序显示，Run 收起时仍保留插话及其前后正文片段，避免重复最终正文。桌面支持持久化暂存、逐条编辑/删除和显式发布，也可切换为回车后直接发送；Web 与移动端不展示暂存管理，回车/发送即通过各自已授权的消息入口尝试加入当前 Run。只有服务端当前开放接收窗口时才会插入；否则沿用普通新 Run 调度。Web 插入还要求当前 Run 计费账号与登录账号一致，普通用户仍受会话归属、服务授权和用量流程保护。暂存草稿独立持久化，不作为会话 Message 或 Run 写入；发送、编辑或删除失败时客户端重新读取服务端状态。工具目录响应仅在仍属于当前项目时更新界面。 |
 | 聊天区显示：推理通道（2026-09-18） | 已完成 | 推理与可见正文在后端分流（`AssistantResponseFilter`），以 `assistant_reasoning` 事件落库并在前端合并成「已思考 / 思考中」折叠行，**推理不进入助手正文**；openai 兼容两种协议由 SSE 旁路（`backend/app/reasoning_tap.py`，只读线上字节、原样透传，仅包装同步 `httpx.Client`）恢复被客户端丢弃的字段，anthropic / gemini 走内容块兜底；终态 Run 的推理按 1 天回收（`prune_terminal_reasoning`）。 |
 | 聊天区显示：流式、滚动与显示偏好（2026-09-18） | 已完成 | 长回复流式渲染只重解析不稳定的尾部（冻结已完成块，围栏与容器感知），并在正文达批处理阈值前先冲刷推理以保证流序；内容高度变化由 `ResizeObserver` 驱动，读者在底部时贴底、翻上去后保持阅读位置（含小数修正余量），点开某行时以被点控件为锚；底部悬浮「回到最新」按钮可一键到底并恢复跟随；设置 → 外观新增「对话显示」（标准 / 紧凑），紧凑下运行中不自动展开过程。 |
 | 预览区与工具联动、网页能力默认（2026-09-18） | 已完成 | 工具改过文件后（`write` / `edit` / `shell`，以及无法分类的工具）预览区自行重读根目录与**已展开**的目录并保留展开状态，同时刷新未编辑的文件标签内容，绝不覆盖未保存的编辑；预览区关闭时只标失效、打开时重读；网页能力默认（`webSearchEnabled` / `webResearchEnabled`）作为设备偏好保存，可在设置 → 网页访问 → 「新会话默认」开关，新会话按此预置输入区能力。 |

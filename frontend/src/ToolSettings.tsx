@@ -42,6 +42,7 @@ function builtinToggleKey(capabilityId: string, toolName?: string) {
 
 export function ToolSettings({ project, canManageGlobal = true }: { project: Project | null; canManageGlobal?: boolean }) {
   const { t } = useI18n();
+  const projectId = project?.id;
   const [scope, setScope] = useState<ToolSettingsScope>(canManageGlobal ? "global" : "project");
   const [catalog, setCatalog] = useState<ToolPackageCatalog | null>(null);
   const [selection, setSelection] = useState<ToolPackageDescriptor | null>(null);
@@ -59,13 +60,14 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
   const [builtinSearch, setBuiltinSearch] = useState("");
   const [archiveFile, setArchiveFile] = useState<File | null>(null);
   const archiveInputRef = useRef<HTMLInputElement>(null);
+  const currentProjectIdRef = useRef(projectId);
+  currentProjectIdRef.current = projectId;
   const [loading, setLoading] = useState(true);
   const [builtinCatalogLoadedFor, setBuiltinCatalogLoadedFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [busyBuiltinToggles, setBusyBuiltinToggles] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [pendingReplace, setPendingReplace] = useState(false);
-  const projectId = project?.id;
   const packages = useMemo(() => scope === "builtin" ? [] : scopedTools(catalog, scope), [catalog, scope]);
   const normalizedBuiltinSearch = builtinSearch.trim().toLocaleLowerCase();
   const filteredBuiltinCapabilities = useMemo(() => (catalog?.builtin_capabilities || []).map((capability) => ({
@@ -81,28 +83,33 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
   const builtinToolCount = (catalog?.builtin_capabilities || []).reduce((total, capability) => total + capability.tools.length, 0);
 
   async function load() {
+    const requestedProjectId = projectId;
     setLoading(true);
     setError(null);
     try {
-      const localCatalog = await api.toolPackages(projectId, false);
+      const localCatalog = await api.toolPackages(requestedProjectId, false);
+      if (currentProjectIdRef.current !== requestedProjectId) return;
       setCatalog((current) => ({
         ...localCatalog,
         ...(current?.builtin_capabilities ? { builtin_capabilities: current.builtin_capabilities } : {}),
       }));
     } catch (reason) {
+      if (currentProjectIdRef.current !== requestedProjectId) return;
       setError((reason as Error).message);
     } finally {
-      setLoading(false);
+      if (currentProjectIdRef.current === requestedProjectId) setLoading(false);
     }
   }
 
   async function loadBuiltinCatalog(force = false) {
+    const requestedProjectId = projectId;
     const projectKey = projectId || "";
     if (!force && builtinCatalogLoadedFor === projectKey) return;
     setLoading(true);
     setError(null);
     try {
-      const builtinCapabilities = await api.builtinToolCatalog(projectId);
+      const builtinCapabilities = await api.builtinToolCatalog(requestedProjectId);
+      if (currentProjectIdRef.current !== requestedProjectId) return;
       setCatalog((current) => current ? { ...current, builtin_capabilities: builtinCapabilities } : {
         global_tools: [],
         project_tools: [],
@@ -110,9 +117,10 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
       });
       setBuiltinCatalogLoadedFor(projectKey);
     } catch (reason) {
+      if (currentProjectIdRef.current !== requestedProjectId) return;
       setError((reason as Error).message);
     } finally {
-      setLoading(false);
+      if (currentProjectIdRef.current === requestedProjectId) setLoading(false);
     }
   }
 

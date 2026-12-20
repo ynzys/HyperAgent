@@ -182,6 +182,30 @@ class _FoundAgent:
     directory: Path
 
 
+@dataclass(frozen=True)
+class _AgentTreeSnapshot:
+    signature: tuple[tuple[object, ...], ...]
+    files: tuple[tuple[str, Path], ...]
+
+    def fingerprint(self, content_override: str | None = None) -> tuple[str, int]:
+        digest = hashlib.sha256()
+        resource_count = 0
+        for relative, path in self.files:
+            if relative != "AGENT.md":
+                resource_count += 1
+            digest.update(relative.encode("utf-8"))
+            digest.update(b"\0")
+            if relative == "AGENT.md" and content_override is not None:
+                data = content_override.encode("utf-8")
+                digest.update(data)
+            else:
+                with path.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(chunk)
+            digest.update(b"\0")
+        return digest.hexdigest(), resource_count
+
+
 class AgentManager:
     """Own standard Agent roots and resolve their override precedence."""
 
@@ -587,7 +611,7 @@ class AgentManager:
             if child.name.startswith(".") or not child.is_dir():
                 continue
             try:
-                signature = _agent_tree_signature(child)
+                snapshot = _agent_tree_snapshot(child)
             except ValueError as exc:
                 found.append(_invalid_agent_entry(child, scope, provenance.get(child.name), str(exc)))
                 continue
@@ -596,17 +620,17 @@ class AgentManager:
             serialized_provenance = json.dumps(entry_provenance, sort_keys=True, default=str)
             with self._catalog_cache_lock:
                 cached = self._catalog_cache.get(cache_key)
-                if cached and cached[0] == signature and cached[1] == serialized_provenance:
+                if cached and cached[0] == snapshot.signature and cached[1] == serialized_provenance:
                     found.append(cached[2])
                     continue
             try:
-                profile = self._parse_directory(child, scope, entry_provenance)
+                profile = self._parse_directory(child, scope, entry_provenance, tree_snapshot=snapshot)
             except ValueError as exc:
                 entry = _invalid_agent_entry(child, scope, entry_provenance, str(exc))
             else:
                 entry = _FoundAgent(profile, child)
             with self._catalog_cache_lock:
-                self._catalog_cache[cache_key] = (signature, serialized_provenance, entry)
+                self._catalog_cache[cache_key] = (snapshot.signature, serialized_provenance, entry)
             found.append(entry)
         return found
 
@@ -618,10 +642,12 @@ class AgentManager:
         *,
         content_override: str | None = None,
         require_directory_name_match: bool = True,
+        tree_snapshot: _AgentTreeSnapshot | None = None,
     ) -> AgentProfile:
         if not directory.is_dir():
             raise ValueError("Agent source must be a directory")
-        _assert_tree_is_safe(directory)
+        if tree_snapshot is None:
+            _assert_tree_is_safe(directory)
         manifest = directory / "AGENT.md"
         if not manifest.is_file() and content_override is None:
             raise ValueError("Agent directory must contain AGENT.md")
@@ -684,12 +710,15 @@ class AgentManager:
         max_turns = metadata.get("max_turns")
         if max_turns is not None and (isinstance(max_turns, bool) or not isinstance(max_turns, int) or not 1 <= max_turns <= _MAX_AGENT_TURNS):
             raise ValueError(f"AGENT.md frontmatter max_turns must be an integer from 1 to {_MAX_AGENT_TURNS}")
-        content_hash, resource_count = _tree_fingerprint(
-            directory,
-            content_override=content_override,
-            max_files=None,
-            ignored_paths=_AGENT_GENERATED_DEPENDENCY_PATHS,
-        )
+        if tree_snapshot is not None:
+            content_hash, resource_count = tree_snapshot.fingerprint(content_override)
+        else:
+            content_hash, resource_count = _tree_fingerprint(
+                directory,
+                content_override=content_override,
+                max_files=None,
+                ignored_paths=_AGENT_GENERATED_DEPENDENCY_PATHS,
+            )
         capability_hash = hashlib.sha256(
             json.dumps(
                 {
@@ -811,9 +840,10 @@ class AgentManager:
         os.replace(temporary, target)
 
 
-def _agent_tree_signature(directory: Path) -> tuple[tuple[object, ...], ...]:
-    """Return a cheap, safety-checked signature for list-catalog cache entries."""
+def _agent_tree_snapshot(directory: Path) -> _AgentTreeSnapshot:
+    """Scan an Agent tree once for safety, cache metadata, and later hashing."""
     signature: list[tuple[object, ...]] = []
+    files: list[tuple[str, Path]] = []
     stack = [directory]
     while stack:
         current = stack.pop()
@@ -840,9 +870,13 @@ def _agent_tree_signature(directory: Path) -> tuple[tuple[object, ...], ...]:
                 stack.append(child)
             elif entry.is_file(follow_symlinks=False):
                 signature.append((relative, "file", metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns))
+                files.append((relative, child))
             else:
                 signature.append((relative, "other", metadata.st_mode, metadata.st_mtime_ns))
-    return tuple(sorted(signature))
+    return _AgentTreeSnapshot(
+        signature=tuple(sorted(signature)),
+        files=tuple(sorted(files, key=lambda item: item[0])),
+    )
 
 
 def _invalid_agent_entry(

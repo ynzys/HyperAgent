@@ -1335,7 +1335,7 @@ describe("MobileApp", () => {
     await screen.findByText("Running chat", { selector: ".mobile-topbar-title strong" });
     await act(async () => resolveSend({ message: { ...message, id: "sent", role: "user", content: "Only for ready chat" }, run: { id: "new-run", status: "running", trigger_message_id: "sent", sequence: 1 } as Run, queued: false }));
     expect(document.querySelector(".mobile-transcript")).not.toHaveTextContent("Only for ready chat");
-    expect(screen.getByRole("textbox", { name: "发送消息给HyperAgent" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "发送消息给HyperAgent" })).toBeEnabled();
   });
 
   it("shows connection feedback above the composer without hiding the reply", async () => {
@@ -1411,12 +1411,19 @@ describe("MobileApp", () => {
 
   it("defaults to Chinese, lets the user switch language, and unlocks input in another chat", async () => {
     prepareApi();
+    const send = vi.spyOn(api, "send").mockImplementation(() => new Promise(() => {}));
     render(<I18nProvider><MobileApp /></I18nProvider>);
 
     expect(await screen.findByRole("button", { name: /Running chat/ })).toBeInTheDocument();
     expect(screen.getAllByText("会话").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: /Running chat/ }));
-    expect(await screen.findByRole("textbox", { name: "发送消息给HyperAgent" })).toBeDisabled();
+    expect(await screen.findByRole("textbox", { name: "发送消息给HyperAgent" })).toBeEnabled();
+    const followUp = screen.getByRole("textbox", { name: "发送消息给HyperAgent" });
+    fireEvent.change(followUp, { target: { value: "补充要求" } });
+    expect(document.querySelector(".mobile-composer button[type=submit]")).toBeEnabled();
+    expect(document.querySelector(".mobile-composer .stop")).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+    expect(send).toHaveBeenCalledWith(firstConversation.id, "补充要求", ["builtin:web-access"], [], undefined, undefined, undefined, false);
     fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
     fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
 

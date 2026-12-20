@@ -29,6 +29,7 @@ from app.web_model_scopes import model_scope_key
 from app.web_mode import WebModeConfig
 from app.env_store import LocalEnvStore
 from app.store import Store
+from app.service import RuntimeService
 from app.web_authorization import WebAuthorizationService
 from app.model_catalog import DiscoveredModel
 from app.models import Run, RunStatus
@@ -1816,6 +1817,63 @@ def test_web_send_keeps_uploaded_attachments_visible_before_run_finishes(tmp_pat
         assert str(tmp_path) not in sent.text
     finally:
         client.close()
+        identity.close()
+        runtime.close()
+
+
+def test_web_message_interjects_only_into_current_account_run(tmp_path):
+    identity = WebIdentityStore(tmp_path / "identity.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    project_root = tmp_path / "projects" / "alice"
+    project_root.mkdir(parents=True)
+    project = runtime.open_project(str(project_root))
+    conversation = runtime.create_conversation(project.id)
+    attachments = AttachmentService(runtime, tmp_path / "attachment-storage")
+    service = RuntimeService(runtime, attachment_service=attachments)
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        identity, public_origin=ORIGIN, secure_cookies=False,
+        runtime_store=runtime, runtime_service=service,
+        web_config=SimpleNamespace(project_root=tmp_path / "projects"),
+    ))
+    client = TestClient(app)
+    try:
+        alice_id = _active_account(identity, client, login="alice", role="admin")
+        identity.set_project_owner(project.id, alice_id)
+        _, active_run = runtime.begin_run(
+            conversation.id,
+            "Initial request",
+            {},
+            {"billing_context": {"account_id": alice_id}},
+        )
+        runtime.mark_run(active_run.id, RunStatus.RUNNING)
+        runtime.open_run_interjection_window(active_run.id)
+
+        response = client.post(
+            f"/api/web/v1/conversations/{conversation.id}/messages",
+            headers=_csrf(client),
+            json={"content": "Please check this while you work"},
+        )
+
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["queued"] is False
+        assert payload["run"]["id"] == active_run.id
+        assert payload["message"]["run_id"] == active_run.id
+        assert len(runtime.conversation_detail(conversation.id).runs) == 1
+
+        _active_account(identity, client, login="bob")
+        denied = client.post(
+            f"/api/web/v1/conversations/{conversation.id}/messages",
+            headers=_csrf(client),
+            json={"content": "This must not reach Alice's Run"},
+        )
+        assert denied.status_code == 404
+        assert len(runtime.conversation_detail(conversation.id).messages) == 2
+    finally:
+        client.close()
+        asyncio.run(service.shutdown())
         identity.close()
         runtime.close()
 

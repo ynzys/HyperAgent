@@ -851,6 +851,10 @@ async def lifespan(_app: FastAPI):
             """Load model certificates, the optional agent stack, and SDK imports before readiness."""
 
             try:
+                await asyncio.to_thread(agent_manager.catalog)
+            except Exception:
+                logger.debug("Agent catalog prewarm failed", exc_info=True)
+            try:
                 await asyncio.to_thread(default_model_tls_context)
             except Exception:
                 logger.debug("Model TLS context prewarm failed", exc_info=True)

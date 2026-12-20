@@ -309,7 +309,7 @@ def test_catalog_caches_unchanged_agent_trees_and_invalidates_file_changes(tmp_p
     resource.parent.mkdir()
     resource.write_text("First version", encoding="utf-8")
 
-    original_fingerprint = agents._tree_fingerprint
+    original_fingerprint = agents._AgentTreeSnapshot.fingerprint
     fingerprint_calls = 0
 
     def count_fingerprints(*args, **kwargs):
@@ -317,7 +317,7 @@ def test_catalog_caches_unchanged_agent_trees_and_invalidates_file_changes(tmp_p
         fingerprint_calls += 1
         return original_fingerprint(*args, **kwargs)
 
-    monkeypatch.setattr(agents, "_tree_fingerprint", count_fingerprints)
+    monkeypatch.setattr(agents._AgentTreeSnapshot, "fingerprint", count_fingerprints)
     first = manager.catalog()
     first_hash = first.effective_agents[0].content_hash
     calls_after_first_catalog = fingerprint_calls

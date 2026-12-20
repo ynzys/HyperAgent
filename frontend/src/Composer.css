@@ -716,7 +716,9 @@
 }
 
 .composer-run-indicator {
-  padding-bottom: 7px;
+  min-height: var(--control-height-inline);
+  align-self: center;
+  padding-block: 0;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -815,7 +817,6 @@
 }
 
 @media (max-width: 570px) {
-  .composer-status-row { align-items: flex-end; }
   .context-usage { margin-left: auto; }
 }
 

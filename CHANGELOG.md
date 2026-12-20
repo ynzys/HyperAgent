@@ -7,6 +7,9 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 ## [Unreleased]
 
 - DeepAgents 升级至 `0.7.53`，同步满足其 LangChain/LangGraph 最低版本要求，并更新消息 Delta reducer 导入路径与 SDK 契约测试。
+- 优化 Agent 目录首次加载，Runtime 启动时预热目录缓存，并复用单次目录扫描结果。
+- Web 与移动端发送消息时，会在当前账号和会话授权范围内尝试加入正在接收插话的 Run；桌面继续提供独立暂存队列和显式发布选项。Run 收起后，已接收插话及其前后正文仍按事件顺序显示。
+- 移动端允许 Run 进行时继续输入并直接发送；优化暂存队列操作失败后的状态同步、项目切换时的工具目录响应处理和时间线正文展示。
 
 ## [0.2.121] - 2026-12-18（Windows 桌面版构建失败，未发布）
 

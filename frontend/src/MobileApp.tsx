@@ -787,7 +787,7 @@ export function MobileApp() {
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
     const content = draft.trim();
-    if ((!content && !attachments.length) || !detail || running || uploading || realtimeVoice.phase !== "idle") return;
+    if ((!content && !attachments.length) || !detail || chat.sending || uploading || realtimeVoice.phase !== "idle") return;
     const selectedAgents = sessionCapabilities.agentMode === "direct" ? sessionCapabilities.selectedAgents.slice(0, 1) : sessionCapabilities.selectedAgents;
     const refs = [...sessionCapabilities.mcpRefs, ...selectedAgents.map((name) => `agent:${name}`), ...(sessionCapabilities.webSearch ? ["builtin:web-access"] : []), ...(sessionCapabilities.webResearch ? ["builtin:web-research"] : [])];
     const skill = skills.find((item) => `${item.scope}/${item.name}` === sessionCapabilities.skill);
@@ -797,17 +797,17 @@ export function MobileApp() {
     const conversationId = detail.conversation.id;
     followTranscriptRef.current = true;
     locatedConversationRef.current = null;
-    setDraft(""); setError("");
+    setError("");
     try {
       const sent = reasoningLevels.length
         ? await chat.send(prompt, refs, attachments, agentMode, explicitAgent, reasoningLevelOverride || undefined, !reasoningLevelOverride)
         : await chat.send(prompt, refs, attachments, agentMode, explicitAgent);
-      if (sent) setAttachments((current) => current.filter((item) => !attachments.some((sentItem) => sentItem.id === item.id)));
-    } catch (reason) {
-      if (chat.isSelectedConversation(conversationId)) {
-        setDraft((current) => current || content);
-        showError(reason);
+      if (sent && chat.isSelectedConversation(conversationId)) {
+        setDraft((current) => current === draft ? "" : current);
+        setAttachments((current) => current.filter((item) => !attachments.some((sentItem) => sentItem.id === item.id)));
       }
+    } catch (reason) {
+      if (chat.isSelectedConversation(conversationId)) showError(reason);
     }
   }
 
@@ -1173,7 +1173,7 @@ export function MobileApp() {
       <form className="mobile-composer" onSubmit={(event) => void sendMessage(event)}>
         <input ref={fileInputRef} className="mobile-file-input" type="file" multiple accept=".txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx,.pptx,.mp3,.wav" onChange={(event) => void addAttachments(event.target.files)} />
         <div className="mobile-composer-input" data-mobile-no-gesture>
-          <textarea ref={mobileComposerTextareaRef} aria-label={t("mobile.messagePlaceholder")} placeholder={t(running ? "mobile.generating" : realtimeVoice.available ? "mobile.composerVoicePlaceholder" : "mobile.composerPlaceholder")} value={withRealtimeSpeechPreview(draft, realtimeVoice.interim)} onChange={(event) => setDraft(event.target.value)} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} disabled={running || !detail} readOnly={realtimeVoice.phase !== "idle"} rows={1} />
+          <textarea ref={mobileComposerTextareaRef} aria-label={t("mobile.messagePlaceholder")} placeholder={t(realtimeVoice.available ? "mobile.composerVoicePlaceholder" : "mobile.composerPlaceholder")} value={withRealtimeSpeechPreview(draft, realtimeVoice.interim)} onChange={(event) => setDraft(event.target.value)} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} disabled={!detail} readOnly={chat.sending || realtimeVoice.phase !== "idle"} rows={1} />
       {(attachments.length > 0 || uploading) && <div className="mobile-attachment-strip">{attachments.map((item) => <span key={item.id}>{(item.kind === "image" || item.media_type.startsWith("image/")) && <img src={api.attachmentBlobUrl(item.id)} alt={item.original_name} />}<span>{item.original_name}</span><button type="button" aria-label={t("mobile.removeAttachment", { name: item.original_name })} onClick={() => setAttachments((current) => current.filter((attachment) => attachment.id !== item.id))}><X size={14} /></button></span>)}{uploading && <span>{t("mobile.uploading")}</span>}</div>}
         </div>
         <div className="mobile-composer-controls">
@@ -1194,7 +1194,7 @@ export function MobileApp() {
           {activeCapabilityCount > 0 && <span className="mobile-capabilities-count">{activeCapabilityCount}</span>}
         </button>
         <div ref={attachmentMenuRef} className="mobile-attachment-anchor">
-          <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} aria-haspopup="menu" aria-expanded={attachmentMenuOpen} aria-controls="mobile-attachment-menu" onClick={() => setAttachmentMenuOpen((open) => !open)} disabled={running || uploading || realtimeVoice.phase !== "idle" || !detail}><Plus size={19} /></button>
+          <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} aria-haspopup="menu" aria-expanded={attachmentMenuOpen} aria-controls="mobile-attachment-menu" onClick={() => setAttachmentMenuOpen((open) => !open)} disabled={uploading || realtimeVoice.phase !== "idle" || !detail}><Plus size={19} /></button>
           {attachmentMenuOpen && <div id="mobile-attachment-menu" className="mobile-attachment-menu" role="menu" aria-label={t("mobile.uploadFiles")}>
             <button type="button" role="menuitem" className="mobile-attachment-menu-option" onClick={() => void chooseImages()} disabled={uploading}><ImageIcon size={17} aria-hidden="true" /><span>{t("mobile.chooseImages")}</span></button>
             <button type="button" role="menuitem" className="mobile-attachment-menu-option" onClick={() => void takePhoto()} disabled={uploading}><CameraIcon size={17} aria-hidden="true" /><span>{t("mobile.takePhoto")}</span></button>
@@ -1203,7 +1203,7 @@ export function MobileApp() {
             <button type="button" role="menuitem" className="mobile-attachment-menu-option" onClick={() => { setAttachmentMenuOpen(false); fileInputRef.current?.click(); }} disabled={uploading}><FileIcon size={17} aria-hidden="true" /><span>{t("mobile.chooseFile")}</span></button>
           </div>}
         </div>
-        <RealtimeVoiceButton phase={realtimeVoice.phase} className="mobile-icon-button" disabled={!realtimeVoice.available || running || uploading || !detail} unavailable={!realtimeVoice.available} holdToTalk start={realtimeVoice.start} stop={realtimeVoice.stop} />
+        <RealtimeVoiceButton phase={realtimeVoice.phase} className="mobile-icon-button" disabled={!realtimeVoice.available || uploading || !detail} unavailable={!realtimeVoice.available} holdToTalk start={realtimeVoice.start} stop={realtimeVoice.stop} />
         {reasoningLevels.length > 0 && <label className="mobile-reasoning-picker">
           <CpuAiIcon size={16} aria-hidden="true" />
           <select aria-label={t("chat.reasoningLevel")} value={reasoningLevelOverride} disabled={running || !detail} onChange={(event) => {
@@ -1216,7 +1216,8 @@ export function MobileApp() {
           </select>
         </label>}
         <span className="mobile-composer-spacer" />
-        {running ? <button className="mobile-send-button stop" type="button" aria-label={t("mobile.stopResponse")} onClick={() => void cancelRun()}><Square size={16} fill="currentColor" /></button> : <button className="mobile-send-button" type="submit" aria-label={t("mobile.sendMessage")} disabled={(!draft.trim() && !attachments.length) || uploading || realtimeVoice.phase !== "idle" || !detail}><Send size={18} /></button>}
+        {running && <button className="mobile-send-button stop" type="button" aria-label={t("mobile.stopResponse")} onClick={() => void cancelRun()}><Square size={16} fill="currentColor" /></button>}
+        <button className="mobile-send-button" type="submit" aria-label={t("mobile.sendMessage")} disabled={(!draft.trim() && !attachments.length) || chat.sending || uploading || realtimeVoice.phase !== "idle" || !detail}><Send size={18} /></button>
         </div>
       </form>
       {capabilitySheetOpen && <ModalShell className="mobile-capabilities-sheet" backdropClassName="mobile-capabilities-backdrop" labelledBy="mobile-capabilities-title" dismissOnBackdrop onClose={() => setCapabilitySheetOpen(false)}>

@@ -1,4 +1,4 @@
-import { Inbox, LoaderCircle, Mic, Send } from "lucide-react";
+import { CircleArrowUp, Inbox, LoaderCircle, Mic } from "lucide-react";
 import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type AgentMode, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectPermissionPreset, type QueuedInputDraft, type ReasoningLevelOption, type VisionInputState } from "./api";
 import { ComposerActions } from "./ComposerActions";
@@ -105,7 +105,8 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
     if (remaining.length !== outgoingIds.length) setOutgoingIds(remaining);
   }, [stagedDrafts, outgoingIds]);
 
-  const queueModeLabel = t(queueMode === "staged" ? "chat.queueModeStaged" : "chat.queueModeImmediate");
+  const effectiveQueueMode = IS_WEB_MODE ? "immediate" : queueMode;
+  const queueModeLabel = t(effectiveQueueMode === "staged" ? "chat.queueModeStaged" : "chat.queueModeImmediate");
   const [submissionId, setSubmissionId] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -128,6 +129,7 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
   const messageHistoryKey = messageHistory.join("\u0000");
 
   useEffect(() => {
+    if (IS_WEB_MODE) return;
     try {
       window.localStorage.setItem(QUEUE_MODE_STORAGE_KEY, queueMode);
     } catch {
@@ -306,7 +308,7 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
           permissionPreset,
         );
       };
-      if (conversationId && queueMode === "staged") {
+      if (conversationId && effectiveQueueMode === "staged") {
         if (!onStage) throw new Error(t("chat.queueActionFailed"));
         await onStage(
           content,
@@ -423,7 +425,7 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
           title={`${queueModeLabel} · ${t("chat.queueModeHelp")}`}
           onClick={() => setQueueMode((mode) => mode === "immediate" ? "staged" : "immediate")}
         >
-          {queueMode === "staged" ? <Inbox size={16} aria-hidden="true" /> : <Send size={16} aria-hidden="true" />}
+          {queueMode === "staged" ? <Inbox size={16} strokeWidth={1.75} aria-hidden="true" /> : <CircleArrowUp size={18} strokeWidth={1.75} aria-hidden="true" />}
         </button>}</div>{runActive && <div className="composer-run-indicator"><LoaderCircle size={16} aria-hidden="true" /><span>{t("chat.runActive")}</span></div>}</div>{conversationId && <ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive && !sendingDisabled} compacting={compacting} onCompact={() => void onCompact()} />}</div>
     {conversationId && !IS_WEB_MODE && <ConversationQueuePanel
       key={conversationId}

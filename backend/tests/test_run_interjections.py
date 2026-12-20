@@ -122,6 +122,45 @@ def test_desktop_message_automatically_joins_an_accepting_run(tmp_path: Path):
     assert [run.id for run in store.conversation_detail(conversation.id).runs] == [active_run.id]
 
 
+def test_web_interjection_requires_the_run_billing_account_to_match(tmp_path: Path):
+    store = Store(tmp_path / "state.sqlite3")
+    conversation = _conversation(store, tmp_path)
+    service = RuntimeService(store)
+    _, active_run = store.begin_run(
+        conversation.id,
+        "active prompt",
+        {},
+        {"billing_context": {"account_id": "account-a"}},
+    )
+    store.mark_run(active_run.id, RunStatus.RUNNING)
+    store.open_run_interjection_window(active_run.id)
+
+    rejected = asyncio.run(
+        service.try_interject(
+            conversation.id,
+            "account b input",
+            expected_billing_account_id="account-b",
+        )
+    )
+    accepted = asyncio.run(
+        service.try_interject(
+            conversation.id,
+            "account a input",
+            expected_billing_account_id="account-a",
+        )
+    )
+
+    assert rejected is None
+    assert accepted is not None
+    message, returned_run = accepted
+    assert returned_run.id == active_run.id
+    assert message.content == "account a input"
+    assert [item.content for item in store.conversation_detail(conversation.id).messages] == [
+        "active prompt",
+        "account a input",
+    ]
+
+
 def test_active_run_inbox_rejects_messages_after_its_window_closes(tmp_path: Path):
     store = Store(tmp_path / "state.sqlite3")
     conversation = _conversation(store, tmp_path)

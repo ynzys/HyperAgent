@@ -10,6 +10,7 @@ describe("ConversationQueuePanel", () => {
   it("removes the selected draft immediately and restores it on send failure", async () => {
     const onSending = vi.fn();
     const onSendFailed = vi.fn();
+    const onChanged = vi.fn().mockResolvedValue(undefined);
     vi.spyOn(api, "sendQueuedInputDraft").mockRejectedValue(new Error("offline"));
     render(<I18nProvider><ConversationQueuePanel
       conversationId="conversation-1"
@@ -20,13 +21,31 @@ describe("ConversationQueuePanel", () => {
         payload: { content: id, capability_refs: [], attachment_ids: [], use_model_default: false },
         attachments: [],
       }))}
-      onChanged={async () => undefined}
+      onChanged={onChanged}
     /></I18nProvider>);
     fireEvent.click(screen.getByRole("button", { expanded: false }));
     fireEvent.click(document.querySelectorAll(".queue-panel-item")[1].querySelectorAll("button")[1]);
     expect(onSending).toHaveBeenCalledWith("second");
     expect(await screen.findByRole("alert")).toHaveTextContent("offline");
     expect(onSendFailed).toHaveBeenCalledWith("second");
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes the queue after a delete request fails", async () => {
+    const onChanged = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(api, "deleteQueuedInputDraft").mockRejectedValue(new Error("response lost"));
+    render(<I18nProvider><ConversationQueuePanel
+      conversationId="conversation-1"
+      onSending={vi.fn()}
+      onSendFailed={vi.fn()}
+      stagedDrafts={[{ id: "draft-1", conversation_id: "conversation-1", payload: { content: "queued request", capability_refs: [], attachment_ids: [], use_model_default: false }, attachments: [], created_at: "2026-02-01T10:00:00Z" }]}
+      onChanged={onChanged}
+    /></I18nProvider>);
+
+    fireEvent.click(screen.getByRole("button", { name: /delete queued message|删除排队消息/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("response lost");
+    expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
   it("saves an edited draft without submitting the surrounding composer form", async () => {

@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useCallback, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type Run, type RunEvent } from "../api";
 import { enUS } from "../i18n/locales/en-US";
@@ -112,6 +113,28 @@ describe("RunTimeline", () => {
     expect(await screen.findByText("Final aggregate reply")).toBeInTheDocument();
   });
 
+  it("hides the transcript answer before showing its compact Run replay", async () => {
+    const interjection = { id: "queued-message-2", run_id: run.id, role: "user", content: "Add a detail", state: "complete", created_at: "2026-12-17T00:00:00Z", queue_state: "applied" } as const;
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "user.interjection", sequence: 1, payload: { message_ids: [interjection.id] } },
+      { kind: "assistant_delta", sequence: 2, payload: { text: "Final aggregate reply" } },
+      { kind: "completed", sequence: 3, payload: {} },
+    ] });
+    function TranscriptHarness() {
+      const [replyInTimeline, setReplyInTimeline] = useState(false);
+      const updateReplyVisibility = useCallback((_runId: string, visible: boolean) => setReplyInTimeline(visible), []);
+      return <>
+        <RunTimeline run={run} approvals={[]} messages={[interjection]} density="compact" onAssistantReplyEvents={updateReplyVisibility} />
+        {!replyInTimeline && <div data-testid="transcript-answer">Final aggregate reply</div>}
+      </>;
+    }
+
+    render(<TranscriptHarness />);
+
+    await waitFor(() => expect(screen.queryByTestId("transcript-answer")).not.toBeInTheDocument());
+    expect(document.querySelector(".run-process-reply")).toHaveTextContent("Final aggregate reply");
+  });
+
   it("replays compacted assistant segments in their original event order", async () => {
     vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
       { kind: "assistant.segment", sequence: 1, payload: { text: "First answer.", compacted: true, model_call_id: "call-a" } },
@@ -119,7 +142,6 @@ describe("RunTimeline", () => {
       { kind: "assistant.segment", sequence: 3, payload: { text: "Final detail.", compacted: true, model_call_id: "call-b" } },
       { kind: "completed", sequence: 4, payload: {} },
     ] });
-
     render(<RunTimeline run={{ ...run, side_effect_event_count: 0, reasoning_event_count: 1 }} approvals={[]} />);
     fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
@@ -199,12 +221,19 @@ describe("RunTimeline", () => {
     expect(screen.queryByText("execute")).not.toBeInTheDocument();
   });
 
-  it("folds an interjection Run after completion and allows the reader to reopen it", async () => {
+  it("keeps interjections and their surrounding replies visible after the process folds", async () => {
     let receive!: (event: RunEvent) => void;
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
       receive = handler;
       return { close: vi.fn() };
     });
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "assistant_delta", sequence: 1, payload: { text: "Before the interruption." } },
+      { kind: "user.interjection", sequence: 2, payload: { message_ids: ["queued-message-1"] } },
+      { kind: "assistant_delta", sequence: 3, payload: { text: "After the interruption." } },
+      { kind: "completed", sequence: 4, payload: {} },
+    ] });
+    const onAssistantReplyEvents = vi.fn();
     const interjection = {
       id: "queued-message-1",
       run_id: run.id,
@@ -214,18 +243,29 @@ describe("RunTimeline", () => {
       created_at: "2026-12-17T00:00:00Z",
       queue_state: "applied",
     } as const;
-    const { rerender } = render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} messages={[interjection]} />);
+    const { rerender } = render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} messages={[interjection]} onAssistantReplyEvents={onAssistantReplyEvents} />);
 
     act(() => receive({ kind: "user.interjection", sequence: 1, payload: { message_ids: [interjection.id] } }));
     expect(await screen.findByRole("button", { name: "Hide process (2)" })).toHaveAttribute("aria-expanded", "true");
 
-    rerender(<RunTimeline run={{ ...run, status: "completed" }} approvals={[]} messages={[interjection]} />);
+    rerender(<RunTimeline run={{ ...run, status: "completed" }} approvals={[]} messages={[interjection]} onAssistantReplyEvents={onAssistantReplyEvents} />);
     expect(await screen.findByRole("button", { name: "Show process" })).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Check this detail")).not.toBeInTheDocument();
+    const compactRows = await screen.findAllByRole("listitem");
+    expect(compactRows.map((row) => row.className)).toEqual([
+      "run-process-reply message assistant",
+      "run-process-interjection",
+      "run-process-reply message assistant",
+    ]);
+    expect(compactRows.map((row) => row.textContent)).toEqual([
+      "Before the interruption.",
+      expect.stringContaining("Check this detail"),
+      "After the interruption.",
+    ]);
+    expect(onAssistantReplyEvents).toHaveBeenLastCalledWith(run.id, true);
 
     fireEvent.click(screen.getByRole("button", { name: "Show process" }));
-    expect(screen.getByRole("button", { name: "Hide process (2)" })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Check this detail")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Hide process (4)" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByText("Check this detail")).toHaveLength(1);
   });
 
   it("uses the standard assistant message body classes for timeline text", async () => {

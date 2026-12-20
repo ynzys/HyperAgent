@@ -1,10 +1,36 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { api, type ToolPackageCatalog } from "../api";
 import { ToolSettings } from "../ToolSettings";
 
 describe("ToolSettings built-in tools", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it("ignores a tool catalog response from the previous project", async () => {
+    let resolveFirstProject!: (catalog: ToolPackageCatalog) => void;
+    let resolveSecondProject!: (catalog: ToolPackageCatalog) => void;
+    const toolPackages = vi.spyOn(api, "toolPackages")
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirstProject = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecondProject = resolve; }));
+    vi.spyOn(api, "builtinToolCatalog").mockResolvedValue([]);
+    const descriptor = (id: string) => ({
+      id, version: "1.0.0", description: "test package", scope: "project" as const,
+      source: "local", status: "ready" as const, content_hash: id, resource_count: 0,
+      enabled: true, trusted: true, tools: [],
+    });
+    const firstProject = { id: "project-1", canonical_path: "/one", display_name: "One", trust_state: "trusted", archived: false, removed: false };
+    const secondProject = { ...firstProject, id: "project-2", canonical_path: "/two", display_name: "Two" };
+    const { rerender } = render(<ToolSettings project={firstProject} canManageGlobal={false} />);
+    rerender(<ToolSettings project={secondProject} canManageGlobal={false} />);
+
+    await waitFor(() => expect(toolPackages).toHaveBeenCalledTimes(2));
+    resolveSecondProject({ global_tools: [], project_tools: [descriptor("second-project-tool")] });
+    expect(await screen.findByText("second-project-tool")).toBeInTheDocument();
+    resolveFirstProject({ global_tools: [], project_tools: [descriptor("first-project-tool")] });
+
+    await waitFor(() => expect(screen.queryByText("first-project-tool")).not.toBeInTheDocument());
+    expect(screen.getByText("second-project-tool")).toBeInTheDocument();
+  });
 
   it("shows built-ins in the same scope tabs and opens read-only tool details", async () => {
     const catalog: ToolPackageCatalog = {

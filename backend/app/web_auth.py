@@ -4580,6 +4580,33 @@ def create_web_auth_router(
                 raise HTTPException(403, "Conversation model is outside the authorized scope")
 
         async with account_run_locks[account.id]:
+            try_interject = getattr(runtime_service, "try_interject", None)
+            if request is not None and not internal_schedule and callable(try_interject):
+                try:
+                    interjection = await try_interject(
+                        conversation_id,
+                        submitted_content,
+                        tuple(body.attachment_ids),
+                        expected_billing_account_id=account.id,
+                    )
+                except KeyError as exc:
+                    raise HTTPException(404, "Conversation or attachment not found") from exc
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc)) from exc
+                if interjection is not None:
+                    message, run = interjection
+                    if return_runtime_run:
+                        return run
+                    return {
+                        "message": message_payload(message),
+                        "run": RunSummary.from_run(
+                            run,
+                            side_effect_event_count=await asyncio.to_thread(runtime_store.side_effect_event_count_for_run, run.id),
+                            reasoning_event_count=await asyncio.to_thread(runtime_store.reasoning_event_count_for_run, run.id),
+                        ).model_dump(mode="json"),
+                        "queued": False,
+                    }
+
             reservation_id = None
             if grant is not None:
                 active_run_ids: set[str] = set()

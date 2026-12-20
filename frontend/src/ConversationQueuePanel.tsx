@@ -34,6 +34,11 @@ export function ConversationQueuePanel({ conversationId, stagedDrafts, onSending
       await onChanged();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("chat.queueActionFailed"));
+      try {
+        await onChanged();
+      } catch {
+        // Keep the original action error visible when the refresh also fails.
+      }
     } finally {
       setBusyId(null);
     }
@@ -48,6 +53,11 @@ export function ConversationQueuePanel({ conversationId, stagedDrafts, onSending
       await onChanged();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("chat.queueActionFailed"));
+      try {
+        await onChanged();
+      } catch {
+        // Keep the original action error visible when the refresh also fails.
+      }
     } finally {
       setBusyId(null);
     }
@@ -68,6 +78,11 @@ export function ConversationQueuePanel({ conversationId, stagedDrafts, onSending
       await onChanged();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("chat.queueActionFailed"));
+      try {
+        await onChanged();
+      } catch {
+        // Keep the original action error visible when the refresh also fails.
+      }
     } finally {
       setBusyId(null);
     }

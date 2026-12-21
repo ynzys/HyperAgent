@@ -645,6 +645,8 @@ export type Schedule = {
   enabled: boolean;
   catch_up: boolean;
   capability_refs: string[];
+  agent_mode: AgentMode | null;
+  skill_ref: string | null;
   next_run_at: string;
   last_run_at?: string | null;
   last_run_id?: string | null;
@@ -665,10 +667,12 @@ export type ScheduleInput = {
   timezone: string;
   catch_up?: boolean;
   capability_refs?: string[];
+  agent_mode?: AgentMode | null;
+  skill_ref?: string | null;
   /** Absent to give the task a chat of its own; set to attach it to an existing chat. */
   conversation_id?: string | null;
 };
-export type ScheduleUpdate = Partial<Pick<Schedule, "name" | "cron" | "prompt" | "timezone" | "enabled" | "catch_up" | "capability_refs">>;
+export type ScheduleUpdate = Partial<Pick<Schedule, "name" | "cron" | "prompt" | "timezone" | "enabled" | "catch_up" | "capability_refs" | "agent_mode" | "skill_ref">>;
 export type ScheduleRun = {
   id: string;
   status: string;
@@ -837,6 +841,8 @@ function validateSchedule(value: unknown, label = "scheduled task response"): Sc
     enabled: expectBoolean(record, "enabled", label),
     catch_up: expectBoolean(record, "catch_up", label),
     capability_refs: stringList(record.capability_refs),
+    agent_mode: optionalEnum(record, "agent_mode", label, ["direct", "delegate"]),
+    skill_ref: optionalString(record, "skill_ref", label),
     next_run_at: expectString(record, "next_run_at", label),
     last_run_at: optionalString(record, "last_run_at", label),
     last_run_id: optionalString(record, "last_run_id", label),

@@ -25,7 +25,10 @@ DEFAULT_ENABLE_GENERAL_PURPOSE_SUBAGENT = False
 # Built-in capabilities a scheduled task may select for its Runs. Kept here next to the
 # other domain defaults; `schedules.py` re-exports it and a test pins it to the
 # capability modules that serve these references.
-SCHEDULE_CAPABILITY_REFS = ("builtin:web-access", "builtin:web-research")
+SCHEDULE_CAPABILITY_REFS = (
+    "builtin:web-access",
+    "builtin:web-research",
+)
 
 
 class ProjectState(StrEnum):
@@ -1000,6 +1003,8 @@ class Schedule(BaseModel):
     enabled: bool = True
     catch_up: bool = True
     capability_refs: list[str] = Field(default_factory=list)
+    agent_mode: Literal["direct", "delegate"] | None = None
+    skill_ref: str | None = None
     next_run_at: datetime
     last_run_at: datetime | None = None
     last_run_id: str | None = None

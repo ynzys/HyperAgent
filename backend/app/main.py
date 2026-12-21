@@ -114,7 +114,7 @@ from .models import (
     official_base_url_for_provider,
 )
 from .service import CheckpointCleanupError, RuntimeService
-from .schedules import CronExpression, ScheduleScheduler, parse_cron
+from .schedules import CronExpression, ScheduleScheduler, parse_cron, scheduled_explicit_agent, scheduled_run_prompt
 from .skills import SkillManager
 from .store import Store
 from .web_access import DEEPSEEK_API_KEY_ENV, TAVILY_API_KEY_ENV
@@ -409,6 +409,8 @@ async def start_scheduled_run(
     content: str,
     *,
     capability_refs: tuple[str, ...] = (),
+    agent_mode: str | None = None,
+    explicit_agent: str | None = None,
 ):
     """Start one unattended Run for a scheduled task.
 
@@ -421,9 +423,13 @@ async def start_scheduled_run(
             raise RuntimeError("Web scheduled task authorization is unavailable")
         return await _WEB_SCHEDULE_RUNNER(
             conversation_id, content, capability_refs=capability_refs,
+            **({"agent_mode": agent_mode} if agent_mode is not None else {}),
+            **({"explicit_agent": explicit_agent} if explicit_agent is not None else {}),
         )
     _message, run, _queued = await conversation_ingress.start_desktop(
         conversation_id, content, capability_refs, source="schedule",
+        **({"agent_mode": agent_mode} if agent_mode is not None else {}),
+        **({"explicit_agent": explicit_agent} if explicit_agent is not None else {}),
     )
     return run
 
@@ -2205,6 +2211,8 @@ class ScheduleRequest(BaseModel):
     timezone: str
     catch_up: bool = True
     capability_refs: list[str] = Field(default_factory=list)
+    agent_mode: Literal["direct", "delegate"] | None = None
+    skill_ref: str | None = None
     # Absent to give the task a chat of its own; set to attach it to one the user already has.
     conversation_id: str | None = None
 
@@ -2221,6 +2229,8 @@ class ScheduleUpdateRequest(BaseModel):
     enabled: bool | None = None
     catch_up: bool | None = None
     capability_refs: list[str] | None = None
+    agent_mode: Literal["direct", "delegate"] | None = None
+    skill_ref: str | None = None
 
 
 class CreateConversationRequest(BaseModel):
@@ -3824,12 +3834,14 @@ def preview_schedule(cron: str, timezone: str):
 @app.post("/schedules")
 def create_schedule(body: ScheduleRequest):
     try:
-        name, prompt, cron, timezone, refs = store.validate_schedule_fields(
+        name, prompt, cron, timezone, refs, agent_mode, skill_ref = store.validate_schedule_fields(
             name=body.name,
             prompt=body.prompt,
             cron=body.cron,
             timezone=body.timezone,
             capability_refs=tuple(body.capability_refs),
+            agent_mode=body.agent_mode,
+            skill_ref=body.skill_ref,
         )
         next_run_at = parse_cron(cron, ZoneInfo(timezone)).isoformat()
         if body.conversation_id:
@@ -3858,6 +3870,8 @@ def create_schedule(body: ScheduleRequest):
                 next_run_at=next_run_at,
                 catch_up=body.catch_up,
                 capability_refs=tuple(refs),
+                agent_mode=agent_mode,
+                skill_ref=skill_ref,
             )
         )
     except KeyError as exc:
@@ -3901,7 +3915,7 @@ def update_schedule(schedule_id: str, body: ScheduleUpdateRequest):
             recompute = True
         next_run_at = None
         if recompute:
-            _, _, cron, timezone, _ = store.validate_schedule_fields(
+            _, _, cron, timezone, _, _, _ = store.validate_schedule_fields(
                 name=body.name if body.name is not None else current.name,
                 prompt=body.prompt if body.prompt is not None else current.prompt,
                 cron=body.cron if body.cron is not None else current.cron,
@@ -3918,6 +3932,8 @@ def update_schedule(schedule_id: str, body: ScheduleUpdateRequest):
             enabled=body.enabled,
             catch_up=body.catch_up,
             capability_refs=None if body.capability_refs is None else tuple(body.capability_refs),
+            agent_mode=body.agent_mode,
+            skill_ref=("" if body.skill_ref is None else body.skill_ref) if "skill_ref" in body.model_fields_set else None,
             next_run_at=next_run_at,
         )
         # A task name and its chat's title are separate: the chat is named after the task
@@ -3960,8 +3976,13 @@ async def run_schedule_now(schedule_id: str):
             api_error("schedule_unavailable", "A Run is already going in this task's chat."),
         )
     try:
+        explicit_agent = scheduled_explicit_agent(schedule.prompt, tuple(schedule.capability_refs), schedule.agent_mode)
         message, run, queued = await service.start(
-            schedule.conversation_id, schedule.prompt, tuple(schedule.capability_refs)
+            schedule.conversation_id,
+            scheduled_run_prompt(schedule.prompt, schedule.skill_ref),
+            tuple(schedule.capability_refs),
+            **({"agent_mode": schedule.agent_mode} if schedule.agent_mode is not None else {}),
+            **({"explicit_agent": explicit_agent} if explicit_agent is not None else {}),
         )
     except KeyError as exc:
         raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc

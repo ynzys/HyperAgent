@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
@@ -37,6 +38,19 @@ if TYPE_CHECKING:  # pragma: no cover - imported for annotations only
     from .store import Store
 
 logger = logging.getLogger(f"{LOGGER_NAME}.schedules")
+
+
+def scheduled_explicit_agent(prompt: str, capability_refs: tuple[str, ...], agent_mode: str | None) -> str | None:
+    """Resolve an @Agent mention in a delegated schedule prompt to an explicit Agent."""
+
+    if agent_mode != "delegate":
+        return None
+    selected_agents = [reference.removeprefix("agent:") for reference in capability_refs if reference.startswith("agent:")]
+    for name in selected_agents:
+        escaped_name = re.escape(name)
+        if re.search(rf"(?:^|\s)@{escaped_name}(?=$|\s|[.,!?，。！？])", prompt, re.IGNORECASE):
+            return name
+    return None
 
 MINUTE, HOUR, DAY_OF_MONTH, MONTH, DAY_OF_WEEK = range(5)
 # Day of week accepts 0-7: both 0 and 7 mean Sunday, normalized after parsing.
@@ -66,6 +80,12 @@ ON_TIME_TOLERANCE = timedelta(minutes=5)
 FAILURE_DISABLE_THRESHOLD = 3
 
 DEFAULT_TICK_SECONDS = 30.0
+
+
+def scheduled_run_prompt(prompt: str, skill_ref: str | None) -> str:
+    """Apply the task's selected Skill using the same slash-command path as chat."""
+
+    return f"/skill {skill_ref}\n{prompt}" if skill_ref else prompt
 
 _UNSUPPORTED_SYNTAX = {
     "L": "Quartz/Cloudflare 'L' (last day)",
@@ -354,11 +374,14 @@ class ScheduleScheduler:
             logger.info("Scheduled task %s skipped: previous Run still active", schedule.id)
             return []
         status = "missed" if lateness > ON_TIME_TOLERANCE else "started"
+        explicit_agent = scheduled_explicit_agent(schedule.prompt, tuple(schedule.capability_refs), schedule.agent_mode)
         try:
             run = await self._start_run(
                 schedule.conversation_id,
-                schedule.prompt,
+                scheduled_run_prompt(schedule.prompt, schedule.skill_ref),
                 capability_refs=tuple(schedule.capability_refs),
+                **({"agent_mode": schedule.agent_mode} if schedule.agent_mode is not None else {}),
+                **({"explicit_agent": explicit_agent} if explicit_agent is not None else {}),
             )
         except KeyError as exc:
             self._disable(schedule.id, f"The chat this task runs in no longer exists: {exc}")

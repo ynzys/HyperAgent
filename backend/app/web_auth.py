@@ -73,7 +73,7 @@ from .mcp import McpManager, McpServerConfigDocumentRequest, McpServerRequest, M
 from .mcp_adapter import McpAdapter, McpConnectionError
 from .service import CheckpointCleanupError
 from .catalog_archive import MAX_CATALOG_ARCHIVE_BYTES, extract_catalog_archive as _extract_catalog_archive, install_catalog_archive
-from .schedules import CronExpression, parse_cron
+from .schedules import CronExpression, parse_cron, scheduled_explicit_agent, scheduled_run_prompt
 from .run_event_payloads import approval_tool_review_summaries, tool_action_summaries
 from .attachments.audio_video_validation import media_kind_for_name
 from .attachments.file_validation import InvalidFile, max_file_bytes_for_name
@@ -592,6 +592,8 @@ class WebScheduleCreateBody(BaseModel):
     timezone: str
     catch_up: bool = True
     capability_refs: list[str] = Field(default_factory=list)
+    agent_mode: Literal["direct", "delegate"] | None = None
+    skill_ref: str | None = None
     conversation_id: str | None = None
 
 
@@ -604,6 +606,8 @@ class WebScheduleUpdateBody(BaseModel):
     enabled: bool | None = None
     catch_up: bool | None = None
     capability_refs: list[str] | None = None
+    agent_mode: Literal["direct", "delegate"] | None = None
+    skill_ref: str | None = None
 
 
 class WebImChannelBody(BaseModel):
@@ -3728,6 +3732,22 @@ def create_web_auth_router(
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    async def validate_scheduled_agent_scope(account: WebAccount, project_id: str, capability_refs: list[str]) -> None:
+        requested_agents = {
+            reference.removeprefix("agent:")
+            for reference in capability_refs
+            if reference.startswith("agent:")
+        }
+        scopes = await requested_agent_scopes(project_id, requested_agents)
+        if account.role == "admin" or not requested_agents:
+            return
+        grant = await asyncio.to_thread(store.service_grant, account.id)
+        platform_agents = {name for name, scope in scopes.items() if scope != "project"}
+        if not grant.service_enabled or not WebIdentityStore.scope_is_meaningful(grant):
+            raise HTTPException(403, "Service access is not enabled")
+        if platform_agents and not grant.all_agents and not platform_agents.issubset(set(grant.allowed_agents)):
+            raise HTTPException(403, "Requested Agent is outside the authorized scope")
+
     @catalog_router.post("/schedules")
     async def create_web_schedule(body: WebScheduleCreateBody, request: Request):
         account = await _authenticated_account(request, store, session_cookie)
@@ -3737,7 +3757,27 @@ def create_web_auth_router(
             raise HTTPException(503, "Schedule catalog is unavailable")
         await require_owned_project(account, body.project_id, request)
         try:
-            name, prompt, cron, timezone, refs = await asyncio.to_thread(runtime_store.validate_schedule_fields, name=body.name, prompt=body.prompt, cron=body.cron, timezone=body.timezone, capability_refs=tuple(body.capability_refs))
+            (
+                name,
+                prompt,
+                cron,
+                timezone,
+                refs,
+                agent_mode,
+                skill_ref,
+            ) = await asyncio.to_thread(
+                runtime_store.validate_schedule_fields,
+                name=body.name,
+                prompt=body.prompt,
+                cron=body.cron,
+                timezone=body.timezone,
+                capability_refs=tuple(body.capability_refs),
+                agent_mode=body.agent_mode,
+                skill_ref=body.skill_ref,
+            )
+            if any(reference.startswith("tool:") for reference in refs):
+                raise HTTPException(400, "Local Tool capabilities are only available in the desktop app")
+            await validate_scheduled_agent_scope(account, body.project_id, refs)
             next_run_at = parse_cron(cron, ZoneInfo(timezone)).isoformat()
             model_profile_id = None
             model_id = None
@@ -3769,7 +3809,20 @@ def create_web_auth_router(
                     runtime_store.create_conversation, body.project_id, model_profile_id, model_id,
                 )
                 await asyncio.to_thread(runtime_store.rename_conversation, conversation.id, name)
-            saved = await asyncio.to_thread(runtime_store.create_schedule, project_id=body.project_id, conversation_id=conversation.id, name=name, prompt=prompt, cron=cron, timezone=timezone, next_run_at=next_run_at, catch_up=body.catch_up, capability_refs=tuple(refs))
+            saved = await asyncio.to_thread(
+                runtime_store.create_schedule,
+                project_id=body.project_id,
+                conversation_id=conversation.id,
+                name=name,
+                prompt=prompt,
+                cron=cron,
+                timezone=timezone,
+                next_run_at=next_run_at,
+                catch_up=body.catch_up,
+                capability_refs=tuple(refs),
+                agent_mode=agent_mode,
+                skill_ref=skill_ref,
+            )
             return web_schedule_payload(saved)
         except HTTPException:
             raise
@@ -3785,12 +3838,31 @@ def create_web_auth_router(
         if body.enabled is True and not await asyncio.to_thread(runtime_store.conversation_is_live, current.conversation_id):
             raise HTTPException(409, "This task's chat is archived, so the task cannot be enabled")
         try:
+            if body.capability_refs is not None and any(
+                reference.startswith("tool:") for reference in body.capability_refs
+            ):
+                raise HTTPException(400, "Local Tool capabilities are only available in the desktop app")
+            if body.capability_refs is not None:
+                await validate_scheduled_agent_scope(account, current.project_id, body.capability_refs)
             next_run_at = None
             if body.cron is not None or body.timezone is not None or (body.enabled is True and not current.enabled):
                 cron = body.cron if body.cron is not None else current.cron
                 timezone = body.timezone if body.timezone is not None else current.timezone
                 next_run_at = parse_cron(cron, ZoneInfo(timezone)).isoformat()
-            saved = await asyncio.to_thread(runtime_store.update_schedule, schedule_id, name=body.name, prompt=body.prompt, cron=body.cron, timezone=body.timezone, enabled=body.enabled, catch_up=body.catch_up, capability_refs=None if body.capability_refs is None else tuple(body.capability_refs), next_run_at=next_run_at)
+            saved = await asyncio.to_thread(
+                runtime_store.update_schedule,
+                schedule_id,
+                name=body.name,
+                prompt=body.prompt,
+                cron=body.cron,
+                timezone=body.timezone,
+                enabled=body.enabled,
+                catch_up=body.catch_up,
+                capability_refs=None if body.capability_refs is None else tuple(body.capability_refs),
+                agent_mode=body.agent_mode,
+                skill_ref=("" if body.skill_ref is None else body.skill_ref) if "skill_ref" in body.model_fields_set else None,
+                next_run_at=next_run_at,
+            )
             return web_schedule_payload(saved)
         except (KeyError, ValueError, ZoneInfoNotFoundError) as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -3816,7 +3888,9 @@ def create_web_auth_router(
         if not await asyncio.to_thread(runtime_store.conversation_is_live, schedule.conversation_id):
             raise HTTPException(409, "This task's chat is archived, so the task cannot run")
         return await send_owned_message(schedule.conversation_id, WebMessageBody(
-            content=schedule.prompt, capability_refs=list(schedule.capability_refs),
+            content=scheduled_run_prompt(schedule.prompt, schedule.skill_ref),
+            capability_refs=list(schedule.capability_refs), agent_mode=schedule.agent_mode,
+            explicit_agent=scheduled_explicit_agent(schedule.prompt, tuple(schedule.capability_refs), schedule.agent_mode),
         ), request)
 
     @catalog_router.get("/schedules/{schedule_id}/runs")
@@ -4834,7 +4908,14 @@ def create_web_auth_router(
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(409, str(exc)) from exc
 
-    async def start_web_scheduled_run(conversation_id: str, content: str, *, capability_refs: tuple[str, ...] = ()):
+    async def start_web_scheduled_run(
+        conversation_id: str,
+        content: str,
+        *,
+        capability_refs: tuple[str, ...] = (),
+        agent_mode: str | None = None,
+        explicit_agent: str | None = None,
+    ):
         if runtime_store is None:
             raise RuntimeError("Web scheduled task runtime is unavailable")
         try:
@@ -4852,7 +4933,7 @@ def create_web_auth_router(
             raise RuntimeError("Scheduled task conversation is unavailable")
         return await start_owned_message(
             conversation_id,
-            WebMessageBody(content=content, capability_refs=list(capability_refs)),
+            WebMessageBody(content=content, capability_refs=list(capability_refs), agent_mode=agent_mode, explicit_agent=explicit_agent),
             None,
             scheduled_account=account,
             internal_schedule=True,

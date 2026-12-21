@@ -23,6 +23,8 @@ const task: Schedule = {
   enabled: true,
   catch_up: true,
   capability_refs: [],
+  agent_mode: null,
+  skill_ref: null,
   next_run_at: "2026-09-23T01:00:00Z",
   last_run_at: null,
   last_run_id: null,
@@ -38,6 +40,10 @@ const task: Schedule = {
 
 function mockApi() {
   vi.spyOn(api, "previewSchedule").mockResolvedValue({ next_runs: ["2026-09-23T01:00:00Z", "2026-09-24T01:00:00Z", "2026-09-25T01:00:00Z"] });
+  vi.spyOn(api, "availableAgents").mockResolvedValue({ effective_agents: [] } as never);
+  vi.spyOn(api, "availableSkills").mockResolvedValue({ effective_skills: [] } as never);
+  vi.spyOn(api, "availableMcpServers").mockResolvedValue({ servers: [] } as never);
+  vi.spyOn(api, "toolPackages").mockResolvedValue({ global_tools: [], project_tools: [] });
   vi.spyOn(api, "scheduleRuns").mockResolvedValue([
     { id: "run-1", status: "succeeded", started_at: "2026-09-22T01:00:00Z", finished_at: "2026-09-22T01:00:20Z", error_code: null, error_message: null },
   ]);

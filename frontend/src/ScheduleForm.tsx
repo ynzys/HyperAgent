@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
-import { X } from "lucide-react";
-import { api, type Conversation, type Project, type Schedule } from "./api";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { Bot, Check, ChevronDown, Globe, Grid2X2Plus, Search, Wrench, X, Zap } from "lucide-react";
+import { api, type AgentDescriptor, type AgentMode, type Conversation, type McpServerDescriptor, type Project, type Schedule, type SkillDescriptor, type ToolPackageDescriptor } from "./api";
+import { IS_WEB_MODE } from "./product";
 import { useI18n } from "./i18n";
 import {
   applyTimeField,
@@ -16,6 +17,7 @@ import "./ScheduleSettings.css";
 
 const WEB_ACCESS_REF = "builtin:web-access";
 const WEB_RESEARCH_REF = "builtin:web-research";
+const SELECTABLE_BUILTIN_CAPABILITY_REFS = new Set([WEB_ACCESS_REF, WEB_RESEARCH_REF]);
 const PREVIEW_DEBOUNCE_MS = 350;
 const FREQUENCIES: ScheduleFrequency[] = ["daily", "weekly", "monthly", "hourly", "interval", "custom"];
 
@@ -28,8 +30,59 @@ type Draft = {
   timezone: string;
   catchUp: boolean;
   capabilityRefs: string[];
+  agentMode: AgentMode | null;
+  skillRef: string;
   schedule: ScheduleDraft;
 };
+
+type SchedulePickerItem = {
+  reference: string;
+  label: string;
+  detail?: string;
+};
+
+function ScheduleCapabilityPicker({
+  label,
+  icon,
+  items,
+  selectedRefs,
+  onToggle,
+  emptyLabel,
+  searchLabel,
+}: {
+  label: string;
+  icon: ReactNode;
+  items: SchedulePickerItem[];
+  selectedRefs: string[];
+  onToggle: (reference: string) => void;
+  emptyLabel: string;
+  searchLabel: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const filteredItems = items.filter((item) => !normalizedQuery
+    || item.label.toLocaleLowerCase().includes(normalizedQuery)
+    || item.detail?.toLocaleLowerCase().includes(normalizedQuery)
+    || item.reference.toLocaleLowerCase().includes(normalizedQuery));
+
+  return <div className="schedule-capability-picker">
+    <button type="button" className={`schedule-capability-picker-trigger${selectedRefs.length ? " selected" : ""}`} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((current) => !current)}>
+      {icon}<span>{label}</span>{selectedRefs.length > 0 && <em>({selectedRefs.length})</em>}<ChevronDown size={15} aria-hidden="true" />
+    </button>
+    {open && <div className="schedule-capability-picker-menu" role="menu" aria-label={label}>
+      <input autoFocus type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={searchLabel} aria-label={`${label} ${searchLabel}`} />
+      {!items.length && <small>{emptyLabel}</small>}
+      {items.length > 0 && !filteredItems.length && <small>{searchLabel}</small>}
+      {filteredItems.map((item) => {
+        const selected = selectedRefs.includes(item.reference);
+        return <button key={item.reference} type="button" role="menuitemcheckbox" aria-checked={selected} className={`schedule-capability-picker-option${selected ? " selected" : ""}`} onClick={() => onToggle(item.reference)}>
+          <span><strong>{item.label}</strong>{item.detail && <small>{item.detail}</small>}</span>{selected && <Check size={16} aria-hidden="true" />}
+        </button>;
+      })}
+    </div>}
+  </div>;
+}
 
 /** A new task defaults to the zone the window is in, matching what the user sees. */
 function browserTimezone() {
@@ -49,8 +102,16 @@ function emptyDraft(projectId: string, conversationId: string | null): Draft {
     timezone: browserTimezone(),
     catchUp: true,
     capabilityRefs: [],
+    agentMode: null,
+    skillRef: "",
     schedule: DEFAULT_SCHEDULE_DRAFT,
   };
+}
+
+function selectableScheduleCapabilityRefs(references: string[]) {
+  return references.filter((reference) => (
+    !reference.startsWith("builtin:") || SELECTABLE_BUILTIN_CAPABILITY_REFS.has(reference)
+  ));
 }
 
 function draftFrom(schedule: Schedule): Draft {
@@ -61,7 +122,9 @@ function draftFrom(schedule: Schedule): Draft {
     prompt: schedule.prompt,
     timezone: schedule.timezone,
     catchUp: schedule.catch_up,
-    capabilityRefs: schedule.capability_refs,
+    capabilityRefs: selectableScheduleCapabilityRefs(schedule.capability_refs),
+    agentMode: schedule.agent_mode,
+    skillRef: schedule.skill_ref || "",
     schedule: scheduleDraftFromCron(schedule.cron),
   };
 }
@@ -108,9 +171,20 @@ export function ScheduleForm({
   // Chats a new task may be attached to: the project's active ones without a task yet.
   const [availableChats, setAvailableChats] = useState<Conversation[] | null>(null);
   const [chatsError, setChatsError] = useState<string | null>(null);
+  const [agents, setAgents] = useState<AgentDescriptor[]>([]);
+  const [skills, setSkills] = useState<SkillDescriptor[]>([]);
+  const [mcpServers, setMcpServers] = useState<McpServerDescriptor[]>([]);
+  const [localTools, setLocalTools] = useState<ToolPackageDescriptor[]>([]);
 
   const days = useMemo(() => weekdayLabels(locale), [locale]);
   const cron = draftCron(draft.schedule);
+  const selectedAgents = draft.capabilityRefs
+    .filter((reference) => reference.startsWith("agent:"))
+    .map((reference) => reference.slice("agent:".length));
+  const delegateMention = draft.agentMode === "delegate" ? /(?:^|\s)@([a-z0-9-]*)$/i.exec(draft.prompt) : null;
+  const delegateMentionCandidates = delegateMention
+    ? selectedAgents.filter((name) => name.toLowerCase().startsWith(delegateMention[1].toLowerCase()))
+    : [];
   const projectNames = useMemo(() => new Map(projects.map((item) => [item.id, item.display_name])), [projects]);
   const chatChoiceOffered = !editing && lockedConversation === null;
 
@@ -134,6 +208,29 @@ export function ScheduleForm({
     return () => { cancelled = true; };
     // `draft.projectId` is the only input: the fetch is about that project's chats.
   }, [chatChoiceOffered, draft.projectId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setAgents([]);
+    setSkills([]);
+    setMcpServers([]);
+    setLocalTools([]);
+    if (!draft.projectId) return;
+    void Promise.all([
+      api.availableAgents(draft.projectId).catch(() => null),
+      api.availableSkills(draft.projectId).catch(() => null),
+      api.availableMcpServers(draft.projectId).catch(() => null),
+      IS_WEB_MODE ? Promise.resolve(null) : api.toolPackages(draft.projectId).catch(() => null),
+    ]).then(([agentCatalog, skillCatalog, mcpCatalog, toolCatalog]) => {
+      if (cancelled) return;
+      setAgents((agentCatalog?.effective_agents || []).filter((item) => item.status === "ready"));
+      setSkills((skillCatalog?.effective_skills || []).filter((item) => item.status === "ready"));
+      setMcpServers((mcpCatalog?.servers || []).filter((item) => item.status === "ready" && item.enabled && item.trusted));
+      setLocalTools([...(toolCatalog?.global_tools || []), ...(toolCatalog?.project_tools || [])]
+        .filter((item) => item.status === "ready" && item.enabled && item.trusted));
+    });
+    return () => { cancelled = true; };
+  }, [draft.projectId]);
 
   // Debounced preview: the backend owns cron parsing, so the form shows the parsed
   // next runs (or the exact parse error) instead of re-implementing the rules here.
@@ -204,6 +301,71 @@ export function ScheduleForm({
     setDraft((current) => ({ ...current, schedule: { ...current.schedule, ...patch } }));
   }
 
+  function toggleCapability(reference: string) {
+    setDraft((current) => ({
+      ...current,
+      capabilityRefs: current.capabilityRefs.includes(reference)
+        ? current.capabilityRefs.filter((item) => item !== reference)
+        : [...current.capabilityRefs, reference],
+    }));
+  }
+
+  function toggleAgent(name: string) {
+    const reference = `agent:${name}`;
+    setDraft((current) => {
+      const selected = current.capabilityRefs.filter((item) => item.startsWith("agent:"));
+      const isSelected = selected.includes(reference);
+      const mode = current.agentMode || "direct";
+      const nextSelected = isSelected
+        ? selected.filter((item) => item !== reference)
+        : mode === "direct" ? [reference] : [...selected, reference];
+      return {
+        ...current,
+        capabilityRefs: [...current.capabilityRefs.filter((item) => !item.startsWith("agent:")), ...nextSelected],
+        agentMode: mode,
+      };
+    });
+  }
+
+  function setAgentMode(mode: AgentMode) {
+    setDraft((current) => {
+      const selected = current.capabilityRefs.filter((item) => item.startsWith("agent:"));
+      const nextSelected = mode === "direct" ? selected.slice(0, 1) : selected;
+      return {
+        ...current,
+        capabilityRefs: [...current.capabilityRefs.filter((item) => !item.startsWith("agent:")), ...nextSelected],
+        agentMode: mode,
+      };
+    });
+  }
+
+  function changeProject(projectId: string) {
+    setDraft((current) => ({
+      ...current,
+      projectId,
+      conversationId: null,
+      capabilityRefs: selectableScheduleCapabilityRefs(current.capabilityRefs),
+      agentMode: null,
+      skillRef: "",
+    }));
+  }
+
+  function completeDelegateMention(name: string) {
+    setDraft((current) => ({
+      ...current,
+      prompt: current.prompt.replace(/(?:^|\s)@[a-z0-9-]*$/i, (mention) => `${mention.startsWith(" ") ? " " : ""}@${name} `),
+    }));
+  }
+
+  const availableCapabilityRefs = new Set([
+    WEB_ACCESS_REF,
+    WEB_RESEARCH_REF,
+    ...agents.map((agent) => `agent:${agent.name}`),
+    ...mcpServers.map((server) => `mcp:${server.scope}:${server.server_id}`),
+    ...localTools.map((tool) => `tool:${tool.scope}/${tool.id}`),
+  ]);
+  const unavailableCapabilityRefs = draft.capabilityRefs.filter((reference) => !availableCapabilityRefs.has(reference));
+
   async function save() {
     if (saving) return;
     setSaving(true);
@@ -214,7 +376,9 @@ export function ScheduleForm({
         prompt: draft.prompt,
         timezone: draft.timezone,
         catch_up: draft.catchUp,
-        capability_refs: draft.capabilityRefs,
+        capability_refs: selectableScheduleCapabilityRefs(draft.capabilityRefs),
+        agent_mode: selectedAgents.length ? draft.agentMode : null,
+        skill_ref: draft.skillRef || null,
       };
       const saved = schedule
         ? await api.updateSchedule(schedule.id, payload)
@@ -233,13 +397,15 @@ export function ScheduleForm({
 
   return <form className="schedule-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
     {showHeading && <div className="form-heading schedule-form-heading"><span className="eyebrow">{editing ? t("schedules.edit") : t("schedules.new")}</span><button type="button" onClick={onClose} title={t("common.close")} aria-label={t("common.close")}><X size={15} aria-hidden="true" /></button></div>}
+    <div className="schedule-form-layout">
+      <div className="schedule-form-primary">
     {lockedProjectId
       ? <div className="schedule-form-meta">
           <span>{t("schedules.project")}</span>
           <strong>{projectNames.get(draft.projectId) || draft.projectId}</strong>
           <span className="schedule-runs-hint">{t("schedules.projectLocked")}</span>
         </div>
-      : <label>{t("schedules.project")}<select className="settings-select" aria-label={t("schedules.project")} value={draft.projectId} onChange={(event) => setDraft({ ...draft, projectId: event.target.value, conversationId: null })} required>{projects.map((item) => <option key={item.id} value={item.id}>{item.display_name}</option>)}</select></label>}
+      : <label>{t("schedules.project")}<select className="settings-select" aria-label={t("schedules.project")} value={draft.projectId} onChange={(event) => changeProject(event.target.value)} required>{projects.map((item) => <option key={item.id} value={item.id}>{item.display_name}</option>)}</select></label>}
     {/* Where it runs: a chat of its own by default, or one the user already has. */}
     {lockedConversation
       ? <div className="schedule-form-meta">
@@ -269,14 +435,55 @@ export function ScheduleForm({
       {scheduleSummary(draft.schedule) && <span className="schedule-summary-text">{scheduleSummary(draft.schedule)}</span>}
       <span className="schedule-cron-line">{t("schedules.cronPreview", { cron })}</span>
     </p>
-    <label>{t("schedules.prompt")}<textarea aria-label={t("schedules.prompt")} required rows={3} value={draft.prompt} placeholder={t("schedules.promptPlaceholder")} onChange={(event) => setDraft({ ...draft, prompt: event.target.value })} /></label>
+    <div className="schedule-prompt-field">
+      <label>{t("schedules.prompt")}<textarea aria-label={t("schedules.prompt")} required rows={3} value={draft.prompt} placeholder={t("schedules.promptPlaceholder")} onChange={(event) => setDraft({ ...draft, prompt: event.target.value })} /></label>
+      {delegateMentionCandidates.length > 0 && <div className="schedule-agent-mention" role="listbox" aria-label={t("schedules.delegateAgentSuggestions")}>
+        {delegateMentionCandidates.map((name) => <button key={name} type="button" className="schedule-agent-mention-option" role="option" aria-selected="false" onClick={() => completeDelegateMention(name)}><Bot size={16} aria-hidden="true" />@{name}</button>)}
+      </div>}
+    </div>
     <div className="schedule-form-row">
       <button type="button" className={`settings-toggle${draft.catchUp ? " enabled" : ""}`} role="switch" aria-checked={draft.catchUp} aria-label={t("schedules.catchUp")} onClick={() => setDraft({ ...draft, catchUp: !draft.catchUp })}><span /></button>
       <span>{t("schedules.catchUp")}</span>
     </div>
     <small className="schedule-form-hint">{t("schedules.catchUpHint")}</small>
-    <div className="schedule-form-row">
-      {[[WEB_ACCESS_REF, t("schedules.capabilityWebAccess")], [WEB_RESEARCH_REF, t("schedules.capabilityWebResearch")]].map(([ref, label]) => <button key={ref} type="button" className={draft.capabilityRefs.includes(ref) ? "selected" : ""} aria-pressed={draft.capabilityRefs.includes(ref)} onClick={() => setDraft({ ...draft, capabilityRefs: draft.capabilityRefs.includes(ref) ? draft.capabilityRefs.filter((item) => item !== ref) : [...draft.capabilityRefs, ref] })}>{label}</button>)}
+      </div>
+      <div className="schedule-form-secondary">
+    <section className="schedule-capability-section" aria-labelledby="schedule-capabilities-heading">
+      <h3 id="schedule-capabilities-heading">{t("schedules.capabilities")}</h3>
+      <small>{t("schedules.capabilitiesHint")}</small>
+      <div className="schedule-capability-group" role="group" aria-label={t("chat.networkCapabilities")}>
+        <button type="button" className={`schedule-capability-option${draft.capabilityRefs.includes(WEB_ACCESS_REF) ? " selected" : ""}`} aria-pressed={draft.capabilityRefs.includes(WEB_ACCESS_REF)} onClick={() => toggleCapability(WEB_ACCESS_REF)}><Globe size={16} aria-hidden="true" />{t("schedules.capabilityWebAccess")}</button>
+        <button type="button" className={`schedule-capability-option${draft.capabilityRefs.includes(WEB_RESEARCH_REF) ? " selected" : ""}`} aria-pressed={draft.capabilityRefs.includes(WEB_RESEARCH_REF)} onClick={() => toggleCapability(WEB_RESEARCH_REF)}><Search size={16} aria-hidden="true" />{t("schedules.capabilityWebResearch")}</button>
+      </div>
+      <div className="schedule-capability-catalog">
+        <div className="schedule-capability-heading"><Bot size={16} aria-hidden="true" /><strong>{t("chat.selectAgent")}</strong></div>
+        {agents.length > 0 && <label>{t("schedules.agentMode")}<select className="settings-select" aria-label={t("schedules.agentMode")} value={draft.agentMode || "direct"} onChange={(event) => setAgentMode(event.target.value as AgentMode)}><option value="direct">{t("mobile.replaceMainAgent")}</option><option value="delegate">{t("mobile.delegateAgent")}</option></select></label>}
+        <ScheduleCapabilityPicker label={t("schedules.chooseAgent")} icon={<Bot size={16} aria-hidden="true" />} items={agents.map((agent) => ({ reference: `agent:${agent.name}`, label: agent.name }))} selectedRefs={selectedAgents.map((name) => `agent:${name}`)} onToggle={(reference) => toggleAgent(reference.slice("agent:".length))} emptyLabel={t("chat.noAgents")} searchLabel={t("schedules.searchCapabilities")} />
+      </div>
+      <div className="schedule-capability-catalog">
+        <div className="schedule-capability-heading"><Zap size={16} aria-hidden="true" /><strong>{t("mobile.skill")}</strong></div>
+        <select className="settings-select" aria-label={t("mobile.skill")} value={draft.skillRef} onChange={(event) => setDraft({ ...draft, skillRef: event.target.value })}>
+          <option value="">{t("mobile.noSkill")}</option>
+          {draft.skillRef && !skills.some((item) => `${item.scope}/${item.name}` === draft.skillRef) && <option value={draft.skillRef}>{draft.skillRef} · {t("schedules.capabilityUnavailable")}</option>}
+          {skills.map((skill) => <option key={`${skill.scope}/${skill.name}`} value={`${skill.scope}/${skill.name}`}>{skill.name} · {skill.scope}</option>)}
+        </select>
+      </div>
+      <div className="schedule-capability-catalog">
+        <div className="schedule-capability-heading"><Grid2X2Plus size={16} aria-hidden="true" /><strong>{t("mobile.mcpServers")}</strong></div>
+        <ScheduleCapabilityPicker label={t("schedules.chooseMcp")} icon={<Grid2X2Plus size={16} aria-hidden="true" />} items={mcpServers.map((server) => ({ reference: `mcp:${server.scope}:${server.server_id}`, label: server.server_id, detail: server.scope }))} selectedRefs={draft.capabilityRefs.filter((reference) => reference.startsWith("mcp:"))} onToggle={toggleCapability} emptyLabel={t("chat.noEnabledMcp")} searchLabel={t("schedules.searchCapabilities")} />
+      </div>
+      {!IS_WEB_MODE && <div className="schedule-capability-catalog">
+        <div className="schedule-capability-heading"><Wrench size={16} aria-hidden="true" /><strong>{t("chat.selectLocalTools")}</strong></div>
+        <ScheduleCapabilityPicker label={t("schedules.chooseLocalTools")} icon={<Wrench size={16} aria-hidden="true" />} items={localTools.map((tool) => ({ reference: `tool:${tool.scope}/${tool.id}`, label: tool.id, detail: tool.scope }))} selectedRefs={draft.capabilityRefs.filter((reference) => reference.startsWith("tool:"))} onToggle={toggleCapability} emptyLabel={t("schedules.capabilityNoLocalTools")} searchLabel={t("schedules.searchCapabilities")} />
+      </div>}
+      {unavailableCapabilityRefs.length > 0 && <div className="schedule-capability-catalog">
+        <div className="schedule-capability-heading"><strong>{t("schedules.unavailableSelectedCapabilities")}</strong></div>
+        <div className="schedule-capability-group" role="group" aria-label={t("schedules.unavailableSelectedCapabilities")}>
+          {unavailableCapabilityRefs.map((reference) => <button key={reference} type="button" className="schedule-capability-option selected" aria-pressed="true" onClick={() => toggleCapability(reference)}>{reference} · {t("schedules.capabilityUnavailable")}</button>)}
+        </div>
+      </div>}
+    </section>
+      </div>
     </div>
     <div className="schedule-preview">
       <span className="eyebrow">{t("schedules.preview")}</span>

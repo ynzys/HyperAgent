@@ -28,6 +28,8 @@ function makeSchedule(overrides: Partial<Schedule> = {}): Schedule {
     enabled: true,
     catch_up: true,
     capability_refs: [],
+    agent_mode: null,
+    skill_ref: null,
     next_run_at: "2026-09-23T01:00:00Z",
     last_run_at: null,
     last_run_id: null,

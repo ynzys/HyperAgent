@@ -396,9 +396,12 @@ def test_ordinary_user_schedule_uses_an_authorized_model_for_its_new_chat(settin
     saved = client.post(f"{PREFIX}/schedules", headers=csrf(client), json={
         "project_id": project.id, "name": "User task", "prompt": "hello",
         "cron": "0 9 * * *", "timezone": "UTC", "conversation_id": None,
+        "capability_refs": ["builtin:web-research"], "skill_ref": "project/daily-summary",
     })
 
     assert saved.status_code == 200, saved.text
+    assert saved.json()["capability_refs"] == ["builtin:web-research"]
+    assert saved.json()["skill_ref"] == "project/daily-summary"
     conversation = runtime.conversation_summary(saved.json()["conversation_id"])
     assert conversation.model_profile_id == authorized_profile.id
     assert conversation.model_id == "authorized-model"

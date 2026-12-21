@@ -22,6 +22,7 @@ from app.schedules import (
     FAILURE_DISABLE_THRESHOLD,
     ScheduleScheduler,
     parse_cron,
+    scheduled_explicit_agent,
 )
 from app.store import Store
 from app.web_access import WEB_ACCESS_CAPABILITY
@@ -30,6 +31,14 @@ from app.web_research import WEB_RESEARCH_CAPABILITY
 UTC_ZONE = ZoneInfo("UTC")
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 NEW_YORK = ZoneInfo("America/New_York")
+
+
+def test_scheduled_prompt_resolves_explicit_delegate_agent():
+    refs = ("agent:researcher", "agent:writer")
+
+    assert scheduled_explicit_agent("请让 @writer 先整理资料", refs, "delegate") == "writer"
+    assert scheduled_explicit_agent("请让 @unknown 整理资料", refs, "delegate") is None
+    assert scheduled_explicit_agent("请让 @writer 整理资料", refs, "direct") is None
 
 
 def at(text: str, zone: ZoneInfo = UTC_ZONE) -> datetime:
@@ -57,7 +66,9 @@ def test_the_runtime_ships_an_iana_time_zone_database():
 
 
 def test_schedule_capability_refs_match_the_capability_modules():
-    assert set(SCHEDULE_CAPABILITY_REFS) == {WEB_ACCESS_CAPABILITY, WEB_RESEARCH_CAPABILITY}
+    assert set(SCHEDULE_CAPABILITY_REFS) == {
+        WEB_ACCESS_CAPABILITY, WEB_RESEARCH_CAPABILITY,
+    }
 
 
 # --- expression parsing -----------------------------------------------------------
@@ -196,11 +207,11 @@ class FakeStarter:
     def __init__(self, conversation_ids: set[str], error: Exception | None = None) -> None:
         self.conversation_ids = conversation_ids
         self.error = error
-        self.calls: list[tuple[str, str, tuple[str, ...]]] = []
+        self.calls: list[tuple[str, str, tuple[str, ...], dict[str, object]]] = []
         self.next_id = 1
 
-    async def __call__(self, conversation_id: str, content: str, *, capability_refs: tuple[str, ...] = ()):
-        self.calls.append((conversation_id, content, capability_refs))
+    async def __call__(self, conversation_id: str, content: str, *, capability_refs: tuple[str, ...] = (), **kwargs):
+        self.calls.append((conversation_id, content, capability_refs, kwargs))
         if self.error is not None:
             raise self.error
         if conversation_id not in self.conversation_ids:
@@ -249,7 +260,7 @@ def test_tick_starts_a_due_task_once_and_advances_it(tmp_path: Path):
     scheduler = ScheduleScheduler(store, starter, clock=FakeClock(due + timedelta(seconds=5)))
 
     assert asyncio.run(scheduler.tick()) == [schedule.id]
-    assert starter.calls == [(conversation.id, "Summarize yesterday", ())]
+    assert starter.calls == [(conversation.id, "Summarize yesterday", (), {})]
 
     updated = store.schedule(schedule.id)
     assert updated.last_status is ScheduleRunStatus.STARTED
@@ -260,6 +271,30 @@ def test_tick_starts_a_due_task_once_and_advances_it(tmp_path: Path):
     # The same tick again must not start a second Run.
     assert asyncio.run(scheduler.tick()) == []
     assert len(starter.calls) == 1
+
+
+def test_tick_passes_the_task_skill_and_agent_mode_into_the_run(tmp_path: Path):
+    store, project, conversation = make_store(tmp_path)
+    due = datetime.now(UTC) - timedelta(seconds=5)
+    schedule = make_schedule(
+        store,
+        project,
+        conversation,
+        next_run_at=due,
+        capability_refs=("agent:writer", WEB_RESEARCH_CAPABILITY),
+        agent_mode="direct",
+        skill_ref="project/daily-summary",
+    )
+    starter = FakeStarter({conversation.id})
+    scheduler = ScheduleScheduler(store, starter, clock=FakeClock(due + timedelta(seconds=5)))
+
+    assert asyncio.run(scheduler.tick()) == [schedule.id]
+    assert starter.calls == [(
+        conversation.id,
+        "/skill project/daily-summary\nSummarize yesterday",
+        ("agent:writer", WEB_RESEARCH_CAPABILITY),
+        {"agent_mode": "direct"},
+    )]
 
 
 def test_tick_reports_a_catch_up_run_when_the_app_was_closed(tmp_path: Path):
@@ -439,10 +474,25 @@ def test_disabled_task_is_never_due(tmp_path: Path):
 
 def test_capability_refs_are_validated_and_survive_a_round_trip(tmp_path: Path):
     store, project, conversation = make_store(tmp_path)
-    schedule = make_schedule(store, project, conversation, capability_refs=(WEB_ACCESS_CAPABILITY,))
-    assert schedule.capability_refs == [WEB_ACCESS_CAPABILITY]
+    schedule = make_schedule(
+        store,
+        project,
+        conversation,
+        capability_refs=(WEB_ACCESS_CAPABILITY, WEB_RESEARCH_CAPABILITY, "mcp:project:research", "agent:writer"),
+        agent_mode="direct",
+        skill_ref="project/daily-summary",
+    )
+    assert schedule.capability_refs == [WEB_ACCESS_CAPABILITY, WEB_RESEARCH_CAPABILITY, "mcp:project:research", "agent:writer"]
+    assert schedule.agent_mode == "direct"
+    assert schedule.skill_ref == "project/daily-summary"
+    cleared = store.update_schedule(schedule.id, capability_refs=(), agent_mode=None, skill_ref="")
+    assert cleared.capability_refs == []
+    assert cleared.agent_mode is None
+    assert cleared.skill_ref is None
     with pytest.raises(ValueError, match="Unsupported scheduled task capability"):
-        make_schedule(store, project, conversation, capability_refs=("mcp:project:server",))
+        make_schedule(store, project, conversation, capability_refs=("unknown:server",))
+    with pytest.raises(ValueError, match="exactly one Agent"):
+        make_schedule(store, project, store.create_conversation(project.id), capability_refs=("agent:one", "agent:two"), agent_mode="direct")
 
 
 def test_time_zone_must_be_known(tmp_path: Path):
@@ -520,7 +570,7 @@ def test_archiving_a_chat_pauses_its_task(tmp_path: Path):
 
     store.set_schedule_enabled(schedule.id, True)
     assert asyncio.run(scheduler.tick()) == [schedule.id]
-    assert starter.calls == [(conversation.id, "Summarize yesterday", ())]
+    assert starter.calls == [(conversation.id, "Summarize yesterday", (), {})]
 
 
 def test_a_task_left_enabled_on_an_archived_chat_is_turned_off_by_the_tick(tmp_path: Path):

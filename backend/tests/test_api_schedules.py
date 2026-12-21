@@ -215,9 +215,47 @@ def test_capability_refs_are_limited_to_the_scheduled_set(tmp_path: Path, monkey
     assert accepted.status_code == 200
     assert accepted.json()["capability_refs"] == ["builtin:web-access"]
 
-    _project2, rejected = project_and_schedule(client, tmp_path, name="Second", capability_refs=["mcp:project:server"])
+    _project2, rejected_image = project_and_schedule(client, tmp_path, name="Image", capability_refs=["builtin:image-generation"])
+    assert rejected_image.status_code == 400
+    assert "Unsupported scheduled task capability" in rejected_image.json()["detail"]["detail"]
+
+    _project3, rejected = project_and_schedule(client, tmp_path, name="Second", capability_refs=["unsupported:capability"])
     assert rejected.status_code == 400
     assert "Unsupported scheduled task capability" in rejected.json()["detail"]["detail"]
+
+
+def test_schedule_execution_settings_are_persisted_and_used_by_run_now(tmp_path: Path, monkeypatch):
+    client, main = runtime_client(tmp_path, monkeypatch)
+    _project, created = project_and_schedule(
+        client,
+        tmp_path,
+        prompt="Ask @writer to summarize yesterday and list what is still open.",
+        capability_refs=["agent:writer", "builtin:web-research"],
+        agent_mode="delegate",
+        skill_ref="project/daily-summary",
+    )
+    assert created.status_code == 200
+    schedule = created.json()
+    assert schedule["agent_mode"] == "delegate"
+    assert schedule["skill_ref"] == "project/daily-summary"
+
+    calls = []
+
+    async def fake_start(conversation_id, content, capability_refs=(), attachment_ids=(), **kwargs):
+        calls.append((conversation_id, content, capability_refs, kwargs))
+        message, run = main.store.begin_run(conversation_id, content, {})
+        return message, run, False
+
+    monkeypatch.setattr(main.service, "start", fake_start)
+    response = client.post(f"/schedules/{schedule['id']}/run")
+
+    assert response.status_code == 200
+    assert calls == [(
+        schedule["conversation_id"],
+        "/skill project/daily-summary\nAsk @writer to summarize yesterday and list what is still open.",
+        ("agent:writer", "builtin:web-research"),
+        {"agent_mode": "delegate", "explicit_agent": "writer"},
+    )]
 
 
 def test_preview_validates_before_saving(tmp_path: Path, monkeypatch):

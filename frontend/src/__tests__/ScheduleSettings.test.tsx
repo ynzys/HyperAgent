@@ -24,6 +24,8 @@ function makeSchedule(overrides: Partial<Schedule> = {}): Schedule {
     enabled: true,
     catch_up: true,
     capability_refs: [],
+    agent_mode: null,
+    skill_ref: null,
     next_run_at: "2026-09-23T01:00:00Z",
     last_run_at: null,
     last_run_id: null,
@@ -43,6 +45,10 @@ function mockApi(schedules: Schedule[] = []) {
   vi.spyOn(api, "schedules").mockResolvedValue(schedules);
   vi.spyOn(api, "projects").mockResolvedValue([project]);
   vi.spyOn(api, "previewSchedule").mockResolvedValue({ next_runs: ["2026-09-23T01:00:00Z", "2026-09-24T01:00:00Z", "2026-09-25T01:00:00Z"] });
+  vi.spyOn(api, "availableAgents").mockResolvedValue({ effective_agents: [] } as never);
+  vi.spyOn(api, "availableSkills").mockResolvedValue({ effective_skills: [] } as never);
+  vi.spyOn(api, "availableMcpServers").mockResolvedValue({ servers: [] } as never);
+  vi.spyOn(api, "toolPackages").mockResolvedValue({ global_tools: [], project_tools: [] });
   vi.spyOn(api, "createSchedule").mockImplementation(async (input) => makeSchedule({ id: "created", name: input.name, cron: input.cron, capability_refs: input.capability_refs || [] }));
   vi.spyOn(api, "updateSchedule").mockImplementation(async (id, input) => makeSchedule({ id, ...input } as Partial<Schedule>));
   vi.spyOn(api, "deleteSchedule").mockResolvedValue({ deleted: "schedule-1" });
@@ -163,8 +169,95 @@ describe("ScheduleSettings", () => {
       prompt: "Write the digest.",
       catch_up: true,
       capability_refs: ["builtin:web-access"],
+      agent_mode: null,
+      skill_ref: null,
     })));
     expect(await screen.findByText("Weekly digest")).toBeInTheDocument();
+  });
+
+  it("saves web capabilities with the selected Agent and Skill settings", async () => {
+    mockApi();
+    vi.mocked(api.availableAgents).mockResolvedValue({
+      effective_agents: [{ name: "writer", status: "ready" }],
+    } as never);
+    vi.mocked(api.availableSkills).mockResolvedValue({
+      effective_skills: [{ name: "daily-summary", scope: "project", status: "ready" }],
+    } as never);
+    render(<ScheduleSettings project={project} />);
+    await screen.findByText("No scheduled tasks yet.");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Daily digest" } });
+    fireEvent.change(screen.getByLabelText("What should the agent do"), { target: { value: "Research and summarize the daily updates." } });
+    fireEvent.click(screen.getByRole("button", { name: "Choose Agent" }));
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "writer" }));
+    fireEvent.change(screen.getByLabelText("Agent mode"), { target: { value: "delegate" } });
+    fireEvent.change(screen.getByLabelText("Skill"), { target: { value: "project/daily-summary" } });
+    fireEvent.click(screen.getByRole("button", { name: "Web search" }));
+    fireEvent.click(screen.getByRole("button", { name: "Web research" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+
+    await waitFor(() => expect(api.createSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      capability_refs: ["agent:writer", "builtin:web-access", "builtin:web-research"],
+      agent_mode: "delegate",
+      skill_ref: "project/daily-summary",
+    })));
+  });
+
+  it("suggests the selected Agent when a delegated prompt mentions it", async () => {
+    mockApi();
+    vi.mocked(api.availableAgents).mockResolvedValue({
+      effective_agents: [{ name: "writer", status: "ready" }],
+    } as never);
+    render(<ScheduleSettings project={project} />);
+    await screen.findByText("No scheduled tasks yet.");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Delegated task" } });
+    fireEvent.change(screen.getByLabelText("What should the agent do"), { target: { value: "Ask @w" } });
+    fireEvent.click(screen.getByRole("button", { name: "Choose Agent" }));
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "writer" }));
+    fireEvent.change(screen.getByLabelText("Agent mode"), { target: { value: "delegate" } });
+
+    const suggestion = await screen.findByRole("option", { name: "@writer" });
+    fireEvent.click(suggestion);
+    expect(screen.getByLabelText("What should the agent do")).toHaveValue("Ask @writer ");
+  });
+
+  it("keeps the selected Agent mode before any Agent is selected", async () => {
+    mockApi();
+    vi.mocked(api.availableAgents).mockResolvedValue({
+      effective_agents: [{ name: "writer", status: "ready" }],
+    } as never);
+    render(<ScheduleSettings project={project} />);
+    await screen.findByText("No scheduled tasks yet.");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    await screen.findByRole("button", { name: "Choose Agent" });
+    fireEvent.change(screen.getByLabelText("Agent mode"), { target: { value: "delegate" } });
+
+    expect(screen.getByLabelText("Agent mode")).toHaveValue("delegate");
+    fireEvent.click(screen.getByRole("button", { name: "Choose Agent" }));
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "writer" }));
+    expect(screen.getByLabelText("Agent mode")).toHaveValue("delegate");
+  });
+
+  it("hides legacy non-web built-in capabilities and removes them when saving", async () => {
+    mockApi([makeSchedule({
+      capability_refs: ["builtin:image-generation", "builtin:video-generation", "builtin:web-access"],
+    })]);
+    const updateSchedule = vi.mocked(api.updateSchedule);
+    render(<ScheduleSettings project={project} />);
+    await screen.findByText("Morning briefing");
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+
+    expect(await screen.findByLabelText("Task name")).toHaveValue("Morning briefing");
+    expect(screen.getByRole("button", { name: "Web search" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText(/image-generation|video-generation/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(updateSchedule).toHaveBeenCalledWith("schedule-1", expect.objectContaining({
+      capability_refs: ["builtin:web-access"],
+    })));
   });
 
   it("reopens an existing task as the preset it was created from", async () => {

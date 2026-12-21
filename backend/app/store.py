@@ -655,6 +655,11 @@ class Store:
             self.conn.execute("ALTER TABLE im_inbound_deduplication ADD COLUMN message_id TEXT")
         if "run_id" not in inbound_columns:
             self.conn.execute("ALTER TABLE im_inbound_deduplication ADD COLUMN run_id TEXT")
+        schedule_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(schedules)")}
+        if "agent_mode" not in schedule_columns:
+            self.conn.execute("ALTER TABLE schedules ADD COLUMN agent_mode TEXT")
+        if "skill_ref" not in schedule_columns:
+            self.conn.execute("ALTER TABLE schedules ADD COLUMN skill_ref TEXT")
         app_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(agent_service_apps)")}
         if "deleted_at" not in app_columns:
             self.conn.execute("ALTER TABLE agent_service_apps ADD COLUMN deleted_at TEXT")
@@ -5996,7 +6001,9 @@ class Store:
         cron: str,
         timezone: str,
         capability_refs: tuple[str, ...] = (),
-    ) -> tuple[str, str, str, str, list[str]]:
+        agent_mode: str | None = None,
+        skill_ref: str | None = None,
+    ) -> tuple[str, str, str, str, list[str], str | None, str | None]:
         """Normalize one task's fields without writing anything.
 
         Exposed so a caller can reject a task *before* creating the chat it would
@@ -6009,6 +6016,8 @@ class Store:
             cls._schedule_cron(cron),
             cls._schedule_timezone(timezone),
             cls._schedule_capability_refs(capability_refs),
+            cls._schedule_agent_mode(agent_mode, capability_refs),
+            cls._schedule_skill_ref(skill_ref),
         )
 
     @staticmethod
@@ -6045,15 +6054,27 @@ class Store:
         enabled: bool = True,
         catch_up: bool = True,
         capability_refs: tuple[str, ...] = (),
+        agent_mode: str | None = None,
+        skill_ref: str | None = None,
     ) -> Schedule:
         """Persist one scheduled task. The caller parses `cron` and computes `next_run_at`."""
 
-        name, prompt, cron, timezone, refs = self.validate_schedule_fields(
+        (
+            name,
+            prompt,
+            cron,
+            timezone,
+            refs,
+            normalized_agent_mode,
+            normalized_skill_ref,
+        ) = self.validate_schedule_fields(
             name=name,
             prompt=prompt,
             cron=cron,
             timezone=timezone,
             capability_refs=capability_refs,
+            agent_mode=agent_mode,
+            skill_ref=skill_ref,
         )
         self.project(project_id)
         conversation = self.conversation_summary(conversation_id)
@@ -6065,7 +6086,7 @@ class Store:
                 raise ValueError("This chat already has a scheduled task")
             self._require_schedule_capacity(self._project_schedule_count(conn, project_id))
             conn.execute(
-                "INSERT INTO schedules VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, 0, ?, ?)",
+                "INSERT INTO schedules (id, project_id, conversation_id, name, prompt, cron, timezone, enabled, catch_up, capability_refs_json, agent_mode, skill_ref, next_run_at, last_run_at, last_run_id, last_status, last_error, consecutive_failures, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, 0, ?, ?)",
                 (
                     schedule_id,
                     project_id,
@@ -6077,6 +6098,8 @@ class Store:
                     int(bool(enabled)),
                     int(bool(catch_up)),
                     json.dumps(refs),
+                    normalized_agent_mode,
+                    normalized_skill_ref,
                     next_run_at,
                     timestamp,
                     timestamp,
@@ -6095,6 +6118,8 @@ class Store:
         enabled: bool | None = None,
         catch_up: bool | None = None,
         capability_refs: tuple[str, ...] | None = None,
+        agent_mode: str | None = None,
+        skill_ref: str | None = None,
         next_run_at: str | None = None,
     ) -> Schedule:
         """Edit a task; every argument defaults to "leave unchanged"."""
@@ -6120,6 +6145,12 @@ class Store:
             assign("catch_up", int(bool(catch_up)))
         if capability_refs is not None:
             assign("capability_refs_json", json.dumps(self._schedule_capability_refs(capability_refs)))
+        if capability_refs is not None or agent_mode is not None:
+            current = self.schedule(schedule_id)
+            refs = self._schedule_capability_refs(capability_refs) if capability_refs is not None else current.capability_refs
+            assign("agent_mode", self._schedule_agent_mode(agent_mode, tuple(refs)))
+        if skill_ref is not None:
+            assign("skill_ref", self._schedule_skill_ref(skill_ref))
         if next_run_at is not None:
             assign("next_run_at", next_run_at)
         if not assignments:
@@ -6266,12 +6297,39 @@ class Store:
     @staticmethod
     def _schedule_capability_refs(capability_refs: tuple[str, ...]) -> list[str]:
         refs = list(dict.fromkeys(ref for ref in capability_refs if ref))
-        unsupported = [ref for ref in refs if ref not in SCHEDULE_CAPABILITY_REFS]
+        unsupported = [
+            ref for ref in refs
+            if ref not in SCHEDULE_CAPABILITY_REFS
+            and not re.fullmatch(r"mcp:(?:global|project):[A-Za-z0-9_.-]+", ref)
+            and not re.fullmatch(r"agent:[A-Za-z0-9_.-]+", ref)
+            and not re.fullmatch(r"tool:(?:global|project)/[A-Za-z0-9_.-]+", ref)
+        ]
         if unsupported:
             raise ValueError(
                 f"Unsupported scheduled task capability: {', '.join(unsupported)}"
             )
         return refs
+
+    @staticmethod
+    def _schedule_agent_mode(agent_mode: str | None, capability_refs: tuple[str, ...]) -> str | None:
+        if agent_mode is None:
+            return None
+        if agent_mode not in {"direct", "delegate"}:
+            raise ValueError("Scheduled task Agent mode must be direct or delegate")
+        if not any(ref.startswith("agent:") for ref in capability_refs):
+            raise ValueError("Scheduled task Agent mode requires an Agent capability")
+        if agent_mode == "direct" and sum(ref.startswith("agent:") for ref in capability_refs) != 1:
+            raise ValueError("Direct Agent mode requires exactly one Agent capability")
+        return agent_mode
+
+    @staticmethod
+    def _schedule_skill_ref(skill_ref: str | None) -> str | None:
+        normalized = (skill_ref or "").strip()
+        if not normalized:
+            return None
+        if not re.fullmatch(r"(?:global|project)/[a-z0-9]+(?:-[a-z0-9]+)*", normalized):
+            raise ValueError("Invalid scheduled task Skill reference")
+        return normalized
 
     def _schedule_from_row(self, row: sqlite3.Row) -> Schedule:
         return Schedule(
@@ -6285,6 +6343,8 @@ class Store:
             enabled=bool(row["enabled"]),
             catch_up=bool(row["catch_up"]),
             capability_refs=list(json.loads(row["capability_refs_json"] or "[]")),
+            agent_mode=row["agent_mode"],
+            skill_ref=row["skill_ref"],
             next_run_at=dt(row["next_run_at"]),
             last_run_at=dt(row["last_run_at"]),
             last_run_id=row["last_run_id"],

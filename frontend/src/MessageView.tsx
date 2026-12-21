@@ -180,11 +180,22 @@ export const MessageView = memo(function MessageView({ message, projectId, onPre
   const content = assistant ? visibleAssistantMessageContent(message) : visibleUserMessageContent(message.content);
   const renderedContent = assistant && hideAssistantBody ? "" : content;
   const timestamp = messageTimestamp(message);
+  const hasAttachments = Boolean(message.attachments?.length);
+  const timelineOwnedAssistantReply = assistant && hideAssistantBody;
+  const messageClassName = [
+    "message",
+    message.role,
+    timelineOwnedAssistantReply ? "message-timeline-reply-meta" : "",
+    timelineOwnedAssistantReply && !hasAttachments ? "is-meta-only" : "",
+  ].filter(Boolean).join(" ");
   const copied = copiedMessageId === message.id;
   // A finished turn can legitimately carry no visible text: a persisted tool payload, a
   // thinking-only reply, or an envelope with no output step. Rendering it would leave a
   // speaker line with a bot icon attached to nothing, so the row is dropped entirely.
   if (assistant && !content && !message.attachments?.length && message.state !== "streaming") return null;
+  // The RunTimeline already owns this assistant body. Avoid leaving an empty shell
+  // beneath it while streaming, while retaining completed-message actions and attachments.
+  if (timelineOwnedAssistantReply && !hasAttachments && !timestamp) return null;
 
   async function copyMessage() {
     if (!content) return;
@@ -241,12 +252,12 @@ export const MessageView = memo(function MessageView({ message, projectId, onPre
   }
 
   return (
-    <article ref={messageRef} className={`message ${message.role}`} data-message-id={message.id} tabIndex={-1}>
-      <div className="message-role">
+    <article ref={messageRef} className={messageClassName} data-message-id={message.id} aria-label={timelineOwnedAssistantReply ? t("chat.assistant") : undefined} tabIndex={-1}>
+      {!timelineOwnedAssistantReply && <div className="message-role">
         {assistant ? <Bot size={15} strokeWidth={1.8} aria-hidden="true" /> : <User size={15} strokeWidth={1.8} aria-hidden="true" />}
         <span className="message-role-label">{assistant ? t("chat.assistant") : t("chat.you")}</span>
         {sourceLabel && <span className="message-source-label">{sourceLabel}</span>}
-      </div>
+      </div>}
       <div className="message-content">
         {editing
           ? <form className="message-inline-editor" onSubmit={submitEdit}>

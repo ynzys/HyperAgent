@@ -56,16 +56,51 @@ describe("MessageView", () => {
   });
 
   it("can hide the accumulated assistant body while retaining message actions", () => {
-    render(<MessageView message={{
+    const { container } = render(<MessageView message={{
       id: "timeline-answer",
       role: "assistant",
       content: "Already shown in the Run timeline",
       state: "complete",
       created_at: new Date().toISOString(),
-    }} hideAssistantBody />);
+    }} projectId="project-1" hideAssistantBody runUsage={{ input_tokens: 1200, output_tokens: 84, total_tokens: 1284 }} />);
 
     expect(screen.queryByText("Already shown in the Run timeline")).not.toBeInTheDocument();
+    expect(container.querySelector(".message-role")).not.toBeInTheDocument();
+    expect(container.querySelector(".message-content")).toBeInTheDocument();
+    expect(container.querySelector(".message-content")?.textContent).toBe("");
     expect(screen.getByRole("button", { name: "Copy message" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save image as" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save Markdown as" })).toBeInTheDocument();
+    expect(screen.getByText("Usage: 1,200 in · 84 out · 1,284 total")).toBeInTheDocument();
+  });
+
+  it("keeps attachments available when the assistant body is shown in the Run timeline", () => {
+    const attachment = { id: "timeline-image", original_name: "result.png", media_type: "image/png", byte_size: 128, width: 16, height: 8, created_at: new Date().toISOString() };
+    const { container } = render(<MessageView message={{
+      id: "timeline-answer-with-attachment",
+      role: "assistant",
+      content: "The image is ready",
+      state: "complete",
+      created_at: new Date().toISOString(),
+      attachments: [attachment],
+    }} hideAssistantBody />);
+
+    expect(screen.queryByText("The image is ready")).not.toBeInTheDocument();
+    expect(container.querySelector(".message-role")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Preview result.png" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy message" })).toBeInTheDocument();
+  });
+
+  it("omits an empty streaming shell when the Run timeline owns the reply", () => {
+    const { container } = render(<MessageView message={{
+      id: "timeline-streaming-answer",
+      role: "assistant",
+      content: "Streaming reply already shown in the Run timeline",
+      state: "streaming",
+      created_at: new Date().toISOString(),
+    }} hideAssistantBody />);
+
+    expect(container.querySelector(".message.assistant")).not.toBeInTheDocument();
   });
 
   it("shows Run usage in the final answer metadata", () => {

@@ -1,4 +1,6 @@
 .message { padding: 0 0 28px; }
+.message.message-timeline-reply-meta.is-meta-only { padding-bottom: 0; }
+.message.message-timeline-reply-meta.is-meta-only .message-meta { margin-top: 0; }
 .message:focus:not(:focus-visible) { outline: none; }
 .message:focus-visible { outline: 1px solid var(--border-subtle); outline-offset: 2px; border-radius: var(--radius-xs); }
 

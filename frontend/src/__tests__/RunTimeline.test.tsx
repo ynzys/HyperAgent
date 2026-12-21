@@ -102,6 +102,8 @@ describe("RunTimeline", () => {
       "run-process-reply message assistant",
     ]);
     expect(rows[0]).toHaveTextContent("First response.");
+    expect(rows[0].querySelector(".message-role svg")).toHaveAttribute("role", "img");
+    expect(rows[0].querySelector(".message-role svg")).toHaveAttribute("aria-label", "HYPERAGENT");
     expect(rows[1].querySelector(".message.user")).toHaveAttribute("data-message-id", interjection.id);
     expect(rows[1]).toHaveTextContent("Add one more detail");
     expect(rows[2]).toHaveTextContent("Run continues");
@@ -322,6 +324,10 @@ describe("RunTimeline", () => {
       expect.stringContaining("Check this detail"),
       "After the interruption.",
     ]);
+    expect(compactRows.filter((row) => row.classList.contains("run-process-reply")))
+      .toHaveLength(2);
+    expect(compactRows.filter((row) => row.classList.contains("run-process-reply"))
+      .every((row) => row.querySelector(".message-role svg[role='img']"))).toBe(true);
     expect(onAssistantReplyEvents).toHaveBeenLastCalledWith(run.id, true);
 
     fireEvent.click(screen.getByRole("button", { name: "Show process" }));

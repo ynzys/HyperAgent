@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { Bot, ChevronRight } from "lucide-react";
 import { api, type Approval, type Message, type MessageAttachment, type Run, type RunEvent } from "./api";
 import type { ChatDensity } from "./appearance-types";
 import { approvalToolActions, approvalToolListSummary } from "./approval-details";
@@ -959,6 +959,7 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
     {!processOpen && showCompactConversation && <ol className="run-tool-rows run-timeline-conversation">
       {compactConversationItems.map((item) => item.replyText
         ? <li key={item.key} className="run-process-reply message assistant">
+          <div className="message-role"><Bot size={15} strokeWidth={1.8} role="img" aria-label={t("chat.assistant")} /></div>
           <div className="message-content">
             <AssistantMessageMarkdown content={item.replyText} streaming={false} onOpenReference={onOpenReference} />
           </div>
@@ -990,6 +991,7 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
           }
           if (item.replyText) {
             return <li key={item.key} className="run-process-reply message assistant">
+              <div className="message-role"><Bot size={15} strokeWidth={1.8} role="img" aria-label={t("chat.assistant")} /></div>
               <div className="message-content">
                 <AssistantMessageMarkdown content={item.replyText} streaming={active} onOpenReference={onOpenReference} />
               </div>

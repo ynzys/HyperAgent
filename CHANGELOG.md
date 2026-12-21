@@ -8,6 +8,14 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 - 后续版本内容尚未归档。
 
+## [Windows 桌面版 0.2.125] - 2026-12-21
+
+- 发布 Windows x86_64 安装包、签名更新清单和 OSS 更新入口。
+
+## [macOS Intel 0.2.125] - 2026-12-21
+
+- 发布 Intel macOS DMG、updater 归档和签名更新清单，完成公证与 Gatekeeper 校验。
+
 ## [Web 0.2.125] - 2026-12-21（HyperAgent Web）
 
 - 修复 Web Run 终态插话状态未及时同步，确保已应用插话回到对应 Run 的时间线中。

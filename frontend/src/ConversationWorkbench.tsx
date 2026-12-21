@@ -15,7 +15,7 @@ import { RunTimeline } from "./RunTimeline";
 import { api } from "./api";
 import { anchorCorrection, captureAnchor, captureVisibleAnchor, isPinnedToBottom, isUsableAnchor, type TranscriptAnchor } from "./transcript-anchor";
 import { activeRun, runAnchorMessageId } from "./useRunLifecycle";
-import { loadedInterjectionMessageIds, runTimelineOwnedInterjectionIds } from "./run-interjection-handoff";
+import { hasRunInterjectionCandidate, loadedInterjectionMessageIds, runTimelineOwnedInterjectionIds } from "./run-interjection-handoff";
 import type { OpenChatReference } from "./ChatLinkedText";
 
 const RUN_TIMELINE_TERMINAL_VISIBLE_STATUSES = new Set(["failed", "cancelled", "interrupted"]);
@@ -208,8 +208,10 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
     const messageIds = new Set(detail.messages.map((message) => message.id));
     for (const run of [...detail.runs].sort((a, b) => a.sequence - b.sequence)) {
       const hasAppliedInterjection = detail.messages.some((message) => (
-        message.role === "user" && message.run_id === run.id && message.queue_state === "applied"
-      ));
+        message.role === "user"
+        && message.queue_state === "applied"
+        && (message.run_id === run.id || message.interjection_run_id === run.id)
+      )) || hasRunInterjectionCandidate(detail.messages, run.id);
       if (!shouldShowRunTimeline(run) && !hasAppliedInterjection) continue;
       const anchorId = runAnchorMessageId(run, detail.messages);
       if (messageIds.has(anchorId)) byMessage.set(anchorId, [...(byMessage.get(anchorId) || []), run]);

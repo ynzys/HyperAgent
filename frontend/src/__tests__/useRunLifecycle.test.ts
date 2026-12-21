@@ -117,6 +117,50 @@ describe("Web live reply recovery", () => {
     ]);
     expect(merged?.messages[1]).toMatchObject({ run_id: "next-run", interjection_run_id: "failed-run", queue_state: "failed" });
   });
+
+  it("reconciles the final applied state by message ID when the live run owner was stale", () => {
+    const interjection: Message = {
+      id: "interjection-1",
+      run_id: "source-run",
+      interjection_run_id: runId,
+      role: "user",
+      content: "Please include the update",
+      state: "complete",
+      created_at: "now",
+      queue_state: "claimed",
+    };
+    const current: Detail = {
+      conversation: { id: "c1", project_id: "p1", title: "Chat", lifecycle_state: "active", updated_at: "now" },
+      messages: [user, interjection],
+      approvals: [], artifacts: [], runs: [{ id: runId, status: "running", trigger_message_id: user.id, sequence: 1, capability_summary: null, side_effect_event_count: 0 }],
+    };
+    const refreshed: Detail = {
+      ...current,
+      messages: [user, { ...interjection, run_id: runId, queue_state: "applied" }],
+    };
+
+    expect(syncPersistedAssistantRun(current, refreshed, runId).messages[1]).toMatchObject({
+      run_id: runId,
+      interjection_run_id: runId,
+      queue_state: "applied",
+    });
+  });
+
+  it("does not pull a failed or independent queued message into a finished Run", () => {
+    const failed: Message = { id: "failed", run_id: "next-run", interjection_run_id: "old-run", role: "user", content: "Failed", state: "complete", created_at: "now", queue_state: "failed" };
+    const queued: Message = { id: "queued", run_id: "next-run", role: "user", content: "Next task", state: "complete", created_at: "later", queue_state: "queued" };
+    const current: Detail = {
+      conversation: { id: "c1", project_id: "p1", title: "Chat", lifecycle_state: "active", updated_at: "now" },
+      messages: [user, failed], approvals: [], artifacts: [],
+      runs: [{ id: runId, status: "running", trigger_message_id: user.id, sequence: 1, capability_summary: null, side_effect_event_count: 0 }],
+    };
+    const refreshed: Detail = { ...current, messages: [user, failed, queued] };
+
+    const merged = syncPersistedAssistantRun(current, refreshed, runId);
+
+    expect(merged.messages).not.toContainEqual(expect.objectContaining({ id: "queued" }));
+    expect(merged.messages[1]).toMatchObject({ id: "failed", queue_state: "failed" });
+  });
 });
 
 describe("approval SSE events", () => {

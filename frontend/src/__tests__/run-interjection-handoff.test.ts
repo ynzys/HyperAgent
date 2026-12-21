@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "../api";
-import { loadedInterjectionMessageIds, runTimelineOwnedInterjectionIds } from "../run-interjection-handoff";
+import { hasRunInterjectionCandidate, loadedInterjectionMessageIds, runTimelineOwnedInterjectionIds } from "../run-interjection-handoff";
 
 describe("loaded interjection message handoff", () => {
   it("moves a claimed message to the Run timeline as soon as its event arrives", () => {
@@ -66,5 +66,37 @@ describe("loaded interjection message handoff", () => {
     } satisfies Message;
 
     expect(runTimelineOwnedInterjectionIds([message], [message.id], new Set(["queued-run"]))).toEqual(new Set());
+  });
+
+  it("uses a durable interjection event to recover a terminal claimed message", () => {
+    const message = {
+      id: "interjection-1",
+      run_id: "source-run",
+      interjection_run_id: "target-run",
+      role: "user",
+      content: "Continue with the new detail",
+      state: "complete",
+      queue_state: "claimed",
+      created_at: "2026-12-20T08:05:02Z",
+    } satisfies Message;
+
+    expect(hasRunInterjectionCandidate([message], "target-run")).toBe(true);
+    expect(runTimelineOwnedInterjectionIds([message], [message.id], new Set())).toEqual(new Set([message.id]));
+    expect(runTimelineOwnedInterjectionIds([message], [], new Set())).toEqual(new Set());
+  });
+
+  it("does not treat another Run's pending interjection as an owner", () => {
+    const message = {
+      id: "interjection-1",
+      run_id: "source-run",
+      interjection_run_id: "target-run",
+      role: "user",
+      content: "Continue with the new detail",
+      state: "complete",
+      queue_state: "pending",
+      created_at: "2026-12-20T08:05:02Z",
+    } satisfies Message;
+
+    expect(runTimelineOwnedInterjectionIds([message], [], new Set(["source-run"]))).toEqual(new Set());
   });
 });

@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Bot, ChevronRight } from "lucide-react";
 import { api, type Approval, type Message, type MessageAttachment, type Run, type RunEvent } from "./api";
+import { hasRunInterjectionCandidate } from "./run-interjection-handoff";
 import type { ChatDensity } from "./appearance-types";
 import { approvalToolActions, approvalToolListSummary } from "./approval-details";
 import { type MessageKey, useI18n } from "./i18n";
@@ -739,9 +740,11 @@ export function toolCallRows(events: RunEvent[], translate: Translate): ToolCall
 export const RunTimeline = memo(function RunTimeline({ run, approvals, messages = [], onInterjectionEvents, onAssistantReplyEvents, onRunUsage, onOpenPath, onOpenReference, onPreviewAttachment, density = "standard", showCapabilitySummary = true, activity, showReasoning = true }: { run: Run; approvals: Approval[]; messages?: Message[]; onInterjectionEvents?: (messageIds: string[]) => void; onAssistantReplyEvents?: (runId: string, visible: boolean) => void; onRunUsage?: (runId: string, usage: RunUsageSummary | null) => void; onOpenPath?: (path: string, anchor?: HTMLElement) => void; onOpenReference?: OpenChatReference; onPreviewAttachment?: (attachment: MessageAttachment) => void; density?: ChatDensity; showCapabilitySummary?: boolean; activity?: "thinking" | "responding"; showReasoning?: boolean }) {
   const { t } = useI18n();
   const active = ACTIVE_RUN_STATUSES.has(run.status);
-  const hasAppliedInterjection = messages.some((message) => (
-    message.role === "user" && message.run_id === run.id && message.queue_state === "applied"
-  ));
+  const hasRunInterjectionCandidateForRun = messages.some((message) => (
+    message.role === "user"
+    && message.queue_state === "applied"
+    && (message.run_id === run.id || message.interjection_run_id === run.id)
+  )) || hasRunInterjectionCandidate(messages, run.id);
   /** Compact shows the answer and leaves the process one click away; failures stay
    *  collapsed there too, because the headline and error line already say why. */
   const defaultProcessOpen = density === "compact"
@@ -786,7 +789,7 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
   }, [run.id, run.status]);
 
   useEffect(() => {
-    if (ACTIVE_RUN_STATUSES.has(run.status) || (!processOpen && !hasAppliedInterjection)) return;
+    if (ACTIVE_RUN_STATUSES.has(run.status) || (!processOpen && !hasRunInterjectionCandidateForRun)) return;
     if (loaded) return;
     setLoading(true);
     setError(null);
@@ -810,22 +813,35 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
         setLoading(false);
       };
     }
-  }, [processOpen, hasAppliedInterjection, loaded, run.id, run.status]);
+  }, [processOpen, hasRunInterjectionCandidateForRun, loaded, run.id, run.status]);
 
   const visibleEvents = useMemo(() => userVisibleTimelineEvents(events), [events]);
   const messageById = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages]);
+  const eventInterjectionMessageIds = useMemo(() => new Set(
+    visibleEvents.flatMap((event) => event.kind === "user.interjection" ? event.payload.message_ids || [] : [])
+      .filter((id) => {
+        const message = messageById.get(id);
+        if (!message || message.role !== "user" || message.queue_state === "failed") return false;
+        if (message.queue_state === "applied") return message.run_id === run.id || message.interjection_run_id === run.id;
+        return ["pending", "claimed"].includes(message.queue_state || "")
+          && message.interjection_run_id === run.id;
+      }),
+  ), [messageById, run.id, visibleEvents]);
+  const hasAppliedInterjection = eventInterjectionMessageIds.size > 0 || messages.some((message) => (
+    message.role === "user"
+    && message.queue_state === "applied"
+    && (message.run_id === run.id || message.interjection_run_id === run.id)
+  ));
   const isOwnedInterjection = useCallback((message: Message | undefined) => {
     if (!message || message.role !== "user") return false;
-    if (message.queue_state === "applied") return message.run_id === run.id;
-    return active
-      && ["pending", "claimed"].includes(message.queue_state || "")
-      && (message.interjection_run_id || message.run_id) === run.id;
-  }, [active, run.id]);
-  const eventInterjectionMessageIds = useMemo(() => new Set(
-    visibleEvents.flatMap((event) => event.kind === "user.interjection"
-      ? (event.payload.message_ids || []).filter((id) => isOwnedInterjection(messageById.get(id)))
-      : []),
-  ), [isOwnedInterjection, messageById, visibleEvents]);
+    if (message.queue_state === "failed") return false;
+    if (message.queue_state === "applied") {
+      return message.run_id === run.id || message.interjection_run_id === run.id;
+    }
+    return ["pending", "claimed"].includes(message.queue_state || "")
+      && (message.interjection_run_id || message.run_id) === run.id
+      && (active || eventInterjectionMessageIds.has(message.id));
+  }, [active, eventInterjectionMessageIds, run.id]);
   const unrepresentedInterjections = useMemo(() => messages.filter((message) => (
     isOwnedInterjection(message)
     && !eventInterjectionMessageIds.has(message.id)
@@ -843,9 +859,17 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
     return { input_tokens: value("input_tokens"), output_tokens: value("output_tokens"), total_tokens: value("total_tokens") };
   }, [visibleEvents]);
   useLayoutEffect(() => {
-    const ids = events.flatMap((event) => event.kind === "user.interjection" ? event.payload.message_ids || [] : []);
+    const ids = events.flatMap((event) => event.kind === "user.interjection" ? event.payload.message_ids || [] : [])
+      .filter((id) => {
+        const message = messageById.get(id);
+        return message?.role === "user"
+          && message.queue_state !== "failed"
+          && (message.run_id === run.id
+            || message.interjection_run_id === run.id
+            || (!message.run_id && !message.interjection_run_id));
+      });
     if (ids.length) onInterjectionEvents?.(ids);
-  }, [events, onInterjectionEvents]);
+  }, [events, messageById, onInterjectionEvents, run.id]);
   useEffect(() => onRunUsage?.(run.id, latestUsage), [latestUsage, onRunUsage, run.id]);
   useEffect(() => () => onAssistantReplyEvents?.(run.id, false), [onAssistantReplyEvents, run.id]);
   useEffect(() => {

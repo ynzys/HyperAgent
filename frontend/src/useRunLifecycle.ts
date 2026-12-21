@@ -84,13 +84,26 @@ export function syncPersistedAssistantRun(current: Detail, refreshed: Detail, ru
   let changed = false;
   const messages = current.messages.map((message) => {
     const persisted = refreshedById.get(message.id);
-    if (!persisted || message.role !== "user" || message.run_id !== runId) return message;
+    const persistedTargetsRun = persisted?.role === "user"
+      && persisted.queue_state !== "failed"
+      && (persisted.interjection_run_id === runId
+        || (persisted.queue_state === "applied" && persisted.run_id === runId));
+    if (!persisted || message.role !== "user" || (!persistedTargetsRun && message.run_id !== runId)) return message;
     if (message.queue_state === persisted.queue_state
       && message.interjection_run_id === persisted.interjection_run_id
       && message.run_id === persisted.run_id) return message;
     changed = true;
     return { ...message, ...persisted };
   });
+  const currentMessageIds = new Set(messages.map((message) => message.id));
+  for (const message of refreshed.messages) {
+    if (message.role !== "user" || currentMessageIds.has(message.id) || message.queue_state !== "applied") continue;
+    if (message.run_id === runId || message.interjection_run_id === runId) {
+      messages.push(message);
+      currentMessageIds.add(message.id);
+      changed = true;
+    }
+  }
   const persisted = refreshed.messages.filter((message) => message.role === "assistant" && message.run_id === runId);
   if (persisted.length === 0 && !changed) return current;
   for (const answer of persisted) {
@@ -395,7 +408,8 @@ export function useRunLifecycle({
       // A Run is the last chance to notice files we could not attribute to one tool call.
       dispatch({ type: "INCREMENT_WORKSPACE_REVISION" });
       try {
-        const refreshed = snapshot || await readConversationForRecovery(conversationId).catch((error: unknown) => {
+        const refreshed = (IS_WEB_MODE && terminalEventReceived ? undefined : snapshot)
+          || await readConversationForRecovery(conversationId).catch((error: unknown) => {
           // The terminal event has already released the composer. Retry a transient read failure once.
           if (terminalEventReceived && isCurrent() && navigator.onLine !== false && error instanceof TypeError) {
             return readConversationForRecovery(conversationId);

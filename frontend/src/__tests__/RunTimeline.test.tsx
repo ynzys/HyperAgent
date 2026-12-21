@@ -335,6 +335,36 @@ describe("RunTimeline", () => {
     expect(screen.getAllByText("Check this detail")).toHaveLength(1);
   });
 
+  it("replays a terminal claimed interjection when its durable event confirms ownership", async () => {
+    const interjection = {
+      id: "terminal-interjection",
+      run_id: "source-run",
+      interjection_run_id: run.id,
+      role: "user",
+      content: "Report progress and continue",
+      state: "complete",
+      created_at: "2026-12-21T09:31:42Z",
+      queue_state: "claimed",
+    } as const;
+    const runEventLog = vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "assistant_delta", sequence: 1, payload: { text: "First response." } },
+      { kind: "user.interjection", sequence: 2, payload: { message_ids: [interjection.id] } },
+      { kind: "assistant_delta", sequence: 3, payload: { text: "Continued response." } },
+      { kind: "completed", sequence: 4, payload: {} },
+    ] });
+
+    render(<RunTimeline run={run} approvals={[]} messages={[interjection]} density="compact" />);
+
+    const compactRows = await screen.findAllByRole("listitem");
+    expect(runEventLog).toHaveBeenCalledWith(run.id);
+    expect(compactRows.map((row) => row.className)).toEqual([
+      "run-process-reply message assistant",
+      "run-process-interjection",
+      "run-process-reply message assistant",
+    ]);
+    expect(compactRows[1]).toHaveTextContent("Report progress and continue");
+  });
+
   it("shows one assistant icon per user turn when a Run has multiple reply segments", async () => {
     const interjection = {
       id: "round-interjection",

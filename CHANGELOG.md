@@ -8,11 +8,16 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 - 后续版本内容尚未归档。
 
-## [Web 0.2.123] - 2026-12-21（HyperAgent Web）
+## [Web 0.2.124] - 2026-12-21（HyperAgent Web）
 
 - 对齐桌面版与 Web 版用户消息气泡样式，Run 插话和 Run 首条用户消息使用一致的轻量主题底色。
 - 完善 Run 插话在审批等待、消息刷新、排队恢复和时间线展示中的生命周期处理。
+- 修正 Web CI 中桌面原生事件监听测试缺少 mock 的问题。
 - DeepAgents 升级至 `0.7.53`，预热并复用 Agent 目录扫描结果。
+
+## [Web 0.2.123] - 2026-12-21（构建失败，未发布）
+
+- Web 全量测试被 App 桌面工作区用例触发的未 mock Tauri 事件 API 拒绝；标签已占用，修复发布改用 `0.2.124`。
 
 ## [Windows 桌面版 0.2.123] - 2026-12-21
 

@@ -13,6 +13,9 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
   ...await importOriginal<typeof import("@tauri-apps/api/core")>(),
   isTauri: () => nativeRuntime.enabled,
 }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async () => () => undefined),
+}));
 vi.mock("../useStartupUpdateCheck", () => ({
   useStartupUpdateCheck: () => undefined,
   clearUpdateInstalling: vi.fn(),
@@ -1062,10 +1065,14 @@ describe("App transcript scrolling", () => {
       return { top, bottom: top + 20, left: 0, right: 100, width: 100, height: 20, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
     };
     // The transcript reacts to content resizes, which the test delivers by hand.
-    const resizeCallbacks: ResizeObserverCallback[] = [];
+    const resizeObservers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = [];
     vi.stubGlobal("ResizeObserver", class {
-      constructor(callback: ResizeObserverCallback) { resizeCallbacks.push(callback); }
-      observe() {}
+      private observer: { callback: ResizeObserverCallback; targets: Element[] };
+      constructor(callback: ResizeObserverCallback) {
+        this.observer = { callback, targets: [] };
+        resizeObservers.push(this.observer);
+      }
+      observe(target: Element) { this.observer.targets.push(target); }
       disconnect() {}
       unobserve() {}
     });
@@ -1086,6 +1093,9 @@ describe("App transcript scrolling", () => {
     if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
     fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
     await screen.findByText("Existing response");
+    await act(async () => {
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())));
+    });
 
     // The reader has scrolled away from the bottom, then opens the process above them.
     const transcript = document.querySelector<HTMLDivElement>(".transcript")!;
@@ -1096,7 +1106,9 @@ describe("App transcript scrolling", () => {
     expect(document.querySelector(".run-timeline-toggle")).toHaveAttribute("aria-expanded", "true");
 
     // The row grew, so the reader's place is restored instead of drifting 200px down.
-    for (const callback of resizeCallbacks) callback([], {} as ResizeObserver);
+    for (const observer of resizeObservers.filter(({ targets }) => targets.includes(transcript))) {
+      observer.callback([{ target: transcript } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+    }
     expect(scrollTo).toHaveBeenCalledWith(700);
   });
 

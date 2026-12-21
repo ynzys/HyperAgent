@@ -140,3 +140,5 @@ Run 结束时，将服务端 Message 的 `run_id`、`interjection_run_id`、`que
 用户提供的 App 截图显示，Run 插话呈现为青色圆角气泡，而首次用户消息显示为右侧对齐的纯正文，两者样式不一致。原因是 App 普通消息和 Run 插话分别由移动端消息布局与共享 `MessageView` 渲染。修复仅新增移动端 transcript 的插话 CSS 规则，隐藏重复的角色行并统一气泡对齐、背景、边框、圆角、内边距和正文行高，桌面/Web 样式不变。
 
 验证结果：`MobileChatTranscript.test.tsx` 和 `RunTimeline.test.tsx` 共 70 项通过；`npm run build:web` 通过；`git diff --check` 通过。构建仍有既存的大资源分块提示。尚未在 Android/iOS 打包真机上验证该样式。
+
+随后按用户反馈扩展桌面/Web 样式：普通用户首条消息与 Run 插话统一使用轻量主题色浅底和中等圆角，不显示细边框。样式仍保留用户消息正文的字号、颜色、行距和右对齐，范围限定在桌面/Web transcript。移动端已有独立气泡样式，未改动。

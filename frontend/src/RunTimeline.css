@@ -22,6 +22,11 @@
 .run-process-reply { min-width: 0; padding-bottom: 0; }
 .run-process-interjection { min-width: 0; }
 .run-process-interjection > .message.user { padding-bottom: 0; }
+.transcript .message.user .message-content {
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
 .run-timeline-conversation { flex: 1 1 100%; min-width: 0; gap: 12px; margin: 4px 0 8px; }
 .run-timeline-conversation .run-process-interjection > .message.user { padding-top: 2px; }
 .run-process-continuation { padding-left: var(--run-tool-indent); color: var(--text-muted); font-size: var(--font-size-meta); }

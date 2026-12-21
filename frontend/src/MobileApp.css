@@ -177,6 +177,27 @@ html:has(.mobile-app), body:has(.mobile-app) {
 .mobile-transcript .run-timeline-title { flex-wrap: wrap; }
 .mobile-transcript .run-timeline-toggle { min-height: var(--control-height-compact); }
 .mobile-transcript .run-timeline-detail-line { font-size: var(--font-size-help); }
+.mobile-transcript .run-process-interjection > .message.user {
+  width: fit-content;
+  max-width: min(92%, 100%);
+  margin: 0 0 0 auto;
+  padding: 0;
+}
+.mobile-transcript .run-process-interjection > .message.user .message-role { display: none; }
+.mobile-transcript .run-process-interjection > .message.user .message-content {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 11px 13px;
+  border: 1px solid var(--primary, #245f73);
+  border-radius: 8px;
+  background: var(--primary, #245f73);
+  color: var(--accent-text);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.mobile-transcript .run-process-interjection > .message.user .message-meta {
+  margin: 4px 3px 0;
+}
 .mobile-transcript .approval-card-actions button { min-height: var(--control-height); }
 .mobile-transcript .message-image-attachments { max-width: 100%; }
 .mobile-transcript .message-image-attachments .message-media-attachment { min-width: 0; max-width: 100%; }

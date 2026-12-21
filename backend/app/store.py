@@ -6332,6 +6332,14 @@ class Store:
         return normalized
 
     def _schedule_from_row(self, row: sqlite3.Row) -> Schedule:
+        capability_refs = json.loads(row["capability_refs_json"] or "[]")
+        # Older versions allowed selecting built-in capabilities that a scheduled
+        # Run no longer exposes. Keep persisted records runnable after an upgrade.
+        capability_refs = [
+            reference
+            for reference in capability_refs
+            if not reference.startswith("builtin:") or reference in SCHEDULE_CAPABILITY_REFS
+        ]
         return Schedule(
             id=row["id"],
             project_id=row["project_id"],
@@ -6342,7 +6350,7 @@ class Store:
             timezone=row["timezone"],
             enabled=bool(row["enabled"]),
             catch_up=bool(row["catch_up"]),
-            capability_refs=list(json.loads(row["capability_refs_json"] or "[]")),
+            capability_refs=capability_refs,
             agent_mode=row["agent_mode"],
             skill_ref=row["skill_ref"],
             next_run_at=dt(row["next_run_at"]),

@@ -252,6 +252,22 @@ def make_schedule(store, project, conversation, *, cron="0 9 * * *", next_run_at
     )
 
 
+def test_scheduler_ignores_legacy_non_web_builtin_capabilities(tmp_path: Path):
+    store, project, conversation = make_store(tmp_path)
+    due = datetime.now(UTC) - timedelta(seconds=5)
+    schedule = make_schedule(store, project, conversation, next_run_at=due)
+    with store.transaction() as conn:
+        conn.execute(
+            "UPDATE schedules SET capability_refs_json = ? WHERE id = ?",
+            ('["builtin:image-generation","builtin:web-access"]', schedule.id),
+        )
+    starter = FakeStarter({conversation.id})
+    scheduler = ScheduleScheduler(store, starter, clock=FakeClock(due + timedelta(seconds=5)))
+
+    assert asyncio.run(scheduler.tick()) == [schedule.id]
+    assert starter.calls == [(conversation.id, "Summarize yesterday", ("builtin:web-access",), {})]
+
+
 def test_tick_starts_a_due_task_once_and_advances_it(tmp_path: Path):
     store, project, conversation = make_store(tmp_path)
     due = datetime.now(UTC) - timedelta(seconds=5)

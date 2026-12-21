@@ -8,6 +8,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 - 后续版本内容尚未归档。
 
+## [Web 0.2.125] - 2026-12-21（HyperAgent Web）
+
+- 修复 Web Run 终态插话状态未及时同步，确保已应用插话回到对应 Run 的时间线中。
+- 修复带插话 Run 的助手图标重复或缺失问题，并保持每个用户轮次只显示一个助手图标。
+- 完善 Run 插话在终态刷新、事件日志加载和消息归属判定中的一致性处理。
+
 ## [Web 0.2.124] - 2026-12-21（HyperAgent Web）
 
 - 对齐桌面版与 Web 版用户消息气泡样式，Run 插话和 Run 首条用户消息使用一致的轻量主题底色。

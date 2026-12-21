@@ -550,6 +550,83 @@ def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(t
     asyncio.run(scenario())
 
 
+def test_interjection_during_approval_is_delivered_when_the_same_run_resumes(tmp_path: Path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.models import ModelProfile
+
+    class ClaimingInterruptAdapter(InterruptingAdapter):
+        def __init__(self):
+            super().__init__()
+            self.resumed_inputs: list[str] = []
+
+        async def start(self, request):
+            if request.resume is None:
+                async for event in super().start(request):
+                    yield event
+                return
+            self.requests.append(request)
+            messages = request.claim_run_interjections()
+            self.resumed_inputs.extend(message.content for message in messages)
+            request.apply_run_interjections([message.id for message in messages])
+            yield RuntimeEvent(kind="assistant_delta", payload={"text": "Resumed with the waiting input."})
+            yield RuntimeEvent(kind="completed")
+
+    async def scenario() -> None:
+        service, store, _project, conversation, _adapter = tool_runtime(tmp_path)
+        adapter = ClaimingInterruptAdapter()
+        service.adapter = adapter
+        profile = ModelProfile(
+            id="approval-interjection-profile",
+            name="Approval interjection test",
+            model="test-model",
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+        )
+        monkeypatch.setattr(service, "_profile_for_conversation", lambda _conversation: profile)
+        monkeypatch.setattr(store, "model_capability_for_profile", lambda _profile_id, _model_id: None)
+
+        _message, run, queued = await service.start(conversation.id, "Read the project")
+        assert queued is False
+        await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
+        approval = store.conversation_detail(conversation.id).approvals[0]
+
+        web_result = await service.try_interject(conversation.id, "Include the Web detail after approval.")
+        assert web_result is not None
+        web_message, web_run = web_result
+        assert web_run.id == run.id
+        message, returned_run, queued = await service.start(
+            conversation.id,
+            "Also include this desktop detail after approval.",
+            auto_interject=True,
+        )
+
+        assert returned_run.id == run.id
+        assert queued is False
+        assert message.queue_state == "pending"
+        assert store.accepting_run_for_conversation(conversation.id).id == run.id
+        assert [item.id for item in store.conversation_detail(conversation.id).runs] == [run.id]
+
+        _decided, resumed = await service.decide_approval(approval.id, ApprovalDecision.APPROVE)
+        assert resumed.id == run.id
+        await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
+
+        assert adapter.resumed_inputs == [
+            "Include the Web detail after approval.",
+            "Also include this desktop detail after approval.",
+        ]
+        assert store.message(message.id).run_id == run.id
+        assert store.message(web_message.id).run_id == run.id
+        interjection = store.conn.execute(
+            "SELECT status FROM run_interjections WHERE message_id = ?",
+            (message.id,),
+        ).fetchone()
+        assert interjection["status"] == "applied"
+        await service.shutdown()
+
+    asyncio.run(scenario())
+
+
 def test_builtin_tool_source_is_preserved_across_approval_events(tmp_path: Path):
     class BuiltinInterruptAdapter:
         def effective_context(self, _thread_id: str):

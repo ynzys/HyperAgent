@@ -91,7 +91,7 @@ Run
 
 | 顺序 | 优先级 | 问题与当前状态 | 处理与验收 |
 | --- | --- | --- | --- |
-| 1 | P1 产品能力与运行时正确性 | 桌面、Web 与移动端的直接发送会尝试进入当前 Run 的 inbox。只有服务端接收窗口仍开放时才会写入当前 Run，正文和附件都保存在用户 Message 中，并在下一模型步骤边界领取；窗口关闭、目标 Run 结束或 Web 账号与 Run 计费归属不一致时，沿用普通新 Run 调度和相应配额流程。桌面与 Web 提供按会话持久化的暂存草稿，可逐条编辑、删除或显式发布，队列模式按 Web 账号隔离；移动端不展示暂存管理，发送即尝试插话。 | 回归覆盖直接投递、附件、账号与计费归属、接收窗口关闭、Run 失败和 Runtime 重启；确认 Web 用户隔离与原配额流程。实现见 `backend/app/service.py`、`backend/app/web_auth.py`、`backend/app/runtime.py` 和 `backend/app/store.py`。 |
+| 1 | P1 产品能力与运行时正确性 | 桌面、Web 与移动端的直接发送会尝试进入当前 Run 的 inbox。模型步骤之间及工具审批等待期间，服务端接收窗口保持开放，消息在审批恢复后的原 Run 模型边界领取；其他窗口关闭、目标 Run 结束或 Web 账号与 Run 计费归属不一致时，沿用普通新 Run 调度和相应配额流程。桌面与 Web 提供按会话持久化的暂存草稿，可逐条编辑、删除或显式发布，队列模式按 Web 账号隔离；移动端不展示暂存管理，发送即尝试插话。 | 回归覆盖直接投递、审批等待期间投递与恢复、附件、账号与计费归属、接收窗口关闭、Run 失败和 Runtime 重启；确认 Web 用户隔离与原配额流程。实现见 `backend/app/service.py`、`backend/app/web_auth.py`、`backend/app/runtime.py` 和 `backend/app/store.py`。 |
 | 2 | P1 生命周期前置条件 | 插话复用现有同步 `agent.stream()` worker，不取消当前模型或工具动作。Runtime 在模型边界注入消息，并在 Run 退出时结算未消费项；用户主动取消时清理未领取的直接插话和后续排队消息，运行时重启或异常失败时保留并恢复这些消息；同一 Conversation 的 Run 仍串行执行。 | 保持取消、超时、关闭、审批恢复和同会话后继 Run 的生命周期回归。继续验证 worker、Conversation 锁、`thread_id`、模型传输和 checkpoint 的所有权，避免资源提前释放或并行访问同一 checkpoint。重点检查 `backend/app/service.py`、`backend/app/runtime.py` 和 `backend/app/main.py`。 |
 | 3 | P2 正确性边界 | 新队列按独立 Run 的 `sequence` 排序。旧版多消息 Run 仍按 `created_at, id` 读取；历史分页也用该二元组作为稳定游标，因此同一时间戳时由 ID 决定先后。 | 测试按实际稳定排序校验分页连续性，并保留旧版多消息 Run 的兼容覆盖。源码见 `backend/app/store.py` 和 `backend/app/conversation_history.py`。 |
 | 4 | P2 持续运行性能 | 每轮可能复制完整 checkpoint 与 writes；当前缺少长会话、多轮和大状态下的恢复耗时、内存与数据库增长基线。 | 先按状态大小和会话轮数测量复制、恢复、持久化成本；验证裁剪或增量方案不丢失恢复语义、工具结果和审批状态，再按证据实施。重点检查 `backend/app/runtime.py`。 |

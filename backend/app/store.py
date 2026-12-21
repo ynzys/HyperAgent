@@ -3179,10 +3179,10 @@ class Store:
             """SELECT runs.id FROM runs
                  JOIN run_interjection_windows ON run_interjection_windows.run_id = runs.id
                  WHERE runs.conversation_id = ?
-                   AND runs.status IN (?, ?)
+                   AND runs.status IN (?, ?, ?, ?)
                    AND run_interjection_windows.accepting = 1
                  ORDER BY runs.sequence DESC LIMIT 1""",
-            (conversation_id, RunStatus.RESOLVING, RunStatus.RUNNING),
+            (conversation_id, RunStatus.QUEUED, RunStatus.RESOLVING, RunStatus.RUNNING, RunStatus.WAITING_APPROVAL),
         ).fetchone()
         return self.run(row["id"]) if row else None
 
@@ -3199,11 +3199,11 @@ class Store:
                      JOIN run_interjection_windows ON run_interjection_windows.run_id = runs.id
                      JOIN conversations ON conversations.id = runs.conversation_id
                      JOIN projects ON projects.id = conversations.project_id
-                     WHERE runs.id = ? AND runs.status IN (?, ?)
+                     WHERE runs.id = ? AND runs.status IN (?, ?, ?, ?)
                        AND run_interjection_windows.accepting = 1
                        AND conversations.lifecycle_state = 'active'
                        AND projects.archived_at IS NULL AND projects.removed_at IS NULL""",
-                (run_id, RunStatus.RESOLVING, RunStatus.RUNNING),
+                (run_id, RunStatus.QUEUED, RunStatus.RESOLVING, RunStatus.RUNNING, RunStatus.WAITING_APPROVAL),
             ).fetchone()
             if row is None:
                 raise RuntimeError("The current Run is no longer accepting interjections")

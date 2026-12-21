@@ -2526,7 +2526,11 @@ class RuntimeService:
                 self._fail_run(run_id, "service_error", str(exc))
             finally:
                 try:
-                    self.store.settle_run_interjections(run_id, applied=False)
+                    # Approval interrupts suspend this Run rather than finish it.
+                    # Keep its inbox open so messages sent while the user reviews
+                    # the approval can be claimed at the next model boundary after resume.
+                    if self.store.run(run_id).status is not RunStatus.WAITING_APPROVAL:
+                        self.store.settle_run_interjections(run_id, applied=False)
                 except Exception:
                     logger.exception("Unable to settle Run interjections run_id=%s", run_id)
                 self.store.clear_manual_compaction_notices(run.conversation_id)

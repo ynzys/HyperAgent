@@ -335,6 +335,34 @@ describe("RunTimeline", () => {
     expect(screen.getAllByText("Check this detail")).toHaveLength(1);
   });
 
+  it("shows one assistant icon per user turn when a Run has multiple reply segments", async () => {
+    const interjection = {
+      id: "round-interjection",
+      run_id: run.id,
+      role: "user",
+      content: "Please report progress",
+      state: "complete",
+      queue_state: "applied",
+      created_at: "2026-12-17T00:00:00Z",
+    } as const;
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "assistant_delta", sequence: 1, payload: { text: "Initial response part one.", model_call_id: "call-1" } },
+      { kind: "assistant_delta", sequence: 2, payload: { text: "Initial response part two.", model_call_id: "call-2" } },
+      { kind: "user.interjection", sequence: 3, payload: { message_ids: [interjection.id] } },
+      { kind: "assistant_delta", sequence: 4, payload: { text: "Interjection response part one.", model_call_id: "call-3" } },
+      { kind: "assistant_delta", sequence: 5, payload: { text: "Interjection response part two.", model_call_id: "call-4" } },
+      { kind: "completed", sequence: 6, payload: {} },
+    ] });
+
+    render(<RunTimeline run={run} approvals={[]} messages={[interjection]} density="compact" />);
+
+    expect(await screen.findByText("Initial response part one.")).toBeInTheDocument();
+    const replyRows = [...document.querySelectorAll(".run-timeline-conversation .run-process-reply")];
+    expect(replyRows).toHaveLength(4);
+    expect(replyRows.map((row) => Boolean(row.querySelector(".message-role svg[role='img']"))))
+      .toEqual([true, false, true, false]);
+  });
+
   it("uses the standard assistant message body classes for timeline text", async () => {
     vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
       { kind: "assistant_delta", sequence: 1, payload: { text: "A formatted answer" } },

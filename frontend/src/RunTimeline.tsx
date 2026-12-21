@@ -867,7 +867,7 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
     || (event.kind === "runtime" && isRecord(event.payload) && (event.payload.phase === "mcp_loaded" || event.payload.phase === "agent_loaded"))
   )), [visibleEvents]);
   const processItems = useMemo(() => {
-    const items: { seq: number; key: string; row: ToolCallRow | null; event: RunEvent | null; reasoning: ReasoningGroup | null; replyText?: string; interjection?: Message; continuation?: true }[] = [];
+    const items: { seq: number; key: string; row: ToolCallRow | null; event: RunEvent | null; reasoning: ReasoningGroup | null; replyText?: string; replyStartsTurn?: boolean; interjection?: Message; continuation?: true }[] = [];
     const latestUsageEvent = noteEvents
       .filter((event) => event.kind === "model_usage")
       .sort((left, right) => (left.sequence ?? -1) - (right.sequence ?? -1))
@@ -884,9 +884,19 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
       let replyText = "";
       let replyStart = 0;
       let replyModelCallId: string | undefined;
+      let assistantTurnHasReply = false;
       const flushReply = () => {
         if (!replyText) return;
-        items.push({ seq: replyStart, key: `reply:${replyStart}`, row: null, event: null, reasoning: null, replyText });
+        items.push({
+          seq: replyStart,
+          key: `reply:${replyStart}`,
+          row: null,
+          event: null,
+          reasoning: null,
+          replyText,
+          replyStartsTurn: !assistantTurnHasReply,
+        });
+        assistantTurnHasReply = true;
         replyText = "";
         replyModelCallId = undefined;
       };
@@ -905,6 +915,7 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
         if (event.kind === "model_usage") continue;
         flushReply();
         if (event.kind === "user.interjection") {
+          assistantTurnHasReply = false;
           for (const messageId of event.payload.message_ids || []) {
             const message = messageById.get(messageId);
             if (message) items.push({ seq: event.sequence ?? Number.MAX_SAFE_INTEGER, key: `interjection:${messageId}`, row: null, event, reasoning: null, interjection: message });
@@ -959,7 +970,7 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
     {!processOpen && showCompactConversation && <ol className="run-tool-rows run-timeline-conversation">
       {compactConversationItems.map((item) => item.replyText
         ? <li key={item.key} className="run-process-reply message assistant">
-          <div className="message-role"><Bot size={15} strokeWidth={1.8} role="img" aria-label={t("chat.assistant")} /></div>
+          {item.replyStartsTurn && <div className="message-role"><Bot size={15} strokeWidth={1.8} role="img" aria-label={t("chat.assistant")} /></div>}
           <div className="message-content">
             <AssistantMessageMarkdown content={item.replyText} streaming={false} onOpenReference={onOpenReference} />
           </div>
@@ -991,7 +1002,7 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
           }
           if (item.replyText) {
             return <li key={item.key} className="run-process-reply message assistant">
-              <div className="message-role"><Bot size={15} strokeWidth={1.8} role="img" aria-label={t("chat.assistant")} /></div>
+              {item.replyStartsTurn && <div className="message-role"><Bot size={15} strokeWidth={1.8} role="img" aria-label={t("chat.assistant")} /></div>}
               <div className="message-content">
                 <AssistantMessageMarkdown content={item.replyText} streaming={active} onOpenReference={onOpenReference} />
               </div>

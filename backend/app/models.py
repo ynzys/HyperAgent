@@ -535,6 +535,7 @@ class Message(BaseModel):
     attachments: list[MessageAttachment] = Field(default_factory=list)
     source: ImMessageSource | None = None
     queue_state: str | None = None
+    interjection_run_id: str | None = None
 
 
 class QueuedInputDraft(BaseModel):

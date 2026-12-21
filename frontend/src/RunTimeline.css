@@ -25,6 +25,7 @@
 .run-timeline-conversation { flex: 1 1 100%; min-width: 0; gap: 12px; margin: 4px 0 8px; }
 .run-timeline-conversation .run-process-interjection > .message.user { padding-top: 2px; }
 .run-process-continuation { padding-left: var(--run-tool-indent); color: var(--text-muted); font-size: var(--font-size-meta); }
+.run-process-cancelled-note { color: var(--danger-accent); }
 .run-process-reasoning { min-width: 0; }
 .run-reasoning { min-width: 0; }
 .run-reasoning > summary { display: flex; align-items: baseline; gap: var(--run-tool-row-gap); min-width: 0; cursor: pointer; color: var(--text-secondary); list-style: none; }

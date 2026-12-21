@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConversationQueuePanel } from "../ConversationQueuePanel";
 import { I18nProvider } from "../i18n";
-import { api } from "../api";
+import { ApiError, api } from "../api";
 
 describe("ConversationQueuePanel", () => {
   afterEach(() => vi.restoreAllMocks());
@@ -31,6 +31,21 @@ describe("ConversationQueuePanel", () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
+  it("shows a clear localized message when the Web Run concurrency limit rejects a queued draft", async () => {
+    vi.spyOn(api, "sendQueuedInputDraft").mockRejectedValue(new ApiError("Service concurrency limit reached", null, 429));
+    render(<I18nProvider><ConversationQueuePanel
+      conversationId="conversation-1"
+      onSending={vi.fn()}
+      onSendFailed={vi.fn()}
+      stagedDrafts={[{ id: "draft-1", conversation_id: "conversation-1", payload: { content: "Next request", capability_refs: [], attachment_ids: [], use_model_default: false }, attachments: [], created_at: "2026-02-01T10:00:00Z" }]}
+      onChanged={async () => undefined}
+    /></I18nProvider>);
+
+    fireEvent.click(screen.getByRole("button", { name: /send this message|发送这条消息/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The active Run limit has been reached");
+  });
+
   it("refreshes the queue after a delete request fails", async () => {
     const onChanged = vi.fn().mockResolvedValue(undefined);
     vi.spyOn(api, "deleteQueuedInputDraft").mockRejectedValue(new Error("response lost"));
@@ -46,6 +61,25 @@ describe("ConversationQueuePanel", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("response lost");
     expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("withdraws a queued Run message without invoking the active Run cancel action", async () => {
+    const onChanged = vi.fn().mockResolvedValue(undefined);
+    const deletion = vi.spyOn(api, "deleteQueuedMessage").mockResolvedValue({ ok: true });
+    render(<I18nProvider><ConversationQueuePanel
+      conversationId="conversation-1"
+      queuedMessages={[{ id: "queued-message-1", content: "Next request" }]}
+      onSending={vi.fn()}
+      onSendFailed={vi.fn()}
+      stagedDrafts={[]}
+      onChanged={onChanged}
+    /></I18nProvider>);
+
+    expect(screen.getByText("Next request")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /delete queued message|删除排队消息/i }));
+
+    await waitFor(() => expect(deletion).toHaveBeenCalledWith("conversation-1", "queued-message-1"));
+    expect(onChanged).toHaveBeenCalledOnce();
   });
 
   it("saves an edited draft without submitting the surrounding composer form", async () => {

@@ -7107,6 +7107,14 @@ def test_deep_agents_adapter_delivers_run_interjections_at_model_boundaries(
         assert [message["content"] for message in second_call_messages] == ["second thought"]
         assert applied_message_ids == ["interjection-1", "interjection-2"]
         assert not claimed_messages
+        interjection_index = next(
+            index for index, event in enumerate(events)
+            if event.kind == "user.interjection"
+            and "interjection-2" in event.payload.get("message_ids", [])
+        )
+        first_reply_index = next(index for index, event in enumerate(events) if event.kind == "assistant_delta" and "reply-1" in event.payload["text"])
+        later_reply_index = next(index for index, event in enumerate(events) if event.kind == "assistant_delta" and "reply-2" in event.payload["text"])
+        assert first_reply_index < interjection_index < later_reply_index
         assert events[-1].kind == "completed"
     else:
         errors = [event for event in events if event.kind == "error"]

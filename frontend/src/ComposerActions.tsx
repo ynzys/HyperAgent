@@ -96,9 +96,11 @@ export function ComposerActions({ conversationId, profiles, modelIdsByProfile, s
     </div>}
     <ModelPicker conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} disabled={modelSelectionDisabled} onRefreshDirectory={onRefreshModelDirectory} onSelect={onModelSelect} onVisionStateChange={onVisionStateChange} />
     {runActive
-      ? (cancelling
-        ? <button type="button" className="composer-btn cancelling" disabled title={t("chat.stopping")} aria-label={t("chat.stopping")}>{t("chat.stopping")}</button>
-        : <button type="button" className="composer-btn stop" onClick={onCancel} disabled={!canStop} title={t("chat.stopRun")} aria-label={t("chat.stopRun")}><Square size={12} fill="currentColor" strokeWidth={1.5} /></button>)
+      ? <>
+        {cancelling
+          ? <button type="button" className="composer-btn cancelling" disabled title={t("chat.stopping")} aria-label={t("chat.stopping")}>{t("chat.stopping")}</button>
+          : <button type="button" className="composer-btn stop" onClick={onCancel} disabled={!canStop} title={t("chat.stopRun")} aria-label={t("chat.stopRun")}><Square size={12} fill="currentColor" strokeWidth={1.5} /></button>}
+      </>
       : <button type="submit" className="composer-btn send" disabled={submitDisabled} title={t("chat.sendMessage")} aria-label={t("chat.sendMessage")}><ArrowUp size={18} strokeWidth={2.25} /></button>}
   </div>;
 }

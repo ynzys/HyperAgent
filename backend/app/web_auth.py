@@ -1121,9 +1121,11 @@ def create_web_auth_router(
     def message_payload(item) -> dict[str, object]:
         return {
             "id": item.id, "conversation_id": item.conversation_id, "run_id": item.run_id,
+            "interjection_run_id": getattr(item, "interjection_run_id", None),
             "role": item.role.value if hasattr(item.role, "value") else str(item.role),
             "content": _strip_business_context(item.content), "state": item.state, "created_at": item.created_at,
             "completed_at": item.completed_at,
+            "queue_state": getattr(item, "queue_state", None),
             "attachments": [{key: getattr(file, key, None) for key in ("id", "original_name", "media_type", "byte_size", "kind", "width", "height", "created_at")} for file in getattr(item, "attachments", [])],
         }
 
@@ -1159,7 +1161,8 @@ def create_web_auth_router(
                 } if safe_actions else {},
             })
         artifacts = [{key: getattr(item, key, None) for key in ("id", "run_id", "kind", "display_name", "created_at")} for item in detail.artifacts]
-        return {"conversation": conversation_payload(detail.conversation), "messages": messages, "runs": runs, "approvals": approvals, "artifacts": artifacts}
+        drafts = [item.model_dump(mode="json") for item in getattr(detail, "queued_input_drafts", [])]
+        return {"conversation": conversation_payload(detail.conversation), "messages": messages, "runs": runs, "approvals": approvals, "artifacts": artifacts, "queued_input_drafts": drafts}
 
     def model_profile_payload(profile) -> dict[str, object]:
         key = env_store.value(profile.api_key_env) if env_store is not None else ""
@@ -4499,6 +4502,7 @@ def create_web_auth_router(
         scheduled_account: WebAccount | None = None,
         internal_schedule: bool = False,
         return_runtime_run: bool = False,
+        queued_draft_id: str | None = None,
     ):
         account = scheduled_account or await _authenticated_account(request, store, session_cookie)
         if not internal_schedule and not _csrf_valid(request, csrf_cookie):
@@ -4588,6 +4592,7 @@ def create_web_auth_router(
                         submitted_content,
                         tuple(body.attachment_ids),
                         expected_billing_account_id=account.id,
+                        queued_draft_id=queued_draft_id,
                     )
                 except KeyError as exc:
                     raise HTTPException(404, "Conversation or attachment not found") from exc
@@ -4703,6 +4708,7 @@ def create_web_auth_router(
                     billing_account_id=account.id,
                     web_catalog_admin_id=web_catalog_admin_id,
                     conversation_history_scope=conversation_history_scope,
+                    queued_draft_id=queued_draft_id,
                 )
             except KeyError as exc:
                 if reservation_id:
@@ -4733,6 +4739,100 @@ def create_web_auth_router(
     @catalog_router.post("/conversations/{conversation_id}/messages")
     async def send_owned_message(conversation_id: str, body: WebMessageBody, request: Request):
         return await start_owned_message(conversation_id, body, request)
+
+    @catalog_router.post("/conversations/{conversation_id}/queued-drafts")
+    async def create_owned_queued_draft(conversation_id: str, body: WebMessageBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_conversation(account, conversation_id, request)
+        if runtime_service is None:
+            raise HTTPException(503, "Web Run service is unavailable")
+        try:
+            draft = await runtime_service.create_queued_input_draft(conversation_id, body.model_dump(mode="json"))
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"draft": draft}
+
+    @catalog_router.patch("/conversations/{conversation_id}/queued-drafts/{draft_id}")
+    async def update_owned_queued_draft(conversation_id: str, draft_id: str, body: QueuedInputEditRequest, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_conversation(account, conversation_id, request)
+        if runtime_service is None:
+            raise HTTPException(503, "Web Run service is unavailable")
+        try:
+            draft = await runtime_service.update_queued_input_draft(conversation_id, draft_id, body.content)
+        except KeyError as exc:
+            raise HTTPException(404, "Queued draft not found") from exc
+        return {"draft": draft}
+
+    @catalog_router.delete("/conversations/{conversation_id}/queued-drafts/{draft_id}")
+    async def delete_owned_queued_draft(conversation_id: str, draft_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_conversation(account, conversation_id, request)
+        if runtime_service is None:
+            raise HTTPException(503, "Web Run service is unavailable")
+        try:
+            await runtime_service.delete_queued_input_draft(conversation_id, draft_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Queued draft not found") from exc
+        return {"ok": True}
+
+    @catalog_router.delete("/conversations/{conversation_id}/queued-messages/{message_id}")
+    async def delete_owned_queued_message(conversation_id: str, message_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_conversation(account, conversation_id, request)
+        if runtime_store is None or runtime_service is None:
+            raise HTTPException(503, "Web Run service is unavailable")
+        try:
+            message = await asyncio.to_thread(runtime_store.message, message_id)
+            if message.conversation_id != conversation_id:
+                raise KeyError(message_id)
+            await runtime_service.delete_queued_input(message_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Queued message not found") from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"ok": True}
+
+    @catalog_router.post("/conversations/{conversation_id}/queued-drafts/{draft_id}/send")
+    async def send_owned_queued_draft(conversation_id: str, draft_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_conversation(account, conversation_id, request)
+        if runtime_store is None or runtime_service is None:
+            raise HTTPException(503, "Web Run service is unavailable")
+        try:
+            draft = await asyncio.to_thread(runtime_store.queued_input_draft, conversation_id, draft_id)
+            payload = draft.payload
+            result = await start_owned_message(
+                conversation_id,
+                WebMessageBody(
+                    content=str(payload.get("content", "")),
+                    capability_refs=list(payload.get("capability_refs", [])),
+                    attachment_ids=list(payload.get("attachment_ids", [])),
+                    agent_mode=payload.get("agent_mode"),
+                    explicit_agent=payload.get("explicit_agent"),
+                    reasoning_level=payload.get("reasoning_level"),
+                    use_model_default=bool(payload.get("use_model_default", False)),
+                ),
+                request,
+                queued_draft_id=draft_id,
+            )
+            return result
+        except KeyError as exc:
+            raise HTTPException(404, "Queued draft not found") from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     async def start_web_scheduled_run(conversation_id: str, content: str, *, capability_refs: tuple[str, ...] = ()):
         if runtime_store is None:

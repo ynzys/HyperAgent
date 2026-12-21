@@ -903,6 +903,7 @@ async def lifespan(_app: FastAPI):
         except (OSError, ValueError, RuntimeError):
             logger.exception("Independent publisher unavailable; host remains usable, publishing tools will report the error")
         await prewarm_task
+        await service.resume_queued_runs()
         yield
     finally:
         # Stop producers before consumers, and databases before the process lock.

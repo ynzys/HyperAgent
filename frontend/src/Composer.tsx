@@ -19,10 +19,13 @@ type ComposerProps = {
   conversationId: string;
   project: Project | null;
   queueCount: number;
+  waitingRunCount?: number;
+  pendingInterjectionCount?: number;
+  claimedInterjectionCount?: number;
+  queuedMessages?: Array<{ id: string; content: string }>;
   stagedDrafts?: QueuedInputDraft[];
   onQueueChanged?: () => Promise<void>;
   archived: boolean;
-  sendingDisabled?: boolean;
   runActive: boolean;
   compacting: boolean;
   cancelling: boolean;
@@ -49,6 +52,7 @@ type ComposerProps = {
   sessionState?: ComposerSessionState;
   onSessionStateChange?: ComposerSessionUpdater;
   onOpenConversationAttachments?: () => void;
+  queueModeStorageScope?: string;
 };
 
 const MAX_IMAGE_ATTACHMENT_BYTES = 20 * 1024 * 1024;
@@ -66,9 +70,9 @@ const QUEUE_MODE_STORAGE_KEY = "hyperagent.queue-mode.v1";
 
 type QueueMode = "immediate" | "staged";
 
-function readQueueMode(): QueueMode {
+function readQueueMode(storageKey = QUEUE_MODE_STORAGE_KEY): QueueMode {
   try {
-    return window.localStorage.getItem(QUEUE_MODE_STORAGE_KEY) === "staged" ? "staged" : "immediate";
+    return window.localStorage.getItem(storageKey) === "staged" ? "staged" : "immediate";
   } catch {
     return "immediate";
   }
@@ -89,12 +93,14 @@ function fileNames(files: File[]) {
   return files.map((file) => file.name || "unnamed file").join(", ");
 }
 
-export function Composer({ conversationId, project, queueCount: initialQueueCount, stagedDrafts, onQueueChanged = async () => undefined, archived, sendingDisabled = false, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, reasoningLevels = [], modelDefaultReasoningLevel, contextCapabilityKey, modelSelectionDisabled, onRefreshModelDirectory, conversationRevision, projectPolicyVersion, messageHistory = [], onSend, onStage, onCompact, onCancel, onModelSelect, onVisionStateChange, sessionState, onSessionStateChange, onOpenConversationAttachments }: ComposerProps) {
+export function Composer({ conversationId, project, queueCount: initialQueueCount, waitingRunCount = 0, pendingInterjectionCount = 0, claimedInterjectionCount = 0, queuedMessages = [], stagedDrafts, onQueueChanged = async () => undefined, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, reasoningLevels = [], modelDefaultReasoningLevel, contextCapabilityKey, modelSelectionDisabled, onRefreshModelDirectory, conversationRevision, projectPolicyVersion, messageHistory = [], onSend, onStage, onCompact, onCancel, onModelSelect, onVisionStateChange, sessionState, onSessionStateChange, onOpenConversationAttachments, queueModeStorageScope }: ComposerProps) {
   const { t } = useI18n();
   const [localSessionState, setLocalSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [], selectedToolRefs: [] });
   const [attachmentUploadCount, setAttachmentUploadCount] = useState(0);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  const [queueMode, setQueueMode] = useState<QueueMode>(readQueueMode);
+  const queueModeStorageKey = queueModeStorageScope ? `${QUEUE_MODE_STORAGE_KEY}:${queueModeStorageScope}` : QUEUE_MODE_STORAGE_KEY;
+  const [queueMode, setQueueMode] = useState<QueueMode>(() => readQueueMode(queueModeStorageKey));
+  const queueModeStorageKeyRef = useRef(queueModeStorageKey);
   const [outgoingIds, setOutgoingIds] = useState<string[]>([]);
   const visibleDrafts = stagedDrafts?.filter((draft) => !outgoingIds.includes(draft.id));
   const queueCount = visibleDrafts?.length ?? initialQueueCount;
@@ -105,8 +111,8 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
     if (remaining.length !== outgoingIds.length) setOutgoingIds(remaining);
   }, [stagedDrafts, outgoingIds]);
 
-  const effectiveQueueMode = IS_WEB_MODE ? "immediate" : queueMode;
-  const queueModeLabel = t(effectiveQueueMode === "staged" ? "chat.queueModeStaged" : "chat.queueModeImmediate");
+  const effectiveQueueMode = runActive ? queueMode : "immediate";
+  const queueModeLabel = t(queueMode === "staged" ? "chat.queueModeStaged" : "chat.queueModeImmediate");
   const [submissionId, setSubmissionId] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -129,13 +135,17 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
   const messageHistoryKey = messageHistory.join("\u0000");
 
   useEffect(() => {
-    if (IS_WEB_MODE) return;
+    if (queueModeStorageKeyRef.current !== queueModeStorageKey) {
+      queueModeStorageKeyRef.current = queueModeStorageKey;
+      setQueueMode(readQueueMode(queueModeStorageKey));
+      return;
+    }
     try {
-      window.localStorage.setItem(QUEUE_MODE_STORAGE_KEY, queueMode);
+      window.localStorage.setItem(queueModeStorageKey, queueMode);
     } catch {
       // The mode preference is best-effort when browser storage is unavailable.
     }
-  }, [queueMode]);
+  }, [queueMode, queueModeStorageKey]);
 
   const updateSessionState: ComposerSessionUpdater = (updater) => {
     if (usesExternalSessionState) onSessionStateChange!(updater);
@@ -159,7 +169,7 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
         void realtimeVoice.stop(true);
         return;
       }
-      if (!isVoiceShortcut(event) || event.repeat || archived || sendingDisabled || attachmentUploadCount > 0 || document.activeElement !== textareaRef.current) return;
+      if (!isVoiceShortcut(event) || event.repeat || archived || attachmentUploadCount > 0 || document.activeElement !== textareaRef.current) return;
       event.preventDefault();
       realtimeShortcutDownRef.current = true;
       void realtimeVoice.start();
@@ -183,7 +193,7 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
       document.removeEventListener("visibilitychange", stopWhenHidden);
       if (realtimeShortcutDownRef.current) stopOnBlur();
     };
-  }, [archived, sendingDisabled, attachmentUploadCount, realtimeVoice.start, realtimeVoice.stop]);
+  }, [archived, attachmentUploadCount, realtimeVoice.start, realtimeVoice.stop]);
 
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
@@ -417,7 +427,7 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
   }
 
   return <form className="composer" onSubmit={submit}>
-    <div className="composer-status-row"><div className="composer-status-primary"><div className="queue-status-group"><div className="queue-status" role="status">{sendingDisabled ? "Web 消息发送与 Agent 运行接入中" : t("chat.queue", { count: queueCount, noun: queueCount === 1 ? t("chat.queueMessage") : t("chat.queueMessages") })}</div>{conversationId && !IS_WEB_MODE && <button
+    <div className="composer-status-row"><div className="composer-status-primary"><div className="queue-status-group"><div className="queue-status" role="status">{t("chat.queue", { count: queueCount, noun: queueCount === 1 ? t("chat.queueMessage") : t("chat.queueMessages") })}{waitingRunCount > 0 && <> · {t("chat.queuedRunsCount", { count: waitingRunCount })}</>}{pendingInterjectionCount > 0 && <> · {t("chat.pendingInterjectionsCount", { count: pendingInterjectionCount })}</>}{claimedInterjectionCount > 0 && <> · {t("chat.claimedInterjectionsCount", { count: claimedInterjectionCount })}</>}</div>{conversationId && <button
           type="button"
           className="queue-mode-toggle"
           aria-pressed={queueMode === "staged"}
@@ -426,11 +436,12 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
           onClick={() => setQueueMode((mode) => mode === "immediate" ? "staged" : "immediate")}
         >
           {queueMode === "staged" ? <Inbox size={16} strokeWidth={1.75} aria-hidden="true" /> : <CircleArrowUp size={18} strokeWidth={1.75} aria-hidden="true" />}
-        </button>}</div>{runActive && <div className="composer-run-indicator"><LoaderCircle size={16} aria-hidden="true" /><span>{t("chat.runActive")}</span></div>}</div>{conversationId && <ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive && !sendingDisabled} compacting={compacting} onCompact={() => void onCompact()} />}</div>
-    {conversationId && !IS_WEB_MODE && <ConversationQueuePanel
+        </button>}</div>{runActive && <div className="composer-run-indicator"><LoaderCircle size={16} aria-hidden="true" /><span>{t("chat.runActive")}</span></div>}</div>{conversationId && <ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive} compacting={compacting} onCompact={() => void onCompact()} />}</div>
+    {conversationId && <ConversationQueuePanel
       key={conversationId}
       conversationId={conversationId}
       stagedDrafts={visibleDrafts ?? []}
+      queuedMessages={queuedMessages}
       onSending={(id) => setOutgoingIds((ids) => [...ids, id])}
       onSendFailed={(id) => setOutgoingIds((ids) => ids.filter((item) => item !== id))}
       onChanged={onQueueChanged}
@@ -442,9 +453,9 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
         <span>{realtimeVoice.phase === "requesting-microphone" ? t("chat.realtimeVoiceMicrophone") : realtimeVoice.phase === "starting" ? t("chat.realtimeVoiceStarting") : realtimeVoice.phase === "stopping" ? t("chat.realtimeVoiceFinishing") : t("chat.realtimeVoiceListening")}</span>
       </div>}
       <div className="composer-controls">
-        <RealtimeVoiceButton phase={realtimeVoice.phase} disabled={(!conversationId && !project) || archived || sendingDisabled || attachmentUploadCount > 0} start={realtimeVoice.start} stop={realtimeVoice.stop} />
-        <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length + pendingDraftFiles.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onOpenConversationAttachments={onOpenConversationAttachments} onFocusDraft={() => textareaRef.current?.focus()} />
-          <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} reasoningLevels={reasoningLevels} modelDefaultReasoningLevel={modelDefaultReasoningLevel} reasoningLevelOverride={reasoningLevelOverride} onReasoningLevelChange={(level) => updateSessionState((current) => ({ ...current, reasoningLevelOverride: level }))} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop && !sendingDisabled} submitDisabled={sendingDisabled || (!draft.trim() && pendingImageAttachments.length === 0 && pendingDraftFiles.length === 0) || archived || attachmentUploadCount > 0 || realtimeVoice.phase !== "idle"} onCancel={onCancel} />
+        <RealtimeVoiceButton phase={realtimeVoice.phase} disabled={(!conversationId && !project) || archived || attachmentUploadCount > 0} start={realtimeVoice.start} stop={realtimeVoice.stop} />
+        <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} runActive={runActive} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length + pendingDraftFiles.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onOpenConversationAttachments={onOpenConversationAttachments} onFocusDraft={() => textareaRef.current?.focus()} />
+          <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} reasoningLevels={reasoningLevels} modelDefaultReasoningLevel={modelDefaultReasoningLevel} reasoningLevelOverride={reasoningLevelOverride} onReasoningLevelChange={(level) => updateSessionState((current) => ({ ...current, reasoningLevelOverride: level }))} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop} submitDisabled={(!draft.trim() && pendingImageAttachments.length === 0 && pendingDraftFiles.length === 0) || archived || attachmentUploadCount > 0 || realtimeVoice.phase !== "idle"} onCancel={onCancel} />
       </div>
     </div>
   </form>;

@@ -286,7 +286,7 @@ def test_cancelled_run_completes_partial_reply_and_stream(tmp_path: Path):
         detail = store.conversation_detail(conversation_id)
         assistant = next(message for message in detail.messages if message.run_id == run.id and message.role == "assistant")
         assert assistant.state == "complete"
-        assert assistant.content == "Partial reply\n\nThe Run was cancelled before it completed."
+        assert assistant.content == "Partial reply\n\nThe Run was cancelled by the user"
         assert adapter.cancelled_run_ids == [run.id]
         assert [event.kind async for event in service.events(run.id)] == ["run.status", "runtime", "assistant_delta", "cancelled"]
         assert run.id not in service._tasks
@@ -354,6 +354,35 @@ def test_second_message_is_persisted_and_runs_after_the_active_run(tmp_path: Pat
         assert [message.content for message in detail.messages] == ["first", "reply: first", "second", "reply: second", "third", "reply: third"]
         assert [event.kind async for event in service.events(first_run.id)] == ["run.status", "assistant_delta", "completed"]
         assert [event.kind async for event in service.events(second_run.id)] == ["run.status", "assistant_delta", "completed"]
+
+    asyncio.run(scenario())
+
+
+def test_explicit_cancel_removes_following_queued_messages(tmp_path: Path):
+    async def scenario() -> None:
+        service, store, conversation_id = runtime_service(tmp_path)
+        adapter = SequencedAdapter()
+        service.adapter = adapter
+
+        first_message, first_run, _ = await service.start(conversation_id, "first")
+        second_message, second_run, second_queued = await service.start(conversation_id, "second")
+        third_message, third_run, third_queued = await service.start(conversation_id, "third")
+        await adapter.first_started.wait()
+
+        assert second_queued and third_queued
+        await service.cancel(first_run.id)
+        await asyncio.sleep(0.05)
+
+        assert store.run(first_run.id).status == RunStatus.CANCELLED
+        assert store.run(second_run.id).status == RunStatus.CANCELLED
+        assert store.run(third_run.id).status == RunStatus.CANCELLED
+        assert store.run(second_run.id).error_code == "queued_input_deleted"
+        assert store.run(third_run.id).error_code == "queued_input_deleted"
+        detail = store.conversation_detail(conversation_id)
+        assert [message.content for message in detail.messages if message.role == "user"] == [first_message.content]
+        assert second_message.id not in {message.id for message in detail.messages}
+        assert third_message.id not in {message.id for message in detail.messages}
+        assert adapter.prompts == ["first"]
 
     asyncio.run(scenario())
 

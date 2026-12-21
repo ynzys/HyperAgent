@@ -115,7 +115,7 @@ export function MobileApp() {
   const [projectId, setProjectId] = useState("");
   const [projectManagerOpen, setProjectManagerOpen] = useState(false);
   const chat = useConversationChat(account?.id ?? null, projectId);
-  const { detail, conversations, running, error, setError, setConversations, refreshConversationList } = chat;
+  const { detail, conversations, running, error, setError, setConversations, updateDetail, refreshConversationList } = chat;
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [catalogs, setCatalogs] = useState<Record<string, ModelCatalog>>({});
   // Account default is independent of a selected conversation's model.
@@ -150,6 +150,7 @@ export function MobileApp() {
   const [reasoningLevelOverrides, setReasoningLevelOverrides] = useState<Record<string, string>>({});
   const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [removingQueuedMessageId, setRemovingQueuedMessageId] = useState<string | null>(null);
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
   const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -438,6 +439,26 @@ export function MobileApp() {
     }
     setError(reason instanceof Error ? reason.message : t("mobile.requestFailed"));
   };
+
+  async function removeQueuedRunMessage(messageId: string) {
+    if (!detail || removingQueuedMessageId) return;
+    const conversationId = detail.conversation.id;
+    const run = detail.runs.find((item) => item.status === "queued" && item.trigger_message_id === messageId);
+    if (!run) return;
+    setRemovingQueuedMessageId(messageId);
+    try {
+      await api.deleteQueuedMessage(conversationId, messageId);
+      updateDetail(conversationId, (current) => ({
+        ...current,
+        messages: current.messages.filter((message) => message.id !== messageId),
+        runs: current.runs.map((item) => item.id === run.id ? { ...item, status: "cancelled", error_code: "queued_input_deleted" } : item),
+      }));
+    } catch (reason) {
+      showError(reason);
+    } finally {
+      setRemovingQueuedMessageId(null);
+    }
+  }
 
   async function refreshChats() {
     if (!projectId || refreshingConversations) return;
@@ -1169,6 +1190,23 @@ export function MobileApp() {
         <span>{realtimeVoice.phase === "requesting-microphone" ? t("chat.realtimeVoiceMicrophone") : realtimeVoice.phase === "starting" ? t("chat.realtimeVoiceStarting") : realtimeVoice.phase === "stopping" ? t("chat.realtimeVoiceFinishing") : t("chat.realtimeVoiceListening")}</span>
       </div>}
       {chat.connectionStatus && <div className="mobile-inline-status" role="status" aria-live="polite">{t(chat.connectionStatus === "offline" ? "mobile.networkDisconnected" : "mobile.networkSyncing")}</div>}
+      {detail?.runs.filter((run) => run.status === "queued").map((run) => {
+        const message = detail.messages.find((item) => item.id === run.trigger_message_id && item.role === "user");
+        if (!message) return null;
+        const removing = removingQueuedMessageId === message.id;
+        return <div className="mobile-inline-status mobile-queued-run" key={run.id}>
+          <span>{t("chat.queuedRunInput")}: {message.content || t("chat.queuedMessageHasAttachments")}</span>
+          <button type="button" className="mobile-queued-run-remove" aria-label={t("chat.removeQueuedRunInput", { message: message.content || t("chat.queuedMessageHasAttachments") })} disabled={removingQueuedMessageId !== null} onClick={() => void removeQueuedRunMessage(message.id)}>
+            {removing ? <LoaderCircle className="spin" size={15} aria-hidden="true" /> : <Trash2 size={15} aria-hidden="true" />}
+          </button>
+        </div>;
+      })}
+      {detail?.runs.some((run) => ["queued", "resolving", "running", "waiting_approval", "resuming"].includes(run.status)) && <div className="mobile-inline-status" role="status">
+        {t("chat.queueReply")}
+        {detail.runs.some((run) => run.status === "queued") && <> · {t("chat.queuedRunsCount", { count: detail.runs.filter((run) => run.status === "queued").length })}</>}
+        {detail.messages.some((message) => message.role === "user" && message.queue_state === "pending") && <> · {t("chat.pendingInterjectionsCount", { count: detail.messages.filter((message) => message.role === "user" && message.queue_state === "pending").length })}</>}
+        {detail.messages.some((message) => message.role === "user" && message.queue_state === "claimed") && <> · {t("chat.claimedInterjectionsCount", { count: detail.messages.filter((message) => message.role === "user" && message.queue_state === "claimed").length })}</>}
+      </div>}
       {error && <div className="mobile-inline-error" role="alert">{error}<button type="button" aria-label="Dismiss" onClick={() => setError("")}><X size={16} /></button></div>}
       <form className="mobile-composer" onSubmit={(event) => void sendMessage(event)}>
         <input ref={fileInputRef} className="mobile-file-input" type="file" multiple accept=".txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx,.pptx,.mp3,.wav" onChange={(event) => void addAttachments(event.target.files)} />

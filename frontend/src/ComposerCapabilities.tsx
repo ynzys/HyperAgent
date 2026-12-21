@@ -10,6 +10,7 @@ type ComposerCapabilitiesProps = {
   conversationId: string;
   project: Project | null;
   archived: boolean;
+  runActive?: boolean;
   projectPolicyVersion: number;
   submissionId: number;
   sessionState: ComposerSessionState;
@@ -22,7 +23,7 @@ type ComposerCapabilitiesProps = {
   onFocusDraft: () => void;
 };
 
-export function ComposerCapabilities({ conversationId, project, archived, projectPolicyVersion, submissionId, sessionState, onSessionStateChange, imageInputRef, attachmentUploadCount, attachmentLimitReached, onImageFiles, onOpenConversationAttachments, onFocusDraft }: ComposerCapabilitiesProps) {
+export function ComposerCapabilities({ conversationId, project, archived, runActive = false, projectPolicyVersion, submissionId, sessionState, onSessionStateChange, imageInputRef, attachmentUploadCount, attachmentLimitReached, onImageFiles, onOpenConversationAttachments, onFocusDraft }: ComposerCapabilitiesProps) {
   const { t } = useI18n();
   const [toolMenuOpen, setToolMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
@@ -197,6 +198,15 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
     setToolPolicyError(null);
   }, [conversationId]);
   useEffect(() => { setMcpMenuOpen(false); setLocalToolMenuOpen(false); }, [submissionId]);
+  useEffect(() => {
+    if (!runActive) return;
+    setToolMenuOpen(false);
+    setSkillMenuOpen(false);
+    setMcpMenuOpen(false);
+    setLocalToolMenuOpen(false);
+    setWebMenuOpen(false);
+    setAgentMenuOpen(false);
+  }, [runActive]);
   const draftProjectPolicy = draftProjectPermission
     && draftProjectPermission.projectId === project?.id
     ? draftProjectPermission.policy
@@ -297,8 +307,8 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
   });
   const scopeLabel = (scope: SkillDescriptor["scope"] | McpServerDescriptor["scope"]) => scope === "global" ? t("chat.globalScope") : t("chat.projectScope");
   const hasToolPermissionPolicy = Boolean(conversationPermissionPolicy || (!conversationId && draftProjectPolicy));
-  const mcpSelectionDisabled = archived || !project || !hasToolPermissionPolicy || toolPolicyLoading || toolPolicySaving || draftProjectPermissionLoading;
-  const localToolSelectionDisabled = IS_WEB_MODE || archived || !project || !hasToolPermissionPolicy || toolPolicyLoading || toolPolicySaving || draftProjectPermissionLoading || conversationPermissionPolicy?.run_agent_script === "deny" || draftProjectPolicy?.run_agent_script === "deny";
+  const mcpSelectionDisabled = runActive || archived || !project || !hasToolPermissionPolicy || toolPolicyLoading || toolPolicySaving || draftProjectPermissionLoading;
+  const localToolSelectionDisabled = runActive || IS_WEB_MODE || archived || !project || !hasToolPermissionPolicy || toolPolicyLoading || toolPolicySaving || draftProjectPermissionLoading || conversationPermissionPolicy?.run_agent_script === "deny" || draftProjectPolicy?.run_agent_script === "deny";
   const activeWebModeLabels = [webSearchEnabled ? t("chat.networkModeSearch") : null, webResearchEnabled ? t("chat.networkModeResearch") : null].filter((label): label is string => label !== null);
   const webCapabilitiesSelected = activeWebModeLabels.length > 0;
   const agentCatalogIsCurrent = agentCatalogProjectId === project?.id;
@@ -307,12 +317,12 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
 
   return <>
     <div className="composer-tool-menu-anchor" ref={toolMenuRef}>
-      <button type="button" className={`composer-tool-selector${selectedPermissionPreset === "full_access" ? " full-access" : ""}`} onClick={() => { closeOtherMenus("tool"); setToolMenuOpen((current) => !current); }} disabled={archived || (!conversationId && !project)} title={t("chat.sessionToolPermission", { label: toolPermissionLabel })} aria-label={t("chat.sessionToolPermission", { label: toolPermissionLabel })} aria-busy={toolPolicyLoading || draftProjectPermissionLoading} aria-expanded={toolMenuOpen} aria-haspopup="menu" aria-controls="session-tool-permissions-menu">{selectedPermissionPreset === "controlled" ? <Hand size={18} aria-hidden="true" /> : selectedPermissionPreset === "full_access" ? <ShieldAlert size={18} aria-hidden="true" /> : <Shield size={18} aria-hidden="true" />}</button>
+      <button type="button" className={`composer-tool-selector${selectedPermissionPreset === "full_access" ? " full-access" : ""}`} onClick={() => { closeOtherMenus("tool"); setToolMenuOpen((current) => !current); }} disabled={runActive || archived || (!conversationId && !project)} title={t("chat.sessionToolPermission", { label: toolPermissionLabel })} aria-label={t("chat.sessionToolPermission", { label: toolPermissionLabel })} aria-busy={toolPolicyLoading || draftProjectPermissionLoading} aria-expanded={toolMenuOpen} aria-haspopup="menu" aria-controls="session-tool-permissions-menu">{selectedPermissionPreset === "controlled" ? <Hand size={18} aria-hidden="true" /> : selectedPermissionPreset === "full_access" ? <ShieldAlert size={18} aria-hidden="true" /> : <Shield size={18} aria-hidden="true" />}</button>
       {toolMenuOpen && !conversationId && project && <div id="session-tool-permissions-menu" className="composer-capability-menu" role="menu" aria-label={t("chat.sessionToolPermissions")}>{PERMISSION_PRESETS.map((preset) => <button type="button" key={preset.id} className={`composer-capability-option${preset.id === "full_access" ? " full-access" : ""}${selectedPermissionPreset === preset.id ? " selected" : ""}`} role="menuitemradio" aria-checked={selectedPermissionPreset === preset.id} disabled={draftProjectPermissionLoading || !draftProjectPolicy} onClick={() => { onSessionStateChange((current) => ({ ...current, permissionPreset: preset.id })); setToolMenuOpen(false); }}>{preset.id === "controlled" ? <Hand size={19} aria-hidden="true" /> : <ShieldAlert size={19} aria-hidden="true" />}<span className="composer-capability-copy"><strong>{permissionTitle(preset.id)}</strong><small>{permissionDetail(preset.id)}</small></span>{selectedPermissionPreset === preset.id && <Check className="composer-capability-check" size={18} aria-hidden="true" />}</button>)}</div>}
       {toolMenuOpen && conversationId && <div id="session-tool-permissions-menu" className="composer-capability-menu" role="menu" aria-label={t("chat.sessionToolPermissions")}>{PERMISSION_PRESETS.map((preset) => <button type="button" key={preset.id} className={`composer-capability-option${preset.id === "full_access" ? " full-access" : ""}${selectedPermissionPreset === preset.id ? " selected" : ""}`} role="menuitemradio" aria-checked={selectedPermissionPreset === preset.id} disabled={toolPermissionUnavailable} onClick={() => void setConversationPermissionPreset(preset.id)}>{preset.id === "controlled" ? <Hand size={19} aria-hidden="true" /> : <ShieldAlert size={19} aria-hidden="true" />}<span className="composer-capability-copy"><strong>{permissionTitle(preset.id)}</strong><small>{permissionDetail(preset.id)}</small></span>{selectedPermissionPreset === preset.id && <Check className="composer-capability-check" size={18} aria-hidden="true" />}</button>)}{toolPolicyError && <div className="composer-capability-error" role="alert">{toolPolicyError}</div>}</div>}
     </div>
     <div className="composer-skill-menu-anchor" ref={agentMenuRef}>
-      <button type="button" className={`composer-skill-selector composer-agent-selector${selectedAgents.length ? " selected" : ""}${agentMode === "delegate" && selectedAgents.length ? " delegate-selected" : ""}`} onClick={() => { closeOtherMenus("agent"); setAgentMenuOpen((current) => !current); }} disabled={archived || !project} title={t("chat.selectAgent")} aria-label={t("chat.selectAgent")} aria-expanded={agentMenuOpen} aria-haspopup="true" aria-controls="agent-menu"><Bot size={17} aria-hidden="true" />{agentMode === "direct" && selectedAgent && <span className="composer-selection-count">({selectedAgent})</span>}</button>
+      <button type="button" className={`composer-skill-selector composer-agent-selector${selectedAgents.length ? " selected" : ""}${agentMode === "delegate" && selectedAgents.length ? " delegate-selected" : ""}`} onClick={() => { closeOtherMenus("agent"); setAgentMenuOpen((current) => !current); }} disabled={runActive || archived || !project} title={t("chat.selectAgent")} aria-label={t("chat.selectAgent")} aria-expanded={agentMenuOpen} aria-haspopup="true" aria-controls="agent-menu"><Bot size={17} aria-hidden="true" />{agentMode === "direct" && selectedAgent && <span className="composer-selection-count">({selectedAgent})</span>}</button>
       {agentMenuOpen && <div id="agent-menu" className="composer-skill-menu composer-agent-menu" role="group" aria-label={t("chat.agents")}>
         {!agentCatalogIsCurrent && !agentCatalogError && <div className="composer-skill-menu-status" role="status">{t("chat.loadingAgents")}</div>}
         {!agentCatalogIsCurrent && agentCatalogError && <div className="composer-skill-menu-status error" role="alert">{agentCatalogError}</div>}
@@ -324,19 +334,19 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
           return <div className={`composer-agent-option${selectedAgents.includes(agent.name) ? " selected" : ""}`} key={agent.name}>
             <span className="composer-agent-option-name" title={agent.description || agent.name}>{agent.name}</span>
             <label className="composer-agent-control" title={t("chat.agentDirect")}>
-              <input type="radio" name={`composer-agent-direct-${conversationId}`} aria-label={t("chat.agentDirect")} checked={directSelected} onChange={() => selectAgent(agent, "direct")} />
+              <input type="radio" name={`composer-agent-direct-${conversationId}`} aria-label={t("chat.agentDirect")} checked={directSelected} disabled={runActive} onChange={() => selectAgent(agent, "direct")} />
             </label>
             <label className="composer-agent-control" title={t("chat.agentDelegate")}>
-              <input type="checkbox" aria-label={t("chat.agentDelegate")} checked={delegateSelected} onChange={(event) => selectAgent(agent, "delegate", event.target.checked)} />
+              <input type="checkbox" aria-label={t("chat.agentDelegate")} checked={delegateSelected} disabled={runActive} onChange={(event) => selectAgent(agent, "delegate", event.target.checked)} />
             </label>
           </div>;
         })}
-        {agentCatalogIsCurrent && selectedAgents.length > 0 && <button type="button" className="composer-agent-clear" onClick={() => selectAgent(null)}>{t("chat.clearAgent")}</button>}
+        {agentCatalogIsCurrent && selectedAgents.length > 0 && <button type="button" className="composer-agent-clear" disabled={runActive} onClick={() => selectAgent(null)}>{t("chat.clearAgent")}</button>}
       </div>}
     </div>
     <div className="composer-skill-menu-anchor" ref={skillMenuRef}>
-      <button type="button" className="composer-skill-selector" onClick={() => { closeOtherMenus("skill"); setSkillMenuOpen((current) => !current); }} disabled={archived || !project} title={t("chat.selectInstalledSkill")} aria-label={t("chat.selectInstalledSkill")} aria-expanded={skillMenuOpen} aria-haspopup="menu" aria-controls="installed-skills-menu"><Zap size={17} aria-hidden="true" /></button>
-      {skillMenuOpen && <div id="installed-skills-menu" className="composer-skill-menu" role="menu" aria-label={t("chat.installedSkills")}>{skillCatalogLoading && <div className="composer-skill-menu-status" role="status">{t("chat.loadingSkills")}</div>}{!skillCatalogLoading && skillCatalogError && <div className="composer-skill-menu-status error" role="alert">{skillCatalogError}</div>}{!skillCatalogLoading && !skillCatalogError && effectiveSkills.length === 0 && <div className="composer-skill-menu-status">{t("chat.noInstalledSkills")}</div>}{!skillCatalogLoading && effectiveSkills.map((skill) => <button type="button" className="composer-skill-option" role="menuitem" key={`${skill.scope}:${skill.name}`} onClick={() => activateSkill(skill)}><Zap size={16} aria-hidden="true" /><span><strong>{skill.name}</strong><small>{skill.description}</small></span><em>{scopeLabel(skill.scope)}</em></button>)}</div>}
+      <button type="button" className="composer-skill-selector" onClick={() => { closeOtherMenus("skill"); setSkillMenuOpen((current) => !current); }} disabled={runActive || archived || !project} title={t("chat.selectInstalledSkill")} aria-label={t("chat.selectInstalledSkill")} aria-expanded={skillMenuOpen} aria-haspopup="menu" aria-controls="installed-skills-menu"><Zap size={17} aria-hidden="true" /></button>
+      {skillMenuOpen && <div id="installed-skills-menu" className="composer-skill-menu" role="menu" aria-label={t("chat.installedSkills")}>{skillCatalogLoading && <div className="composer-skill-menu-status" role="status">{t("chat.loadingSkills")}</div>}{!skillCatalogLoading && skillCatalogError && <div className="composer-skill-menu-status error" role="alert">{skillCatalogError}</div>}{!skillCatalogLoading && !skillCatalogError && effectiveSkills.length === 0 && <div className="composer-skill-menu-status">{t("chat.noInstalledSkills")}</div>}{!skillCatalogLoading && effectiveSkills.map((skill) => <button type="button" className="composer-skill-option" role="menuitem" key={`${skill.scope}:${skill.name}`} disabled={runActive} onClick={() => activateSkill(skill)}><Zap size={16} aria-hidden="true" /><span><strong>{skill.name}</strong><small>{skill.description}</small></span><em>{scopeLabel(skill.scope)}</em></button>)}</div>}
     </div>
     <div className="composer-skill-menu-anchor" ref={mcpMenuRef}>
       <button type="button" className={`composer-skill-selector${selectedMcpRefs.length ? " selected" : ""}`} onClick={() => { closeOtherMenus("mcp"); setMcpMenuOpen((current) => !current); }} disabled={mcpSelectionDisabled} title={t("chat.selectTrustedMcp")} aria-label={t("chat.selectTrustedMcp")} aria-expanded={mcpMenuOpen} aria-haspopup="menu" aria-controls="installed-mcp-menu"><Grid2X2Plus size={17} aria-hidden="true" />{selectedMcpRefs.length > 0 && <span className="composer-selection-count composer-mcp-count">({selectedMcpRefs.length})</span>}</button>
@@ -358,7 +368,7 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
       </div>}
     </div>}
     <div className="composer-skill-menu-anchor" ref={webMenuRef}>
-      <button type="button" className={`composer-skill-selector${webCapabilitiesSelected ? " selected" : ""}`} onClick={() => { closeOtherMenus("web"); setWebMenuOpen((current) => !current); }} disabled={archived} title={t("chat.networkCapabilities")} aria-label={t("chat.networkCapabilitySelection", { mode: webCapabilitiesSelected ? activeWebModeLabels.join(" + ") : t("chat.networkModeOff") })} aria-pressed={webCapabilitiesSelected} aria-expanded={webMenuOpen} aria-haspopup="menu" aria-controls="network-capabilities-menu"><Globe size={17} aria-hidden="true" /></button>
+      <button type="button" className={`composer-skill-selector${webCapabilitiesSelected ? " selected" : ""}`} onClick={() => { closeOtherMenus("web"); setWebMenuOpen((current) => !current); }} disabled={runActive || archived} title={t("chat.networkCapabilities")} aria-label={t("chat.networkCapabilitySelection", { mode: webCapabilitiesSelected ? activeWebModeLabels.join(" + ") : t("chat.networkModeOff") })} aria-pressed={webCapabilitiesSelected} aria-expanded={webMenuOpen} aria-haspopup="menu" aria-controls="network-capabilities-menu"><Globe size={17} aria-hidden="true" /></button>
       {webMenuOpen && <div id="network-capabilities-menu" className="composer-skill-menu composer-network-menu" role="menu" aria-label={t("chat.networkCapabilities")}><button type="button" className={`composer-skill-option composer-network-option${webSearchEnabled ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={webSearchEnabled} onClick={() => updateWebCapability("webSearchEnabled", !webSearchEnabled)}><Search size={16} aria-hidden="true" /><span><strong>{t("chat.networkModeSearch")}</strong><small>{t("chat.networkModeSearchDescription")}</small></span>{webSearchEnabled && <Check size={16} aria-hidden="true" />}</button><button type="button" className={`composer-skill-option composer-network-option${webResearchEnabled ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={webResearchEnabled} onClick={() => updateWebCapability("webResearchEnabled", !webResearchEnabled)}><FileText size={16} aria-hidden="true" /><span><strong>{t("chat.networkModeResearch")}</strong><small>{t("chat.networkModeResearchDescription")}</small></span>{webResearchEnabled && <Check size={16} aria-hidden="true" />}</button></div>}
     </div>
     <div className="composer-skill-menu-anchor" ref={attachmentMenuRef}>

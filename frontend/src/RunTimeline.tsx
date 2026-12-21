@@ -1,6 +1,6 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { api, type Approval, type Message, type Run, type RunEvent } from "./api";
+import { api, type Approval, type Message, type MessageAttachment, type Run, type RunEvent } from "./api";
 import type { ChatDensity } from "./appearance-types";
 import { approvalToolActions, approvalToolListSummary } from "./approval-details";
 import { type MessageKey, useI18n } from "./i18n";
@@ -736,7 +736,7 @@ export function toolCallRows(events: RunEvent[], translate: Translate): ToolCall
   });
 }
 
-export const RunTimeline = memo(function RunTimeline({ run, approvals, messages = [], onInterjectionEvents, onAssistantReplyEvents, onRunUsage, onOpenPath, onOpenReference, density = "standard", showCapabilitySummary = true, activity, showReasoning = true }: { run: Run; approvals: Approval[]; messages?: Message[]; onInterjectionEvents?: (messageIds: string[]) => void; onAssistantReplyEvents?: (runId: string, visible: boolean) => void; onRunUsage?: (runId: string, usage: RunUsageSummary | null) => void; onOpenPath?: (path: string, anchor?: HTMLElement) => void; onOpenReference?: OpenChatReference; density?: ChatDensity; showCapabilitySummary?: boolean; activity?: "thinking" | "responding"; showReasoning?: boolean }) {
+export const RunTimeline = memo(function RunTimeline({ run, approvals, messages = [], onInterjectionEvents, onAssistantReplyEvents, onRunUsage, onOpenPath, onOpenReference, onPreviewAttachment, density = "standard", showCapabilitySummary = true, activity, showReasoning = true }: { run: Run; approvals: Approval[]; messages?: Message[]; onInterjectionEvents?: (messageIds: string[]) => void; onAssistantReplyEvents?: (runId: string, visible: boolean) => void; onRunUsage?: (runId: string, usage: RunUsageSummary | null) => void; onOpenPath?: (path: string, anchor?: HTMLElement) => void; onOpenReference?: OpenChatReference; onPreviewAttachment?: (attachment: MessageAttachment) => void; density?: ChatDensity; showCapabilitySummary?: boolean; activity?: "thinking" | "responding"; showReasoning?: boolean }) {
   const { t } = useI18n();
   const active = ACTIVE_RUN_STATUSES.has(run.status);
   const hasAppliedInterjection = messages.some((message) => (
@@ -813,6 +813,23 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
   }, [processOpen, hasAppliedInterjection, loaded, run.id, run.status]);
 
   const visibleEvents = useMemo(() => userVisibleTimelineEvents(events), [events]);
+  const messageById = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages]);
+  const isOwnedInterjection = useCallback((message: Message | undefined) => {
+    if (!message || message.role !== "user") return false;
+    if (message.queue_state === "applied") return message.run_id === run.id;
+    return active
+      && ["pending", "claimed"].includes(message.queue_state || "")
+      && (message.interjection_run_id || message.run_id) === run.id;
+  }, [active, run.id]);
+  const eventInterjectionMessageIds = useMemo(() => new Set(
+    visibleEvents.flatMap((event) => event.kind === "user.interjection"
+      ? (event.payload.message_ids || []).filter((id) => isOwnedInterjection(messageById.get(id)))
+      : []),
+  ), [isOwnedInterjection, messageById, visibleEvents]);
+  const unrepresentedInterjections = useMemo(() => messages.filter((message) => (
+    isOwnedInterjection(message)
+    && !eventInterjectionMessageIds.has(message.id)
+  )), [eventInterjectionMessageIds, isOwnedInterjection, messages]);
   const latestUsage = useMemo<RunUsageSummary | null>(() => {
     const event = visibleEvents
       .filter((item) => item.kind === "model_usage")
@@ -825,7 +842,6 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
     );
     return { input_tokens: value("input_tokens"), output_tokens: value("output_tokens"), total_tokens: value("total_tokens") };
   }, [visibleEvents]);
-  const messageById = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages]);
   useLayoutEffect(() => {
     const ids = events.flatMap((event) => event.kind === "user.interjection" ? event.payload.message_ids || [] : []);
     if (ids.length) onInterjectionEvents?.(ids);
@@ -834,10 +850,10 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
   useEffect(() => () => onAssistantReplyEvents?.(run.id, false), [onAssistantReplyEvents, run.id]);
   useEffect(() => {
     if (density === "compact" && active && !manuallyCollapsedRef.current
-      && events.some((event) => event.kind === "assistant_delta" || event.kind === "user.interjection")) {
+      && (unrepresentedInterjections.length > 0 || events.some((event) => event.kind === "assistant_delta" || event.kind === "user.interjection"))) {
       setProcessOpen(true);
     }
-  }, [active, density, events, hasAppliedInterjection]);
+  }, [active, density, events, hasAppliedInterjection, unrepresentedInterjections.length]);
   const toolRows = useMemo(() => toolCallRows(visibleEvents, t), [visibleEvents, t, run.status]);
   const reasoningList = useMemo(() => showReasoning ? reasoningGroups(visibleEvents) : [], [visibleEvents, showReasoning]);
   const noteEvents = useMemo(() => visibleEvents.filter((event) => (
@@ -900,17 +916,20 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
       }
       flushReply();
     }
+    for (const message of unrepresentedInterjections) {
+      items.push({ seq: Number.MAX_SAFE_INTEGER, key: `interjection:${message.id}`, row: null, event: null, reasoning: null, interjection: message });
+    }
     const orderedItems = items.sort((a, b) => a.seq - b.seq);
     if (latestUsageEvent) orderedItems.push({ seq: latestUsageEvent.sequence ?? Number.MAX_SAFE_INTEGER, key: `usage:${latestUsageEvent.sequence ?? latestUsageEvent.kind}`, row: null, event: latestUsageEvent, reasoning: null });
     return orderedItems;
-  }, [active, hasAppliedInterjection, toolRows, noteEvents, reasoningList, visibleEvents, messageById]);
+  }, [active, hasAppliedInterjection, toolRows, noteEvents, unrepresentedInterjections, reasoningList, visibleEvents, messageById]);
   const compactConversationItems = useMemo(() => processItems.filter((item) => item.replyText || item.interjection), [processItems]);
-  const showCompactConversation = !active && hasAppliedInterjection && loaded && compactConversationItems.length > 0;
+  const showCompactConversation = !active && hasAppliedInterjection && loaded && (compactConversationItems.length > 0 || run.error_code === "user_cancelled");
   useLayoutEffect(() => {
     const hasReply = events.some((event) => assistantReplyText(event));
     onAssistantReplyEvents?.(run.id, hasReply && (processOpen || showCompactConversation));
   }, [events, onAssistantReplyEvents, processOpen, run.id, showCompactConversation]);
-  const hasProcessContent = toolRows.length > 0 || noteEvents.length > 0 || reasoningList.length > 0 || processItems.some((item) => item.replyText || item.interjection);
+  const hasProcessContent = toolRows.length > 0 || noteEvents.length > 0 || reasoningList.length > 0 || processItems.some((item) => item.replyText || item.interjection) || (hasAppliedInterjection && run.error_code === "user_cancelled");
   const streamingReasoningKey = active ? reasoningList.at(-1)?.key ?? null : null;
   const mayHaveProcess = active || hasProcessContent || processOpen || (!loaded && (run.side_effect_event_count > 0 || (run.reasoning_event_count ?? 0) > 0));
   const runningTool = toolRows.filter((row) => row.status === "running").at(-1);
@@ -930,8 +949,9 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
         <strong role={activityLabel ? "status" : undefined} aria-live={activityLabel ? "polite" : undefined}>{activityLabel || runStatusHeadline(run, t)}</strong>
         {pendingApproval && <span className="run-timeline-badge">{t("chat.approvalNeeded")}</span>}
       </div>
+      {run.status === "cancelled" && <span className="run-timeline-detail-line">{t("chat.runCancelledBeforeComplete")}</span>}
       {activity && completedToolCount > 0 && <span className="run-timeline-detail-line">{t("chat.completedTools", { count: completedToolCount })}</span>}
-      {(showCapabilitySummary || run.error_message) && <span className="run-timeline-detail-line">{showCapabilitySummary && capabilitySummary(run, t)}{run.error_message ? `${showCapabilitySummary ? " · " : ""}${run.error_message}` : ""}</span>}
+      {(showCapabilitySummary || (run.error_message && run.error_code !== "user_cancelled")) && <span className="run-timeline-detail-line">{showCapabilitySummary && capabilitySummary(run, t)}{run.error_message && run.error_code !== "user_cancelled" ? `${showCapabilitySummary ? " · " : ""}${run.error_message}` : ""}</span>}
     </div>
     {mayHaveProcess && <button type="button" className="run-timeline-toggle" aria-expanded={processOpen} onClick={() => setProcessOpen((value) => { const next = !value; if (!next) manuallyCollapsedRef.current = true; return next; })}>
       {processOpen ? t("chat.hideProcess", { count: processItems.length }) : t("chat.showProcess")}
@@ -945,18 +965,19 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
         </li>
         : item.interjection
           ? <li key={item.key} className="run-process-interjection">
-            <MessageView message={item.interjection} />
+            <MessageView message={item.interjection} onPreviewImage={onPreviewAttachment} onOpenReference={onOpenReference} />
           </li>
           : null)}
+      {run.status === "cancelled" && hasAppliedInterjection && run.error_code === "user_cancelled" && <li className="run-process-cancelled-note">{run.error_message || "The Run was cancelled by the user"}</li>}
     </ol>}
     {processOpen && <div className="run-timeline-process">
-      {(permissions.length > 0 || run.error_message) && <div className="run-timeline-process-meta">
+      {(permissions.length > 0 || (run.error_message && run.error_code !== "user_cancelled")) && <div className="run-timeline-process-meta">
         {permissions.length > 0 && <span className="run-timeline-permissions" aria-label={t("chat.permissions")}>
           {permissions.map((permission) => <span key={permission.id} className={`run-timeline-permission ${permission.decision}`}>
             {toolPermissionName(permission.id, t)}: {permissionDecisionLabel(permission.decision, t)}
           </span>)}
         </span>}
-        {run.error_message && <span className="run-timeline-error">{run.error_message}</span>}
+        {run.error_message && run.error_code !== "user_cancelled" && <span className="run-timeline-error">{run.error_message}</span>}
       </div>}
       {loading && !processItems.length && <p>{t("chat.loadingEventLog")}</p>}
       {!loading && loaded && !processItems.length && <p>{t("chat.noToolEvents")}</p>}
@@ -976,7 +997,7 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
           }
           if (item.interjection) {
             return <li key={item.key} className="run-process-interjection">
-              <MessageView message={item.interjection} />
+              <MessageView message={item.interjection} onPreviewImage={onPreviewAttachment} onOpenReference={onOpenReference} />
             </li>;
           }
           if (item.continuation) {
@@ -1005,6 +1026,7 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
             <span>{runEventTimelineLabel(event, t)}</span>
           </li>;
         })}
+        {run.status === "cancelled" && hasAppliedInterjection && run.error_code === "user_cancelled" && <li className="run-process-cancelled-note">{run.error_message || "The Run was cancelled by the user"}</li>}
       </ol>}
       {error && <p className="run-timeline-error">{error}</p>}
     </div>}

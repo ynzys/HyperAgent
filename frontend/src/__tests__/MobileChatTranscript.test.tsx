@@ -148,6 +148,29 @@ describe("mobile execution feedback", () => {
     expect(screen.getByText("Visible reply")).toBeInTheDocument();
   });
 
+  it("keeps assistant message actions and usage visible when the Run timeline owns the reply", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "user.interjection", sequence: 1, payload: { message_ids: ["i1"] } },
+      { kind: "assistant_delta", sequence: 2, payload: { text: "Final mobile reply" } },
+      { kind: "completed", sequence: 3, payload: {} },
+    ] });
+    const completed = {
+      ...detail,
+      messages: [
+        { ...detail.messages[0], queue_state: "applied" as const },
+        { ...detail.messages[1], content: "Final mobile reply", state: "complete", completed_at: "2026-12-20T00:01:00Z" },
+        { id: "i1", role: "user" as const, content: "Add a detail", created_at: "2026-12-20T00:00:30Z", state: "complete", queue_state: "applied" as const, interjection_run_id: "r1", run_id: "r1" },
+      ],
+      runs: [{ ...detail.runs[0], status: "succeeded", latest_usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } }],
+    };
+    render(<I18nProvider><MobileChatTranscript {...props} detail={completed} /></I18nProvider>);
+
+    expect(await screen.findByText("Final mobile reply")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText("Final mobile reply")).toHaveLength(1));
+    expect(screen.getByText("用量：输入 10 · 输出 5 · 合计 15")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复制消息" })).toBeInTheDocument();
+  });
+
   it("shows actionable approvals and disables repeated decisions", () => {
     vi.spyOn(api, "events").mockReturnValue({ close: vi.fn() });
     const approval = { id: "approval1", run_id: "r1", status: "pending", action_payload: { tools: [{ name: "write_file", args: { path: "notes.txt" } }] } } as unknown as Approval;

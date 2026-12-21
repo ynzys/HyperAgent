@@ -5466,6 +5466,13 @@ class DeepAgentsAdapter:
                                                         attachment_references[item.id] = alias
                                         return messages
 
+                                    def publish_interjection_event(messages):
+                                        if messages:
+                                            publish("runtime_event", RuntimeEvent(
+                                                kind="user.interjection",
+                                                payload={"message_ids": [message.id for message in messages]},
+                                            ))
+
                                     class RunInterjectionMiddleware(AgentMiddleware):
                                         """Add explicitly published queue items at model-step boundaries."""
 
@@ -5474,6 +5481,7 @@ class DeepAgentsAdapter:
                                             if not messages:
                                                 return None
                                             claimed_interjection_ids.extend(message.id for message in messages)
+                                            publish_interjection_event(messages)
                                             return {
                                                 "messages": [
                                                     {"role": "user", "content": message.content}
@@ -5865,6 +5873,19 @@ class DeepAgentsAdapter:
                                             "thinking_text_characters": 0,
                                         }
 
+                                        def flush_response_filter_at_step_boundary():
+                                            nonlocal response_filter, first_visible_text_logged
+                                            for part in response_filter.finish():
+                                                if part.kind == "reasoning":
+                                                    publish("reasoning", {"text": part.text, "model_call_id": model_call_id})
+                                                else:
+                                                    if not first_visible_text_logged:
+                                                        first_visible_text_logged = True
+                                                        log_timing("model_first_visible_text", text_chars=len(part.text))
+                                                    response_parts.append(part.text)
+                                                    publish("chunk", (part.text, {"model_call_id": model_call_id}))
+                                            response_filter = AssistantResponseFilter(include_provider_reasoning=http_client is None)
+
                                         from langgraph.types import Command
                                         config = {
                                             "configurable": {"thread_id": request.thread_id},
@@ -5902,10 +5923,13 @@ class DeepAgentsAdapter:
                                                     return
                                                 if not request.run_interjection_window_has_pending():
                                                     return
+                                                flush_response_filter_at_step_boundary()
+                                                publish("step_boundary")
                                                 queued_messages = claim_messages()
                                                 if not queued_messages:
                                                     continue
                                                 claimed_interjection_ids.extend(message.id for message in queued_messages)
+                                                publish_interjection_event(queued_messages)
                                                 current_invocation = {
                                                     "messages": [
                                                         {"role": "user", "content": message.content}
@@ -6167,6 +6191,11 @@ class DeepAgentsAdapter:
                             if len(pending_reasoning) >= _STREAM_BATCH_CHARACTERS:
                                 for event in flush_reasoning():
                                     yield event
+                    elif kind == "step_boundary":
+                        for event in flush_visible_text():
+                            yield event
+                        for event in flush_reasoning():
+                            yield event
                     elif kind == "runtime_event":
                         if payload.kind == "tool.started":
                             for event in flush_visible_text():

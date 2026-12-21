@@ -3,7 +3,7 @@ import { createElement, useReducer, useRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { api, type Approval, type Detail, type Message, type Run, type RunEvent } from "../api";
 import { appReducer, createInitialState } from "../app-state";
-import { approvalFromEventPayload, runAnchorMessageId, streamAssistantInsertionIndex, syncPersistedAssistantRun, upsertApproval, useRunLifecycle } from "../useRunLifecycle";
+import { approvalFromEventPayload, mergeRefreshedConversationMessages, runAnchorMessageId, syncPersistedAssistantRun, upsertApproval, useRunLifecycle } from "../useRunLifecycle";
 
 const runId = "run-1";
 const user: Message = { id: "user-1", run_id: runId, role: "user", content: "Continue", state: "complete", created_at: "2026-07-29T00:00:00Z" };
@@ -62,38 +62,60 @@ describe("runAnchorMessageId", () => {
   });
 });
 
-describe("streamAssistantInsertionIndex", () => {
-  it("does not reserve a transient position for compaction events", () => {
-    const messages: Message[] = [
-      user,
-      { id: `context-compacted-${runId}`, run_id: runId, role: "system", content: "Context compacted automatically.", state: "complete", created_at: "2026-07-29T00:00:01Z" },
-      { id: `context-summary-${runId}`, role: "assistant", content: "Conversation summary\n\nEarlier context.", state: "complete", created_at: "2026-07-29T00:00:02Z" },
-    ];
-
-    expect(streamAssistantInsertionIndex(messages, runId, 0)).toBe(0);
-  });
-
-  it("keeps a normal streaming reply directly after its user message", () => {
-    expect(streamAssistantInsertionIndex([user], runId, 0)).toBe(0);
-  });
-});
-
 describe("Web live reply recovery", () => {
-  it("merges persisted assistant deltas into the active transcript without losing newer text", () => {
+  it("merges newly received user messages without removing the local stream", () => {
     const current: Detail = {
       conversation: { id: "c1", project_id: "p1", title: "Chat", lifecycle_state: "active", updated_at: "now" },
-      messages: [user, { id: `stream-${runId}`, run_id: runId, role: "assistant", content: "Hello, newer", state: "streaming", created_at: "now" }],
+      messages: [user, { id: "stream", run_id: runId, role: "assistant", content: "Reply in progress", state: "streaming", created_at: "now" }],
+      approvals: [], artifacts: [], runs: [],
+    };
+    const received: Message = {
+      id: "remote-interjection",
+      run_id: runId,
+      interjection_run_id: runId,
+      role: "user",
+      content: "Please add this detail",
+      state: "complete",
+      created_at: "later",
+      queue_state: "pending",
+    };
+    const refreshed: Detail = { ...current, messages: [user, received] };
+
+    const merged = mergeRefreshedConversationMessages(current, refreshed);
+
+    expect(merged.messages).toEqual([user, current.messages[1], received]);
+  });
+
+  it("merges persisted assistant deltas into the active transcript without losing newer text", () => {
+    const interjection: Message = {
+      id: "interjection-1",
+      run_id: runId,
+      interjection_run_id: runId,
+      role: "user",
+      content: "One more detail",
+      state: "complete",
+      created_at: "now",
+      queue_state: "pending",
+    };
+    const current: Detail = {
+      conversation: { id: "c1", project_id: "p1", title: "Chat", lifecycle_state: "active", updated_at: "now" },
+      messages: [user, interjection, { id: `stream-${runId}`, run_id: runId, role: "assistant", content: "Hello, newer", state: "streaming", created_at: "now" }],
       approvals: [], artifacts: [], runs: [{ id: runId, status: "running", trigger_message_id: user.id, sequence: 1, capability_summary: null, side_effect_event_count: 0 }],
     };
     const refreshed: Detail = {
       ...current,
-      messages: [user, { id: "assistant-1", run_id: runId, role: "assistant", content: "Hello", state: "streaming", created_at: "now" }],
+      messages: [
+        user,
+        { ...interjection, run_id: "next-run", interjection_run_id: "failed-run", queue_state: "failed" },
+        { id: "assistant-1", run_id: runId, role: "assistant", content: "Hello", state: "streaming", created_at: "now" },
+      ],
     };
 
     const merged = syncPersistedAssistantRun(current, refreshed, runId);
     expect(merged?.messages.filter((message) => message.role === "assistant")).toEqual([
       expect.objectContaining({ id: "assistant-1", content: "Hello, newer", state: "streaming" }),
     ]);
+    expect(merged?.messages[1]).toMatchObject({ run_id: "next-run", interjection_run_id: "failed-run", queue_state: "failed" });
   });
 });
 

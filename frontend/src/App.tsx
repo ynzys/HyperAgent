@@ -1244,6 +1244,22 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       const refreshedActiveRun = currentActiveRunId && refreshed.runs.find((run) => run.id === currentActiveRunId);
       if (IS_WEB_MODE && refreshedActiveRun && ["queued", "resolving", "running", "waiting_approval", "resuming"].includes(refreshedActiveRun.status)) {
         ensureRunWatched(conversationId, refreshed.runs);
+        dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId
+          ? (() => {
+            const refreshedById = new Map(refreshed.messages.map((message) => [message.id, message]));
+            const currentIds = new Set(current.messages.map((message) => message.id));
+            return {
+              ...current,
+              // Keep the active Run's local event stream mounted, while accepting
+              // newly persisted messages such as a submitted queued interjection.
+              messages: [
+                ...current.messages.map((message) => refreshedById.get(message.id) || message),
+                ...refreshed.messages.filter((message) => !currentIds.has(message.id)),
+              ],
+              queued_input_drafts: refreshed.queued_input_drafts,
+            };
+          })()
+          : current });
         return;
       }
       dispatch({ type: "SET_CONVERSATION", value: refreshed });
@@ -1623,10 +1639,20 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       reasoning_level: reasoningLevel,
       use_model_default: useModelDefault,
     };
-    await api.createQueuedInputDraft(conversationId, payload);
-    await refreshSelectedConversation(conversationId).catch((error) => {
-      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
-    });
+    const draft = await api.createQueuedInputDraft(conversationId, payload);
+    // Saving a staged draft must not replace the live conversation snapshot. A
+    // full detail refresh can omit in-flight Run events and make the active
+    // timeline disappear while the Run is still executing. The draft response
+    // is authoritative for this local append, and the next normal refresh will
+    // reconcile the persisted list.
+    dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {
+      if (current.conversation.id !== conversationId) return current;
+      const drafts = [
+        ...(current.queued_input_drafts || []).filter((item) => item.id !== draft.id),
+        draft,
+      ];
+      return { ...current, queued_input_drafts: drafts };
+    } });
   }
 
   const { compactConversation, isCompacting } = useManualCompaction({
@@ -2002,8 +2028,18 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         conversationId: state.conversation?.conversation.id || "",
         project: state.project,
         queueCount: queuedMessageCount(state.conversation),
+        waitingRunCount: state.conversation?.runs.filter((run) => run.status === "queued").length || 0,
+        pendingInterjectionCount: state.conversation?.messages.filter((message) => (
+          message.role === "user" && message.queue_state === "pending"
+        )).length || 0,
+        claimedInterjectionCount: state.conversation?.messages.filter((message) => (
+          message.role === "user" && message.queue_state === "claimed"
+        )).length || 0,
+        queuedMessages: state.conversation?.runs.filter((run) => run.status === "queued").flatMap((run) => {
+          const message = state.conversation?.messages.find((item) => item.id === run.trigger_message_id && item.role === "user");
+          return message ? [{ id: message.id, content: message.content }] : [];
+        }) || [],
         archived: Boolean(isArchivedConversation),
-        sendingDisabled: false,
         runActive: isSelectedConversationRunning,
         compacting: isCompacting,
         cancelling: isCancellingSelectedRun,
@@ -2028,6 +2064,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         onVisionStateChange: updateModelVisionState,
         sessionState: composerSessionState,
         onSessionStateChange: updateComposerSessionState,
+        queueModeStorageScope: IS_WEB_MODE ? webAccount?.id : undefined,
       }}
       onOpenProject={requestOpenProject}
       onPreviewImage={previewMessageImageStable}

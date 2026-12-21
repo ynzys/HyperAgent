@@ -313,6 +313,7 @@ LangGraph checkpoint (持久化事实)
 
 - [HyperAgent M5 专家 Agent 详细设计](HydroAgent-M5-专家Agent详细设计.md)
 - [HyperAgent M5 专家 Agent 实施计划](HydroAgent-M5-专家Agent实施计划.md)
+- [HyperAgent 内置编码 Agent 设计方案](HyperAgent-内置编码Agent设计方案.md)
 
 ### 7.8 里程碑 M6：Foundation 提取与第二消费者检查
 

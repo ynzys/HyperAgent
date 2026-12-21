@@ -67,15 +67,32 @@ export function mergePendingConversationResults(detail: Detail, results: Pending
   };
 }
 
-export function streamAssistantInsertionIndex(messages: Message[], runId: string, anchorIndex: number) {
-  return anchorIndex;
+export function mergeRefreshedConversationMessages(current: Detail, refreshed: Detail): Detail {
+  if (current.conversation.id !== refreshed.conversation.id) return current;
+  const refreshedById = new Map(refreshed.messages.map((message) => [message.id, message]));
+  const messageIds = new Set(current.messages.map((message) => message.id));
+  const messages = [
+    ...current.messages.map((message) => refreshedById.get(message.id) || message),
+    ...refreshed.messages.filter((message) => !messageIds.has(message.id)),
+  ];
+  return { ...current, messages };
 }
 
 export function syncPersistedAssistantRun(current: Detail, refreshed: Detail, runId: string) {
   if (current.conversation.id !== refreshed.conversation.id) return current;
+  const refreshedById = new Map(refreshed.messages.map((message) => [message.id, message]));
+  let changed = false;
+  const messages = current.messages.map((message) => {
+    const persisted = refreshedById.get(message.id);
+    if (!persisted || message.role !== "user" || message.run_id !== runId) return message;
+    if (message.queue_state === persisted.queue_state
+      && message.interjection_run_id === persisted.interjection_run_id
+      && message.run_id === persisted.run_id) return message;
+    changed = true;
+    return { ...message, ...persisted };
+  });
   const persisted = refreshed.messages.filter((message) => message.role === "assistant" && message.run_id === runId);
-  if (persisted.length === 0) return current;
-  const messages = [...current.messages];
+  if (persisted.length === 0 && !changed) return current;
   for (const answer of persisted) {
     const index = messages.findIndex((message) => message.role === "assistant" && (message.id === answer.id || message.run_id === runId));
     if (index >= 0) {
@@ -87,7 +104,7 @@ export function syncPersistedAssistantRun(current: Detail, refreshed: Detail, ru
     } else {
       const run = current.runs.find((item) => item.id === runId);
       const anchorIndex = run ? messages.findIndex((message) => message.id === runAnchorMessageId(run, messages)) : messages.length - 1;
-      messages.splice(streamAssistantInsertionIndex(messages, runId, anchorIndex) + 1, 0, answer);
+      messages.splice(anchorIndex + 1, 0, answer);
     }
   }
   return { ...current, messages };
@@ -225,8 +242,7 @@ export function useRunLifecycle({
       } else {
         const run = current.runs.find((item) => item.id === runId);
         const anchorIndex = run ? messages.findIndex((message) => message.id === runAnchorMessageId(run, messages)) : messages.length - 1;
-        const insertionIndex = streamAssistantInsertionIndex(messages, runId, anchorIndex);
-        messages.splice(insertionIndex + 1, 0, { id: `stream-${runId}`, run_id: runId, role: "assistant", content: text, state: "streaming", created_at: new Date().toISOString() });
+        messages.splice(anchorIndex + 1, 0, { id: `stream-${runId}`, run_id: runId, role: "assistant", content: text, state: "streaming", created_at: new Date().toISOString() });
       }
       return { ...current, messages };
     }});
@@ -540,6 +556,36 @@ export function useRunLifecycle({
         if (typeof text === "string") {
           assistantText += text;
           applyAssistantDelta(conversationId, runId, assistantText);
+        }
+        return;
+      }
+      if (event.kind === "user.interjection") {
+        if (selectedConversationIdRef.current === conversationId && !event.payload.message_ids?.every((id) => (
+          state.conversation?.conversation.id === conversationId && state.conversation.messages.some((message) => message.id === id)
+        ))) {
+          const eventVersion = lastEventSequenceRef.current.get(runId);
+          void api.conversation(conversationId).then((refreshed) => {
+            if (!isCurrent() || finished || selectedConversationIdRef.current !== conversationId
+              || lastEventSequenceRef.current.get(runId) !== eventVersion) return;
+            dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {
+              if (current.conversation.id !== conversationId) return current;
+              return {
+                ...mergeRefreshedConversationMessages(current, refreshed),
+                runs: current.runs.map((run) => run.id === runId
+                  ? refreshed.runs.find((item) => item.id === runId) || run
+                  : run),
+              };
+            } });
+          }).catch(() => {
+            if (!isCurrent() || finished || selectedConversationIdRef.current !== conversationId) return;
+            activeWebPollTimersRef.current.set(runId, window.setTimeout(() => {
+              activeWebPollTimersRef.current.delete(runId);
+              if (isCurrent() && !finished) void api.conversation(conversationId).then((refreshed) => {
+                if (!isCurrent() || finished || selectedConversationIdRef.current !== conversationId) return;
+                dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => mergeRefreshedConversationMessages(current, refreshed) });
+              }).catch(() => undefined);
+            }, 750));
+          });
         }
         return;
       }

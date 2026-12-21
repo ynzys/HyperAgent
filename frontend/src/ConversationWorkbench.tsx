@@ -6,7 +6,6 @@ import type { Approval, ApprovalDecision, Detail, ImBinding, Message, MessageAtt
 import type { ChatDensity } from "./appearance-types";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer } from "./Composer";
-import { ConversationQueuePanel } from "./ConversationQueuePanel";
 import hyperagentAppIcon from "./assets/hyperagent-app-icon.svg";
 import { IS_WEB_MODE } from "./product";
 import { ImBindingsPanel } from "./ImBindingsPanel";
@@ -16,12 +15,14 @@ import { RunTimeline } from "./RunTimeline";
 import { api } from "./api";
 import { anchorCorrection, captureAnchor, captureVisibleAnchor, isPinnedToBottom, isUsableAnchor, type TranscriptAnchor } from "./transcript-anchor";
 import { activeRun, runAnchorMessageId } from "./useRunLifecycle";
+import { loadedInterjectionMessageIds, runTimelineOwnedInterjectionIds } from "./run-interjection-handoff";
 import type { OpenChatReference } from "./ChatLinkedText";
 
 const RUN_TIMELINE_TERMINAL_VISIBLE_STATUSES = new Set(["failed", "cancelled", "interrupted"]);
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
 
 function shouldShowRunTimeline(run: Run) {
+  if (run.error_code === "queued_input_deleted") return false;
   // Subscribe while a Run is active even before its first tool event arrives.
   // The timeline owns an independent event stream; waiting for the primary
   // lifecycle stream to mark a side effect made the first tool event invisible
@@ -121,11 +122,12 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
   const [activeRunNavigationMessageId, setActiveRunNavigationMessageId] = useState<string | null>(null);
   const [hoveredRunNavigation, setHoveredRunNavigation] = useState<{ item: RunNavigationItem; left: number; top: number } | null>(null);
   const recordInterjectionEvents = useCallback((messageIds: string[]) => {
+    const visibleIds = loadedInterjectionMessageIds(messageIds, detail?.messages || []);
     setInterjectionMessageIds((current) => {
-      if (messageIds.every((id) => current.has(id))) return current;
-      return new Set([...current, ...messageIds]);
+      if (visibleIds.every((id) => current.has(id))) return current;
+      return new Set([...current, ...visibleIds]);
     });
-  }, []);
+  }, [detail?.messages]);
   const recordTimelineReply = useCallback((runId: string, visible: boolean) => {
     setVisibleTimelineReplyRunIds((current) => {
       if (current.has(runId) === visible) return current;
@@ -177,6 +179,14 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
   // subscribe to tool events instead of falling back to the generic activity pill.
   const fallbackRun = isRunning ? currentRun || latestRun : undefined;
   const currentRunId = selectedRunId || fallbackRun?.id || null;
+  const activeTimelineRunIds = useMemo(() => new Set([
+    ...(detail?.runs.filter((run) => ACTIVE_RUN_STATUSES.has(run.status)).map((run) => run.id) || []),
+    ...(isRunning && currentRunId ? [currentRunId] : []),
+  ]), [currentRunId, detail?.runs, isRunning]);
+  const runTimelineInterjectionIds = useMemo(
+    () => runTimelineOwnedInterjectionIds(detail?.messages || [], interjectionMessageIds, activeTimelineRunIds),
+    [activeTimelineRunIds, detail?.messages, interjectionMessageIds],
+  );
   const timelineRun = currentRun && (!isRunning || ACTIVE_RUN_STATUSES.has(currentRun.status))
     ? currentRun
     : detail && isRunning && fallbackRun
@@ -242,7 +252,7 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
     }
     return detail.messages.flatMap((message) => {
       if (message.role !== "user") return [];
-      const isAppliedInterjection = message.queue_state === "applied" || interjectionMessageIds.has(message.id);
+      const isAppliedInterjection = runTimelineInterjectionIds.has(message.id);
       const run = (isAppliedInterjection && message.run_id ? runById.get(message.run_id) : undefined)
         || runByAnchor.get(message.id);
       if (!run) return [];
@@ -253,7 +263,7 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
         prompt: prompt.slice(0, 120) || t("chat.runNavigationFallback", { sequence: run.sequence }),
       }];
     });
-  }, [runNavigationSourceKey, detail?.runs, interjectionMessageIds, t]);
+  }, [runNavigationSourceKey, detail?.runs, runTimelineInterjectionIds, t]);
   const archived = detail?.conversation.lifecycle_state === "archived";
   const showRunActivityIndicator = isRunning && visiblePendingApprovals.length === 0 && (!timelineRun || !shouldShowRunTimeline(timelineRun));
   const latestUserMessage = [...(detail?.messages || [])].reverse().find((message) => message.role === "user");
@@ -521,23 +531,23 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
           <div className="transcript-content" ref={transcriptContentRef}>
           {transcriptMessages.length
             ? transcriptMessages.map((message) => {
-              if (interjectionMessageIds.has(message.id)) return null;
+              if (runTimelineInterjectionIds.has(message.id)) return null;
               if (turnsByMessage.owned.has(message.id)) return null;
               const turns = turnsByMessage.map.get(message.id) || [];
               return <Fragment key={message.id}>
                 <MessageView message={message} projectId={project?.id} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} {...editHandlersFor(message.id)} />
                 {turns.map(({ run, answers }) => {
-                  const visibleAnswers = answers.filter((answer) => !(visibleTimelineReplyRunIds.has(run.id) && !answer.attachments?.length));
+                  const visibleAnswers = answers;
                   return <Fragment key={run.id}>
-                  <RunTimeline run={run} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} onRunUsage={recordRunUsage} density={chatDensity} onOpenPath={openProcessPath} onOpenReference={onOpenReference} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />
+                  <RunTimeline run={run} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} onRunUsage={recordRunUsage} density={chatDensity} onOpenPath={openProcessPath} onOpenReference={onOpenReference} onPreviewAttachment={onPreviewImage} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />
                   {visibleAnswers.map((answer, index) => <MessageView key={answer.id} message={answer} projectId={project?.id} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} hideAssistantBody={visibleTimelineReplyRunIds.has(run.id)} runUsage={index === visibleAnswers.length - 1 ? runUsageById.get(run.id) || run.latest_usage : undefined} />)}
                   </Fragment>;
                 })}
               </Fragment>;
             })
             : <div className="start-copy">{t("chat.ready")}</div>}
-          {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} onRunUsage={recordRunUsage} density={chatDensity} onOpenPath={openProcessPath} onOpenReference={onOpenReference} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />)}
-          {timelineRun && ![...runTimelineGroups.byMessage.values()].some((runs) => runs.some((run) => run.id === timelineRun.id)) && !runTimelineGroups.orphaned.some((run) => run.id === timelineRun.id) && <RunTimeline run={timelineRun} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} onRunUsage={recordRunUsage} density={chatDensity} onOpenPath={openProcessPath} onOpenReference={onOpenReference} activity={isRunning ? "thinking" : undefined} />}
+          {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} onRunUsage={recordRunUsage} density={chatDensity} onOpenPath={openProcessPath} onOpenReference={onOpenReference} onPreviewAttachment={onPreviewImage} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />)}
+          {timelineRun && ![...runTimelineGroups.byMessage.values()].some((runs) => runs.some((run) => run.id === timelineRun.id)) && !runTimelineGroups.orphaned.some((run) => run.id === timelineRun.id) && <RunTimeline run={timelineRun} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} onRunUsage={recordRunUsage} density={chatDensity} onOpenPath={openProcessPath} onOpenReference={onOpenReference} onPreviewAttachment={onPreviewImage} activity={isRunning ? "thinking" : undefined} />}
           {showRunActivityIndicator && <RunActivityIndicator status={currentRun?.status || detail.conversation.active_run_status} />}
           {visiblePendingApprovals.map((approval: Approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={onDecideApproval} />)}
           </div>
@@ -583,7 +593,7 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
       {...composerProps}
       archived={archived}
       messageHistory={messageHistory}
-      stagedDrafts={IS_WEB_MODE ? [] : detail?.queued_input_drafts || []}
+      stagedDrafts={detail?.queued_input_drafts || []}
       onQueueChanged={() => detail ? onQueueChanged(detail.conversation.id) : Promise.resolve()}
       onOpenConversationAttachments={detail ? () => setAttachmentsConversationId(detail.conversation.id) : undefined}
     />}

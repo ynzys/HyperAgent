@@ -609,9 +609,82 @@ describe("Composer queue mode", () => {
     window.localStorage.setItem("hyperagent.queue-mode.v1", "immediate");
   });
 
-  it("stages the message on Enter when the user selects staged mode", async () => {
+  it("keeps only stop available during an active run and stages Enter when selected", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     window.localStorage.setItem("hyperagent.queue-mode.v1", "immediate");
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    const onStage = vi.fn().mockResolvedValue(undefined);
+
+    render(<Composer
+      conversationId="conversation-1"
+      project={null}
+      queueCount={0}
+      archived={false}
+      runActive={true}
+      compacting={false}
+      cancelling={false}
+      canStop={false}
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId=""
+      selectedModelId=""
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      onSend={onSend}
+      onStage={onStage}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    expect(screen.getByRole("button", { name: "Stop run" })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Send while it runs" } });
+    expect(screen.queryByRole("button", { name: "Send message" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Enter sends now" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Save for later" } });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", code: "Enter" });
+
+    await waitFor(() => expect(onStage).toHaveBeenCalledWith("Save for later", [], [], undefined, undefined, undefined, false));
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("labels staged drafts, waiting Runs, pending interjections, and claimed interjections separately", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    render(<Composer
+      conversationId="conversation-1"
+      project={null}
+      queueCount={2}
+      waitingRunCount={1}
+      pendingInterjectionCount={3}
+      claimedInterjectionCount={2}
+      archived={false}
+      runActive
+      compacting={false}
+      cancelling={false}
+      canStop
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId=""
+      selectedModelId=""
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      onSend={vi.fn().mockResolvedValue(undefined)}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Queue: 2 messages · 1 queued Run(s) · 3 waiting for the current Run · 2 received by the current Run");
+  });
+
+  it("sends the message on Enter when no run is active, even if staged mode is selected", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    window.localStorage.setItem("hyperagent.queue-mode.v1", "staged");
     const onSend = vi.fn().mockResolvedValue(undefined);
     const onStage = vi.fn().mockResolvedValue(undefined);
 
@@ -639,12 +712,11 @@ describe("Composer queue mode", () => {
       onModelSelect={vi.fn().mockResolvedValue(undefined)}
     />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Enter sends now" }));
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Save for later" } });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Start a new run" } });
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", code: "Enter" });
 
-    await waitFor(() => expect(onStage).toHaveBeenCalledWith("Save for later", [], [], undefined, undefined, undefined, false));
-    expect(onSend).not.toHaveBeenCalled();
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Start a new run"));
+    expect(onStage).not.toHaveBeenCalled();
   });
 });
 

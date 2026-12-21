@@ -30,6 +30,13 @@ describe("web run transport", () => {
         }],
         approvals: [],
         artifacts: [],
+        queued_input_drafts: [{
+          id: "draft-1",
+          conversation_id: "chat-1",
+          payload: { content: "Save this for later", capability_refs: [], attachment_ids: [], use_model_default: false },
+          attachments: [],
+          created_at: "2026-12-17T10:00:00Z",
+        }],
       }));
     }));
 
@@ -39,6 +46,8 @@ describe("web run transport", () => {
     expect(detail.runs[0].side_effect_event_count).toBe(4);
     expect(detail.runs[0].capability_summary?.model_id).toBe("model-a");
     expect(detail.runs[0].capability_summary?.permission_preset).toBe("controlled");
+    expect(detail.queued_input_drafts).toHaveLength(1);
+    expect(detail.queued_input_drafts?.[0].payload.content).toBe("Save this for later");
   });
 
   it("uses authenticated Web API routes for run events, event logs, and cancellation", async () => {

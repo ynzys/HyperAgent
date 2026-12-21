@@ -976,6 +976,7 @@ class RuntimeService:
         attachment_ids: tuple[str, ...] = (),
         *,
         expected_billing_account_id: str | None = None,
+        queued_draft_id: str | None = None,
     ):
         """Append input to an accepting Run without creating or reserving a new Run."""
 
@@ -992,7 +993,7 @@ class RuntimeService:
                     self.store.add_run_interjection,
                     target.id,
                     content,
-                    None,
+                    queued_draft_id,
                     attachment_ids,
                 )
             except RuntimeError:
@@ -1673,6 +1674,17 @@ class RuntimeService:
                 return first_attempt
         return first_attempt
 
+    async def resume_queued_runs(self) -> None:
+        """Start persisted queued work after the Runtime has finished recovering."""
+
+        projects = await asyncio.to_thread(self.store.projects, "active")
+        for project in projects:
+            conversations = await asyncio.to_thread(self.store.conversations, project.id)
+            for conversation in conversations:
+                queued = await asyncio.to_thread(self.store.queued_runs, conversation.id)
+                if queued:
+                    await self._start_next_queued_run(conversation.id)
+
     async def _start_next_queued_run(self, conversation_id: str) -> None:
         async with self._lifecycle_lock(conversation_id):
             self._start_next_queued_run_locked(conversation_id)
@@ -1762,13 +1774,18 @@ class RuntimeService:
         for conversation_id in conversation_ids:
             self._discard_conversation_locks(conversation_id)
 
-    def _record_cancellation(self, run_id: str) -> bool:
+    def _record_cancellation(self, run_id: str, *, user_requested: bool = False) -> bool:
         """Make a cancellation terminal exactly once, including a pre-start race."""
 
         run = self.store.run(run_id)
         if run.status not in _ACTIVE_RUN_STATUSES:
             return False
-        updated = self.store.mark_run(run_id, RunStatus.CANCELLED, from_statuses=_TERMINAL_FROM_STATUSES)
+        updated = self.store.mark_run(
+            run_id,
+            RunStatus.CANCELLED,
+            error=("user_cancelled", "The Run was cancelled by the user") if user_requested else None,
+            from_statuses=_TERMINAL_FROM_STATUSES,
+        )
         if updated.status != RunStatus.CANCELLED:
             return False
         self.store.finalize_cancelled_assistant_message(run_id)
@@ -1970,7 +1987,7 @@ class RuntimeService:
                     self.store.open_run_interjection_window(run_id)
 
                 def claim_inputs():
-                    messages = self.store.claim_run_interjections(run_id)
+                    messages = self.store.claim_run_interjections(run_id, record_event=False)
                     for message in messages:
                         for item in message.attachments:
                             attachment = self.store.attachment(item.id)
@@ -2625,11 +2642,27 @@ class RuntimeService:
                 cancel_event.set()
             if task and not task.done():
                 task.cancel()
+            storage_keys: list[str] = []
+            extraction_keys: list[str] = []
+            if run.status is not RunStatus.QUEUED:
+                storage_keys, extraction_keys = self.store.discard_unaccepted_inputs_after_cancel(run_id)
             # Persist cancellation before joining the worker. Close/HTTP can block
             # in a thread that asyncio cancellation cannot interrupt.
-            self._record_cancellation(run_id)
+            self._record_cancellation(run_id, user_requested=True)
+            if run.status is not RunStatus.QUEUED:
+                self.store.settle_run_interjections(run_id, applied=True)
             await self._interrupt_run_transport(run_id, task)
             run = self.store.run(run_id)
             if run.status != RunStatus.CANCELLED:
                 raise RuntimeError("Run finished before it could be cancelled")
+            for storage_key in storage_keys:
+                try:
+                    self.attachments.storage.delete(storage_key)
+                except Exception:
+                    logger.exception("Unable to delete cancelled Run attachment %s", storage_key)
+            for storage_key in extraction_keys:
+                try:
+                    self.attachments.extraction_storage.delete(storage_key)
+                except Exception:
+                    logger.exception("Unable to delete cancelled Run attachment extraction %s", storage_key)
             return run

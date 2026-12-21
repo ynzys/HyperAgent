@@ -423,7 +423,7 @@ export type ImJoinRetryResult = { endpoint_key: string; join_status: "delivered"
 export type ImDeliveryReceipt = { delivery_key?: string; conversation_id: string; endpoint_key: string; generation: number; kind: string; status: "pending" | "delivered" | "failed" | "skipped_unbound"; error: string | null; attempts?: number; next_attempt_at?: string | null; sent_at?: string | null; updated_at?: string; created_at: string };
 export type ImStatusEvent = { sequence: number; instance_id: string; kind: "im.bindings.changed"; conversation_id: string; snapshot: ImBindingSnapshot };
 export type MessageAttachment = { id: string; original_name: string; media_type: string; byte_size: number; kind?: "image" | "file" | "audio" | "video"; width: number | null; height: number | null; created_at: string };
-export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string; completed_at?: string | null; attachments?: MessageAttachment[]; source?: ImMessageSource | null; queue_state?: "queued" | "pending" | "claimed" | "applied" | "failed" | null };
+export type Message = { id: string; run_id?: string | null; interjection_run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string; completed_at?: string | null; attachments?: MessageAttachment[]; source?: ImMessageSource | null; queue_state?: "queued" | "pending" | "claimed" | "applied" | "failed" | null };
 export type QueuedInputDraftPayload = { content: string; capability_refs: string[]; attachment_ids: string[]; agent_mode?: AgentMode | null; explicit_agent?: string | null; reasoning_level?: string | null; use_model_default: boolean };
 export type QueuedInputDraft = { id: string; conversation_id: string; payload: QueuedInputDraftPayload; attachments: MessageAttachment[]; created_at: string };
 export type RunCapabilitySummary = {
@@ -1159,6 +1159,7 @@ function validateMessage(value: unknown, label = "message response"): Message {
   return {
     id: expectString(record, "id", label),
     run_id: optionalString(record, "run_id", label),
+    interjection_run_id: optionalString(record, "interjection_run_id", label),
     role,
     content: expectText(record, "content", label),
     state: expectString(record, "state", label),
@@ -1565,7 +1566,16 @@ function webDetailAsDesktopDetail(value: unknown): Detail {
     return { id: expectString(approval, "id", label), run_id: expectString(approval, "run_id", label), status: expectString(approval, "status", label) as Approval["status"], action_kind: expectString(approval, "action_kind", label), action_payload: (approval.action_payload && typeof approval.action_payload === "object" ? approval.action_payload : {}) as Record<string, unknown>, requested_at: expectString(approval, "requested_at", label), decided_at: optionalString(approval, "decided_at", label) };
   });
   const messages = expectArray(detail.messages, "web conversation messages", (item, label) => validateMessage(item, label));
-  return { conversation, messages, runs, approvals, artifacts: Array.isArray(detail.artifacts) ? detail.artifacts : [] };
+  return {
+    conversation,
+    messages,
+    runs,
+    approvals,
+    artifacts: Array.isArray(detail.artifacts) ? detail.artifacts : [],
+    queued_input_drafts: detail.queued_input_drafts === undefined
+      ? []
+      : expectArray(detail.queued_input_drafts, "web conversation detail queued drafts", validateQueuedInputDraft),
+  };
 }
 
 
@@ -2306,34 +2316,40 @@ export const api = {
     : request<CompactionResult>(`/conversations/${id}/compact`, { method: "POST" }),
   send: sendMessage,
   createQueuedInputDraft: async (conversationId: string, payload: QueuedInputDraftPayload) => {
-    const value = await request<unknown>(`/conversations/${encodeURIComponent(conversationId)}/queued-drafts`, {
+    const call = IS_WEB_MODE ? webCatalogRequest : request;
+    const value = await call<unknown>(`/conversations/${encodeURIComponent(conversationId)}/queued-drafts`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
     });
     const record = expectRecord(value, "queued input draft create response");
     return validateQueuedInputDraft(record.draft, "queued input draft create response draft");
   },
   updateQueuedInputDraft: async (conversationId: string, draftId: string, content: string) => {
-    const value = await request<unknown>(`/conversations/${encodeURIComponent(conversationId)}/queued-drafts/${encodeURIComponent(draftId)}`, {
+    const call = IS_WEB_MODE ? webCatalogRequest : request;
+    const value = await call<unknown>(`/conversations/${encodeURIComponent(conversationId)}/queued-drafts/${encodeURIComponent(draftId)}`, {
       method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content }),
     });
     const record = expectRecord(value, "queued input draft update response");
     return validateQueuedInputDraft(record.draft, "queued input draft update response draft");
   },
-  deleteQueuedInputDraft: (conversationId: string, draftId: string) => request<{ ok: boolean }>(
+  deleteQueuedInputDraft: (conversationId: string, draftId: string) => (IS_WEB_MODE ? webCatalogRequest<{ ok: boolean }> : request<{ ok: boolean }>) (
     `/conversations/${encodeURIComponent(conversationId)}/queued-drafts/${encodeURIComponent(draftId)}`,
     { method: "DELETE" },
   ),
+  deleteQueuedMessage: (conversationId: string, messageId: string) => (IS_WEB_MODE ? webCatalogRequest<{ ok: boolean }> : request<{ ok: boolean }>) (
+    IS_WEB_MODE
+      ? `/conversations/${encodeURIComponent(conversationId)}/queued-messages/${encodeURIComponent(messageId)}`
+      : `/messages/${encodeURIComponent(messageId)}/queued`,
+    { method: "DELETE" },
+  ),
   sendQueuedInputDraft: async (conversationId: string, draftId: string) => {
-    const value = await request<unknown>(`/conversations/${encodeURIComponent(conversationId)}/queued-drafts/${encodeURIComponent(draftId)}/send`, { method: "POST" });
+    const call = IS_WEB_MODE ? webCatalogRequest : request;
+    const value = await call<unknown>(`/conversations/${encodeURIComponent(conversationId)}/queued-drafts/${encodeURIComponent(draftId)}/send`, { method: "POST" });
     const record = expectRecord(value, "queued input draft send response");
     const message = validateMessage(record.message, "queued input draft send response message");
     const run = validateRun(record.run, "queued input draft send response run");
     const queued = expectBoolean(record, "queued", "queued input draft send response");
     return { message, run, queued } satisfies SendResult;
   },
-  updateQueuedInput: (messageId: string, content: string) => request<{ message: Message }>(`/messages/${encodeURIComponent(messageId)}/queued`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content }) }),
-  deleteQueuedInput: (messageId: string) => request<{ ok: boolean }>(`/messages/${encodeURIComponent(messageId)}/queued`, { method: "DELETE" }),
-  interjectQueuedInput: (runId: string, messageId: string) => request<{ message: Message }>(`/runs/${encodeURIComponent(runId)}/interjections/${encodeURIComponent(messageId)}`, { method: "POST" }),
   decideApproval: (id: string, decision: ApprovalDecision, fullAccessForRun = false) => {
     const body = JSON.stringify({ decision, ...(fullAccessForRun ? { full_access_for_run: true } : {}) });
     return IS_WEB_MODE

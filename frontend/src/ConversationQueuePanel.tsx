@@ -1,20 +1,21 @@
 import { Check, ChevronDown, ChevronUp, Pencil, Send, Trash2, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { api, type QueuedInputDraft } from "./api";
+import { ApiError, api, type QueuedInputDraft } from "./api";
 import { useI18n } from "./i18n";
 import "./QueuedInputControls.css";
 
 type ConversationQueuePanelProps = {
   conversationId: string;
   stagedDrafts: QueuedInputDraft[];
+  queuedMessages?: Array<{ id: string; content: string }>;
   onSending: (id: string) => void;
   onSendFailed: (id: string) => void;
   onChanged: () => Promise<void>;
 };
 
-export function ConversationQueuePanel({ conversationId, stagedDrafts, onSending, onSendFailed, onChanged }: ConversationQueuePanelProps) {
+export function ConversationQueuePanel({ conversationId, stagedDrafts, queuedMessages = [], onSending, onSendFailed, onChanged }: ConversationQueuePanelProps) {
   const { t } = useI18n();
-  const queueSize = stagedDrafts.length;
+  const queueSize = stagedDrafts.length + queuedMessages.length;
   const [expanded, setExpanded] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingContent, setEditingContent] = useState("");
@@ -63,6 +64,25 @@ export function ConversationQueuePanel({ conversationId, stagedDrafts, onSending
     }
   }
 
+  async function removeQueuedMessage(message: { id: string; content: string }) {
+    if (busyId) return;
+    setBusyId(message.id);
+    setError(null);
+    try {
+      await api.deleteQueuedMessage(conversationId, message.id);
+      await onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("chat.queueActionFailed"));
+      try {
+        await onChanged();
+      } catch {
+        // Keep the original action error visible when the refresh also fails.
+      }
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function sendDraft(draft: QueuedInputDraft) {
     if (busyId) return;
     setBusyId(draft.id);
@@ -77,7 +97,10 @@ export function ConversationQueuePanel({ conversationId, stagedDrafts, onSending
       }
       await onChanged();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("chat.queueActionFailed"));
+      const message = cause instanceof ApiError && cause.status === 429 && cause.message === "Service concurrency limit reached"
+        ? t("chat.queueConcurrencyLimitReached")
+        : cause instanceof Error ? cause.message : t("chat.queueActionFailed");
+      setError(message);
       try {
         await onChanged();
       } catch {
@@ -109,6 +132,15 @@ export function ConversationQueuePanel({ conversationId, stagedDrafts, onSending
       {expanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
     </button>}
     <div className="queue-panel-items">
+      {queuedMessages.map((message) => <div key={message.id} className="queue-panel-item">
+        <div className="queue-panel-content">
+          <small>{t("chat.queuedRunInput")}</small>
+          <span>{message.content || t("chat.queuedMessageHasAttachments")}</span>
+        </div>
+        <div className="queue-panel-actions">
+          {action(t("chat.deleteQueuedMessage"), <Trash2 size={15} aria-hidden="true" />, () => void removeQueuedMessage(message), busyId !== null)}
+        </div>
+      </div>)}
       {visibleItems.map((draft) => {
         const { id, attachments = [] } = draft;
         const isBusy = busyId !== null;

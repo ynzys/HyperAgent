@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, FileText, Image, LoaderCircle } from "lucide-react";
 import { toPng } from "html-to-image";
 import { api, type ApprovalDecision, type Detail, type MessageAttachment, type Run } from "./api";
@@ -10,6 +10,7 @@ import { visibleAssistantMessageContent, visibleUserMessageContent } from "./Mes
 import { RunTimeline } from "./RunTimeline";
 import { useI18n } from "./i18n";
 import { runAnchorMessageId } from "./useRunLifecycle";
+import { loadedInterjectionMessageIds, runTimelineOwnedInterjectionIds } from "./run-interjection-handoff";
 
 const ACTIVE = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
 
@@ -33,11 +34,12 @@ export function MobileChatTranscript({ detail, modelLabel, sending, formatTime, 
   const [interjectionMessageIds, setInterjectionMessageIds] = useState<Set<string>>(() => new Set());
   const [visibleTimelineReplyRunIds, setVisibleTimelineReplyRunIds] = useState<Set<string>>(() => new Set());
   const recordInterjectionEvents = useCallback((messageIds: string[]) => {
+    const visibleIds = loadedInterjectionMessageIds(messageIds, detail.messages);
     setInterjectionMessageIds((current) => {
-      if (messageIds.every((id) => current.has(id))) return current;
-      return new Set([...current, ...messageIds]);
+      if (visibleIds.every((id) => current.has(id))) return current;
+      return new Set([...current, ...visibleIds]);
     });
-  }, []);
+  }, [detail.messages]);
   const recordTimelineReply = useCallback((runId: string, visible: boolean) => {
     setVisibleTimelineReplyRunIds((current) => {
       if (current.has(runId) === visible) return current;
@@ -54,21 +56,29 @@ export function MobileChatTranscript({ detail, modelLabel, sending, formatTime, 
   const messageElements = useRef(new Map<string, HTMLElement>());
   const runs = [...detail.runs].sort((a, b) => a.sequence - b.sequence);
   const messageIds = new Set(detail.messages.map((message) => message.id));
-  const showRun = (run: Run) => ACTIVE.has(run.status)
-    || detail.messages.some((message) => message.role === "user" && message.run_id === run.id && message.queue_state === "applied")
-    || run.side_effect_event_count > 0 || (run.reasoning_event_count ?? 0) > 0
-    || ["failed", "cancelled", "interrupted"].includes(run.status) || Boolean(run.error_message);
+  const activeRunIds = useMemo(() => new Set(runs.filter((run) => ACTIVE.has(run.status)).map((run) => run.id)), [runs]);
+  const runTimelineInterjectionIds = useMemo(
+    () => runTimelineOwnedInterjectionIds(detail.messages, interjectionMessageIds, activeRunIds),
+    [activeRunIds, detail.messages, interjectionMessageIds],
+  );
+  const showRun = (run: Run) => {
+    if (run.error_code === "queued_input_deleted") return false;
+    return ACTIVE.has(run.status)
+      || detail.messages.some((message) => message.role === "user" && message.run_id === run.id && message.queue_state === "applied")
+      || run.side_effect_event_count > 0 || (run.reasoning_event_count ?? 0) > 0
+      || ["failed", "cancelled", "interrupted"].includes(run.status) || Boolean(run.error_message);
+  };
   const renderRun = (run: Run) => {
     if (!showRun(run)) return null;
     return <Fragment key={run.id}>
-      <RunTimeline run={run} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} density="compact" showReasoning={false} />
+      <RunTimeline run={run} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} onPreviewAttachment={(attachment) => setPreview({ conversationId: detail.conversation.id, attachment })} density="compact" showReasoning={false} />
       {run.status === "waiting_approval" && detail.approvals.filter((approval) => approval.run_id === run.id && approval.status === "pending").map((approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={onDecideApproval} />)}
     </Fragment>;
   };
 
   return <>
     {detail.messages.map((message) => {
-      if (interjectionMessageIds.has(message.id)) return null;
+      if (runTimelineInterjectionIds.has(message.id)) return null;
       const assistantReplyInTimeline = message.role === "assistant" && visibleTimelineReplyRunIds.has(message.run_id || "");
       if (assistantReplyInTimeline && !message.attachments?.length) return null;
       const content = message.role === "assistant" ? visibleAssistantMessageContent(message) : visibleUserMessageContent(message.content);
@@ -108,7 +118,7 @@ export function MobileChatTranscript({ detail, modelLabel, sending, formatTime, 
         window.setTimeout(() => setExportFeedback(""), 3_000);
       }
       return <Fragment key={message.id}>
-      {(displayedContent || message.attachments?.length) && !streamingRunAnswer && <article ref={(element) => { if (element) messageElements.current.set(message.id, element); else messageElements.current.delete(message.id); }} className={`mobile-message ${message.role === "user" ? "is-user" : "is-assistant"}`} data-message-id={message.id} tabIndex={-1}>
+      {(displayedContent || message.attachments?.length || assistantReplyInTimeline) && !streamingRunAnswer && <article ref={(element) => { if (element) messageElements.current.set(message.id, element); else messageElements.current.delete(message.id); }} className={`mobile-message ${message.role === "user" ? "is-user" : "is-assistant"}`} data-message-id={message.id} tabIndex={-1}>
         {message.role === "assistant" && <span className="mobile-assistant-label">{runs.find((run) => run.id === message.run_id)?.capability_summary?.model_id || modelLabel}</span>}
         <div className="mobile-message-body">
           {displayedContent && <ChatMarkdown content={displayedContent} streaming={message.state === "streaming"} referenceLabel={(value) => value} imageLabel={(value) => value} copyLabel={t("chat.copyCode")} copiedLabel={t("chat.copiedCode")} />}
@@ -120,6 +130,11 @@ export function MobileChatTranscript({ detail, modelLabel, sending, formatTime, 
             <button type="button" className="message-export" onClick={() => void exportMessage("png")} title={t("chat.saveMessageImage")} aria-label={t("chat.saveMessageImage")} disabled={exporting}><Image size={14} aria-hidden="true" /></button>
             <button type="button" className="message-export" onClick={() => void exportMessage("md")} title={t("chat.saveMessageMarkdown")} aria-label={t("chat.saveMessageMarkdown")} disabled={exporting}><FileText size={14} aria-hidden="true" /></button>
             {exportFeedback && <span className="message-export-feedback" role="status" aria-live="polite">{exportFeedback}</span>}
+            {runs.find((run) => run.id === message.run_id)?.latest_usage && <span className="message-run-usage">{t("chat.usageLine", {
+              input: runs.find((run) => run.id === message.run_id)?.latest_usage?.input_tokens?.toLocaleString() ?? "-",
+              output: runs.find((run) => run.id === message.run_id)?.latest_usage?.output_tokens?.toLocaleString() ?? "-",
+              total: runs.find((run) => run.id === message.run_id)?.latest_usage?.total_tokens?.toLocaleString() ?? "-",
+            })}</span>}
           </>}
         </div>
       </article>}

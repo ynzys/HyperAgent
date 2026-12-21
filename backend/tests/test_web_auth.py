@@ -1878,6 +1878,107 @@ def test_web_message_interjects_only_into_current_account_run(tmp_path):
         runtime.close()
 
 
+def test_web_queued_draft_is_consumed_when_interjected_into_active_run(tmp_path):
+    identity = WebIdentityStore(tmp_path / "identity.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    project_root = tmp_path / "projects" / "alice"
+    project_root.mkdir(parents=True)
+    project = runtime.open_project(str(project_root))
+    conversation = runtime.create_conversation(project.id)
+    service = RuntimeService(runtime, attachment_service=AttachmentService(runtime, tmp_path / "attachment-storage"))
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        identity, public_origin=ORIGIN, secure_cookies=False,
+        runtime_store=runtime, runtime_service=service,
+        web_config=SimpleNamespace(project_root=tmp_path / "projects"),
+    ))
+    client = TestClient(app)
+    try:
+        account_id = _active_account(identity, client, login="alice", role="admin")
+        identity.set_project_owner(project.id, account_id)
+        _, active_run = runtime.begin_run(
+            conversation.id,
+            "Initial request",
+            {},
+            {"billing_context": {"account_id": account_id}},
+        )
+        runtime.mark_run(active_run.id, RunStatus.RUNNING)
+        runtime.open_run_interjection_window(active_run.id)
+        draft = runtime.create_queued_input_draft(conversation.id, {
+            "content": "Send this staged detail once",
+            "capability_refs": [],
+            "attachment_ids": [],
+            "agent_mode": None,
+            "explicit_agent": None,
+            "reasoning_level": None,
+            "use_model_default": False,
+        })
+        endpoint = f"/api/web/v1/conversations/{conversation.id}/queued-drafts/{draft.id}/send"
+
+        response = client.post(endpoint, headers=_csrf(client))
+
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["queued"] is False
+        assert payload["run"]["id"] == active_run.id
+        assert payload["message"]["content"] == "Send this staged detail once"
+        assert payload["message"]["queue_state"] == "pending"
+        assert runtime.queued_input_drafts(conversation.id) == []
+        assert len(runtime.conversation_detail(conversation.id).messages) == 2
+
+        repeated = client.post(endpoint, headers=_csrf(client))
+
+        assert repeated.status_code == 404
+        assert len(runtime.conversation_detail(conversation.id).messages) == 2
+    finally:
+        client.close()
+        asyncio.run(service.shutdown())
+        identity.close()
+        runtime.close()
+
+
+def test_web_owner_can_withdraw_one_queued_run_message(tmp_path):
+    identity = WebIdentityStore(tmp_path / "identity.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    project_root = tmp_path / "projects" / "alice"
+    project_root.mkdir(parents=True)
+    project = runtime.open_project(str(project_root))
+    conversation = runtime.create_conversation(project.id)
+    service = RuntimeService(runtime, attachment_service=AttachmentService(runtime, tmp_path / "attachment-storage"))
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        identity, public_origin=ORIGIN, secure_cookies=False,
+        runtime_store=runtime, runtime_service=service,
+        web_config=SimpleNamespace(project_root=tmp_path / "projects"),
+    ))
+    client = TestClient(app)
+    try:
+        account_id = _active_account(identity, client, login="alice", role="admin")
+        identity.set_project_owner(project.id, account_id)
+        _, active_run = runtime.begin_run(conversation.id, "Active request", {})
+        runtime.mark_run(active_run.id, RunStatus.RUNNING)
+        runtime.open_run_interjection_window(active_run.id)
+        queued_message, queued_run = runtime.begin_run(conversation.id, "Remove just this follow-up", {})
+
+        response = client.delete(
+            f"/api/web/v1/conversations/{conversation.id}/queued-messages/{queued_message.id}",
+            headers=_csrf(client),
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json() == {"ok": True}
+        assert runtime.run(active_run.id).status is RunStatus.RUNNING
+        assert runtime.run(queued_run.id).status is RunStatus.CANCELLED
+        assert queued_message.id not in {message.id for message in runtime.conversation_detail(conversation.id).messages}
+    finally:
+        client.close()
+        asyncio.run(service.shutdown())
+        identity.close()
+        runtime.close()
+
+
 def test_web_run_event_stream_survives_idle_interval_before_first_delta(tmp_path):
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")
     catalog = _ProjectCatalog()

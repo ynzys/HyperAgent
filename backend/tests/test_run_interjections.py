@@ -15,6 +15,54 @@ def _conversation(store: Store, tmp_path: Path):
     return store.create_conversation(project.id)
 
 
+def test_runtime_startup_resumes_recovered_queued_run(tmp_path: Path):
+    store = Store(tmp_path / "state.sqlite3")
+    service = RuntimeService(store)
+    conversation = _conversation(store, tmp_path)
+    _trigger, active_run = store.begin_run(conversation.id, "active prompt", {})
+    store.mark_run(active_run.id, RunStatus.RUNNING)
+    store.open_run_interjection_window(active_run.id)
+    interjection = store.add_run_interjection(active_run.id, "preserve across restart")
+    assert store.interrupt_incomplete_runs() == 1
+    queued_run = store.queued_run_for_message(interjection.id)
+    assert queued_run.status is RunStatus.QUEUED
+
+    started = []
+    def record_launch(run):
+        started.append(run.id)
+        return False
+
+    service._launch_run = record_launch
+
+    asyncio.run(service.resume_queued_runs())
+
+    assert started == [queued_run.id]
+    assert store.run(queued_run.id).status is RunStatus.QUEUED
+    asyncio.run(service.shutdown())
+
+
+def test_runtime_startup_preserves_queue_when_a_run_is_already_executing(tmp_path: Path):
+    store = Store(tmp_path / "state.sqlite3")
+    service = RuntimeService(store)
+    conversation = _conversation(store, tmp_path)
+    _message, active_run = store.begin_run(conversation.id, "active prompt", {})
+    store.mark_run(active_run.id, RunStatus.RUNNING)
+    store.open_run_interjection_window(active_run.id)
+    _queued_message, queued_run = store.begin_run(conversation.id, "queued prompt", {})
+    started = []
+    def record_launch(run):
+        started.append(run.id)
+        return False
+
+    service._launch_run = record_launch
+
+    asyncio.run(service.resume_queued_runs())
+
+    assert started == []
+    assert store.run(queued_run.id).status is RunStatus.QUEUED
+    asyncio.run(service.shutdown())
+
+
 def _active_and_queued_runs(store: Store, conversation_id: str):
     _active_message, active_run = store.begin_run(conversation_id, "active prompt", {"mode": "demo"})
     store.mark_run(active_run.id, RunStatus.RUNNING)
@@ -50,7 +98,12 @@ def test_published_queue_input_is_claimed_and_moved_to_active_run(tmp_path: Path
     conversation = _conversation(store, tmp_path)
     active_run, queued_message, queued_run = _active_and_queued_runs(store, conversation.id)
 
-    store.queue_run_interjection(queued_run.id, active_run.id, queued_message.id)
+    accepted_message = store.queue_run_interjection(queued_run.id, active_run.id, queued_message.id)
+    assert accepted_message.interjection_run_id == active_run.id
+    detail_message = next(
+        item for item in store.conversation_detail(conversation.id).messages if item.id == queued_message.id
+    )
+    assert detail_message.interjection_run_id == active_run.id
     assert store.run(queued_run.id).status == RunStatus.INTERRUPTED
     assert store.run(queued_run.id).error_code == "input_interjected"
     with pytest.raises(RuntimeError):
@@ -193,6 +246,26 @@ def test_unconsumed_direct_inbox_message_returns_to_the_run_queue(tmp_path: Path
     )
     assert detail_message.run_id == queued_run.id
     assert detail_message.queue_state == "failed"
+
+
+def test_explicit_cancel_discards_unaccepted_inputs_but_preserves_claimed_input(tmp_path: Path):
+    store = Store(tmp_path / "state.sqlite3")
+    conversation = _conversation(store, tmp_path)
+    active_run, queued_message, queued_run = _active_and_queued_runs(store, conversation.id)
+    claimed = store.add_run_interjection(active_run.id, "already accepted")
+    assert [item.id for item in store.claim_run_interjections(active_run.id)] == [claimed.id]
+    pending = store.add_run_interjection(active_run.id, "still waiting")
+    store.mark_run(active_run.id, RunStatus.CANCELLED, error=("user_cancelled", "cancelled"))
+    store.discard_unaccepted_inputs_after_cancel(active_run.id)
+    store.settle_run_interjections(active_run.id, applied=True)
+
+    visible_ids = {item.id for item in store.conversation_detail(conversation.id).messages}
+    assert pending.id not in visible_ids
+    assert claimed.id in visible_ids
+    assert queued_message.id not in visible_ids
+    assert store.run(queued_run.id).status == RunStatus.CANCELLED
+    assert store.run(queued_run.id).error_code == "queued_input_deleted"
+    assert store.message(claimed.id).run_id == active_run.id
 
 
 def test_runtime_restart_returns_unconsumed_direct_inbox_message_to_queue(tmp_path: Path):

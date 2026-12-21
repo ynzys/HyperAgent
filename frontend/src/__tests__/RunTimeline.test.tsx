@@ -71,6 +71,17 @@ describe("RunTimeline", () => {
     expect(screen.queryByText("run.status")).not.toBeInTheDocument();
   });
 
+  it("appends the user cancellation reason after an interjected Run reply", async () => {
+    const interjection = { id: "cancelled-interjection", run_id: run.id, role: "user" as const, content: "Add a requirement", state: "complete", queue_state: "applied" as const, created_at: "2026-12-20T00:00:00Z" };
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "user.interjection", sequence: 1, payload: { message_ids: [interjection.id] } },
+      { kind: "assistant_delta", sequence: 2, payload: { text: "Reply to the requirement" } },
+    ] });
+    render(<RunTimeline run={{ ...run, status: "cancelled", error_code: "user_cancelled", error_message: "The Run was cancelled by the user" }} approvals={[]} messages={[interjection]} />);
+    expect(await screen.findByText("The Run was cancelled by the user")).toBeInTheDocument();
+    expect(screen.getByText("Reply to the requirement").compareDocumentPosition(screen.getByText("The Run was cancelled by the user")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("orders streamed assistant text around an interjection at the Run step boundary", async () => {
     const interjection = { id: "queued-message-1", role: "user", content: "Add one more detail", state: "complete", created_at: "2026-12-17T00:00:00Z" } as const;
     const onInterjectionEvents = vi.fn();
@@ -96,6 +107,56 @@ describe("RunTimeline", () => {
     expect(rows[2]).toHaveTextContent("Run continues");
     expect(rows[3]).toHaveTextContent("Continuing with that detail.");
     expect(onInterjectionEvents).toHaveBeenCalledWith([interjection.id]);
+  });
+
+  it("does not render a failed interjection from an old Run after recovery", async () => {
+    const recovered = {
+      id: "recovered-message-1",
+      run_id: "queued-run-2",
+      interjection_run_id: run.id,
+      role: "user",
+      content: "Return this input to its queued Run",
+      state: "complete",
+      queue_state: "failed",
+      created_at: "2026-12-20T00:00:00Z",
+    } as const;
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "user.interjection", sequence: 1, payload: { message_ids: [recovered.id] } },
+    ] });
+
+    render(<RunTimeline run={{ ...run, status: "failed" }} approvals={[]} messages={[recovered]} />);
+
+    await waitFor(() => expect(api.runEventLog).toHaveBeenCalledWith(run.id));
+    expect(screen.queryByText(recovered.content)).not.toBeInTheDocument();
+  });
+
+  it("shows an accepted pending interjection immediately and keeps one row when its event arrives", async () => {
+    const interjection = {
+      id: "pending-message-1",
+      run_id: "source-run",
+      interjection_run_id: run.id,
+      role: "user",
+      content: "Please include the new requirement",
+      state: "complete",
+      queue_state: "pending",
+      created_at: "2026-12-20T08:05:02Z",
+    } as const;
+    const stream: { emit?: (event: RunEvent) => void } = {};
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      stream.emit = handler;
+      return { close: vi.fn() };
+    });
+
+    render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} messages={[interjection]} density="compact" />);
+
+    expect(await screen.findByText("Please include the new requirement")).toBeInTheDocument();
+    expect(await screen.findAllByRole("listitem")).toHaveLength(1);
+
+    act(() => stream.emit?.({ kind: "user.interjection", sequence: 4, payload: { message_ids: [interjection.id] } }));
+
+    await waitFor(() => expect(screen.getAllByText("Please include the new requirement")).toHaveLength(1));
+    expect(document.querySelectorAll(".run-process-interjection")).toHaveLength(1);
+    expect(document.querySelectorAll(".run-process-continuation")).toHaveLength(1);
   });
 
   it("replays completed assistant text after an applied interjection", async () => {

@@ -11,7 +11,7 @@
 
 **目标**：让本机 Agent 在指定时间无人值守地跑一轮**普通会话**——复用现有的 Run、队列、审批、SSE、持久化与时间线，不新建执行引擎。每个任务绑定一个自己的会话，结果就落在那里；任务可以停用、立即运行、回看历史。
 
-**第一阶段不做**：跨设备/云端执行、任务依赖编排（DAG）、定时以外的事件触发（webhook/IM 触发）、把结果主动推到 IM（只预留出口抽象，见 §7）、任务级 MCP 工具白名单、秒级调度。
+**第一阶段不做**：跨设备/云端执行、任务依赖编排（DAG）、定时以外的事件触发（webhook/IM 触发）、把结果主动推到 IM（只预留出口抽象，见 §7）、任务级权限覆盖、秒级调度。任务级能力选择已经落地，保存的是自动运行时的能力集合。
 
 ## 2. 现有系统的既成事实与约束
 
@@ -48,7 +48,7 @@ Claude Code 同时提供三种调度面，并且**在文档里明说各自什么
 
 ### 3.3 无人值守的权限：四条可抄的规则 + 一个反面教材
 
-**反面教材**：Claude 的云端 Routines **默认带上用户的全部 connector，写操作在运行中不再询问**，且没有权限模式选择器。对个人本机 Agent 必须反过来：**默认什么都不开，要用什么就显式点名**。
+**反面教材**：Claude 的云端 Routines **默认带上用户的全部 connector，写操作在运行中不再询问**，且没有权限模式选择器。对个人本机 Agent 必须反过来：**自动任务默认不加载可选能力，要用什么就显式点名**。人工聊天仍然可以临时调整当前消息的能力，临时调整不回写任务配置。
 
 可抄的四条：
 
@@ -161,8 +161,7 @@ Devin（ACU 预算 + 默认 50 次/小时限流 + 网络策略白名单）、Git
 | `cron` | 5 段表达式，写入时按 §4.1 校验 |
 | `timezone` | IANA 时区名（创建时默认取本机时区，可改）。求值在这个时区里做，见 §4.2 |
 | `enabled` | 停用后不再触发；`next_run_at` 保留，重新启用时重算 |
-| `permission_preset` | ~~任务级权限~~ 已按 §6 结论移除：任务沿用项目权限 |
-| `capability_refs_json` | 只允许 `builtin:web-access`、`builtin:web-research`；默认空 |
+| `capability_refs_json` | 自动运行时要加载的能力引用。内置能力支持 `builtin:web-access`、`builtin:web-research`，同时支持 `agent:<name>`、`mcp:<scope>:<server>` 和桌面本地工具 `tool:<scope>/<package>`；默认空 |
 | `next_run_at` / `last_run_at` | UTC ISO |
 | `last_run_id` / `last_status` / `last_error` | 最近一次：Run id；`starting`/`started`/`missed`/`skipped`/`error`/`interrupted`；原因（含跳过原因） |
 | `consecutive_failures` | 连续启动失败计数，达到 3 自动停用（§4.7） |
@@ -175,7 +174,7 @@ Devin（ACU 预算 + 默认 50 次/小时限流 + 网络策略白名单）、Git
 
 - **任务沿用项目权限，v1 不做任务级权限覆盖**：项目是 Full access 时任务可无人值守跑完；项目是 Controlled access 时工具调用会走正常的 Approval 中断，无人值守下会**停住**。我们不静默放大权限，而是把"等待审批"显示在任务上，并在出口事件里报"需要人介入"。
 - **为什么不做任务级覆盖（已查证代码）**：`runtime._native_interrupts` 的拦截粒度是"每个工具"（`ls`/`read_file`/`write_file`/`delete`/`execute`…），`execute` 一开就是整条命令行（分不出 `git push`、`rm` 与别的命令）；`models.normalize_permission_policy` 又会把手写的自定义策略收敛回两档，所以"文件放行 + 命令行仍拦"的中间态在存储层表达不了，属于权限模型改造。文件工具的删除有独立开关 `delete`，shell 内的删除没有。
-- **能力默认关闭**：`capability_refs` 默认为空；开启 web 能力才是显式动作（对齐 §3.3 的"反向默认"）。
+- **能力默认关闭**：`capability_refs` 默认为空；开启网页能力、Agent、MCP 或桌面本地工具都必须在任务配置中显式选择。Skill 通过独立的 `skill_ref` 保存。人工消息可以临时使用另一组能力，但这组能力只随人工 Run 发送，不写回任务。
 - **触发前置检查**：该任务的会话里仍有活动 Run 时直接跳过（§4.6），不会把新消息塞进队列与上一轮抢上下文。
 - **"不可溶解集"降级为后续项**：三条底线（删除类命令、工作区之外的写入、`git push`）只有在将来真的引入任务级全放行时才必须一并实现；以当前粒度，shell 内的删除与 push 无法单独拦截——这条写进那项工作的前置条件。
 
@@ -205,17 +204,19 @@ schedule.run.finished  {schedule_id, run_id, outcome: "ok"|"needs_input"|"failed
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/schedules` | 全部任务（含 `project_id`/`conversation_id`，供跳转会话） |
-| POST | `/schedules` | 新建：`project_id`、`name`、`cron`、`timezone`、`prompt`、`permission_preset`、`capability_refs`；后端自动创建同名会话 |
-| PATCH | `/schedules/{id}` | 改名字/表达式/时区/提示词/启停/权限/能力；改表达式、时区或重新启用时重算 `next_run_at` |
+| POST | `/schedules` | 新建：`project_id`、`name`、`cron`、`timezone`、`prompt`、`catch_up`、`capability_refs`、`agent_mode`、`skill_ref`；后端自动创建同名会话 |
+| PATCH | `/schedules/{id}` | 改名字/表达式/时区/提示词/启停/能力、Agent 模式和 Skill；改表达式、时区或重新启用时重算 `next_run_at` |
 | DELETE | `/schedules/{id}` | 删除任务（保留会话） |
 | POST | `/schedules/{id}/run` | 立即运行（不动 `next_run_at`） |
+| GET | `/schedules/{id}/runs` | 读取该任务最近的运行记录 |
 
-响应体含 `next_run_at`、`last_*`、以及 **`description`（人类可读的表达式描述，例如"每 5 分钟，09:00–17:59"）与 `next_runs`（接下来 3 次运行时间，按任务时区渲染）**，避免前端自行解释 cron（对齐 `cronsim.explain()` 与 Cloud Scheduler 的 `schedule_time` 输出字段）。
+响应体含 `next_run_at`、`last_*`、`outcome`、`chat_active` 和 `next_runs`（接下来 3 次运行时间）。前端使用频率预设和本地化文案展示人类可读的描述，后端负责 cron 校验与运行时间计算。
 
 ### 8.2 UI（设置 → 定时任务）
 
 - 列表：任务名、表达式 + 人类可读描述、下次运行（按任务时区）、最近一次状态（`missed`/`skipped`/`error`/等待审批各有专门文案与原因）、启停开关、立即运行、删除、**打开该任务的会话**。
-- 新建/编辑：名称、**频率预设 + 时间选择（不要求写 cron）**、**用一句话把选择复述出来**（"每天 09:00" / "周一和周三 07:30"）、保存前预览接下来 3 次运行时间、始终显示将要使用的表达式、时区（默认本机，可改）、提示词、能力开关（联网搜索、深度研究）。权限不单独设置：页面直接显示"这个项目下任务会自己跑完 / 会停下来等你批准"（§6）。
+- 新建/编辑：名称、**频率预设 + 时间选择（不要求写 cron）**、**用一句话把选择复述出来**（"每天 09:00" / "周一和周三 07:30"）、保存前预览接下来 3 次运行时间、始终显示将要使用的表达式、时区（默认本机，可改）、提示词，以及自动运行能力。能力区包含联网搜索、深度研究、Agent、Skill、MCP Server 和桌面本地工具包。权限不单独设置：页面直接显示"这个项目下任务会自己跑完 / 会停下来等你批准"（§6）。
+- 任务绑定的聊天输入区复用普通聊天的能力选择器。它初始展示任务保存的自动运行能力，人工修改只影响本次消息，不更新任务；任务编辑页保存后，聊天区会以新的任务能力作为默认值。
 - 校验反馈**指明字段**（"分钟：无法解析"、"这个表达式在 50 年内没有匹配时刻"），而不是抛一个笼统错误。
 - 文案硬要求：明确写出"应用未运行时任务不会执行；启动后最多补跑最近一次（24 小时内的）"。
 - 全部复用现有 token 与控件规范（见 `AGENTS.md` 的 UI 原则），不新增字号/圆角/颜色。

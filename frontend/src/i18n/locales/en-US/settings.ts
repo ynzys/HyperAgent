@@ -776,7 +776,7 @@ export const settings = {
   "schedules.capabilities": "Execution capabilities",
   "schedules.capabilityWebAccess": "Web search",
   "schedules.capabilityWebResearch": "Web research",
-  "schedules.capabilitiesHint": "Selected web capabilities load with this task; other tools come from the Agent or their own configuration.",
+  "schedules.capabilitiesHint": "Selected capabilities load when this task runs. Manual messages in the bound chat may override them temporarily without changing the task.",
   "schedules.capabilityUnavailable": "Currently unavailable",
   "schedules.capabilityNoLocalTools": "No local tools are available for this project.",
   "schedules.unavailableSelectedCapabilities": "Saved capabilities unavailable here",

@@ -776,7 +776,7 @@ export const settings = {
   "schedules.capabilities": "执行能力",
   "schedules.capabilityWebAccess": "联网搜索",
   "schedules.capabilityWebResearch": "深度研究",
-  "schedules.capabilitiesHint": "这里选择的网页能力会随任务加载；其他工具由 Agent 或对应配置带入。",
+  "schedules.capabilitiesHint": "这里选择的能力会随任务自动运行加载。绑定会话中的人工消息可以临时调整能力，但不会修改任务配置。",
   "schedules.capabilityUnavailable": "当前不可用",
   "schedules.capabilityNoLocalTools": "没有可用于此项目的本地工具。",
   "schedules.unavailableSelectedCapabilities": "已保存但当前不可用的能力",

@@ -372,6 +372,7 @@ export const chat = {
   "chat.runtimeEvent": "运行时事件",
   "chat.agentLoaded": "Agent 已加载",
   "chat.selectAgent": "选择 Agent",
+  "chat.scheduleCapabilitiesLocked": "能力由定时任务配置锁定",
   "chat.agents": "Agents",
   "chat.loadingAgents": "正在加载 Agent",
   "chat.noAgents": "暂无可用 Agent",

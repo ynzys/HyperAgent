@@ -6119,6 +6119,7 @@ class Store:
         catch_up: bool | None = None,
         capability_refs: tuple[str, ...] | None = None,
         agent_mode: str | None = None,
+        clear_agent_mode: bool = False,
         skill_ref: str | None = None,
         next_run_at: str | None = None,
     ) -> Schedule:
@@ -6145,10 +6146,10 @@ class Store:
             assign("catch_up", int(bool(catch_up)))
         if capability_refs is not None:
             assign("capability_refs_json", json.dumps(self._schedule_capability_refs(capability_refs)))
-        if capability_refs is not None or agent_mode is not None:
+        if capability_refs is not None or agent_mode is not None or clear_agent_mode:
             current = self.schedule(schedule_id)
             refs = self._schedule_capability_refs(capability_refs) if capability_refs is not None else current.capability_refs
-            assign("agent_mode", self._schedule_agent_mode(agent_mode, tuple(refs)))
+            assign("agent_mode", self._schedule_agent_mode(None if clear_agent_mode else agent_mode, tuple(refs)))
         if skill_ref is not None:
             assign("skill_ref", self._schedule_skill_ref(skill_ref))
         if next_run_at is not None:

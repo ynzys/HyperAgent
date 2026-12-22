@@ -344,9 +344,13 @@ export function ScheduleForm({
       ...current,
       projectId,
       conversationId: null,
-      capabilityRefs: selectableScheduleCapabilityRefs(current.capabilityRefs),
+      capabilityRefs: selectableScheduleCapabilityRefs(current.capabilityRefs).filter((reference) => (
+        !reference.startsWith("agent:")
+        && !reference.startsWith("mcp:project:")
+        && !reference.startsWith("tool:project/")
+      )),
       agentMode: null,
-      skillRef: "",
+      skillRef: current.skillRef.startsWith("global/") ? current.skillRef : "",
     }));
   }
 

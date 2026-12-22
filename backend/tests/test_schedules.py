@@ -268,6 +268,22 @@ def test_scheduler_ignores_legacy_non_web_builtin_capabilities(tmp_path: Path):
     assert starter.calls == [(conversation.id, "Summarize yesterday", ("builtin:web-access",), {})]
 
 
+def test_update_schedule_can_clear_agent_mode_explicitly(tmp_path: Path):
+    store, project, conversation = make_store(tmp_path)
+    schedule = make_schedule(
+        store,
+        project,
+        conversation,
+        capability_refs=("agent:writer",),
+        agent_mode="delegate",
+    )
+
+    updated = store.update_schedule(schedule.id, agent_mode=None, clear_agent_mode=True)
+
+    assert updated.agent_mode is None
+    assert updated.capability_refs == ["agent:writer"]
+
+
 def test_tick_starts_a_due_task_once_and_advances_it(tmp_path: Path):
     store, project, conversation = make_store(tmp_path)
     due = datetime.now(UTC) - timedelta(seconds=5)

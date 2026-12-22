@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ScheduleSettings } from "../ScheduleSettings";
+import { ScheduleForm } from "../ScheduleForm";
 import { api, type Project, type RuntimeRunEvent, type Schedule } from "../api";
 
 const project: Project = {
@@ -11,6 +12,7 @@ const project: Project = {
   archived: false,
   removed: false,
 };
+const secondProject: Project = { ...project, id: "project-2", display_name: "second" };
 
 function makeSchedule(overrides: Partial<Schedule> = {}): Schedule {
   return {
@@ -65,6 +67,34 @@ afterEach(() => {
 });
 
 describe("ScheduleSettings", () => {
+  it("clears project-scoped capabilities when a new task switches projects", async () => {
+    const createSchedule = vi.fn().mockResolvedValue(makeSchedule());
+    vi.spyOn(api, "availableAgents").mockResolvedValue({ effective_agents: [{ name: "writer", status: "ready" }] } as never);
+    vi.spyOn(api, "availableSkills").mockResolvedValue({ effective_skills: [{ name: "daily-summary", scope: "global", status: "ready" }] } as never);
+    vi.spyOn(api, "availableMcpServers").mockResolvedValue({ servers: [
+      { server_id: "global-server", scope: "global", status: "ready", enabled: true, trusted: true },
+      { server_id: "project-server", scope: "project", status: "ready", enabled: true, trusted: true },
+    ] } as never);
+    vi.spyOn(api, "toolPackages").mockResolvedValue({
+      global_tools: [{ id: "global-tool", scope: "global", status: "ready", enabled: true, trusted: true, tools: [] }],
+      project_tools: [{ id: "project-tool", scope: "project", status: "ready", enabled: true, trusted: true, tools: [] }],
+    } as never);
+    vi.spyOn(api, "previewSchedule").mockResolvedValue({ next_runs: ["2026-09-23T01:00:00Z"] });
+    vi.spyOn(api, "createSchedule").mockImplementation(createSchedule);
+    render(<ScheduleForm projects={[project, secondProject]} defaultProjectId={project.id} onSaved={vi.fn()} onClose={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: secondProject.id } });
+    fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Switched task" } });
+    fireEvent.change(screen.getByLabelText("What should the agent do"), { target: { value: "Run it." } });
+    fireEvent.click(screen.getByRole("button", { name: "Web search" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+
+    await waitFor(() => expect(createSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      project_id: secondProject.id,
+      capability_refs: ["builtin:web-access"],
+    })));
+  });
+
   it("lists tasks with their next run, status and reason", async () => {
     mockApi([
       makeSchedule(),

@@ -3860,6 +3860,7 @@ def create_web_auth_router(
                 catch_up=body.catch_up,
                 capability_refs=None if body.capability_refs is None else tuple(body.capability_refs),
                 agent_mode=body.agent_mode,
+                clear_agent_mode="agent_mode" in body.model_fields_set and body.agent_mode is None,
                 skill_ref=("" if body.skill_ref is None else body.skill_ref) if "skill_ref" in body.model_fields_set else None,
                 next_run_at=next_run_at,
             )

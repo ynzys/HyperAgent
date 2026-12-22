@@ -10,7 +10,7 @@ import { CreateProjectDialog } from "./CreateProjectDialog";
 import type { PendingDeletion } from "./DeleteDialog";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { Settings, type SettingsSection } from "./Settings";
-import { subscribeRuntimeEvents } from "./runtime-events";
+import { subscribeRuntimeEventStatus, subscribeRuntimeEvents } from "./runtime-events";
 import { subscribeImEvents } from "./im-events";
 import { useScheduleIndex } from "./useScheduleIndex";
 import { useStartupUpdateCheck } from "./useStartupUpdateCheck";
@@ -417,6 +417,41 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       speakRunCompletion(status as RunReminderStatus, locale, runCompletionVoiceReminderTextsRef.current);
     }
   }, [locale]);
+  const reconcileScheduledRunReminders = useCallback(async (disconnectedAt: number) => {
+    if (IS_WEB_MODE) return;
+    try {
+      const schedules = await api.schedules();
+      const recentRuns = await Promise.all(schedules.map(async (schedule) => {
+        const runs = await api.scheduleRuns(schedule.id, 1);
+        return { schedule, run: runs[0] };
+      }));
+      for (const { schedule, run } of recentRuns) {
+        if (!run || !run.finished_at || !["succeeded", "failed", "interrupted"].includes(run.status)) continue;
+        const finishedAt = Date.parse(run.finished_at);
+        if (Number.isFinite(finishedAt) && finishedAt >= disconnectedAt) onRunFinished(schedule.conversation_id, run.id, run.status);
+      }
+    } catch {
+      // A reconnect reconciliation is best effort. The next runtime event or reconnect retries it.
+    }
+  }, [onRunFinished]);
+
+  useEffect(() => {
+    if (IS_WEB_MODE) return;
+    let hasConnected = false;
+    let disconnectedAt = 0;
+    return subscribeRuntimeEventStatus((status) => {
+      if (status === "connected") {
+        if (hasConnected && disconnectedAt) {
+          const since = disconnectedAt;
+          disconnectedAt = 0;
+          void reconcileScheduledRunReminders(since);
+        }
+        hasConnected = true;
+        return;
+      }
+      if (hasConnected && !disconnectedAt) disconnectedAt = Date.now();
+    });
+  }, [reconcileScheduledRunReminders]);
   const projectNavigationRequestRef = useRef(0);
   const [conversationTransition, setConversationTransition] = useState<{
     project: Project | null;
@@ -2068,6 +2103,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         sessionState: composerSessionState,
         onSessionStateChange: updateComposerSessionState,
         queueModeStorageScope: IS_WEB_MODE ? webAccount?.id : undefined,
+        schedule: state.conversation ? schedulesByConversation.get(state.conversation.conversation.id) || null : null,
       }}
       onOpenProject={requestOpenProject}
       onPreviewImage={previewMessageImageStable}

@@ -372,6 +372,7 @@ export const chat = {
   "chat.runtimeEvent": "Runtime event",
   "chat.agentLoaded": "Agent loaded",
   "chat.selectAgent": "Select Agent",
+  "chat.scheduleCapabilitiesLocked": "Capabilities are locked by this scheduled task",
   "chat.agents": "Agents",
   "chat.loadingAgents": "Loading Agents",
   "chat.noAgents": "No available Agents",

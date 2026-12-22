@@ -1,6 +1,6 @@
 import { CircleArrowUp, Inbox, LoaderCircle, Mic } from "lucide-react";
 import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, type AgentMode, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectPermissionPreset, type QueuedInputDraft, type ReasoningLevelOption, type VisionInputState } from "./api";
+import { api, type AgentMode, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectPermissionPreset, type QueuedInputDraft, type ReasoningLevelOption, type Schedule, type VisionInputState } from "./api";
 import { ComposerActions } from "./ComposerActions";
 import type { ModelDirectorySnapshot } from "./ModelPicker";
 import { ComposerCapabilities } from "./ComposerCapabilities";
@@ -53,6 +53,7 @@ type ComposerProps = {
   onSessionStateChange?: ComposerSessionUpdater;
   onOpenConversationAttachments?: () => void;
   queueModeStorageScope?: string;
+  schedule?: Schedule | null;
 };
 
 const MAX_IMAGE_ATTACHMENT_BYTES = 20 * 1024 * 1024;
@@ -93,7 +94,7 @@ function fileNames(files: File[]) {
   return files.map((file) => file.name || "unnamed file").join(", ");
 }
 
-export function Composer({ conversationId, project, queueCount: initialQueueCount, waitingRunCount = 0, pendingInterjectionCount = 0, claimedInterjectionCount = 0, queuedMessages = [], stagedDrafts, onQueueChanged = async () => undefined, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, reasoningLevels = [], modelDefaultReasoningLevel, contextCapabilityKey, modelSelectionDisabled, onRefreshModelDirectory, conversationRevision, projectPolicyVersion, messageHistory = [], onSend, onStage, onCompact, onCancel, onModelSelect, onVisionStateChange, sessionState, onSessionStateChange, onOpenConversationAttachments, queueModeStorageScope }: ComposerProps) {
+export function Composer({ conversationId, project, queueCount: initialQueueCount, waitingRunCount = 0, pendingInterjectionCount = 0, claimedInterjectionCount = 0, queuedMessages = [], stagedDrafts, onQueueChanged = async () => undefined, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, reasoningLevels = [], modelDefaultReasoningLevel, contextCapabilityKey, modelSelectionDisabled, onRefreshModelDirectory, conversationRevision, projectPolicyVersion, messageHistory = [], onSend, onStage, onCompact, onCancel, onModelSelect, onVisionStateChange, sessionState, onSessionStateChange, onOpenConversationAttachments, queueModeStorageScope, schedule = null }: ComposerProps) {
   const { t } = useI18n();
   const [localSessionState, setLocalSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [], selectedToolRefs: [] });
   const [attachmentUploadCount, setAttachmentUploadCount] = useState(0);
@@ -121,7 +122,23 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
   const draftBeforeHistoryRef = useRef("");
   const realtimeShortcutDownRef = useRef(false);
   const usesExternalSessionState = sessionState !== undefined && onSessionStateChange !== undefined;
-  const activeSessionState = usesExternalSessionState ? sessionState : localSessionState;
+  const baseSessionState = usesExternalSessionState ? sessionState : localSessionState;
+  const scheduledRefs = schedule?.capability_refs || [];
+  const scheduledAgents = scheduledRefs.filter((reference) => reference.startsWith("agent:")).map((reference) => reference.slice("agent:".length));
+  const scheduledSkillDraft = schedule?.skill_ref
+    ? `/skill ${schedule.skill_ref}\n${baseSessionState.draft.replace(/^\/skill\s+(?:(?:global|project)\/)?[a-z0-9]+(?:-[a-z0-9]+)*\s*\n?/, "")}`
+    : baseSessionState.draft;
+  const activeSessionState = schedule ? {
+    ...baseSessionState,
+    draft: scheduledSkillDraft,
+    selectedMcpRefs: scheduledRefs.filter((reference) => reference.startsWith("mcp:")),
+    selectedToolRefs: scheduledRefs.filter((reference) => reference.startsWith("tool:")),
+    selectedAgents: scheduledAgents,
+    selectedAgent: scheduledAgents[0] || null,
+    agentMode: scheduledAgents.length ? schedule.agent_mode || "direct" : undefined,
+    webSearchEnabled: scheduledRefs.includes("builtin:web-access"),
+    webResearchEnabled: scheduledRefs.includes("builtin:web-research"),
+  } : baseSessionState;
   const reasoningLevelOverride = activeSessionState.reasoningLevelOverride ?? modelDefaultReasoningLevel?.id ?? "";
   const draft = activeSessionState.draft;
   const selectedAgents = activeSessionState.selectedAgents?.length ? activeSessionState.selectedAgents : (activeSessionState.selectedAgent ? [activeSessionState.selectedAgent] : []);
@@ -454,7 +471,7 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
       </div>}
       <div className="composer-controls">
         <RealtimeVoiceButton phase={realtimeVoice.phase} disabled={(!conversationId && !project) || archived || attachmentUploadCount > 0} start={realtimeVoice.start} stop={realtimeVoice.stop} />
-        <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} runActive={runActive} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length + pendingDraftFiles.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onOpenConversationAttachments={onOpenConversationAttachments} onFocusDraft={() => textareaRef.current?.focus()} />
+        <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} runActive={runActive} capabilitiesLocked={Boolean(schedule)} scheduledSkillRef={schedule?.skill_ref} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length + pendingDraftFiles.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onOpenConversationAttachments={onOpenConversationAttachments} onFocusDraft={() => textareaRef.current?.focus()} />
           <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} reasoningLevels={reasoningLevels} modelDefaultReasoningLevel={modelDefaultReasoningLevel} reasoningLevelOverride={reasoningLevelOverride} onReasoningLevelChange={(level) => updateSessionState((current) => ({ ...current, reasoningLevelOverride: level }))} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop} submitDisabled={(!draft.trim() && pendingImageAttachments.length === 0 && pendingDraftFiles.length === 0) || archived || attachmentUploadCount > 0 || realtimeVoice.phase !== "idle"} onCancel={onCancel} />
       </div>
     </div>

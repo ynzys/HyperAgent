@@ -3748,6 +3748,33 @@ def create_web_auth_router(
         if platform_agents and not grant.all_agents and not platform_agents.issubset(set(grant.allowed_agents)):
             raise HTTPException(403, "Requested Agent is outside the authorized scope")
 
+    async def validate_scheduled_catalog_scope(
+        account: WebAccount,
+        project_id: str,
+        capability_refs: list[str],
+        skill_ref: str | None,
+    ) -> None:
+        if runtime_store is None:
+            raise HTTPException(503, "Schedule catalog is unavailable")
+        try:
+            project = await asyncio.to_thread(runtime_store.project, project_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+        # Skill references are intentionally allowed to survive a catalog change.
+        # The schedule editor marks an unavailable saved Skill, and the Run path
+        # resolves the current sources when it executes. This preserves old tasks
+        # while still validating the reference format in the store layer.
+        if mcp_manager is not None:
+            catalog = await asyncio.to_thread(mcp_manager.catalog, Path(project.canonical_path))
+            allowed_mcp = {
+                f"mcp:{item.scope}:{item.server_id}"
+                for item in catalog.servers
+                if item.status == "ready" and item.enabled and item.trusted
+            }
+            requested_mcp = {reference for reference in capability_refs if reference.startswith("mcp:")}
+            if not requested_mcp.issubset(allowed_mcp):
+                raise HTTPException(403, "Requested MCP server is not available for this project")
+
     @catalog_router.post("/schedules")
     async def create_web_schedule(body: WebScheduleCreateBody, request: Request):
         account = await _authenticated_account(request, store, session_cookie)
@@ -3778,6 +3805,7 @@ def create_web_auth_router(
             if any(reference.startswith("tool:") for reference in refs):
                 raise HTTPException(400, "Local Tool capabilities are only available in the desktop app")
             await validate_scheduled_agent_scope(account, body.project_id, refs)
+            await validate_scheduled_catalog_scope(account, body.project_id, refs, skill_ref)
             next_run_at = parse_cron(cron, ZoneInfo(timezone)).isoformat()
             model_profile_id = None
             model_id = None
@@ -3844,6 +3872,12 @@ def create_web_auth_router(
                 raise HTTPException(400, "Local Tool capabilities are only available in the desktop app")
             if body.capability_refs is not None:
                 await validate_scheduled_agent_scope(account, current.project_id, body.capability_refs)
+            await validate_scheduled_catalog_scope(
+                account,
+                current.project_id,
+                body.capability_refs if body.capability_refs is not None else current.capability_refs,
+                body.skill_ref if "skill_ref" in body.model_fields_set else current.skill_ref,
+            )
             next_run_at = None
             if body.cron is not None or body.timezone is not None or (body.enabled is True and not current.enabled):
                 cron = body.cron if body.cron is not None else current.cron
@@ -3888,6 +3922,8 @@ def create_web_auth_router(
         schedule = await owned_web_schedule(account, schedule_id, request)
         if not await asyncio.to_thread(runtime_store.conversation_is_live, schedule.conversation_id):
             raise HTTPException(409, "This task's chat is archived, so the task cannot run")
+        if await asyncio.to_thread(runtime_store.active_run_for_conversation, schedule.conversation_id) is not None:
+            raise HTTPException(409, "A Run is already going in this task's chat")
         return await send_owned_message(schedule.conversation_id, WebMessageBody(
             content=scheduled_run_prompt(schedule.prompt, schedule.skill_ref),
             capability_refs=list(schedule.capability_refs), agent_mode=schedule.agent_mode,

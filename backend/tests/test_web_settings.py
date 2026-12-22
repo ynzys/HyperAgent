@@ -372,6 +372,35 @@ def test_automatic_web_schedule_run_uses_current_project_owner_grant(settings_cl
     assert denied.value.detail == "Service access is not enabled"
 
 
+def test_web_schedule_run_now_rejects_an_active_task_run(settings_client, tmp_path):
+    client, identity, runtime = settings_client
+    account_id = login(client, identity, "user")
+    project_path = tmp_path / "project"
+    project_path.mkdir()
+    project = runtime.open_project(str(project_path))
+    identity.set_project_owner(project.id, account_id)
+    identity.set_service_grant(
+        account_id, api_enabled=False, service_enabled=True, allowed_agents=[],
+        allowed_models=[], monthly_quota=0, concurrency_limit=2, actor_account_id=account_id,
+    )
+    conversation = runtime.create_conversation(project.id)
+    schedule = runtime.create_schedule(
+        project_id=project.id,
+        conversation_id=conversation.id,
+        name="Active task",
+        prompt="hello",
+        cron="0 9 * * *",
+        timezone="UTC",
+        next_run_at="2030-01-01T09:00:00+00:00",
+    )
+    runtime.begin_run(conversation.id, "already running", {})
+
+    response = client.post(f"{PREFIX}/schedules/{schedule.id}/run", headers=csrf(client))
+
+    assert response.status_code == 409
+    assert "already going" in response.text
+
+
 def test_ordinary_user_schedule_uses_an_authorized_model_for_its_new_chat(settings_client, tmp_path):
     client, identity, runtime = settings_client
     account_id = login(client, identity, "user")

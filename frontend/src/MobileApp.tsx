@@ -33,7 +33,7 @@ type Screen = "chats" | "chat" | "files" | "settings";
 type SettingsSection = "models" | "tools" | "account" | "myBilling";
 type ModelChoice = { profileId: string; modelId: string };
 type MobilePreferences = { agent: string; skill: string; mcpRefs: string[]; webSearch: boolean };
-type MobileSessionCapabilities = { agentMode: AgentMode; selectedAgents: string[]; skill: string; mcpRefs: string[]; webSearch: boolean; webResearch: boolean };
+type MobileSessionCapabilities = { agentMode: AgentMode; selectedAgents: string[]; skill: string; mcpRefs: string[]; webSearch: boolean; webResearch: boolean; scheduleCapabilityKey?: string };
 const MOBILE_THEME_KEY = `${THEME_STORAGE_KEY}:mobile-app`;
 const IS_IOS_APP = import.meta.env[viteEnvName("IOS_APP")] === "true";
 type MobileTheme = "light" | "dark" | "system";
@@ -51,6 +51,25 @@ function capabilitiesFromPreferences(preferences: MobilePreferences): MobileSess
     mcpRefs: preferences.mcpRefs,
     webSearch: preferences.webSearch,
   };
+}
+
+function capabilitiesFromSchedule(schedule: Schedule): MobileSessionCapabilities {
+  const agents = schedule.capability_refs
+    .filter((reference) => reference.startsWith("agent:"))
+    .map((reference) => reference.slice("agent:".length));
+  return {
+    ...EMPTY_SESSION_CAPABILITIES,
+    agentMode: agents.length ? schedule.agent_mode || "direct" : "direct",
+    selectedAgents: agents,
+    skill: schedule.skill_ref || "",
+    mcpRefs: schedule.capability_refs.filter((reference) => reference.startsWith("mcp:")),
+    webSearch: schedule.capability_refs.includes("builtin:web-access"),
+    webResearch: schedule.capability_refs.includes("builtin:web-research"),
+  };
+}
+
+function scheduleCapabilityKey(schedule: Schedule) {
+  return [schedule.id, schedule.skill_ref || "", schedule.agent_mode || "", ...schedule.capability_refs].join("\u0000");
 }
 
 function explicitDelegateFor(content: string, selectedAgents: string[], agentMode: AgentMode) {
@@ -598,6 +617,29 @@ export function MobileApp() {
     } catch { setSessionCapabilities(defaults); }
   }, [detail?.conversation.id, preferences]);
 
+  useEffect(() => {
+    const conversationId = detail?.conversation.id;
+    if (!account || !conversationId) {
+      setConversationSchedule(null);
+      return;
+    }
+    let active = true;
+    void api.schedules().then((schedules) => {
+      if (!active) return;
+      const schedule = schedules.find((item) => item.conversation_id === conversationId) ?? null;
+      setConversationSchedule(schedule);
+      if (schedule) {
+        const key = scheduleCapabilityKey(schedule);
+        setSessionCapabilities((current) => current.scheduleCapabilityKey === key
+          ? current
+          : { ...capabilitiesFromSchedule(schedule), scheduleCapabilityKey: key });
+      }
+    }).catch(() => {
+      if (active) setConversationSchedule(null);
+    });
+    return () => { active = false; };
+  }, [account, detail?.conversation.id]);
+
   function updatePreferences(update: Partial<MobilePreferences>) {
     setPreferences((current) => {
       const next = { ...current, ...update };
@@ -608,7 +650,7 @@ export function MobileApp() {
 
   function updateSessionCapabilities(update: Partial<MobileSessionCapabilities>) {
     setSessionCapabilities((current) => {
-      const next = { ...current, ...update };
+      const next = { ...current, ...update, scheduleCapabilityKey: current.scheduleCapabilityKey };
       const conversationId = detail?.conversation.id;
       if (conversationId) {
         try { localStorage.setItem(sessionCapabilitiesKey(conversationId), JSON.stringify(next)); }
@@ -1443,9 +1485,19 @@ export function MobileApp() {
       eyebrow={activeProject?.display_name || t("mobile.project")}
       schedule={conversationSchedule}
       onClose={() => setScheduleDialogOpen(false)}
-      onSaved={(schedule) => { setConversationSchedule(schedule); setScheduleDialogOpen(false); setNotice(t("mobile.scheduledTaskSaved")); }}
+      onSaved={(schedule) => {
+        setConversationSchedule(schedule);
+        setSessionCapabilities({ ...capabilitiesFromSchedule(schedule), scheduleCapabilityKey: scheduleCapabilityKey(schedule) });
+        setScheduleDialogOpen(false);
+        setNotice(t("mobile.scheduledTaskSaved"));
+      }}
       onToggled={setConversationSchedule}
-      onDeleted={() => { setConversationSchedule(null); setScheduleDialogOpen(false); setNotice(t("mobile.scheduledTaskDeleted")); }}
+      onDeleted={() => {
+        setConversationSchedule(null);
+        setSessionCapabilities(capabilitiesFromPreferences(preferences));
+        setScheduleDialogOpen(false);
+        setNotice(t("mobile.scheduledTaskDeleted"));
+      }}
       onOpenConversation={(targetProjectId, targetConversationId) => {
         const target = conversations.find((item) => item.id === targetConversationId);
         if (target) { setProjectId(targetProjectId); void selectConversation(target); }

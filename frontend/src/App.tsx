@@ -1743,6 +1743,9 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       }
       return;
     }
+    if (event.kind === "run.finished" && event.conversation_id && event.run_id) {
+      onRunFinished(event.conversation_id, event.run_id, event.status || "");
+    }
     const isWorkspaceEvent = event.kind === "workspace.project.created" || event.kind === "workspace.conversation.created";
     if (event.kind === "workspace.conversation.created" && event.conversation_id) {
       if (localDraftConversationIdsRef.current.has(event.conversation_id)) return;

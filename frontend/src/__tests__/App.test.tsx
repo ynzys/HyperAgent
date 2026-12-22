@@ -756,6 +756,31 @@ describe("App transcript scrolling", () => {
     expect(await screen.findByText("Scheduled reply")).toBeInTheDocument();
   });
 
+  it("adds a reminder when a background scheduled Run finishes", async () => {
+    let push: ((event: RuntimeRunEvent) => void) | null = null;
+    vi.spyOn(api, "runtimeEvents").mockImplementation((handler) => {
+      push = handler;
+      return { close: vi.fn() };
+    });
+    const backgroundConversation: Conversation = { ...conversation, id: "conversation-background", title: "Background task" };
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation, backgroundConversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(detail);
+    window.localStorage.setItem("hyperagent.lastConversation.v1:desktop", JSON.stringify({ projectId: project.id, conversationId: conversation.id }));
+
+    render(<App />);
+    await screen.findByText("Existing response");
+
+    await act(async () => {
+      push?.({ kind: "run.finished", conversation_id: backgroundConversation.id, run_id: "run-background", status: "succeeded" });
+    });
+
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(RUN_REMINDERS_STORAGE_KEY) || "[]")).toEqual([
+      { conversationId: backgroundConversation.id, runId: "run-background", status: "succeeded" },
+    ]));
+  });
+
   it("syncs remote catalog changes without navigating or replacing chat content", async () => {
     let push!: (event: RuntimeRunEvent) => void;
     vi.spyOn(api, "runtimeEvents").mockImplementation((handler) => { push = handler; return { close: vi.fn() }; });

@@ -13,6 +13,7 @@ export type ComposerSessionState = {
   pendingImageAttachments?: MessageAttachment[];
   reasoningLevelOverride?: string;
   permissionPreset?: ProjectPermissionPreset;
+  scheduleCapabilityKey?: string;
 };
 
 export type ComposerSessionUpdater = (updater: (current: ComposerSessionState) => ComposerSessionState) => void;

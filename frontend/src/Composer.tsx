@@ -128,7 +128,7 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
   const scheduledSkillDraft = schedule?.skill_ref
     ? `/skill ${schedule.skill_ref}\n${baseSessionState.draft.replace(/^\/skill\s+(?:(?:global|project)\/)?[a-z0-9]+(?:-[a-z0-9]+)*\s*\n?/, "")}`
     : baseSessionState.draft;
-  const activeSessionState = schedule ? {
+  const scheduledSessionState = schedule ? {
     ...baseSessionState,
     draft: scheduledSkillDraft,
     selectedMcpRefs: scheduledRefs.filter((reference) => reference.startsWith("mcp:")),
@@ -138,7 +138,13 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
     agentMode: scheduledAgents.length ? schedule.agent_mode || "direct" : undefined,
     webSearchEnabled: scheduledRefs.includes("builtin:web-access"),
     webResearchEnabled: scheduledRefs.includes("builtin:web-research"),
-  } : baseSessionState;
+  } : null;
+  const scheduleConfigKey = schedule
+    ? [schedule.id, schedule.skill_ref || "", schedule.agent_mode || "", ...scheduledRefs].join("\u0000")
+    : null;
+  const activeSessionState = schedule
+    ? baseSessionState.scheduleCapabilityKey === scheduleConfigKey ? baseSessionState : scheduledSessionState!
+    : baseSessionState;
   const reasoningLevelOverride = activeSessionState.reasoningLevelOverride ?? modelDefaultReasoningLevel?.id ?? "";
   const draft = activeSessionState.draft;
   const selectedAgents = activeSessionState.selectedAgents?.length ? activeSessionState.selectedAgents : (activeSessionState.selectedAgent ? [activeSessionState.selectedAgent] : []);
@@ -165,6 +171,15 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
   }, [queueMode, queueModeStorageKey]);
 
   const updateSessionState: ComposerSessionUpdater = (updater) => {
+    if (schedule) {
+      const applyScheduleUpdate = (current: ComposerSessionState) => {
+        const baseline = current.scheduleCapabilityKey === scheduleConfigKey ? current : scheduledSessionState!;
+        return { ...updater(baseline), scheduleCapabilityKey: scheduleConfigKey! };
+      };
+      if (usesExternalSessionState) onSessionStateChange!(applyScheduleUpdate);
+      else setLocalSessionState(applyScheduleUpdate);
+      return;
+    }
     if (usesExternalSessionState) onSessionStateChange!(updater);
     else setLocalSessionState(updater);
   };
@@ -471,7 +486,7 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
       </div>}
       <div className="composer-controls">
         <RealtimeVoiceButton phase={realtimeVoice.phase} disabled={(!conversationId && !project) || archived || attachmentUploadCount > 0} start={realtimeVoice.start} stop={realtimeVoice.stop} />
-        <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} runActive={runActive} capabilitiesLocked={Boolean(schedule)} scheduledSkillRef={schedule?.skill_ref} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length + pendingDraftFiles.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onOpenConversationAttachments={onOpenConversationAttachments} onFocusDraft={() => textareaRef.current?.focus()} />
+        <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} runActive={runActive} scheduledSkillRef={schedule?.skill_ref} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length + pendingDraftFiles.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onOpenConversationAttachments={onOpenConversationAttachments} onFocusDraft={() => textareaRef.current?.focus()} />
           <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} reasoningLevels={reasoningLevels} modelDefaultReasoningLevel={modelDefaultReasoningLevel} reasoningLevelOverride={reasoningLevelOverride} onReasoningLevelChange={(level) => updateSessionState((current) => ({ ...current, reasoningLevelOverride: level }))} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop} submitDisabled={(!draft.trim() && pendingImageAttachments.length === 0 && pendingDraftFiles.length === 0) || archived || attachmentUploadCount > 0 || realtimeVoice.phase !== "idle"} onCancel={onCancel} />
       </div>
     </div>

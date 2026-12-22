@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Composer, type ComposerSessionState } from "../Composer";
-import { api, type AgentCatalog, type AgentMode, type MessageAttachment, type PermissionPolicy, type SkillCatalog, type ToolPackageCatalog } from "../api";
+import { api, type AgentCatalog, type AgentMode, type MessageAttachment, type PermissionPolicy, type Schedule, type SkillCatalog, type ToolPackageCatalog } from "../api";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -1800,5 +1800,71 @@ describe("Composer agent selection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Manual tools only", ["mcp:global:research"]));
     expect(mcpServers).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows manual capability overrides without changing scheduled task defaults", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    const schedule: Schedule = {
+      id: "schedule-1",
+      project_id: "project-1",
+      conversation_id: "conversation-1",
+      name: "Morning search",
+      prompt: "Search the web",
+      cron: "0 9 * * *",
+      timezone: "UTC",
+      enabled: true,
+      catch_up: false,
+      capability_refs: ["builtin:web-access"],
+      agent_mode: null,
+      skill_ref: null,
+      next_run_at: "2026-12-23T09:00:00Z",
+      consecutive_failures: 0,
+      created_at: "2026-12-22T09:00:00Z",
+      updated_at: "2026-12-22T09:00:00Z",
+      next_runs: [],
+      chat_active: true,
+    };
+
+    function ScheduledComposer() {
+      const [sessionState, setSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [] });
+      return <Composer
+        conversationId="conversation-1"
+        project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+        queueCount={0}
+        archived={false}
+        runActive={false}
+        compacting={false}
+        cancelling={false}
+        canStop={false}
+        profiles={[]}
+        modelIdsByProfile={{}}
+        selectedProfileId=""
+        selectedModelId=""
+        contextCapabilityKey=""
+        modelSelectionDisabled={false}
+        conversationRevision="0"
+        projectPolicyVersion={0}
+        sessionState={sessionState}
+        onSessionStateChange={setSessionState}
+        onSend={onSend}
+        onCompact={vi.fn().mockResolvedValue(undefined)}
+        onCancel={vi.fn()}
+        onModelSelect={vi.fn().mockResolvedValue(undefined)}
+        schedule={schedule}
+      />;
+    }
+
+    render(<ScheduledComposer />);
+
+    const networkButton = screen.getByRole("button", { name: /Network capability:/ });
+    expect(networkButton).toHaveAttribute("aria-label", expect.stringContaining("Web search"));
+    fireEvent.click(networkButton);
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Search/ }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use manual capabilities" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Use manual capabilities"));
+    expect(schedule.capability_refs).toEqual(["builtin:web-access"]);
   });
 });

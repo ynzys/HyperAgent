@@ -120,6 +120,19 @@ def test_control_requires_secret_and_rejects_browser_requests(shared_publisher):
     assert client.status()["service"] == "hyperagent-publisher"
 
 
+def test_spawned_publisher_inherits_configured_public_listener(shared_publisher, monkeypatch):
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        public_port = probe.getsockname()[1]
+    monkeypatch.setenv("HYPERAGENT_PUBLISH_PUBLIC_HOST", "0.0.0.0")
+    monkeypatch.setenv("HYPERAGENT_PUBLISH_PUBLIC_PORT", str(public_port))
+
+    status = shared_publisher.ensure_running()
+
+    assert status["port"] == shared_publisher.port
+    assert status["public_listener"] == f"0.0.0.0:{public_port}"
+
+
 def test_shutdown_response_is_delivered_before_publisher_stops(shared_publisher):
     client = shared_publisher
     client.ensure_running()

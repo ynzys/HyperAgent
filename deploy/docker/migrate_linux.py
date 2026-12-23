@@ -6,6 +6,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tarfile
@@ -65,6 +66,9 @@ def configuration(project):
     port = int(source.get('HYPERAGENT_WEB_PORT') or '8866')
     if not 1 <= port <= 65535 or source.get('HYPERAGENT_WEB_HOST', '127.0.0.1') != '127.0.0.1':
         raise ValueError('需要本机 127.0.0.1 反向代理和有效端口')
+    publish_port = int(source.get('HYPERAGENT_PUBLISH_PORT') or '8870')
+    if not 1 <= publish_port <= 65535 or publish_port in {port, 18870}:
+        raise ValueError('发布器端口无效或与迁移容器端口冲突')
     keys = {'HYPERAGENT_WEB_' + k for k in ('PUBLIC_ORIGIN', 'CSRF_ORIGINS', 'SMTP_HOST', 'SMTP_FROM',
             'SMTP_USERNAME', 'SMTP_PASSWORD', 'SMTP_PORT', 'SMTP_TLS', 'SMTP_TIMEOUT')}
     settings = {k: v for k, v in source.items() if k in keys}
@@ -86,9 +90,11 @@ def configuration(project):
         raise ValueError('生产环境需要 HTTPS 公开地址、SMTP_HOST 和 SMTP_FROM，请先补齐原生服务配置')
     hosts = [f'localhost:{port}', f'127.0.0.1:{port}', source.get('HYPERAGENT_ALLOWED_HOSTS', '')]
     settings.update(COMPOSE_PROJECT_NAME=project, WEB_PORT=str(port), HYPERAGENT_ENVIRONMENT='web-installed',
-                    HYPERAGENT_STATE_ROOT='/var/lib/hyperagent-web', HYPERAGENT_ALLOWED_HOSTS=','.join(filter(None, hosts)))
+                    HYPERAGENT_STATE_ROOT='/var/lib/hyperagent-web', HYPERAGENT_ALLOWED_HOSTS=','.join(filter(None, hosts)),
+                    PUBLISH_PORT=str(publish_port))
     extra = source.keys() - keys - {'HYPERAGENT_WEB_HOST', 'HYPERAGENT_WEB_PORT', 'HYPERAGENT_WEB_DATA_DIR',
-            'HYPERAGENT_WEB_PROJECT_ROOT', 'HYPERAGENT_LOG_DIR', 'HYPERAGENT_ALLOWED_HOSTS', 'HYPERAGENT_PUBLISH_DIR'}
+            'HYPERAGENT_WEB_PROJECT_ROOT', 'HYPERAGENT_LOG_DIR', 'HYPERAGENT_ALLOWED_HOSTS', 'HYPERAGENT_PUBLISH_DIR',
+            'HYPERAGENT_PUBLISH_PORT'}
     if extra:
         print('以下额外配置不会自动导入，请核对', ', '.join(sorted(extra)))
     published = Path(source.get('HYPERAGENT_PUBLISH_DIR') or ROOT / '.hyperagent-publisher/published')
@@ -127,6 +133,18 @@ def verify(port):
                 raise RuntimeError(f'Docker Web 验证失败 {path}')
 
 
+def verify_publisher(port):
+    """The host mapping must serve public files while refusing the control endpoint."""
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=10) as connection:
+            connection.sendall(b'GET /_publisher/status HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n')
+            response = connection.recv(256)
+    except OSError as exc:
+        raise RuntimeError(f'Docker Publisher 端口 {port} 不可访问') from exc
+    if not response.startswith(b'HTTP/1.0 403'):
+        raise RuntimeError(f'Docker Publisher 公网监听验证失败: {response[:80]!r}')
+
+
 def cutover(folder, settings, published, units, active, enabled):
     with Path('.env').open('x', encoding='utf-8') as env:
         for key, value in settings.items():
@@ -141,6 +159,7 @@ def cutover(folder, settings, published, units, active, enabled):
         import_copy(folder)
         run(*COMPOSE, 'up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '180')
         verify(settings['WEB_PORT'])
+        verify_publisher(int(settings['PUBLISH_PORT']))
         if enabled:
             disabling = True
             run('systemctl', 'disable', *enabled)
@@ -208,7 +227,8 @@ def main():
         raise ValueError('原服务未运行且存在历史迁移卷，请核对是否已迁移，避免重复导入旧数据')
     paths = [ROOT / 'data', ROOT / 'projects'] + ([published] if published.is_dir() else [])
     size = sum(int(output('du', '-sb', str(p)).split()[0]) for p in paths)
-    print(f'源数据约 {size // 1048576} MiB，需另留备份、镜像及升级空间。独立网站端口不会自动开放。')
+    print(f'源数据约 {size // 1048576} MiB，需另留备份、镜像及升级空间。'
+          f'已发布网站将映射到宿主机 127.0.0.1:{settings["PUBLISH_PORT"]}，公网反向代理与防火墙仍需自行配置。')
     docker_root = Path(output('docker', 'info', '--format', '{{.DockerRootDir}}'))
     backup_disk = next(p for p in (BACKUPS, *BACKUPS.parents) if p.exists())
     reserve = size + 104857600

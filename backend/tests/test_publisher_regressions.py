@@ -92,6 +92,72 @@ def test_publication_ip_mode_uses_path_and_opaque_origin_policy(tmp_path):
         server.stop()
 
 
+def test_configured_public_listener_serves_domain_sites_without_exposing_control(tmp_path):
+    import socket
+
+    project = tmp_path / "project"
+    write_site(project)
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        public_port = probe.getsockname()[1]
+    server = LocalPublisher(tmp_path / "published", 0, public_listener=("127.0.0.1", public_port))
+    server.token = "test-control-token-" * 3
+    server.start()
+    try:
+        server.configure_publication_origin("domain", "https://pages.example.test")
+        record = server.publish(project, "owner", "site")
+        assert server._public_listener_key == ("127.0.0.1", public_port)
+        assert server.list_sites("owner")["publications"][0]["check"]["status"] == "available"
+
+        target = urlsplit(server.document_url(urlsplit(record["url"]).path, urlsplit(record["url"]).netloc))
+        public_request = Request(
+            f"http://127.0.0.1:{public_port}{target.path}",
+            headers={"Host": target.netloc},
+        )
+        with urlopen(public_request) as response:
+            assert response.status == 200
+            assert b"old.js" in response.read()
+
+        status_path = "/_publisher/status"
+        control = Request(
+            f"http://127.0.0.1:{public_port}{status_path}",
+            headers={"Host": f"127.0.0.1:{server.port}", "Authorization": "Bearer " + server.token},
+        )
+        with pytest.raises(HTTPError) as error:
+            urlopen(control)
+        assert error.value.code == 403
+
+        # The container-facing listener is independent from the editable local/IP origin.
+        server.configure_publication_origin("local", "")
+        assert server._public_listener_key == ("127.0.0.1", public_port)
+        assert server._public_server is not None
+    finally:
+        server.stop()
+
+
+def test_public_listener_environment_requires_complete_valid_configuration(monkeypatch):
+    monkeypatch.delenv(publisher_server._PUBLIC_LISTENER_HOST_ENV, raising=False)
+    monkeypatch.delenv(publisher_server._PUBLIC_LISTENER_PORT_ENV, raising=False)
+    assert publisher_server._configured_public_listener(8870) is None
+
+    monkeypatch.setenv(publisher_server._PUBLIC_LISTENER_HOST_ENV, "0.0.0.0")
+    with pytest.raises(ValueError, match="configured together"):
+        publisher_server._configured_public_listener(8870)
+
+    monkeypatch.setenv(publisher_server._PUBLIC_LISTENER_HOST_ENV, "not-an-address")
+    monkeypatch.setenv(publisher_server._PUBLIC_LISTENER_PORT_ENV, "8871")
+    with pytest.raises(ValueError, match="numeric IP address"):
+        publisher_server._configured_public_listener(8870)
+
+    monkeypatch.setenv(publisher_server._PUBLIC_LISTENER_HOST_ENV, "0.0.0.0")
+    monkeypatch.setenv(publisher_server._PUBLIC_LISTENER_PORT_ENV, "8870")
+    with pytest.raises(ValueError, match="different"):
+        publisher_server._configured_public_listener(8870)
+
+    monkeypatch.setenv(publisher_server._PUBLIC_LISTENER_PORT_ENV, "8871")
+    assert publisher_server._configured_public_listener(8870) == ("0.0.0.0", 8871)
+
+
 def test_ip_mode_binds_selected_address_and_removes_listener_when_switched(tmp_path):
     project = tmp_path / "project"
     write_site(project)

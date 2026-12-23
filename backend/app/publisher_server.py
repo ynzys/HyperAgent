@@ -30,7 +30,29 @@ _ASSETS = frozenset({
 _EXCLUDED = frozenset({"node_modules", "__pycache__", "venv", "dist-cache"})
 MAX_PUBLISH_BYTES = 50 * 1024 * 1024
 MAX_PUBLISH_FILES = 2000
+_PUBLIC_LISTENER_HOST_ENV = "HYPERAGENT_PUBLISH_PUBLIC_HOST"
+_PUBLIC_LISTENER_PORT_ENV = "HYPERAGENT_PUBLISH_PUBLIC_PORT"
 logger = logging.getLogger("hyperagent.publisher")
+
+
+def _configured_public_listener(primary_port: int) -> tuple[str, int] | None:
+    """Return the optional container-facing listener without moving the control API."""
+    raw_host = os.environ.get(_PUBLIC_LISTENER_HOST_ENV, "").strip()
+    raw_port = os.environ.get(_PUBLIC_LISTENER_PORT_ENV, "").strip()
+    if not raw_host and not raw_port:
+        return None
+    if not raw_host or not raw_port:
+        raise ValueError(f"{_PUBLIC_LISTENER_HOST_ENV} and {_PUBLIC_LISTENER_PORT_ENV} must be configured together")
+    try:
+        address = ipaddress.ip_address(raw_host)
+        port = int(raw_port, 10)
+    except ValueError as exc:
+        raise ValueError("Publisher public listener requires a numeric IP address and port") from exc
+    if address.is_multicast:
+        raise ValueError("Publisher public listener cannot use a multicast address")
+    if not 1 <= port <= 65535 or port == primary_port:
+        raise ValueError("Publisher public listener port must be valid and different from the publisher port")
+    return str(address), port
 
 
 def _preview_origin(value: str) -> str:
@@ -226,9 +248,10 @@ class LocalPublisher:
                     shutil.rmtree(temporary)
         return {"migrated": migrated, "warnings": warnings}
 
-    def __init__(self, root: Path, port: int = 8870):
+    def __init__(self, root: Path, port: int = 8870, *, public_listener: tuple[str, int] | None = None):
         self.root = root.resolve()
         self.port = port
+        self._configured_public_listener = public_listener
         self._lock = threading.RLock()
         self._writers: dict[str, threading.RLock] = {}
         self.token = ""
@@ -255,6 +278,8 @@ class LocalPublisher:
         return IPv6ThreadingHTTPServer((host, port), handler)
 
     def _desired_public_listener(self) -> tuple[str, int] | None:
+        if self._configured_public_listener is not None:
+            return self._configured_public_listener
         settings = self.publication_origin()
         if settings["mode"] != "ip":
             return None
@@ -325,8 +350,11 @@ class LocalPublisher:
                         self.json_response(400, {"error": str(exc)})
 
                 def authorized(self):
+                    local = self.connection.getsockname()
                     return (
-                        self.connection.getsockname()[0] == "127.0.0.1"
+                        local[0] == "127.0.0.1"
+                        and
+                        local[1] == publisher.port
                         and
                         self.headers.get("Host") == f"127.0.0.1:{publisher.port}"
                         and not self.headers.get("Origin")
@@ -407,12 +435,13 @@ class LocalPublisher:
             server = self._make_server("127.0.0.1", self.port, Handler)
             self.port = server.server_port
             self._server = server
-            self._thread = threading.Thread(target=server.serve_forever, daemon=True, name="published-websites")
-            self._thread.start()
             try:
                 self._reconfigure_public_listener()
             except OSError:
                 logger.exception("Unable to bind configured publication listener; loopback management remains available")
+            # Do not expose the ready status until any configured public listener is bound too.
+            self._thread = threading.Thread(target=server.serve_forever, daemon=True, name="published-websites")
+            self._thread.start()
 
     def stop(self) -> None:
         for server in (self._public_server, self._server):
@@ -471,10 +500,9 @@ class LocalPublisher:
     def _check_publication(self, record: dict[str, Any]) -> dict[str, Any]:
         if not record["active"]:
             return {"ok": False, "status": "unpublished", "message": "Website is unpublished"}
-        if self.publication_origin()["mode"] == "ip":
-            desired = self._desired_public_listener()
-            if desired is not None and self._public_listener_key != desired:
-                return {"ok": False, "status": "listener_unavailable", "message": "Configured IP listener is not active"}
+        desired = self._desired_public_listener()
+        if desired is not None and self._public_listener_key != desired:
+            return {"ok": False, "status": "listener_unavailable", "message": "Configured public listener is not active"}
         try:
             _, _, target, _, _ = self._resource(
                 f"/published/{record['publication_id']}/{quote(record['entry_file'])}"
@@ -656,7 +684,7 @@ class LocalPublisher:
 def run_server(root: Path, port: int) -> None:
     root = root.expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
-    publisher = LocalPublisher(root, port)
+    publisher = LocalPublisher(root, port, public_listener=_configured_public_listener(port))
     publisher.token = (root / ".control-token").read_text(encoding="ascii").strip()
     if len(publisher.token) < 40:
         raise ValueError("Invalid publisher control token")

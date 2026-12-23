@@ -6,7 +6,8 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- 后续版本内容尚未归档。
+- Docker Web 正式支持已发布静态网站的独立只读监听与本机回环端口映射，控制接口继续限制在容器回环；原生 Linux 迁移会保留发布端口并验证宿主机映射。
+- Docker 升级脚本支持从旧版目录复制 `.env`；缺少 `.env` 且未指定旧版目录时拒绝继续，防止误启动空数据卷。升级还会检测未迁移的本地 Compose 覆盖配置，默认阻止未经确认的 `command` / `entrypoint` 覆盖，并允许显式丢弃已确认过时的旧覆盖。
 
 ## [官网 0.1.12] - 2026-12-23（HyperAgent Website）
 

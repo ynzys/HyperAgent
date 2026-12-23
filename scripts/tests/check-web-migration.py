@@ -66,7 +66,14 @@ def check(work, services):
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
-    m.CONFIG.write_text(f'HYPERAGENT_WEB_PORT={port}\nHYPERAGENT_WEB_PUBLIC_ORIGIN=https://example.org\n'
+    while True:
+        with socket.socket() as publish_sock:
+            publish_sock.bind(('127.0.0.1', 0))
+            publish_port = publish_sock.getsockname()[1]
+        if publish_port not in {port, 18870}:
+            break
+    m.CONFIG.write_text(f'HYPERAGENT_WEB_PORT={port}\nHYPERAGENT_PUBLISH_PORT={publish_port}\n'
+                        'HYPERAGENT_WEB_PUBLIC_ORIGIN=https://example.org\n'
                         'HYPERAGENT_WEB_SMTP_FROM=test@example.org\nHYPERAGENT_WEB_SMTP_HOST=smtp.example.org\n'
                         'HYPERAGENT_WEB_SMTP_PASSWORD=demo$LITERAL#test\n')
     with open('seed.tar', 'wb') as output:
@@ -116,6 +123,7 @@ def check(work, services):
                 real(*m.COMPOSE, 'restart', 'web')
                 real(*m.COMPOSE, 'up', '-d', '--wait', '--wait-timeout', '150')
                 m.verify(port)
+                m.verify_publisher(publish_port)
             assert original == db.read_bytes() and (backup / 'state.tar').is_file()
             if SYSTEMD:
                 for unit in units:

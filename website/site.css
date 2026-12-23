@@ -34,6 +34,9 @@ a:focus-visible { outline: 3px solid var(--blue); outline-offset: 4px; }
 .nav-links { display: flex; align-items: center; gap: 37px; margin-left: 60px; color: #e9efea; font-size: 14px; font-weight: 700; }
 .nav-links a, .site-footer a, .header-cta { transition: color .18s ease; }
 .nav-links a:hover, .site-footer a:hover { color: var(--accent); }
+.nav-links .nav-demo { min-height: 36px; display: inline-flex; align-items: center; gap: 7px; padding: 0 12px; border: 1px solid rgba(67,212,203,.42); border-radius: 5px; color: #f3f6f1; background: rgba(67,212,203,.08); transition: color .18s ease, border-color .18s ease, background-color .18s ease, transform .18s ease; }
+.nav-links .nav-demo span { color: var(--accent); font-size: 15px; }
+.nav-links .nav-demo:hover { border-color: var(--accent); color: var(--accent); background: rgba(67,212,203,.14); transform: translateY(-1px); }
 .nav-links .nav-github { display: inline-flex; align-items: center; gap: 7px; }
 .nav-links .nav-github span { color: var(--accent); font-size: 15px; }
 .nav-links .nav-current { color: var(--accent); }
@@ -402,9 +405,11 @@ a:focus-visible { outline: 3px solid var(--blue); outline-offset: 4px; }
   .brand { gap: 8px; font-size: 14px; }
   .brand img { width: 30px; height: 30px; }
   .nav-links { display: none; }
-  .global-header .nav-links { display: flex; gap: 0; margin-left: auto; }
-  .global-header .nav-links a:not(.nav-github) { display: none; }
+  .global-header .nav-links { display: flex; gap: 8px; margin-left: auto; }
+  .global-header .nav-links a:not(.nav-github):not(.nav-demo) { display: none; }
+  .global-header .nav-links .nav-demo { min-height: 34px; gap: 7px; padding: 0 9px; }
   .global-header .nav-links .nav-github { min-height: 34px; gap: 8px; padding: 0 9px; border: 1px solid rgba(255,255,255,.26); border-radius: 5px; }
+  .global-header .nav-links .nav-demo:hover,
   .global-header .nav-links .nav-github:hover { border-color: var(--accent); }
   .header-cta { min-height: 34px; gap: 10px; padding: 0 9px; font-size: 14px; }
   .hero { min-height: 0; display: flex; flex-direction: column; align-items: stretch; gap: 24px; padding: 42px 21px 56px; }
@@ -571,6 +576,11 @@ a:focus-visible { outline: 3px solid var(--blue); outline-offset: 4px; }
 
 @media (max-width: 480px) {
   .site-footer > div { grid-column: 1 / -1; grid-row: 3; margin-left: 0; }
+}
+
+@media (max-width: 420px) {
+  .global-header .nav-links { gap: 0; }
+  .global-header .nav-links .nav-github { display: none; }
 }
 
 @media (max-width: 375px) {

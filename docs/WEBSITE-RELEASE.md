@@ -43,6 +43,8 @@ The release records below document historical HydroAgent website packages. New H
 
 官网 `0.1.8` 的桌面下载入口使用稳定 OSS 地址 `https://hdupdate.myseek.fun/hydroagent/website/desktop/`。每次桌面发布成功后，`Refresh stable desktop download pages` 工作流会自动重建并上传最近三个桌面版本和安装帮助页，无需重新发布官网 Docker 包。
 
+下一次官网发布 `0.1.12` 准备中：恢复首页“打开 Web 版演示”入口，并在首页、HyperAgent OS 产品全景页、下载页和隐私政策页顶部导航统一加入“Web 演示”，同时更新样式缓存标记。当前稳定版本仍为 `0.1.11`。
+
 ## 发布步骤
 
 1. 检查工作区、目标标签和待发布差异；官网发布只包含官网与官网发布流程所需文件。

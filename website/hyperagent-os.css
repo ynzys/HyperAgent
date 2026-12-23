@@ -494,6 +494,9 @@ button { font: inherit; }
 .site-header .nav-links { display: flex; align-items: center; gap: 37px; margin-left: 60px; color: #e9efea; font-size: var(--os-font-compact); font-weight: 700; }
 .site-header .nav-links a { transition: color .18s ease; }
 .site-header .nav-links a:hover, .site-header .nav-links .nav-current { color: var(--os-cyan); }
+.site-header .nav-links .nav-demo { min-height: 36px; display: inline-flex; align-items: center; gap: 7px; padding: 0 12px; border: 1px solid rgba(45,196,200,.42); border-radius: 5px; color: #f3f6f1; background: rgba(45,196,200,.08); transition: color .18s ease, border-color .18s ease, background-color .18s ease, transform .18s ease; }
+.site-header .nav-links .nav-demo span { color: var(--os-cyan); font-size: 15px; }
+.site-header .nav-links .nav-demo:hover { border-color: var(--os-cyan); color: var(--os-cyan); background: rgba(45,196,200,.14); transform: translateY(-1px); }
 .site-header .nav-links .nav-github { display: inline-flex; align-items: center; gap: 7px; }
 .site-header .nav-links .nav-github span { color: var(--os-cyan); font-size: 15px; }
 @media (max-width: 1050px) {
@@ -505,10 +508,17 @@ button { font: inherit; }
   .site-header .brand { gap: 8px; font-size: var(--os-font-compact); }
   .site-header .brand img { width: 30px; height: 30px; }
   .site-header .nav-links { display: none; }
-  .site-header.global-header .nav-links { display: flex; gap: 0; margin-left: auto; }
-  .site-header.global-header .nav-links a:not(.nav-github) { display: none; }
+  .site-header.global-header .nav-links { display: flex; gap: 8px; margin-left: auto; }
+  .site-header.global-header .nav-links a:not(.nav-github):not(.nav-demo) { display: none; }
+  .site-header .nav-links .nav-demo { min-height: 34px; gap: 7px; padding: 0 9px; }
   .site-header .nav-links .nav-github { min-height: 34px; gap: 8px; padding: 0 9px; border: 1px solid rgba(255,255,255,.26); border-radius: 5px; }
+  .site-header .nav-links .nav-demo:hover,
   .site-header .nav-links .nav-github:hover { border-color: var(--os-cyan); }
+}
+
+@media (max-width: 420px) {
+  .site-header.global-header .nav-links { gap: 0; }
+  .site-header.global-header .nav-links .nav-github { display: none; }
 }
 
 /* Creation demo links and preview dialog */

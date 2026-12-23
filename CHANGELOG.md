@@ -8,6 +8,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 - 后续版本内容尚未归档。
 
+## [官网 0.1.12] - 2026-12-23（HyperAgent Website，准备发布）
+
+- 恢复官网首页“打开 Web 版演示”入口，并在首页、产品全景、下载页和隐私政策页顶部导航统一加入“Web 演示”。
+- 更新官网样式缓存标记，确保新版导航与响应式布局在发布后立即生效。
+
 ## [Web 0.2.127] - 2026-12-23（HyperAgent Web）
 
 - 修复 Docker arm64 离线包构建：官方 `clamav/clamav:stable` 镜像不提供 arm64 manifest，改为从 amd64 数据阶段提取与 CPU 架构无关的病毒特征库，最终运行镜像仍按目标架构构建并执行冒烟扫描。

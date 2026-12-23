@@ -67,7 +67,8 @@ The release entries below record the source HydroAgent history. They are not Hyp
 - iOS `ios-v0.2.99` 指向 `465b3c892cd188f39c7982555fb4c9233512447f`。签名 IPA、包内配置检查、GitHub Release 和 TestFlight 上传均通过。[iOS CI](https://github.com/ynzys/HydroAgent/actions/runs/46276396078)
 - iOS App `0.2.98` 在 Swift 插件协议校验失败，未生成 IPA 或上传 TestFlight。修复使用新版本 `0.2.99`。[CI 记录](https://github.com/ynzys/HydroAgent/actions/runs/46276122012)
 - iOS App 使用平台专属标签 `ios-vX.Y.Z`；版本号遵循 Android/iOS 共用的移动端版本序列。正式发布记录见 GitHub Release，IPA 同时上传至 TestFlight。
-- 当前官网版本：`0.1.11`
+- 下一次官网发布：`0.1.12`（准备中，当前稳定版本仍为 `0.1.11`）
+- 官网 `0.1.12` 将恢复首页 Web 版演示入口，并把 Web 演示统一加入首页、产品全景页、下载页和隐私政策页的顶部导航。
 - 官网 `0.1.11` 指向发布提交 `9351f3dd0803da2dd176d097d8b7f2eec044f06c`。CI run [#51364471651](https://github.com/ynzys/HyperAgent/actions/runs/51364471651) 由 `website-v0.1.11` tag push 触发并成功；桌面发行页生成、Docker 冒烟、GitHub Release、OSS 网站包、稳定文件和保留策略均已核验。网站包 SHA-256 为 `3f9ec7cdd403dd983f62350de938d5cd17d1c3a929089a89dfd5d7dda1876baa`，大小为 `13145183` bytes；首页、产品全景页、下载页、隐私政策页及演示媒体已公开发布。[GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/website-v0.1.11) · [官网首页](https://hdupdate.myseek.fun/hyperagent/website/index.html) · [产品全景](https://hdupdate.myseek.fun/hyperagent/website/hyperagent-os.html)
 - 官网 `0.1.10` 指向提交 `294a63207313944d1e4d496b943a2bcdddf7fff4`。CI run [#50182674199](https://github.com/ynzys/HyperAgent/actions/runs/50182674199) 由 `website-v0.1.10` tag push 触发并成功；Docker 冒烟、GitHub Release、OSS 网站包和稳定文件发布均已核验。网站包 SHA-256 为 `77673247d87731d2df768c7271a7f74ebe42573f0c68badf2bb5fbb96d67eb23`，大小为 `258711` bytes；隐私政策页已公开发布。[GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/website-v0.1.10) · [隐私政策](https://hdupdate.myseek.fun/hyperagent/website/privacy.html)
 - 标签 `v0.2.96`、`web-v0.2.96`、`android-v0.2.88` 与 `ios-v0.2.94` 已推送，但一次推送包含 4 个标签，超过 [GitHub push 事件的标签数限制](https://docs.github.com/en/webhooks/webhook-events-and-payloads#push)，因此没有触发构建或生成发布产物；本次使用新版本重新发布。
@@ -128,6 +129,7 @@ The release entries below record the source HydroAgent history. They are not Hyp
 - 官网 `0.1.9`：移除官网首页与下载页中指向 GitHub 仓库的入口。
 - 官网 `0.1.10`：新增可用于 App Store Connect 的公开隐私政策页面，补充官网页脚入口，并在官网发布工作流中加入隐私页冒烟检查。
 - 官网 `0.1.11`：新增 HyperAgent OS 产品全景页，统一新版首页、下载页和导航，恢复 GitHub 源码入口并整合交互演示与媒体资源；发布流程自动生成桌面下载子页并刷新稳定站点。当前官网包约 12.5 MiB，主要来自随包发布的演示视频与音频。
+- 官网 `0.1.12`：恢复首页 Web 版演示入口，并在首页、产品全景页、下载页和隐私政策页顶部导航统一加入 Web 演示入口；同步刷新官网样式缓存标记。
 - 桌面/Web `0.2.82`：新增 Qwen 实时语音输入及移动端支持；完善推理等级和 Anthropic thinking 摘要；六个内置推理模板改为可持久化定义并允许编辑；修复聊天草稿预览路径插入，并修复普通用户模型授权对配置档主模型的识别。
 - 桌面/Web `0.2.81`：新增 Agent、Skill 与 MCP 配置助手，强化资源包校验、整包更新与同名冲突处理，并支持受项目边界约束的本地包导入。
 - 桌面/Web `0.2.80`：新会话标题在创建时本地化并持久化；新增 Agent 资源管理与来源校验；改进运行取消、工作区布局和预览宽度，并统一界面图标与主题样式。

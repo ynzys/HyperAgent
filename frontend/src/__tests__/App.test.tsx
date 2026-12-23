@@ -16,6 +16,14 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => undefined),
 }));
+vi.mock("@tauri-apps/api/window", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@tauri-apps/api/window")>(),
+  getCurrentWindow: () => ({
+    setOverlayIcon: vi.fn().mockResolvedValue(undefined),
+    minimize: vi.fn().mockResolvedValue(undefined),
+    close: vi.fn().mockResolvedValue(undefined),
+  }),
+}));
 vi.mock("../useStartupUpdateCheck", () => ({
   useStartupUpdateCheck: () => undefined,
   clearUpdateInstalling: vi.fn(),
@@ -779,6 +787,64 @@ describe("App transcript scrolling", () => {
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(RUN_REMINDERS_STORAGE_KEY) || "[]")).toEqual([
       { conversationId: backgroundConversation.id, runId: "run-background", status: "succeeded" },
     ]));
+  });
+
+  it("speaks once when both Run and Runtime completion events arrive", async () => {
+    nativeRuntime.enabled = true;
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    class MockSpeechSynthesisUtterance {
+      lang = "";
+      constructor(readonly text: string) {}
+    }
+    const speak = vi.fn();
+    vi.stubGlobal("SpeechSynthesisUtterance", MockSpeechSynthesisUtterance);
+    vi.stubGlobal("speechSynthesis", { speak });
+    const previousVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+
+    let pushRuntimeEvent: ((event: RuntimeRunEvent) => void) | null = null;
+    let pushRunEvent: ((event: import("../api").RunEvent) => void) | null = null;
+    const runningDetail: Detail = {
+      ...detail,
+      runs: [{ id: "run-double-signal", trigger_message_id: "message-1", status: "running", sequence: 1, capability_summary: null, side_effect_event_count: 0 }],
+    };
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(runningDetail);
+    vi.spyOn(api, "waitForRuntime").mockResolvedValue();
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({
+      default_web_url: "about:blank",
+      enable_run_completion_voice_reminder: true,
+    });
+    vi.spyOn(api, "runtimeEvents").mockImplementation((handler) => {
+      pushRuntimeEvent = handler;
+      return { close: vi.fn() };
+    });
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      pushRunEvent = handler;
+      return { close: vi.fn() };
+    });
+    window.localStorage.setItem("hyperagent.lastConversation.v1:desktop", JSON.stringify({ projectId: project.id, conversationId: conversation.id }));
+
+    try {
+      const app = render(<App />);
+      await screen.findByText("Existing response");
+      await waitFor(() => expect(pushRunEvent).toBeTypeOf("function"));
+      await waitFor(() => expect(pushRuntimeEvent).toBeTypeOf("function"));
+
+      await act(async () => {
+        pushRunEvent?.({ kind: "completed", sequence: 2, payload: {} });
+        pushRuntimeEvent?.({ kind: "run.finished", conversation_id: conversation.id, run_id: "run-double-signal", status: "succeeded" });
+      });
+
+      expect(speak).toHaveBeenCalledOnce();
+      app.unmount();
+    } finally {
+      if (previousVisibility) Object.defineProperty(document, "visibilityState", previousVisibility);
+      else Reflect.deleteProperty(document, "visibilityState");
+    }
   });
 
   it("syncs remote catalog changes without navigating or replacing chat content", async () => {

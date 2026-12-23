@@ -220,6 +220,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const [unreadRunReminders, setUnreadRunReminders] = useState<UnreadRunReminder[]>(() => (
     IS_WEB_MODE ? [] : readUnreadRunReminders(window.localStorage)
   ));
+  const completedRunReminderIdsRef = useRef(new Set<string>());
   const [workspaceInitialized, setWorkspaceInitialized] = useState(!IS_WEB_MODE);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(IS_WEB_MODE ? "account" : "models");
   const [systemTheme, setSystemTheme] = useState<"dark" | "light">(() => typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
@@ -402,6 +403,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
 
   const onRunFinished = useCallback((conversationId: string, runId: string, status: string) => {
     if (status !== "succeeded" && status !== "failed" && status !== "interrupted") return;
+    if (completedRunReminderIdsRef.current.has(runId)) return;
+    completedRunReminderIdsRef.current.add(runId);
     const currentView = selectedConversationViewRef.current;
     const isForeground = currentView.conversationId === conversationId
       && !currentView.settingsOpen

@@ -69,6 +69,8 @@ from .resource_management import (
     create_resource_management_bundle,
 )
 from .web_access import WEB_ACCESS_CAPABILITY, create_web_access_bundle
+from .browser_use import BROWSER_CAPABILITY, BrowserComponentManager, BrowserSessions, ScreenshotDelivery, create_browser_use_bundle
+from .runtime import _allow_image_input
 from .web_research import (
     DEFAULT_WEB_RESEARCH_MAX_CALLS_PER_RUN,
     DEFAULT_WEB_RESEARCH_MODEL,
@@ -80,6 +82,40 @@ from .web_identity import WebIdentityStore
 from .web_billing_meter import WebBillingMeter
 
 logger = logging.getLogger("hyperagent.service")
+
+
+class _AssistantReplayFilter:
+    """Remove a replayed assistant prefix only after its contents match exactly."""
+
+    def __init__(self, previous_text: str = "") -> None:
+        self._prefix = previous_text
+        self._pending = ""
+        self._resolved = not previous_text
+
+    def feed(self, text: str) -> str | None:
+        """Return displayable text, or None while the prefix comparison is pending."""
+        if self._resolved:
+            return text
+        self._pending += text
+        compared = self._pending[:len(self._prefix)]
+        if not self._prefix.startswith(compared):
+            self._resolved = True
+            result, self._pending = self._pending, ""
+            return result
+        if len(self._pending) >= len(self._prefix):
+            self._resolved = True
+            result = self._pending[len(self._prefix):]
+            self._pending = ""
+            return result
+        return None
+
+    def finish(self) -> str:
+        """Keep an incomplete prefix when the stream moves on or ends."""
+        if self._resolved:
+            return ""
+        self._resolved = True
+        result, self._pending = self._pending, ""
+        return result
 
 
 def _run_input_prompt(message) -> str:
@@ -133,6 +169,16 @@ class RuntimeService:
             self.builtin_tool_catalog.register(CONVERSATION_HISTORY_CAPABILITY, create_conversation_history_bundle)
         if WEB_ACCESS_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(WEB_ACCESS_CAPABILITY, create_web_access_bundle)
+        self.components = BrowserComponentManager(self.store.path.parent / "components")
+        self.browser_sessions = BrowserSessions(self.components)
+        if billing_store is None and BROWSER_CAPABILITY not in self.builtin_tool_catalog.capabilities:
+            self.builtin_tool_catalog.register(
+                BROWSER_CAPABILITY,
+                lambda **kwargs: create_browser_use_bundle(
+                    sessions=self.browser_sessions,
+                    **kwargs,
+                ),
+            )
         if WEB_RESEARCH_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(WEB_RESEARCH_CAPABILITY, create_web_research_bundle)
         for capability, kind in (
@@ -198,6 +244,7 @@ class RuntimeService:
     async def shutdown(self) -> None:
         self._closing = True
         self.canvas_actions.close()
+        await asyncio.to_thread(self.browser_sessions.shutdown)
         with self._terminal_command_lock:
             terminal_waiters = tuple(self._terminal_command_waiters.values())
             self._terminal_command_waiters.clear()
@@ -1742,6 +1789,7 @@ class RuntimeService:
             except Exception as exc:
                 raise CheckpointCleanupError("Unable to clear the conversation runtime state") from exc
             self.store.delete_conversation(conversation_id)
+            await asyncio.to_thread(self.browser_sessions.finish, conversation_id)
             for storage_key in attachment_storage_keys:
                 self.attachments.storage.delete(storage_key)
             for storage_key in extraction_storage_keys:
@@ -1767,6 +1815,8 @@ class RuntimeService:
             except Exception as exc:
                 raise CheckpointCleanupError("Unable to clear the project runtime state") from exc
             self.store.delete_project(project_id)
+            for conversation_id in conversation_ids:
+                await asyncio.to_thread(self.browser_sessions.finish, conversation_id)
             for storage_key in attachment_storage_keys:
                 self.attachments.storage.delete(storage_key)
             for storage_key in extraction_storage_keys:
@@ -1960,13 +2010,13 @@ class RuntimeService:
                 for kind, payload in previous_events
                 if kind == "runtime" and payload.get("phase") == "agent_loaded"
             }
-            replay_remaining = 0
+            replay_prefix = ""
             reasoning_replay_remaining = 0
             if resuming:
                 detail = self.store.conversation_detail(run.conversation_id)
                 for m in reversed(detail.messages):
                     if m.run_id == run_id and m.role == "assistant" and m.state == "complete":
-                        replay_remaining = len(m.content)
+                        replay_prefix = m.content
                         break
                 # Replayed reasoning has no persisted counterpart, so skip the
                 # prefix already recorded as reasoning events for this Run.
@@ -1975,6 +2025,33 @@ class RuntimeService:
                     for kind, payload in previous_events
                     if kind == "assistant_reasoning"
                 )
+            assistant_replay = _AssistantReplayFilter(replay_prefix)
+            pending_replay_payload: dict[str, Any] | None = None
+
+            def persist_assistant_delta(payload: dict[str, Any], text: str) -> None:
+                nonlocal assistant, first_delta_persisted
+                if not text:
+                    return
+                normalized_payload = {**payload, "text": text}
+                self.store.add_event(run_id, "assistant_delta", normalized_payload)
+                if assistant is None:
+                    assistant = self.store.create_assistant_message(run_id)
+                assistant = self.store.append_message(assistant.id, text)
+                if timing_enabled and not first_delta_persisted:
+                    first_delta_persisted = True
+                    logger.warning(
+                        "run_timing run_id=%s stage=assistant_first_delta_persisted elapsed_ms=%.1f wall_ms=%s delta_chars=%s",
+                        run_id, (time.perf_counter() - execute_started) * 1000, time.time_ns() // 1_000_000, len(text),
+                    )
+
+            def flush_pending_assistant_replay() -> None:
+                nonlocal pending_replay_payload
+                text = assistant_replay.finish()
+                payload = pending_replay_payload
+                pending_replay_payload = None
+                if text and payload is not None:
+                    persist_assistant_delta(payload, text)
+            delivery = ScreenshotDelivery(run_id, cancel_event)
             try:
                 self.store.mark_run(run_id, RunStatus.RESOLVING)
                 conversation = self.store.conversation_summary(run.conversation_id)
@@ -2204,6 +2281,8 @@ class RuntimeService:
                 stage_started = time.perf_counter() if timing_enabled else 0.0
                 builtin_bundle = self.builtin_tool_catalog.resolve(
                     builtin_capability_refs,
+                    vision=_allow_image_input(capability),
+                    screenshot_delivery=delivery,
                     enabled_capabilities=enabled_builtin_capabilities,
                     tool_filter=builtin_tool_filter,
                     project=project,
@@ -2229,6 +2308,7 @@ class RuntimeService:
                     ),
                     billing_meter=billing_meter,
                     conversation_history=conversation_history,
+                    session_id=run.conversation_id,
                 ) if builtin_capability_refs else ToolBundle()
                 if project is not None and self.billing_store is None and not isolated_direct_agent:
                     canvas_bundle = ToolBundle()
@@ -2261,7 +2341,7 @@ class RuntimeService:
                 log_execute_duration("builtin_bundle_built", stage_started)
                 stage_started = time.perf_counter() if timing_enabled else 0.0
                 agent_builtin_bundle = self.builtin_tool_catalog.resolve(
-                    agent_builtin_capability_refs,
+                    (ref for ref in agent_builtin_capability_refs if ref != BROWSER_CAPABILITY),
                     enabled_capabilities=enabled_builtin_capabilities,
                     tool_filter=builtin_tool_filter,
                     project=project,
@@ -2359,6 +2439,7 @@ class RuntimeService:
                     mcp_tool_filters=mcp_tool_filters,
                     builtin_capability_refs=builtin_capability_refs,
                     builtin_tool_bundle=combined_builtin_bundle,
+                    browser_image=delivery.take,
                     agent_builtin_tool_bundle=ToolBundle.combine(
                         agent_builtin_bundle or ToolBundle(),
                         agent_local_tool_bundle,
@@ -2383,6 +2464,8 @@ class RuntimeService:
                 )
                 log_execute_timing("runtime_request_ready")
                 async for event in self.adapter.start(request):
+                    if event.kind != "assistant_delta":
+                        flush_pending_assistant_replay()
                     if event.kind == "runtime" and event.payload.get("phase") == "agent_loaded":
                         identity = (event.payload.get("name"), event.payload.get("mode"))
                         if identity in loaded_agents:
@@ -2403,23 +2486,15 @@ class RuntimeService:
                             event.payload["duration_ms"] = round(max(0, elapsed.total_seconds() * 1000), 1)
                             event.payload["duration_includes_approval_wait"] = True
                     if event.kind == "assistant_delta":
-                        self.store.add_event(run_id, event.kind, event.payload)
                         text = event.payload["text"]
-                        if replay_remaining > 0:
-                            skip = min(replay_remaining, len(text))
-                            replay_remaining -= len(text)
-                            text = text[skip:]
-                            if not text:
-                                continue
-                        if assistant is None:
-                            assistant = self.store.create_assistant_message(run_id)
-                        assistant = self.store.append_message(assistant.id, text)
-                        if timing_enabled and not first_delta_persisted:
-                            first_delta_persisted = True
-                            logger.warning(
-                                "run_timing run_id=%s stage=assistant_first_delta_persisted elapsed_ms=%.1f wall_ms=%s delta_chars=%s",
-                                run_id, (time.perf_counter() - execute_started) * 1000, time.time_ns() // 1_000_000, len(text),
-                            )
+                        visible_text = assistant_replay.feed(text)
+                        if visible_text is None:
+                            if pending_replay_payload is None:
+                                pending_replay_payload = event.payload
+                            continue
+                        payload = pending_replay_payload or event.payload
+                        pending_replay_payload = None
+                        persist_assistant_delta(payload, visible_text)
                     elif event.kind == "assistant_reasoning":
                         text = str(event.payload.get("text") or "")
                         if reasoning_replay_remaining > 0:
@@ -2525,6 +2600,7 @@ class RuntimeService:
                 logger.exception("Run failed conversation_id=%s run_id=%s", run.conversation_id, run_id)
                 self._fail_run(run_id, "service_error", str(exc))
             finally:
+                delivery.close()
                 try:
                     # Approval interrupts suspend this Run rather than finish it.
                     # Keep its inbox open so messages sent while the user reviews

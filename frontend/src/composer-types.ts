@@ -10,6 +10,7 @@ export type ComposerSessionState = {
   agentMode?: AgentMode;
   webSearchEnabled?: boolean;
   webResearchEnabled?: boolean;
+  browserUseEnabled?: boolean;
   pendingImageAttachments?: MessageAttachment[];
   reasoningLevelOverride?: string;
   permissionPreset?: ProjectPermissionPreset;

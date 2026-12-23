@@ -1,0 +1,518 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from app.browser_use import (
+    BrowserComponentManager,
+    BrowserSessions,
+    _validate_browser_url,
+    create_browser_use_bundle,
+)
+from app.runtime import _browser_screenshot_policy
+from langchain_core.messages import AIMessage
+
+
+def test_browser_component_manager_uses_user_component_root(tmp_path: Path) -> None:
+    root = tmp_path / "components"
+    manager = BrowserComponentManager(root)
+
+    status = manager.status(details=True)
+
+    assert status["node"]["version"] == "24.14.1"
+    assert all(item["path"].startswith(str(root.resolve())) for item in status["items"])
+    assert status["ready"] is False
+    assert status["node"]["installed"] is False
+    assert status["browser"] is None or Path(status["browser"]).is_file()
+    assert status["playwright-core"]["installed"] is False
+    assert status["chromium"]["installed"] is False
+
+
+def test_browser_component_manager_refuses_removal_while_run_is_active(tmp_path: Path) -> None:
+    manager = BrowserComponentManager(tmp_path / "components")
+    manager.register("test", __import__("app.components", fromlist=["Component"]).Component("test", "1", "entry", lambda stage: (stage / "entry").write_text("ready")))
+    key = "test@1"
+    manager.active[key] += 1
+
+    with pytest.raises(RuntimeError):
+        manager.remove(key)
+
+    manager.active[key] -= 1
+    manager.ensure(key)
+    assert manager.remove(key) is None
+    assert manager.installed(key) is False
+
+
+def test_component_manager_refuses_dependency_removal_and_reuses_versions(tmp_path: Path) -> None:
+    from app.components import Component
+
+    manager = BrowserComponentManager(tmp_path / "components")
+    manager.register("other-tool", Component("other-runtime", "7", "runtime", lambda stage: (stage / "runtime").write_text("ok")))
+    manager.register("other-tool", Component("dependent", "2", "tool", lambda stage: (stage / "tool").write_text("ok"), ("other-runtime@7",)))
+    manager.ensure("dependent@2")
+    shared = manager.describe("other-runtime@7")
+    assert shared["required_by"] == ["dependent@2"]
+    assert shared["consumers"] == ["other-tool"]
+    with pytest.raises(RuntimeError, match="required"):
+        manager.remove("other-runtime@7")
+    manager.remove("dependent@2")
+    manager.remove("other-runtime@7")
+
+
+def test_component_manager_does_not_remove_unowned_files(tmp_path: Path) -> None:
+    from app.components import Component
+
+    manager = BrowserComponentManager(tmp_path / "components")
+    manager.register("test", Component("test", "1", "entry", lambda stage: (stage / "entry").write_text("ok")))
+    path = manager.path("test@1")
+    path.mkdir(parents=True)
+    (path / "entry").write_text("user data")
+    with pytest.raises(ValueError, match="unmanaged"):
+        manager.remove("test@1")
+    assert (path / "entry").read_text() == "user data"
+
+
+def test_component_manager_reuses_external_dependency_without_installing(tmp_path: Path) -> None:
+    from app.components import Component, ComponentLocation, ComponentManager
+
+    executable = tmp_path / "system-node"
+    executable.write_text("external runtime")
+    manager = ComponentManager(tmp_path / "managed")
+    manager.register("browser", Component(
+        "node", "24.14.1", "node.exe", lambda stage: pytest.fail("managed install should be skipped"),
+        detect_external=lambda: ComponentLocation(executable, "v24.15.0", "system"),
+    ))
+
+    manager.ensure("node@24.14.1")
+
+    details = manager.describe("node@24.14.1")
+    assert details["installed"] is False
+    assert details["available"] is True
+    assert details["source"] == "system"
+    assert details["resolved_version"] == "v24.15.0"
+    assert details["resolved_path"] == str(executable)
+    assert not manager.path("node@24.14.1").exists()
+
+
+def test_browser_manager_accepts_only_supported_lts_system_node(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+    import app.browser_components as browser_components
+    from app.browser_components import NODE
+
+    manager = BrowserComponentManager(tmp_path / "components")
+    executable = tmp_path / "node"
+    executable.write_text("node")
+    monkeypatch.setattr(browser_components.shutil, "which", lambda name: str(executable))
+    monkeypatch.setattr(browser_components.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout="v22.15.0\n"))
+    assert manager.resolve(NODE).version == "v22.15.0"
+    monkeypatch.setattr(browser_components.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout="v20.19.0\n"))
+    executable.write_text("updated node")
+    assert manager.resolve(NODE) is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///C:/Users/example/private.txt",
+        "http://localhost/admin",
+        "http://127.0.0.1/",
+        "http://192.168.1.1/",
+        "http://[2001:2::1]/",
+        "http://[2001:db8::1]/",
+        "http://user:pass@example.com/",
+    ],
+)
+def test_browser_navigation_rejects_non_public_targets(url: str) -> None:
+    with pytest.raises(ValueError):
+        _validate_browser_url(url)
+
+
+def test_browser_navigation_accepts_public_http_scheme_without_network_lookup() -> None:
+    assert _validate_browser_url("https://8.8.8.8/example") == "https://8.8.8.8/example"
+
+
+def test_browser_bundle_is_explicit_and_setup_requires_approval(tmp_path: Path) -> None:
+    bundle = create_browser_use_bundle(run_id="run-1", component_root=tmp_path / "components")
+    tools = {binding.name: binding for binding in bundle.bindings}
+
+    assert set(tools) == {
+        "browser_component_status",
+        "browser_setup",
+        "browser_open",
+        "browser_inspect",
+        "browser_click",
+        "browser_fill",
+        "browser_press",
+        "browser_screenshot",
+        "browser_finish",
+        "browser_tabs", "browser_switch_tab", "browser_close_tab",
+    }
+    assert tools["browser_setup"].requires_approval is True
+    assert tools["browser_open"].requires_approval is False
+    assert tools["browser_click"].requires_approval is True
+    assert tools["browser_screenshot"].requires_approval is False
+    assert tools["browser_finish"].requires_approval is False
+    assert tools["browser_finish"].tool.invoke({})["ok"] is True
+    assert tools["browser_component_status"].tool.invoke({})["ready"] is False
+    assert tools["browser_open"].tool.invoke({"url": "http://127.0.0.1/"})["ok"] is False
+    bundle.close()
+
+
+@pytest.mark.parametrize("vision", [False, True])
+def test_browser_approvals_are_not_removed_by_full_access(tmp_path: Path, vision: bool) -> None:
+    from app.runtime import _browser_interrupts, _effective_tool_approval_names, _external_tool_interrupts
+    from app.models import PermissionPolicy
+
+    bundle = create_browser_use_bundle(run_id="test", component_root=tmp_path, vision=vision)
+    mandatory = {"browser_setup"}
+    if vision:
+        mandatory.add("browser_send_screenshot")
+    controlled = mandatory | {"browser_click", "browser_fill", "browser_press"}
+    assert set(_browser_interrupts(bundle, base_chat=True)) == controlled
+    assert set(_external_tool_interrupts(PermissionPolicy(), bundle)) == controlled
+    assert set(_browser_interrupts(bundle)) == mandatory
+    for permissions in (
+        {"execution_backend": "local_shell", "execute": "allow"},
+        {"execution_backend": "filesystem", "execute": "deny", "task": "allow", "run_agent_script": "allow"},
+    ):
+        policy = PermissionPolicy.model_validate({
+            "filesystem_read": "allow", "filesystem_write": "allow", **permissions,
+        })
+        assert set(_external_tool_interrupts(policy, bundle)) == mandatory
+        for resume in (False, True):
+            assert _effective_tool_approval_names(policy, bundle, frozenset(), full_access_resume=resume) == mandatory
+    assert "explicit confirmation" in " ".join(bundle.system_prompt_instructions)
+    bundle.close()
+
+
+def test_browser_screenshot_is_held_until_explicit_send_and_added_once(tmp_path: Path, monkeypatch) -> None:
+    import app.browser_use as browser_use
+    from langchain_core.messages import HumanMessage
+
+    manager = BrowserComponentManager(tmp_path / "components")
+
+    import io
+    import queue
+    import threading
+    from types import SimpleNamespace
+
+    def fake_init(self, manager):
+        self.lock = threading.RLock()
+        self.closed = False
+        self.capture = self.capture_id = None
+        self.responses = queue.Queue()
+        self.process = SimpleNamespace(stdin=io.StringIO(), wait=lambda **kw: 0)
+        self.manager, self.keys = manager, []
+        self.responses.put('{"ok":true}')
+        for _ in range(4):
+            self.responses.put('{"ok":true,"image":"ZmFrZS1pbWFnZQ=="}')
+
+    monkeypatch.setattr(browser_use._BrowserSession, "__init__", fake_init)
+    sessions = BrowserSessions(manager)
+    first = create_browser_use_bundle(
+        run_id="first-run", session_id="conversation-1", sessions=sessions, project_root=tmp_path,
+    )
+    tools = {item.name: item.tool for item in first.bindings}
+    assert tools["browser_open"].invoke({"url": "https://8.8.8.8"})["ok"] is True
+    capture = tools["browser_screenshot"].invoke({})
+    assert capture["sent"] is False
+    assert "image_base64" not in capture
+    saved_path = Path(capture["saved_path"])
+    assert saved_path.is_relative_to(tmp_path / "output" / "playwright" / "browser-use" / "first-run")
+    assert saved_path.read_bytes() == b"fake-image"
+    first.close()
+    assert sessions.has("conversation-1") is True
+    assert sessions.has("first-run") is False
+
+    delivery = browser_use.ScreenshotDelivery('second-run')
+    second = create_browser_use_bundle(screenshot_delivery=delivery,
+        run_id="second-run", session_id="conversation-1", sessions=sessions, vision=True,
+        project_root=tmp_path,
+    )
+    send = {item.name: item.tool for item in second.bindings}["browser_send_screenshot"]
+    result = send.invoke({"capture_id": capture["capture_id"], "reason": "DOM did not expose a chart"})
+    assert result["queued_for_next_visual_request"] is True
+    request = {}
+
+    class Middleware:
+        pass
+
+    original = [AIMessage(content="follow up")]
+
+    def browser_image():
+        request["called"] = request.get("called", 0) + 1
+        return delivery.take()
+
+    wrapped = _browser_screenshot_policy(Middleware, browser_image)
+    model_request = type("ModelRequest", (), {
+        "messages": original,
+        "override": lambda self, **kw: type("Override", (), kw)(),
+    })()
+    forwarded = wrapped.wrap_model_call(model_request, lambda value: value)
+    assert len(original) == 1
+    assert len(forwarded.messages) == 2
+    assert isinstance(forwarded.messages[-1], HumanMessage)
+    assert "ZmFrZS1pbWFnZQ==" in str(forwarded.messages[-1].content)
+    assert delivery.take() is None
+    session = sessions.get('conversation-1')
+    timestamp = session.last_used_at
+    assert sessions.has('conversation-1') and session.last_used_at == timestamp
+    screenshot = {item.name: item.tool for item in second.bindings}['browser_screenshot']
+    another = screenshot.invoke({})
+    assert Path(another['saved_path']).parent.name == 'second-run'
+    assert send.invoke({'capture_id': another['capture_id'], 'reason': 'chart'})['ok']
+    third = browser_use.ScreenshotDelivery('third-run')
+    assert third.take() is None
+    second.close()
+    assert delivery.take() is None
+    assert not delivery.queue('second-run', 'late')
+    assert not third.queue('second-run', 'wrong run')
+    monkeypatch.setattr(browser_use, '_persist_screenshot', lambda *args: (_ for _ in ()).throw(OSError('disk full')))
+    failure = tools['browser_screenshot'].invoke({})
+    assert 'disk full' in failure['error'] and not session.closed
+    assert tools["browser_finish"].invoke({})["ok"] is True
+    assert sessions.has("conversation-1") is False
+    second.close()
+    sessions.shutdown()
+
+
+def test_browser_screenshot_masks_sensitive_fields_only() -> None:
+    import base64
+    import io
+    import os
+    import shutil
+    import subprocess
+
+    from PIL import Image
+    from app.browser_components import system_browsers
+    from app.browser_use import _WORKER_JS
+
+    core = Path(__file__).resolve().parents[2] / 'frontend/node_modules/playwright-core'
+    exe = next((path for path in system_browsers() if path.is_file()), None)
+    node = shutil.which('node')
+    if not (node and exe and core.is_dir()):
+        pytest.skip('Requires Node, frontend Playwright Core and local Chrome or Edge')
+
+    # Exercise the worker against an offline fixture with one solid green field per row.
+    script = _WORKER_JS.split('const rl = readline.createInterface')[0] + r'''
+    (async () => {
+      browser = await chromium.launch({executablePath:process.env.HA_EXE, chromiumSandbox:true});
+      page = await (await browser.newContext()).newPage();
+      await page.route('https://fixture.invalid/', route => route.fulfill({
+        contentType:'text/html; charset=utf-8', body: `<style>
+        body {margin:0} body > * {display:block; background:lime; border:0; padding:0;
+          width:240px; height:48px; box-sizing:border-box}
+        </style><input type="search" value="query"><input><textarea></textarea>
+        <div contenteditable></div><input type="password"><input placeholder="验证码">
+        <input autocomplete="section-pay billing cc-number"><input autocomplete="one-time-code">
+        <input name="cvv" value="hidden123"><iframe></iframe><button>Visible</button>`
+      }));
+      await page.goto('https://fixture.invalid/');
+      const snapshot = await run({op:'inspect'});
+      if (!snapshot.accessibility.includes('Visible') || JSON.stringify(snapshot).includes('hidden123')) throw Error('redaction');
+      registerTab(page);
+      page.context().on('page', registerTab);
+      const popup = await page.context().newPage();
+      await popup.route('https://fixture.invalid/tab', route=>route.fulfill({contentType:'text/html',body:'<p>New tab</p>'}));
+      await popup.goto('https://fixture.invalid/tab');
+      if ((await run({op:'tabs'})).tabs.length!==2) throw Error('list');
+      if ((await run({op:'switch_tab',tab_id:2})).text!=='New tab') throw Error('switch');
+      if ((await run({op:'close_tab',tab_id:2})).tabs.length!==1) throw Error('close');
+      process.stdout.write((await run({op:'screenshot'})).image);
+    })().finally(async () => { await browser?.close(); });
+    '''
+    data = subprocess.check_output(
+        [node, '-e', script], env={**os.environ, 'HA_CORE': str(core), 'HA_EXE': str(exe)}, timeout=30,
+    )
+    with Image.open(io.BytesIO(base64.b64decode(data))) as image:
+        for row in range(10):
+            pixel = image.getpixel((160, row * 48 + 24))
+            expected = (0, 255, 0) if row < 4 else (229, 231, 235)
+            assert pixel == pytest.approx(expected, abs=6), row
+
+
+def test_browser_screenshot_persistence_is_optional_without_project_root(tmp_path: Path) -> None:
+    import base64
+    import app.browser_use as browser_use
+
+    assert browser_use._persist_screenshot(base64.b64encode(b"jpeg-data").decode(), None, "capture") is None
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_browser_session_expires_after_conversation_idle_timeout(tmp_path: Path, monkeypatch) -> None:
+    import time
+    import app.browser_use as browser_use
+
+    manager = BrowserComponentManager(tmp_path / "components")
+
+    class FakeSession:
+        def __init__(self, component_manager, screenshot_dir=None):
+            self.manager = component_manager
+            self.screenshot_dir = screenshot_dir
+            self.closed = False
+            self.last_used_at = time.monotonic()
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(browser_use, "_BrowserSession", FakeSession)
+    sessions = BrowserSessions(manager, idle_timeout_seconds=0.02, reap_interval_seconds=0.005)
+    session = sessions.get("conversation-id", create=True)
+    deadline = time.monotonic() + 1
+    while not session.closed and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert session.closed is True
+    assert sessions.has("conversation-id") is False
+    sessions.shutdown()
+
+
+@pytest.mark.parametrize('outcome', ['cancel', 'close', 'different-model', 'success', 'failure'])
+def test_approved_capture_cannot_escape_execution_or_model(outcome):
+    import threading
+    from types import SimpleNamespace
+    from app.browser_use import ScreenshotDelivery
+
+    cancelled = threading.Event()
+    delivery = ScreenshotDelivery('run-b', cancelled)
+    target = object()
+    policy = _browser_screenshot_policy(object, delivery.take, target_model=target)
+    request = SimpleNamespace(model=target, messages=[], override=lambda **kw: SimpleNamespace(**kw))
+    assert delivery.queue('run-b', 'image-b')
+    assert not delivery.queue('run-b', 'replacement')
+    if outcome == 'cancel':
+        cancelled.set()
+    elif outcome == 'close':
+        delivery.close()
+    elif outcome == 'different-model':
+        request.model = object()
+    if outcome == 'failure':
+        def fail(_):
+            raise RuntimeError('provider failed')
+        with pytest.raises(RuntimeError):
+            policy.wrap_model_call(request, fail)
+    else:
+        sent = policy.wrap_model_call(request, lambda req: req.messages)
+        assert ('image-b' in str(sent)) == (outcome == 'success')
+    request.model = target
+    assert policy.wrap_model_call(request, lambda req: req.messages) == []
+    assert ScreenshotDelivery('run-c').take() is None
+
+
+def test_installed_parent_repairs_missing_external_dependency(tmp_path):
+    from app.components import Component, ComponentLocation, ComponentManager
+    external = tmp_path / 'node'
+    external.write_text('system')
+    manager = ComponentManager(tmp_path / 'managed')
+    manager.register('browser', Component('node', '1', 'node', lambda path: (path / 'node').touch(),
+                     detect_external=lambda: ComponentLocation(external, '1', 'system')),
+                     Component('core', '1', 'cli', lambda path: (path / 'cli').touch(), ('node@1',)))
+    manager.ensure('core@1')
+    assert not manager.installed('node@1')
+    external.unlink()
+    manager.ensure('core@1')
+    assert manager.installed('node@1')
+    (manager.path('core@1') / 'cli').unlink()
+    manager.remove('core@1')
+    assert not manager.owned('core@1')
+
+
+def test_browser_checks_cache_probes_and_retry_on_install(tmp_path, monkeypatch):
+    import app.browser_components as bc
+    from types import SimpleNamespace
+    from app.components import ComponentLocation
+    manager = BrowserComponentManager(tmp_path / 'managed')
+    node, core, edge, chrome = [tmp_path / name for name in ('node','cli.js','edge','chrome')]
+    for path in (node, core, edge, chrome, tmp_path / 'index.js'):
+        path.touch()
+    real_resolve = manager.resolve
+    monkeypatch.setattr(manager, 'resolve', lambda k: ComponentLocation(node if k == bc.NODE else core, '1', 'system')
+                        if k in (bc.NODE, bc.CORE) else real_resolve(k))
+    monkeypatch.setattr(bc, 'system_browsers', lambda: iter([edge, chrome]))
+    monkeypatch.setattr(bc.subprocess, 'run', lambda *args, **kw: SimpleNamespace(stdout='Version '+bc.PLAYWRIGHT_VERSION))
+    attempts = []
+    def probe(path):
+        attempts.append(path)
+        if path == edge:
+            raise OSError('unusable')
+    monkeypatch.setattr(manager, 'probe', probe)
+    assert manager.status()['browser'] == 'chrome'
+    assert manager.status(details=True)['ready']
+    assert attempts == [edge, chrome]
+    assert manager.install()['ready']
+    assert attempts == [edge, chrome, edge, chrome]
+
+
+@pytest.mark.parametrize('decision', ['approve', 'reject'])
+def test_screenshot_approval_resume_and_checkpoint(tmp_path, decision):
+    import threading
+    from langchain.agents import create_agent
+    from langchain.agents.middleware import HumanInTheLoopMiddleware
+    from langchain.agents.middleware.types import AgentMiddleware
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.types import Command
+    from app.browser_use import ScreenshotDelivery, _BrowserSession
+
+    received = []
+    class Recorder(FakeMessagesListChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, messages, *args, **kwargs):
+            received.append(str(messages))
+            return super()._generate(messages, *args, **kwargs)
+
+    sessions = BrowserSessions(BrowserComponentManager(tmp_path))
+    session = _BrowserSession.__new__(_BrowserSession)
+    session.lock = threading.RLock()
+    session.closed = False
+    session.capture_id = '1234567890abcdef'
+    session.capture = 'ZmFrZS1pbWFnZQ=='
+    sessions.sessions['chat'] = session
+    checkpoint = InMemorySaver()
+    config = {'configurable': {'thread_id': 'chat'}}
+    def invoke(run_id, message, response):
+        delivery = ScreenshotDelivery(run_id)
+        bundle = create_browser_use_bundle(run_id=run_id, session_id='chat', sessions=sessions,
+                                           vision=True, screenshot_delivery=delivery)
+        model = Recorder(responses=[response])
+        agent = create_agent(model, tools=bundle.tools, checkpointer=checkpoint, middleware=[
+            _browser_screenshot_policy(AgentMiddleware, delivery.take, target_model=model),
+            HumanInTheLoopMiddleware(interrupt_on={'browser_send_screenshot': True}),
+        ])
+        try:
+            return agent.invoke(message, config)
+        finally:
+            bundle.close()
+
+    first = invoke('b', {'messages': [('user','inspect chart')]}, AIMessage(content='', tool_calls=[{
+        'name':'browser_send_screenshot', 'args':{'capture_id':session.capture_id,'reason':'chart'}, 'id':'send',
+    }]))
+    assert first['__interrupt__']
+    resumed = invoke('b', Command(resume={'decisions':[{'type':decision}]}), AIMessage(content='done'))
+    invoke('c', {'messages':[('user','next question')]}, AIMessage(content='ok'))
+    assert ['data:image/jpeg' in entry for entry in received] == [False, decision == 'approve', False]
+    assert 'data:image/jpeg' not in str(resumed)
+    assert all('data:image/jpeg' not in str(item.checkpoint) for item in checkpoint.list(config))
+
+
+
+def test_system_core_requires_matching_global_package(tmp_path, monkeypatch):
+    import json
+    import os
+    import app.browser_components as bc
+    manager = BrowserComponentManager(tmp_path / 'managed')
+    monkeypatch.setenv('APPDATA', str(tmp_path))
+    monkeypatch.setattr(bc.shutil, 'which', lambda _: str(tmp_path / 'bin/node'))
+    package = tmp_path / ('npm' if os.name == 'nt' else 'lib') / 'node_modules/playwright-core'
+    package.mkdir(parents=True)
+    (package / 'index.js').touch()
+    (package / 'cli.js').touch()
+    for version in ('0.0.1', bc.PLAYWRIGHT_VERSION):
+        (package / 'package.json').write_text(json.dumps({'name': 'playwright-core', 'version': version}))
+        if version != bc.PLAYWRIGHT_VERSION:
+            assert manager.resolve(bc.CORE) is None
+        else:
+            assert manager.resolve(bc.CORE).source == 'system'
+            assert Path(manager.env()['HA_CORE']) == package

@@ -325,6 +325,7 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
     ];
     if (activeSessionState.webSearchEnabled) refs.push("builtin:web-access");
     if (activeSessionState.webResearchEnabled) refs.push("builtin:web-research");
+    if (!IS_WEB_MODE && !schedule && activeSessionState.browserUseEnabled) refs.push("builtin:browser");
     const attachments = pendingImageAttachments;
     const draftFiles = pendingDraftFiles;
     const permissionPreset = conversationId ? undefined : activeSessionState.permissionPreset;
@@ -486,7 +487,7 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
       </div>}
       <div className="composer-controls">
         <RealtimeVoiceButton phase={realtimeVoice.phase} disabled={(!conversationId && !project) || archived || attachmentUploadCount > 0} start={realtimeVoice.start} stop={realtimeVoice.stop} />
-        <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} runActive={runActive} scheduledSkillRef={schedule?.skill_ref} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length + pendingDraftFiles.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onOpenConversationAttachments={onOpenConversationAttachments} onFocusDraft={() => textareaRef.current?.focus()} />
+        <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} runActive={runActive} scheduled={Boolean(schedule)} scheduledSkillRef={schedule?.skill_ref} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length + pendingDraftFiles.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onOpenConversationAttachments={onOpenConversationAttachments} onFocusDraft={() => textareaRef.current?.focus()} />
           <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} reasoningLevels={reasoningLevels} modelDefaultReasoningLevel={modelDefaultReasoningLevel} reasoningLevelOverride={reasoningLevelOverride} onReasoningLevelChange={(level) => updateSessionState((current) => ({ ...current, reasoningLevelOverride: level }))} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop} submitDisabled={(!draft.trim() && pendingImageAttachments.length === 0 && pendingDraftFiles.length === 0) || archived || attachmentUploadCount > 0 || realtimeVoice.phase !== "idle"} onCancel={onCancel} />
       </div>
     </div>

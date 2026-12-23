@@ -11,6 +11,7 @@ type ComposerCapabilitiesProps = {
   project: Project | null;
   archived: boolean;
   runActive?: boolean;
+  scheduled?: boolean;
   scheduledSkillRef?: string | null;
   projectPolicyVersion: number;
   submissionId: number;
@@ -24,7 +25,7 @@ type ComposerCapabilitiesProps = {
   onFocusDraft: () => void;
 };
 
-export function ComposerCapabilities({ conversationId, project, archived, runActive = false, scheduledSkillRef = null, projectPolicyVersion, submissionId, sessionState, onSessionStateChange, imageInputRef, attachmentUploadCount, attachmentLimitReached, onImageFiles, onOpenConversationAttachments, onFocusDraft }: ComposerCapabilitiesProps) {
+export function ComposerCapabilities({ conversationId, project, archived, runActive = false, scheduled = false, scheduledSkillRef = null, projectPolicyVersion, submissionId, sessionState, onSessionStateChange, imageInputRef, attachmentUploadCount, attachmentLimitReached, onImageFiles, onOpenConversationAttachments, onFocusDraft }: ComposerCapabilitiesProps) {
   const { t } = useI18n();
   const [toolMenuOpen, setToolMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
@@ -68,6 +69,8 @@ export function ComposerCapabilities({ conversationId, project, archived, runAct
   const agentMode = sessionState.agentMode || "direct";
   const webSearchEnabled = Boolean(sessionState.webSearchEnabled);
   const webResearchEnabled = Boolean(sessionState.webResearchEnabled);
+  const browserAvailable = !IS_WEB_MODE && !scheduled;
+  const browserUseEnabled = browserAvailable && Boolean(sessionState.browserUseEnabled);
 
   function closeOtherMenus(next: "tool" | "skill" | "mcp" | "local-tool" | "web" | "agent" | "attachments") {
     if (next !== "tool") setToolMenuOpen(false);
@@ -242,7 +245,7 @@ export function ComposerCapabilities({ conversationId, project, archived, runAct
       };
     });
   }
-  function updateWebCapability(key: "webSearchEnabled" | "webResearchEnabled", enabled: boolean) { onSessionStateChange((current) => ({ ...current, [key]: enabled })); }
+  function updateWebCapability(key: "webSearchEnabled" | "webResearchEnabled" | "browserUseEnabled", enabled: boolean) { onSessionStateChange((current) => ({ ...current, [key]: enabled })); }
   function activateSkill(skill: SkillDescriptor) { onSessionStateChange((current) => ({ ...current, draft: `/skill ${skill.scope}/${skill.name}\n${current.draft.replace(/^\/skill\s+(?:(?:global|project)\/)?[a-z0-9]+(?:-[a-z0-9]+)*\s*\n?/, "")}` })); setSkillMenuOpen(false); requestAnimationFrame(onFocusDraft); }
   function selectAgent(agent: AgentDescriptor | null, mode: AgentMode = "direct", enabled = true) {
     onSessionStateChange((current) => {
@@ -310,7 +313,7 @@ export function ComposerCapabilities({ conversationId, project, archived, runAct
   const hasToolPermissionPolicy = Boolean(conversationPermissionPolicy || (!conversationId && draftProjectPolicy));
   const mcpSelectionDisabled = runActive || archived || !project || !hasToolPermissionPolicy || toolPolicyLoading || toolPolicySaving || draftProjectPermissionLoading;
   const localToolSelectionDisabled = runActive || IS_WEB_MODE || archived || !project || !hasToolPermissionPolicy || toolPolicyLoading || toolPolicySaving || draftProjectPermissionLoading || conversationPermissionPolicy?.run_agent_script === "deny" || draftProjectPolicy?.run_agent_script === "deny";
-  const activeWebModeLabels = [webSearchEnabled ? t("chat.networkModeSearch") : null, webResearchEnabled ? t("chat.networkModeResearch") : null].filter((label): label is string => label !== null);
+  const activeWebModeLabels = [webSearchEnabled ? t("chat.networkModeSearch") : null, webResearchEnabled ? t("chat.networkModeResearch") : null, browserUseEnabled ? t("chat.networkModeBrowser") : null].filter((label): label is string => label !== null);
   const webCapabilitiesSelected = activeWebModeLabels.length > 0;
   const agentCatalogIsCurrent = agentCatalogProjectId === project?.id;
   const effectiveAgents = agentCatalogIsCurrent ? agentCatalog?.effective_agents || [] : [];
@@ -370,7 +373,7 @@ export function ComposerCapabilities({ conversationId, project, archived, runAct
     </div>}
     <div className="composer-skill-menu-anchor" ref={webMenuRef}>
       <button type="button" className={`composer-skill-selector${webCapabilitiesSelected ? " selected" : ""}`} onClick={() => { closeOtherMenus("web"); setWebMenuOpen((current) => !current); }} disabled={runActive || archived} title={t("chat.networkCapabilities")} aria-label={t("chat.networkCapabilitySelection", { mode: webCapabilitiesSelected ? activeWebModeLabels.join(" + ") : t("chat.networkModeOff") })} aria-pressed={webCapabilitiesSelected} aria-expanded={webMenuOpen} aria-haspopup="menu" aria-controls="network-capabilities-menu"><Globe size={17} aria-hidden="true" /></button>
-      {webMenuOpen && <div id="network-capabilities-menu" className="composer-skill-menu composer-network-menu" role="menu" aria-label={t("chat.networkCapabilities")}><button type="button" className={`composer-skill-option composer-network-option${webSearchEnabled ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={webSearchEnabled} onClick={() => updateWebCapability("webSearchEnabled", !webSearchEnabled)}><Search size={16} aria-hidden="true" /><span><strong>{t("chat.networkModeSearch")}</strong><small>{t("chat.networkModeSearchDescription")}</small></span>{webSearchEnabled && <Check size={16} aria-hidden="true" />}</button><button type="button" className={`composer-skill-option composer-network-option${webResearchEnabled ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={webResearchEnabled} onClick={() => updateWebCapability("webResearchEnabled", !webResearchEnabled)}><FileText size={16} aria-hidden="true" /><span><strong>{t("chat.networkModeResearch")}</strong><small>{t("chat.networkModeResearchDescription")}</small></span>{webResearchEnabled && <Check size={16} aria-hidden="true" />}</button></div>}
+      {webMenuOpen && <div id="network-capabilities-menu" className="composer-skill-menu composer-network-menu" role="menu" aria-label={t("chat.networkCapabilities")}><button type="button" className={`composer-skill-option composer-network-option${webSearchEnabled ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={webSearchEnabled} onClick={() => updateWebCapability("webSearchEnabled", !webSearchEnabled)}><Search size={16} aria-hidden="true" /><span><strong>{t("chat.networkModeSearch")}</strong></span>{webSearchEnabled && <Check size={16} aria-hidden="true" />}</button><button type="button" className={`composer-skill-option composer-network-option${webResearchEnabled ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={webResearchEnabled} onClick={() => updateWebCapability("webResearchEnabled", !webResearchEnabled)}><FileText size={16} aria-hidden="true" /><span><strong>{t("chat.networkModeResearch")}</strong></span>{webResearchEnabled && <Check size={16} aria-hidden="true" />}</button>{browserAvailable && <button type="button" className={`composer-skill-option composer-network-option${browserUseEnabled ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={browserUseEnabled} onClick={() => updateWebCapability("browserUseEnabled", !browserUseEnabled)}><Globe size={16} aria-hidden="true" /><span><strong>{t("chat.networkModeBrowser")}</strong></span>{browserUseEnabled && <Check size={16} aria-hidden="true" />}</button>}</div>}
     </div>
     <div className="composer-skill-menu-anchor" ref={attachmentMenuRef}>
       <button type="button" className="composer-skill-selector" onClick={() => { closeOtherMenus("attachments"); setAttachmentMenuOpen((current) => !current); }} title={t("chat.attachmentActions")} aria-label={t("chat.attachmentActions")} aria-expanded={attachmentMenuOpen} aria-haspopup="menu" aria-controls="composer-attachment-menu"><Paperclip size={17} aria-hidden="true" /></button>

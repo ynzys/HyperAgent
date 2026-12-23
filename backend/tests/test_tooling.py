@@ -345,6 +345,7 @@ def test_builtin_tool_settings_catalog_lists_registered_tools_without_mutation()
 
     assert capabilities
     assert all(capability["status"] == "ready" for capability in capabilities)
+    assert "browser_send_screenshot" in {tool["name"] for tool in tools_by_capability["builtin:browser"]}
     assert "generate_video" in {
         tool["name"] for tool in tools_by_capability["builtin:video-generation"]
     }

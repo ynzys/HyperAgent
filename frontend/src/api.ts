@@ -584,6 +584,12 @@ export type ApplicationSettings = {
   run_completion_voice_reminder_text_en?: string;
   persist_im_bindings?: boolean;
 };
+export type ComponentStatus = {
+  root: string; target: string; browser: string | null; ready: boolean; installing: string;
+  items: Array<{ id: string; name: string; version: string; path: string; installed: boolean; available?: boolean; issue?: "repair" | "incompatible";
+    source?: "system" | "managed" | null; resolved_version?: string | null; resolved_path?: string | null; owned: boolean;
+    active: number; consumers: string[]; required_by: string[]; size: number }>;
+};
 export type WebSettings = {
   provider: WebSearchProvider;
   max_search_calls_per_run: number;
@@ -1371,7 +1377,24 @@ async function request<T>(path: string, init?: RequestInit, retried = false, alw
   if (needsWriteToken) {
     headers.set(RUNTIME_WRITE_TOKEN_HEADER, await getRuntimeWriteToken());
   }
-  const response = await fetch(`${API}${path}`, needsWriteToken ? { ...init, headers } : init);
+  const hasBrowserInstallTimeout = path === "/components/install/browser";
+  const controller = new AbortController();
+  const timeout = hasBrowserInstallTimeout ? window.setTimeout(() => controller.abort(), 900_000) : undefined;
+  let response: Response;
+  try {
+    const fetchInit = needsWriteToken ? { ...init, headers } : init;
+    response = await fetch(
+      `${API}${path}`,
+      hasBrowserInstallTimeout ? { ...fetchInit, signal: controller.signal } : fetchInit,
+    );
+  } catch (requestError) {
+    if (hasBrowserInstallTimeout && requestError instanceof DOMException && requestError.name === "AbortError") {
+      throw new Error("Browser installation request timed out. Refresh component status before retrying.");
+    }
+    throw requestError;
+  } finally {
+    if (timeout !== undefined) window.clearTimeout(timeout);
+  }
   if (response.status === 403 && needsWriteToken && !retried) {
     runtimeWriteToken = null;
     return request<T>(path, init, true, alwaysToken, validate);
@@ -2443,6 +2466,9 @@ export const api = {
     return expectArray(record.runs, "scheduled task runs", validateScheduleRun);
   })),
   previewSchedule: (cron: string, timezone: string) => IS_WEB_MODE ? webCatalogRequest<{ next_runs: string[] }>(`/schedules/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`) : request<{ next_runs: string[] }>(`/schedules/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`),
+  components: () => request<ComponentStatus>("/components"),
+  installBrowser: () => request<ComponentStatus>("/components/install/browser", { method: "POST" }),
+  removeComponent: (id: string) => request<ComponentStatus>("/components/" + encodeURIComponent(id), { method: "DELETE" }),
   webSettings: () => IS_WEB_MODE ? webCatalogRequest<WebSettings>("/admin/settings/web") : request<WebSettings>("/web-settings"),
   tavilyApiKey: () => IS_WEB_MODE ? webCatalogRequest<{ api_key: string }>("/admin/settings/web/tavily-api-key", { cache: "no-store" }) : request<{ api_key: string }>("/web-settings/tavily-api-key", undefined, false, true),
   deepseekApiKey: () => IS_WEB_MODE ? webCatalogRequest<{ api_key: string }>("/admin/settings/web/deepseek-api-key", { cache: "no-store" }) : request<{ api_key: string }>("/web-settings/deepseek-api-key", undefined, false, true),

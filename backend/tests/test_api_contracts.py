@@ -53,6 +53,30 @@ def test_tool_catalog_loads_builtin_capabilities_on_demand(main_app, monkeypatch
     assert calls == [None, None]
 
 
+def test_browser_component_endpoints_require_runtime_write_token_and_share_manager(main_app, monkeypatch):
+    calls = []
+
+    class Manager:
+        def status(self, *, details=False):
+            return {"ready": True, "details": details}
+
+        def install(self):
+            calls.append("install")
+
+        def remove(self, component_id):
+            calls.append(("remove", component_id))
+
+    monkeypatch.setattr(main_app.service, "components", Manager())
+    client = TestClient.__mro__[1](main_app.app)
+    assert client.get("/components").json() == {"ready": True, "details": True}
+    assert client.post("/components/install/browser").status_code == 403
+
+    headers = {main_app.RUNTIME_WRITE_TOKEN_HEADER: main_app.RUNTIME_WRITE_TOKEN}
+    assert client.post("/components/install/browser", headers=headers).json() == {"ready": True, "details": True}
+    assert client.delete("/components/node%4024.14.1", headers=headers).json() == {"ready": True, "details": True}
+    assert calls == ["install", ("remove", "node@24.14.1")]
+
+
 def test_web_profile_allowlists_admin_project_owner_transfer_only(main_app, monkeypatch):
     monkeypatch.setattr(main_app, "WEB_MODE", True)
 

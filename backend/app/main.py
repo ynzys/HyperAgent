@@ -3195,6 +3195,7 @@ def _builtin_tool_catalog(project) -> list[dict[str, Any]]:
         "billing_meter": None,
         "cancel_event": threading.Event(),
         "run_id": "builtin-tool-catalog",
+        "vision": True,  # Include conditional tools in management.
         "conversation_history": conversation_history,
     }
     result = []
@@ -3272,6 +3273,28 @@ def _tool_input_schema(tool: Any) -> dict[str, Any]:
 
 
 if not WEB_MODE:
+    @app.get("/components")
+    def list_components():
+        return service.components.status(details=True)
+
+    @app.post("/components/install/browser")
+    def install_browser_components():
+        try:
+            service.components.install()
+            return service.components.status(details=True)
+        except Exception as exc:
+            raise HTTPException(409, f"Browser installation failed ({type(exc).__name__}). Check connectivity, disk space and browser support.") from exc
+
+    @app.delete("/components/{component_id}")
+    def remove_component(component_id: str):
+        try:
+            service.components.remove(component_id)
+            return service.components.status(details=True)
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(404, "Unknown managed component") from exc
+        except (RuntimeError, OSError) as exc:
+            raise HTTPException(409, "Component is in use or required by another component") from exc
+
     @app.get("/tools")
     def list_tool_packages(project_id: str | None = None, include_builtin_capabilities: bool = True):
         project = _skill_project(project_id)

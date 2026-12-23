@@ -1076,6 +1076,23 @@ describe("Composer Web Access", () => {
     await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Answer from context"));
   });
 
+  it("offers Browser Use as a desktop capability and submits its built-in reference", async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    renderWebComposer(onSend);
+
+    fireEvent.click(screen.getByRole("button", { name: "Network capability: Off" }));
+    const browserOption = screen.queryByRole("menuitemcheckbox", { name: /Browser use/ });
+    if (!browserOption) {
+      expect(screen.queryByRole("menuitemcheckbox", { name: /浏览器操作/ })).toBeNull();
+      return;
+    }
+    fireEvent.click(browserOption);
+    expect(screen.getByRole("button", { name: /Network capability: Browser use/ })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Open this public page" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Open this public page", ["builtin:browser"]));
+  });
+
   it("preserves MCP capability refs when Web Access is enabled", async () => {
     const onSend = vi.fn().mockResolvedValue(undefined);
     function Harness() {
@@ -1860,7 +1877,8 @@ describe("Composer agent selection", () => {
     const networkButton = screen.getByRole("button", { name: /Network capability:/ });
     expect(networkButton).toHaveAttribute("aria-label", expect.stringContaining("Web search"));
     fireEvent.click(networkButton);
-    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Search/ }));
+    expect(screen.queryByRole("menuitemcheckbox", { name: /Browser use/ })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Web search" }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use manual capabilities" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
 

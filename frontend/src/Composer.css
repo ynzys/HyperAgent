@@ -319,11 +319,15 @@
 
 .composer-network-menu {
   left: 0;
-  width: min(360px, calc(100vw - 32px));
+  width: min(200px, calc(100vw - 32px));
 }
-.composer-network-option { grid-template-columns: 18px minmax(0, 1fr) 18px; padding: 11px 12px; }
-.composer-network-option small { overflow: visible; white-space: normal; }
-.composer-network-option > svg:last-child { margin-top: 1px; color: var(--text-link); }
+.composer-network-option {
+  grid-template-columns: 18px minmax(0, 1fr) 18px;
+  align-items: center;
+  min-height: var(--control-height);
+  padding: 0 12px;
+}
+.composer-network-option > svg { margin-top: 0; }
 
 .composer-tool-selector {
   width: 32px;

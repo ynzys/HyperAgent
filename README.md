@@ -70,6 +70,8 @@ Web Access uses DuckDuckGo by default. To use Tavily, register at [Tavily](https
 
 For MCP and other local integrations, **Settings -> Environment** manages only generic variables without a dedicated Settings owner. Model and Tavily variables remain exclusively in their owning Settings pages. Values are never returned, and MCP entries can reference generic variables as `${VARIABLE_NAME}`.
 
+On desktop, select **Browser use** in the chat network menu to interact with public pages in an isolated browser. **Settings -> Runtime components** shows which local dependencies HyperAgent can reuse. Tool-driven installation and sending a screenshot to a vision model each require approval, even with full access. See the [Browser Use guide and smoke tests](docs/HyperAgent-浏览器自动化内置能力计划.md).
+
 ### Isolated data root for development and review
 
 Installed releases use `%USERPROFILE%\.hyperagent`. The repository launchers use the persistent development profile `%USERPROFILE%\.hyperagent-dev`, so development data survives restarts without mixing with the installed profile. The launchers intentionally overwrite inherited `HYPERAGENT_DATA_DIR` and `HYPERAGENT_LOG_DIR` values with the development paths. For a manually started Runtime, set the same development paths explicitly:

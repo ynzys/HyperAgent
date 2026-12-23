@@ -66,9 +66,15 @@ describe("ToolSettings built-in tools", () => {
     expect(builtinToolCatalog).not.toHaveBeenCalled();
     fireEvent.click(builtInTab);
     expect(builtinToolCatalog).toHaveBeenCalledWith(undefined);
+    expect(await screen.findByRole("heading", { name: "generate_video" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "list_video_generation_profiles" }));
+    expect(screen.getByRole("heading", { name: "list_video_generation_profiles" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Global" }));
+    fireEvent.click(builtInTab);
+    expect(await screen.findByRole("heading", { name: "generate_video" })).toBeInTheDocument();
+    expect(builtinToolCatalog).toHaveBeenCalledTimes(1);
     const search = await screen.findByRole("searchbox", { name: "Filter by tool name or capability" });
     fireEvent.change(search, { target: { value: "VIDEO-GENERATION" } });
-    fireEvent.click(screen.getByRole("button", { name: /Video generation/ }));
     expect(screen.getByRole("button", { name: /generate_video/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /list_video_generation_profiles/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /web_search/ })).not.toBeInTheDocument();
@@ -109,15 +115,14 @@ describe("ToolSettings built-in tools", () => {
 
     render(<ToolSettings project={null} />);
     fireEvent.click(await screen.findByRole("tab", { name: "Built-in tools" }));
-    const groupSwitch = await screen.findByRole("switch", { name: /sample/ });
-    expect(screen.getByRole("button", { name: /sample/ })).toBeInTheDocument();
+    const groupSwitch = await screen.findByRole("switch", { name: /sample / });
     expect(screen.queryByText("builtin:sample")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /sample/ }));
-    await screen.findByRole("switch", { name: /sample_tool/ });
+    expect(screen.getByRole("button", { name: /sample/, expanded: true })).toBeInTheDocument();
+    const [toolSwitch, detailSwitch] = await screen.findAllByRole("switch", { name: /sample_tool/ });
     fireEvent.click(groupSwitch);
-    const toolSwitch = await screen.findByRole("switch", { name: /sample_tool/ });
     await vi.waitFor(() => expect(groupSwitch).not.toBeChecked());
     expect(toolSwitch).toBeDisabled();
+    expect(detailSwitch).toBeDisabled();
     fireEvent.click(groupSwitch);
     await vi.waitFor(() => expect(groupSwitch).toBeChecked());
     fireEvent.click(toolSwitch);

@@ -1155,13 +1155,20 @@ def test_deleting_conversation_and_project_removes_attachment_bytes(tmp_path: Pa
     runtime = RuntimeService(store, attachment_service=attachments)
     runtime.adapter = _CheckpointAdapter()
 
+    from unittest.mock import Mock
+    first_session = Mock()
+    runtime.browser_sessions.sessions[conversation.id] = first_session
     asyncio.run(runtime.delete_conversation(conversation.id))
+    first_session.close.assert_called_once_with()
     assert not first_path.exists()
 
     conversation = store.create_conversation(project.id)
     second = attachments.create_image_draft(conversation.id, "second.png", png_bytes())
     second_path = attachments.storage.path_for(second.storage_key)
+    second_session = Mock()
+    runtime.browser_sessions.sessions[conversation.id] = second_session
     asyncio.run(runtime.delete_project(project.id))
+    second_session.close.assert_called_once_with()
 
     assert not second_path.exists()
     with pytest.raises(KeyError):

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Download, FileCode2, FolderOpen, GitBranch, Plus, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
 import { api, type BuiltinToolCatalogItem, type Project, type ToolPackageCatalog, type ToolPackageDescriptor, type ToolScope } from "./api";
 import { ConfirmDialog } from "./DeleteDialog";
@@ -20,6 +20,7 @@ function builtinCapabilityLabel(capabilityId: string, t: (key: MessageKey) => st
   const suffix = capabilityId.replace(/^builtin:/, "");
   const labelKeys: Record<string, MessageKey> = {
     "conversation-history": "tools.capabilityConversationHistory",
+    browser: "chat.networkModeBrowser",
     "web-access": "tools.capabilityWebAccess",
     "web-research": "tools.capabilityWebResearch",
     "skill-management": "tools.capabilitySkillManagement",
@@ -48,6 +49,7 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
   const [selection, setSelection] = useState<ToolPackageDescriptor | null>(null);
   const [builtinSelection, setBuiltinSelection] = useState<BuiltinToolSelection | null>(null);
   const [expandedBuiltins, setExpandedBuiltins] = useState<Set<string>>(new Set());
+  const [selectFirstBuiltin, setSelectFirstBuiltin] = useState(false);
   const [installMode, setInstallMode] = useState(true);
   const [source, setSource] = useState<InstallSource>(IS_WEB_MODE ? "upload" : "cli");
   const [localPath, setLocalPath] = useState("");
@@ -81,6 +83,15 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
     ),
   })).filter((capability) => capability.tools.length > 0), [catalog, normalizedBuiltinSearch, t]);
   const builtinToolCount = (catalog?.builtin_capabilities || []).reduce((total, capability) => total + capability.tools.length, 0);
+
+  useLayoutEffect(() => {
+    if (!selectFirstBuiltin || scope !== "builtin" || builtinCatalogLoadedFor !== (projectId || "")) return;
+    const first = filteredBuiltinCapabilities[0];
+    if (!first) return;
+    setExpandedBuiltins(new Set([first.id]));
+    setBuiltinSelection({ ...first.tools[0], capabilityId: first.id });
+    setSelectFirstBuiltin(false);
+  }, [selectFirstBuiltin, scope, builtinCatalogLoadedFor, projectId, filteredBuiltinCapabilities]);
 
   async function load() {
     const requestedProjectId = projectId;
@@ -130,6 +141,7 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
     setInstallMode(true);
     setCatalog(null);
     setBuiltinCatalogLoadedFor(null);
+    setSelectFirstBuiltin(scope === "builtin");
     void load();
     if (scope === "builtin") void loadBuiltinCatalog(true);
   }, [projectId]);
@@ -305,7 +317,7 @@ export function ToolSettings({ project, canManageGlobal = true }: { project: Pro
       <button type="button" className="skill-icon-button" onClick={() => scope === "builtin" ? void loadBuiltinCatalog(true) : void load()} disabled={loading} title={t("tools.refresh")} aria-label={t("tools.refresh")}><RefreshCw size={16} /></button>
     </header>
     <div className="skill-scope-tabs" role="tablist" aria-label={t("tools.scope")}>
-      {([...(canManageGlobal ? ["global"] : []), "project", "builtin"] as ToolSettingsScope[]).map((item) => <button type="button" role="tab" key={item} aria-selected={scope === item} className={scope === item ? "selected" : ""} disabled={item === "project" && !projectId} onClick={() => { setScope(item); setSelection(null); setBuiltinSelection(null); setInstallMode(item !== "builtin"); if (item === "builtin") void loadBuiltinCatalog(); }}>{item === "global" ? t("tools.global") : item === "project" ? t("tools.project", { suffix: project?.display_name ? `: ${project.display_name}` : "" }) : t("tools.builtinsTitle")}</button>)}
+      {([...(canManageGlobal ? ["global"] : []), "project", "builtin"] as ToolSettingsScope[]).map((item) => <button type="button" role="tab" key={item} aria-selected={scope === item} className={scope === item ? "selected" : ""} disabled={item === "project" && !projectId} onClick={() => { setScope(item); setSelectFirstBuiltin(item === "builtin"); setBuiltinSearch(""); setSelection(null); setBuiltinSelection(null); setInstallMode(item !== "builtin"); if (item === "builtin") void loadBuiltinCatalog(); }}>{item === "global" ? t("tools.global") : item === "project" ? t("tools.project", { suffix: project?.display_name ? `: ${project.display_name}` : "" }) : t("tools.builtinsTitle")}</button>)}
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="skill-settings-layout agent-settings-layout">

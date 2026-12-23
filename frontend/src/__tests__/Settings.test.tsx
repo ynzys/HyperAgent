@@ -79,6 +79,28 @@ const builtInTemplates: ReasoningTemplateRecord[] = [
 describe("Settings model capabilities", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it("shows managed browser components and only enables removal of unused dependencies", async () => {
+    vi.spyOn(api, "components").mockResolvedValue({
+      root: "C:/Users/test/.hyperagent/components",
+      target: "windows-x64",
+      browser: "C:/Program Files/Microsoft Edge/msedge.exe",
+      ready: true,
+      installing: "",
+      items: [
+        { id: "node@24.14.1", name: "node", version: "24.14.1", path: "C:/components/node", installed: true, owned: true, active: 0, consumers: ["builtin:browser"], required_by: ["playwright-core@1.62.0"], size: 80 * 1048576 },
+        { id: "playwright-core@1.62.0", name: "playwright-core", version: "1.62.0", path: "C:/components/playwright-core", installed: true, owned: true, active: 0, consumers: ["builtin:browser"], required_by: [], size: 12 * 1048576 },
+        { id: "chromium@1.62.0", name: "chromium", version: "1.62.0", path: "C:/components/chromium", installed: false, owned: false, active: 0, consumers: ["builtin:browser"], required_by: [], size: 0 },
+      ],
+    });
+    renderSettings(undefined, undefined, "basic", [profile], vi.fn().mockResolvedValue(undefined), "components");
+
+    expect(await screen.findByRole("heading", { name: "Runtime components" })).toBeInTheDocument();
+    expect(screen.getByText(/Microsoft Edge/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Uninstall node/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Uninstall playwright-core/ })).toBeEnabled();
+    expect(screen.getByText(/12.0 MiB/)).toBeInTheDocument();
+  });
+
   function renderSettings(activeProject?: Project, onModelCapabilitySaved?: (profileId: string, nextCapability: ModelCapability) => void, initialTab: "basic" | "provider" | "models" = "basic", profiles: Profile[] = [profile], onSaved = vi.fn().mockResolvedValue(undefined), initialSection?: SettingsSection) {
     vi.spyOn(api, "publisherServiceStatus").mockResolvedValue({ state: "stopped", port: 8870 });
     vi.spyOn(api, "reasoningTemplates").mockResolvedValue({ templates: builtInTemplates });

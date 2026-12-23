@@ -147,6 +147,8 @@ type SettingsProps = {
   chatDensity: ChatDensity;
   imagePreviewMode?: ImagePreviewMode;
   webCapabilityDefaults: WebCapabilityDefaults;
+  unreadRunReminderCount?: number;
+  onClearUnreadRunReminders?: () => void;
   initialSection?: SettingsSection;
   onSectionChange?: (section: SettingsSection) => void;
   startupUpdate?: UpdateCheckInfo | null;
@@ -166,7 +168,7 @@ type SettingsProps = {
   onWebAccountChange?: (account: WebAccount | null) => void;
 };
 
-export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, imagePreviewMode = "modal", webCapabilityDefaults, initialSection, onSectionChange, startupUpdate = null, updateReady, onClose, onLogout, onThemeChange, onAccentChange, onChatDensityChange, onImagePreviewModeChange = () => undefined, onWebCapabilityDefaultsChange, onSaved, onModelCapabilitySaved, onPermissionSaved, onOpenConversation, webAccount = null, onWebAccountChange }: SettingsProps) {
+export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, imagePreviewMode = "modal", webCapabilityDefaults, unreadRunReminderCount = 0, onClearUnreadRunReminders = () => undefined, initialSection, onSectionChange, startupUpdate = null, updateReady, onClose, onLogout, onThemeChange, onAccentChange, onChatDensityChange, onImagePreviewModeChange = () => undefined, onWebCapabilityDefaultsChange, onSaved, onModelCapabilitySaved, onPermissionSaved, onOpenConversation, webAccount = null, onWebAccountChange }: SettingsProps) {
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => IS_WEB_MODE
@@ -1905,6 +1907,29 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             {applicationSettingsError && <div className="form-error" role="alert">{applicationSettingsError}</div>}
             <footer className="settings-save-footer"><button className="primary" disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? t("common.saving") : t("settings.saveRunCompletionVoiceReminder")}</button></footer>
           </form>
+          <div className="run-completion-reminder-maintenance">
+            <div className="run-completion-reminder-maintenance-copy">
+              <strong>{t("settings.runCompletionReminderBadges")}</strong>
+              <span aria-live="polite">
+                {unreadRunReminderCount > 0
+                  ? t("settings.runCompletionReminderBadgesActive", { count: unreadRunReminderCount })
+                  : t("settings.runCompletionReminderBadgesEmpty")}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="secondary run-completion-reminder-clear-button"
+              disabled={unreadRunReminderCount === 0}
+              onClick={onClearUnreadRunReminders}
+            >
+              <Trash2 size={15} aria-hidden="true" />
+              <span>
+                {unreadRunReminderCount > 0
+                  ? t("settings.clearUnreadRunReminders", { count: unreadRunReminderCount })
+                  : t("settings.noUnreadRunReminders")}
+              </span>
+            </button>
+          </div>
         </section>}
       </section>}
     </section>

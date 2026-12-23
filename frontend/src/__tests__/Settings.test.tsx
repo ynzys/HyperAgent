@@ -143,10 +143,10 @@ describe("Settings model capabilities", () => {
     expect(screen.getByText(/12.0 MiB/)).toBeInTheDocument();
   });
 
-  function renderSettings(activeProject?: Project, onModelCapabilitySaved?: (profileId: string, nextCapability: ModelCapability) => void, initialTab: "basic" | "provider" | "models" = "basic", profiles: Profile[] = [profile], onSaved = vi.fn().mockResolvedValue(undefined), initialSection?: SettingsSection) {
+  function renderSettings(activeProject?: Project, onModelCapabilitySaved?: (profileId: string, nextCapability: ModelCapability) => void, initialTab: "basic" | "provider" | "models" = "basic", profiles: Profile[] = [profile], onSaved = vi.fn().mockResolvedValue(undefined), initialSection?: SettingsSection, unreadRunReminderCount = 0, onClearUnreadRunReminders = vi.fn()) {
     vi.spyOn(api, "publisherServiceStatus").mockResolvedValue({ state: "stopped", port: 8870 });
     vi.spyOn(api, "reasoningTemplates").mockResolvedValue({ templates: builtInTemplates });
-    const view = render(<Settings profiles={profiles} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onModelCapabilitySaved={onModelCapabilitySaved} onPermissionSaved={vi.fn()} initialSection={initialSection} />);
+    const view = render(<Settings profiles={profiles} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} unreadRunReminderCount={unreadRunReminderCount} onClearUnreadRunReminders={onClearUnreadRunReminders} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onModelCapabilitySaved={onModelCapabilitySaved} onPermissionSaved={vi.fn()} initialSection={initialSection} />);
     if (initialTab !== "basic") fireEvent.click(screen.getByRole("tab", { name: initialTab === "models" ? "Model capabilities" : "Provider parameters" }));
     return view;
   }
@@ -1867,6 +1867,35 @@ describe("Settings model capabilities", () => {
       run_completion_voice_reminder_text_zh: "任务{status}",
       run_completion_voice_reminder_text_en: "Job {status}",
     }));
+  });
+
+  it("clears all unread run reminders from Appearance settings", async () => {
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({
+      default_web_url: "https://www.deepseek.com/",
+      web_search_max_calls_per_run: 8,
+    });
+    const clearUnreadReminders = vi.fn();
+    renderSettings(undefined, undefined, "basic", [profile], undefined, "appearance", 3, clearUnreadReminders);
+
+    const clearButton = await screen.findByRole("button", { name: "Clear all unread reminders (3)" });
+    expect(clearButton).toBeEnabled();
+    expect(screen.getByText(/Unread task reminders: 3\./)).toBeInTheDocument();
+
+    fireEvent.click(clearButton);
+
+    expect(clearUnreadReminders).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables the unread reminder cleanup button when there is nothing to clear", async () => {
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({
+      default_web_url: "https://www.deepseek.com/",
+      web_search_max_calls_per_run: 8,
+    });
+    renderSettings(undefined, undefined, "basic", [profile], undefined, "appearance");
+
+    const clearButton = await screen.findByRole("button", { name: "No unread reminders" });
+    expect(clearButton).toBeDisabled();
+    expect(screen.getByText("No unread task reminders.")).toBeInTheDocument();
   });
 
   it("saves a bounded per-Run Web search limit and keeps invalid values local", async () => {

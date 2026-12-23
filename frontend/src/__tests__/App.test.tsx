@@ -283,6 +283,36 @@ describe("App transcript scrolling", () => {
     expect(await screen.findByRole("button", { name: /Existing chat.*Completed · 1/ })).toBeInTheDocument();
   });
 
+  it("clears every unread reminder and persists the reset from Appearance settings", async () => {
+    const firstUnread: Conversation = { ...conversation, id: "conversation-unread-1", title: "First unread" };
+    const reminders: UnreadRunReminder[] = [
+      { conversationId: conversation.id, runId: "run-current-unread", status: "succeeded" },
+      { conversationId: firstUnread.id, runId: "run-unread-1", status: "failed" },
+    ];
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({
+      default_web_url: "https://www.deepseek.com/",
+      web_search_max_calls_per_run: 8,
+    });
+    window.localStorage.setItem(RUN_REMINDERS_STORAGE_KEY, JSON.stringify(reminders));
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation, firstUnread]);
+    vi.spyOn(api, "conversation").mockResolvedValue(detail);
+
+    render(<App />);
+    expect(await screen.findByRole("button", { name: /First unread.*Failed · 1/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Appearance" }));
+
+    const clearButton = await screen.findByRole("button", { name: "Clear all unread reminders (2)" });
+    fireEvent.click(clearButton);
+
+    await waitFor(() => expect(window.localStorage.getItem(RUN_REMINDERS_STORAGE_KEY)).toBe("[]"));
+    expect(await screen.findByRole("button", { name: "No unread reminders" })).toBeDisabled();
+    expect(screen.getByText("No unread task reminders.")).toBeInTheDocument();
+  });
+
   it("keeps the previous project transcript visible until a cross-project chat is ready", async () => {
     let resolveSecondProjectConversation!: (value: Detail) => void;
     window.localStorage.setItem("hyperagent.lastConversation.v1:desktop", JSON.stringify({ projectId: project.id, conversationId: conversation.id }));

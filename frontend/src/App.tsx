@@ -353,6 +353,15 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const markConversationRunRemindersRead = useCallback((conversationId: string) => {
     setUnreadRunReminders((current) => clearConversationRunReminders(current, conversationId));
   }, []);
+  const clearAllRunReminders = useCallback(() => {
+    setUnreadRunReminders([]);
+    if (IS_WEB_MODE) return;
+    try {
+      window.localStorage.setItem(RUN_REMINDERS_STORAGE_KEY, "[]");
+    } catch {
+      // The in-memory reminder still clears when local storage is unavailable.
+    }
+  }, []);
 
   useEffect(() => {
     const visibleConversation = selectedConversationViewRef.current;
@@ -2217,6 +2226,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       chatDensity={state.chatDensity}
       imagePreviewMode={imagePreviewMode}
       webCapabilityDefaults={state.webCapabilityDefaults}
+      unreadRunReminderCount={unreadRunCount}
+      onClearUnreadRunReminders={clearAllRunReminders}
       startupUpdate={startupUpdate}
       updateReady={updateReady}
       webAccount={webAccount}

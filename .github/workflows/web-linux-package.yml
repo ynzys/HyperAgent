@@ -12,6 +12,7 @@ on:
       - "frontend/package-lock.json"
       - "packages/hyperagent-runtime/**"
       - "deploy/linux/**"
+      - "deploy/docker/**"
       - "scripts/build-web-release.py"
       - "scripts/check-web-linux.sh"
       - "scripts/make-web-release-index.py"
@@ -20,6 +21,7 @@ on:
       - ".github/workflows/web-linux-package.yml"
       - ".github/workflows/web-ci-tests.yml"
       - ".github/workflows/web-release.yml"
+      - "scripts/build-web-docker.py"
 
 permissions:
   contents: read

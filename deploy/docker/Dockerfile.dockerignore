@@ -1,0 +1,12 @@
+**
+!product.config.json
+!backend/pyproject.toml
+!backend/app/**/*.py
+!backend/app/agents/**
+!backend/app/data/**
+!packages/hyperagent-runtime/pyproject.toml
+!packages/hyperagent-runtime/src/hyperagent_runtime/**/*.py
+!frontend/dist/**
+**/__pycache__
+**/.env*
+**/*.pyc

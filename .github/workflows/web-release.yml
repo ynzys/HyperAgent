@@ -1,4 +1,4 @@
-name: HyperAgent Web Linux release
+name: HyperAgent Web release
 
 on:
   push:
@@ -151,8 +151,60 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-docker:
+    needs: functional-tests
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-22.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --include=optional
+      - name: Resolve Web version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then version="${GITHUB_REF_NAME#web-v}"; else version="${{ inputs.version }}"; fi
+          if [[ -z "$version" ]]; then version="$(python -c 'import json; print(json.load(open("frontend/package.json", encoding="utf-8"))["version"])')"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build:web
+      - name: Build Docker offline kit
+        run: python scripts/build-web-docker.py --arch "${{ matrix.architecture }}" --version "${{ steps.version.outputs.version }}"
+      - name: Check migration from Linux Web 0.2.106 and rollback
+        shell: bash
+        run: |
+          set -euo pipefail
+          old=05fb16105a25b1a6b9bf3811eec6db15d3998be6
+          git fetch --no-tags --depth=1 origin "$old"
+          git archive -o "$RUNNER_TEMP/native106.tar" "$old" backend/app backend/pyproject.toml product.config.json
+          python scripts/tests/check-web-migration.py .build/web-release/*-docker-${{ matrix.architecture }}.zip "$RUNNER_TEMP/native106.tar" --systemd
+      - uses: actions/upload-artifact@v5
+        with:
+          name: hyperagent-web-docker-${{ matrix.architecture }}
+          path: .build/web-release/hyperagent-web-*-docker-${{ matrix.architecture }}.zip
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
-    needs: build
+    needs: [build, build-docker]
     if: startsWith(github.ref, 'refs/tags/web-v') || (github.event_name == 'workflow_dispatch' && inputs.publish_oss == true)
     runs-on: ubuntu-22.04
     env:
@@ -166,6 +218,11 @@ jobs:
       - uses: actions/download-artifact@v5
         with:
           pattern: hyperagent-web-linux-*
+          path: release-artifacts
+          merge-multiple: true
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: hyperagent-web-docker-*
           path: release-artifacts
           merge-multiple: true
 
@@ -184,13 +241,15 @@ jobs:
               version="$(python -c 'import json; print(json.load(open("frontend/package.json", encoding="utf-8"))["version"])')"
             fi
           fi
-          mapfile -t archives < <(find release-artifacts -maxdepth 1 -type f -name '*.tar.gz' -print | sort)
-          test "${#archives[@]}" -eq 2
+          mapfile -t archives < <(find release-artifacts -maxdepth 1 -type f \( -name '*.tar.gz' -o -name '*.zip' \) -print | sort)
+          test "${#archives[@]}" -eq 4
           python scripts/make-web-release-index.py \
             --version "$version" \
             --tag "$tag" \
             --archive "${archives[0]}" \
             --archive "${archives[1]}" \
+            --archive "${archives[2]}" \
+            --archive "${archives[3]}" \
             --out-dir release-artifacts
           oss_prefix="$(python scripts/product-config.py update.ossPrefix)/web"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -228,7 +287,7 @@ jobs:
         run: |
           set -euo pipefail
           release_prefix="oss://${OSS_BUCKET}/${{ steps.release.outputs.oss_prefix }}/releases/${{ steps.release.outputs.tag }}"
-          for archive in release-artifacts/*.tar.gz; do
+          for archive in release-artifacts/*.tar.gz release-artifacts/*.zip; do
             /tmp/ossutil cp -f "$archive" "$release_prefix/$(basename "$archive")" \
               -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
               --sign-version v4 --region "$OSS_REGION" --bigfile-threshold 8M --part-size 8M --parallel 8

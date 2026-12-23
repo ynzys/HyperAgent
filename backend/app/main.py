@@ -1579,6 +1579,8 @@ def allowed_runtime_hosts() -> set[str]:
 async def restrict_local_preview_origin(request: Request, call_next):
     """Keep native project previews on an origin with no Runtime API surface."""
 
+    if WEB_MODE:
+        return await call_next(request)
     if request.url.hostname == "localhost" and not is_preview_resource_request(request):
         return JSONResponse(status_code=404, content={"detail": "Not found"})
     return await call_next(request)

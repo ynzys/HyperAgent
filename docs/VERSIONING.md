@@ -241,7 +241,7 @@ MAJOR.MINOR.PATCH
 | `发布 Windows 桌面版 X.Y.Z` | 创建 annotated tag `vX.Y.Z`，通过 tag push 触发 `release.yml`，仅构建和发布 Windows x86_64 |
 | `发布 macOS Apple Silicon 版 X.Y.Z` | 创建 annotated tag `macos-aarch64-vX.Y.Z`，独立构建并发布 Apple Silicon Release |
 | `发布 macOS Intel 版 X.Y.Z` | 创建 annotated tag `macos-x86_64-vX.Y.Z`，独立构建并发布 Intel Release |
-| `发布 Web 版 X.Y.Z` | 创建 annotated tag `web-vX.Y.Z`，通过 tag push 触发 `web-release.yml`，构建 Linux x86_64 与 aarch64，执行正式发布 |
+| `发布 Web 版 X.Y.Z` | 创建 annotated tag `web-vX.Y.Z`，通过 tag push 触发 `web-release.yml`，构建 Linux x86_64/aarch64 原生包和 Docker amd64/arm64 离线包，执行正式发布 |
 | `发布 Android App X.Y.Z` | 使用共用移动端版本号，创建 annotated tag `android-vX.Y.Z`，通过 tag push 触发 `android-app-release.yml`，构建正式签名 APK 并发布到 GitHub Release 与 OSS 下载页 |
 | `发布 iOS App X.Y.Z` | 使用共用移动端版本号，创建 annotated tag `ios-vX.Y.Z`，通过 tag push 触发 `ios-testflight.yml`，构建签名 IPA、发布到 GitHub Release 并上传到 TestFlight，不上传 OSS |
 | `发布官网版 X.Y.Z` | 创建 annotated tag `website-vX.Y.Z`，通过 tag push 触发 `website-release.yml`，构建并冒烟测试 Docker 镜像，发布官网 Docker 部署包到 GitHub Release 与 OSS |

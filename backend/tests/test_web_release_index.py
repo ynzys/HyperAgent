@@ -40,7 +40,7 @@ def test_web_release_index_generates_styled_download_and_install_page(tmp_path: 
     page = (output / "download.html").read_text(encoding="utf-8")
     assert [item["platform"] for item in manifest["artifacts"]] == ["linux-x86_64", "linux-aarch64"]
     assert manifest["artifacts"][0]["sha256"] == hashlib.sha256(x64.read_bytes()).hexdigest()
-    assert "Linux Web 发行包" in page
+    assert "Web 发行包" in page
     assert "hyperagent-web-0.4.2-linux-x86_64.tar.gz" in page
     assert "hyperagent-web-0.4.2-linux-aarch64.tar.gz" in page
     assert "./check-server.sh" in page

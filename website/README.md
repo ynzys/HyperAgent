@@ -1,6 +1,6 @@
 # HyperAgent 官网 Docker 部署
 
-这是独立的静态官网容器，只包含官网 HTML、CSS 和图标，不包含 HyperAgent 应用服务。
+这是独立的静态官网容器，包含官网首页、HyperAgent OS 产品全景页、下载页、隐私政策页、样式脚本与演示素材，不包含 HyperAgent 应用服务。
 
 ## 启动
 
@@ -21,6 +21,8 @@ HYPERAGENT_SITE_PORT=80 docker compose up -d --build
 ## 管理
 
 官网桌面下载页的固定地址为 `https://hdupdate.myseek.fun/hyperagent/website/desktop/index.html`。macOS 与 Windows 页面分别位于 `macos-download.html` 和 `windows-download.html`。成功发布桌面版后，GitHub Actions 会自动更新最近三个桌面版本的页面，官网主下载页指向这些稳定地址。
+
+产品全景页固定地址为 `https://hdupdate.myseek.fun/hyperagent/website/hyperagent-os.html`，对应文件 `hyperagent-os.html`、`hyperagent-os.css`、`hyperagent-os.js`。
 
 隐私政策页固定地址为 `https://hdupdate.myseek.fun/hyperagent/website/privacy.html`，可用于 App Store Connect 的 App 隐私政策 URL。技术支持入口可使用官网首页的联系区域：`https://hdupdate.myseek.fun/hyperagent/website/index.html#contact`。
 

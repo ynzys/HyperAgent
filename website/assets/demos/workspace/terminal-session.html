@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HyperAgent 终端会话 · demo-workspace</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #1e1e1e; }
+    body { color: #f3f3f3; font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI", "Noto Sans SC", monospace; -webkit-font-smoothing: antialiased; }
+    .terminal { height: 100%; display: flex; flex-direction: column; background: #1e1e1e; }
+    .terminal-path { height: 44px; flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 15px; border-bottom: 1px solid #393b3e; color: #c9ccd0; background: #242528; font-size: 15px; white-space: nowrap; }
+    .terminal-path span:last-child { color: #9da3aa; font-size: 18px; letter-spacing: -4px; }
+    .terminal-body { min-width: 0; flex: 1; padding: 17px 22px 18px; overflow: auto; scrollbar-width: none; -ms-overflow-style: none; }
+    .terminal-body::-webkit-scrollbar { display: none; width: 0; height: 0; }
+    .terminal-line { min-width: 690px; margin: 0; font-size: 16px; line-height: 1.65; white-space: pre; }
+    .prompt { margin-bottom: 19px; }
+    .command { color: #2dc4c8; font-weight: 700; }
+    .directory { margin: 0 0 12px 46px; }
+    .listing { min-width: 690px; margin: 0; }
+    .listing-row { display: grid; grid-template-columns: 78px 190px 86px minmax(220px,1fr); align-items: center; min-height: 28px; font-size: 15px; line-height: 1.65; white-space: pre; }
+    .listing-row.head span:nth-child(1)::after, .listing-row.head span:nth-child(3)::after { content: "\00a0"; }
+    .listing-row.rule { min-height: 25px; color: #ececec; }
+    .listing-row.item { color: #f5f5f5; }
+    .listing-row .name { color: #fff; }
+    .listing-gap { min-width: 690px; height: 14px; }
+    .cursor { display: inline-block; width: 10px; height: 19px; margin-left: 7px; border: 1.5px solid #f4f4f4; vertical-align: -3px; animation: caret 1.05s steps(1,end) infinite; }
+    @keyframes caret { 0%,45% { opacity: 1; } 55%,100% { opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) { .cursor { animation: none; } }
+  </style>
+</head>
+<body>
+  <main class="terminal" aria-label="HyperAgent 终端会话：在 demo-workspace 中执行 ls">
+    <header class="terminal-path"><span>C:\workspace\develop\HyperAgent\website\demo-workspace</span><span aria-hidden="true">«</span></header>
+    <section class="terminal-body">
+      <p class="terminal-line prompt">PS C:\workspace\develop\HyperAgent\website\demo-workspace&gt; <span class="command">ls</span></p>
+      <p class="terminal-line directory">目录: C:\workspace\develop\HyperAgent\website\demo-workspace</p>
+      <div class="listing" role="table" aria-label="demo-workspace 文件列表">
+        <div class="listing-row head" role="row"><span role="columnheader">Mode</span><span role="columnheader">LastWriteTime</span><span role="columnheader">Length</span><span role="columnheader">Name</span></div>
+        <div class="listing-row rule" aria-hidden="true"><span>----</span><span>-------------</span><span>------</span><span>----</span></div>
+        <div class="listing-row item" role="row"><span>-a----</span><span>2026/12/23     22:34</span><span>28296</span><span class="name">gen-panorama.mjs</span></div>
+        <div class="listing-row item" role="row"><span>-a----</span><span>2026/12/23     22:34</span><span>2026</span><span class="name">verify-panorama.cjs</span></div>
+        <div class="listing-row item" role="row"><span>-a----</span><span>2026/12/23     22:34</span><span>264167</span><span class="name">产品全景-渲染检查.png</span></div>
+        <div class="listing-row item" role="row"><span>-a----</span><span>2026/12/23     22:34</span><span>20280</span><span class="name">产品全景-画布预览.svg</span></div>
+        <div class="listing-row item" role="row"><span>-a----</span><span>2026/12/23     22:34</span><span>136735</span><span class="name">产品全景.excalidraw</span></div>
+        <div class="listing-row item" role="row"><span>-a----</span><span>2026/12/23     22:28</span><span>64647</span><span class="name">可视化驾驶舱.html</span></div>
+        <div class="listing-row item" role="row"><span>-a----</span><span>2026/12/23     22:25</span><span>7472</span><span class="name">研究报告.md</span></div>
+      </div>
+      <div class="listing-gap"></div>
+      <p class="terminal-line prompt">PS C:\workspace\develop\HyperAgent\website\demo-workspace&gt; <span class="cursor" aria-hidden="true"></span></p>
+    </section>
+  </main>
+</body>
+</html>

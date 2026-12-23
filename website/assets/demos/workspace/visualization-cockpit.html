@@ -1,0 +1,1174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>智能工作台运营驾驶舱 · HyperAgent OS（演示数据）</title>
+<style>
+  :root{
+    --navy-900:#050B1A;
+    --navy-800:#07101F;
+    --navy-700:#0A1729;
+    --card:rgba(255,255,255,.028);
+    --card-strong:rgba(255,255,255,.045);
+    --stroke:rgba(148,185,255,.14);
+    --stroke-soft:rgba(148,185,255,.08);
+    --text:#E9F0FF;
+    --text-2:#A8B8D6;
+    --text-3:#7387AB;
+    --blue:#4C8DFF;
+    --cyan:#2FE0D0;
+    --green:#49E2A6;
+    --violet:#9B8CFF;
+    --amber:#F2C46B;
+    --danger:#FF7A90;
+    --radius:18px;
+    --gap:16px;
+    --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+    --sans:"Inter","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+  }
+  *{box-sizing:border-box}
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+  html,body{height:100%}
+  body{
+    margin:0;
+    font-family:var(--sans);
+    color:var(--text);
+    background:var(--navy-900);
+    -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;
+    line-height:1.5;
+    overflow-x:hidden;
+  }
+  .bg{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+  .bg::before{
+    content:"";position:absolute;inset:0;
+    background:
+      radial-gradient(1100px 620px at 12% -8%, rgba(76,141,255,.16), transparent 62%),
+      radial-gradient(900px 560px at 92% 2%, rgba(47,224,208,.10), transparent 60%),
+      radial-gradient(900px 700px at 60% 110%, rgba(73,226,166,.07), transparent 65%),
+      linear-gradient(180deg,#050B1A 0%,#060E1D 46%,#050A16 100%);
+  }
+  .bg::after{
+    content:"";position:absolute;inset:0;
+    background-image:linear-gradient(rgba(148,185,255,.045) 1px,transparent 1px),
+                     linear-gradient(90deg,rgba(148,185,255,.045) 1px,transparent 1px);
+    background-size:56px 56px;
+    -webkit-mask-image:radial-gradient(ellipse 90% 70% at 50% 0%,#000 20%,transparent 82%);
+    mask-image:radial-gradient(ellipse 90% 70% at 50% 0%,#000 20%,transparent 82%);
+    opacity:.55;
+  }
+  .shell{position:relative;z-index:1;max-width:1360px;margin:0 auto;padding:22px 24px 34px}
+
+  /* 顶部 */
+  .topbar{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:6px 2px 18px;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:14px;min-width:260px}
+  .brand-mark{
+    width:44px;height:44px;flex:0 0 44px;border-radius:13px;
+    background:linear-gradient(140deg,rgba(76,141,255,.30),rgba(47,224,208,.16));
+    border:1px solid rgba(120,180,255,.28);display:grid;place-items:center;position:relative;
+    box-shadow:0 10px 30px -14px rgba(76,141,255,.85), inset 0 1px 0 rgba(255,255,255,.10);
+  }
+  .brand-mark svg{width:24px;height:24px;display:block}
+  .brand-text h1{margin:0;font-size:20px;font-weight:650;letter-spacing:.02em;color:var(--text)}
+  .brand-text .sub{margin-top:3px;font-size:12px;color:var(--text-3);letter-spacing:.05em;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .brand-text .sub b{font-weight:600;color:var(--text-2);letter-spacing:.09em}
+  .top-meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}
+  .meta-chip{
+    display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-2);
+    background:var(--card);border:1px solid var(--stroke-soft);padding:7px 12px;border-radius:10px;
+    white-space:nowrap;font-variant-numeric:tabular-nums;
+  }
+  .meta-chip .ico{width:14px;height:14px;opacity:.75}
+  .live-dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px rgba(73,226,166,.14);animation:pulse 2.2s ease-in-out infinite}
+  .demo-badge{
+    display:inline-flex;align-items:center;gap:7px;font-size:11.5px;font-weight:600;letter-spacing:.09em;
+    color:#FFE1A8;background:linear-gradient(180deg,rgba(242,196,107,.16),rgba(242,196,107,.07));
+    border:1px solid rgba(242,196,107,.34);padding:7px 12px;border-radius:10px;white-space:nowrap;
+  }
+  .demo-badge i{width:6px;height:6px;border-radius:50%;background:var(--amber);display:block}
+
+  /* 工具条 */
+  .toolbar{
+    display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
+    margin-bottom:var(--gap);padding:12px 14px;border:1px solid var(--stroke-soft);border-radius:14px;
+    background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.012));
+  }
+  .segmented{display:inline-flex;padding:4px;gap:3px;background:rgba(4,10,22,.65);border:1px solid var(--stroke);border-radius:11px}
+  .segmented button{
+    appearance:none;border:0;background:transparent;color:var(--text-3);font-family:inherit;font-size:13px;
+    font-weight:550;letter-spacing:.02em;padding:7px 16px;border-radius:8px;cursor:pointer;white-space:nowrap;
+    transition:color .18s ease,background .18s ease,box-shadow .18s ease;
+  }
+  .segmented button:hover{color:var(--text)}
+  .segmented button[aria-selected="true"]{
+    color:#F3F8FF;background:linear-gradient(180deg,rgba(76,141,255,.30),rgba(47,224,208,.13));
+    box-shadow:0 0 0 1px rgba(120,180,255,.35), 0 8px 22px -14px rgba(76,141,255,.9);
+  }
+  .toolbar-right{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .range-note{font-size:12px;color:var(--text-3);font-variant-numeric:tabular-nums}
+  .range-note b{color:var(--text-2);font-weight:600}
+  .btn-ghost{
+    appearance:none;font-family:inherit;font-size:12.5px;font-weight:600;color:var(--text-2);
+    background:var(--card);border:1px solid var(--stroke);padding:8px 13px;border-radius:10px;cursor:pointer;
+    display:inline-flex;align-items:center;gap:7px;transition:border-color .18s ease,color .18s ease,background .18s ease;
+  }
+  .btn-ghost:hover{color:var(--text);border-color:rgba(148,185,255,.30);background:var(--card-strong)}
+  .btn-ghost:active{transform:translateY(1px)}
+  .btn-ghost svg{width:13px;height:13px}
+  .btn-ghost[disabled]{opacity:.55;cursor:default}
+  .spin{animation:spin .7s linear infinite}
+
+  /* 布局 */
+  .grid{display:grid;gap:var(--gap)}
+  .kpis{grid-template-columns:repeat(5,minmax(0,1fr))}
+  .row-main{grid-template-columns:minmax(0,1.58fr) minmax(0,1fr)}
+  .row-lower{grid-template-columns:minmax(0,1.28fr) minmax(0,1fr)}
+  .stack{display:grid;gap:var(--gap)}
+
+  /* 卡片 */
+  .card{
+    position:relative;border:1px solid var(--stroke-soft);border-radius:var(--radius);
+    background:linear-gradient(180deg,rgba(255,255,255,.042),rgba(255,255,255,.012));
+    box-shadow:0 24px 60px -42px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.045);
+    -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);
+  }
+  .card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 18px 0}
+  .card-title{margin:0;font-size:13.5px;font-weight:600;letter-spacing:.03em;color:var(--text);display:flex;align-items:center;gap:9px}
+  .card-title .bar{width:3px;height:13px;border-radius:2px;background:linear-gradient(180deg,var(--blue),var(--cyan));box-shadow:0 0 12px -2px rgba(47,224,208,.8)}
+  .card-sub{margin:5px 0 0;font-size:11.5px;color:var(--text-3);letter-spacing:.02em}
+  .card-tools{display:flex;align-items:center;gap:10px;flex:0 0 auto}
+  .chip-total{font-size:11.5px;color:var(--text-2);white-space:nowrap;background:rgba(255,255,255,.04);border:1px solid var(--stroke-soft);padding:5px 10px;border-radius:8px;font-variant-numeric:tabular-nums}
+  .chip-total b{color:var(--text);font-weight:650}
+
+  /* KPI */
+  .kpi{padding:15px 16px 14px;display:flex;flex-direction:column;min-height:132px;overflow:hidden}
+  .kpi::after{content:"";position:absolute;left:18px;right:18px;top:0;height:1px;background:linear-gradient(90deg,transparent,rgba(120,190,255,.45),transparent);opacity:.7}
+  .kpi-label{font-size:11.5px;color:var(--text-3);letter-spacing:.06em;display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .kpi-label svg{width:15px;height:15px;opacity:.55;flex:0 0 auto}
+  .kpi-value{margin-top:7px;font-size:27px;line-height:1.12;font-weight:680;letter-spacing:-.01em;font-variant-numeric:tabular-nums;display:flex;align-items:baseline;gap:5px}
+  .kpi-value .unit{font-size:12.5px;font-weight:550;color:var(--text-3);letter-spacing:0}
+  .kpi-foot{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:12px}
+  .delta{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums}
+  .delta svg{width:10px;height:10px}
+  .delta.up{color:var(--green)}
+  .delta.down{color:var(--danger)}
+  .delta.flat{color:var(--text-3)}
+  .kpi-note{font-size:11px;color:var(--text-3);white-space:nowrap}
+  .spark{position:absolute;right:0;bottom:0;width:112px;height:44px;opacity:.85;pointer-events:none}
+
+  /* 图表 */
+  .chart-pad{padding:8px 12px 14px}
+  .chart-wrap{position:relative;width:100%}
+  .chart-wrap svg{display:block;width:100%;height:auto;overflow:visible}
+  .tooltip{
+    position:absolute;z-index:5;pointer-events:none;opacity:0;transform:translate(-50%,-6px);
+    transition:opacity .14s ease, transform .14s ease;background:rgba(9,18,34,.96);
+    border:1px solid rgba(148,185,255,.22);border-radius:10px;padding:9px 11px;min-width:132px;
+    box-shadow:0 18px 40px -20px rgba(0,0,0,.95);font-size:11.5px;color:var(--text-2);
+  }
+  .tooltip.on{opacity:1;transform:translate(-50%,-12px)}
+  .tooltip .tt-title{font-size:11px;color:var(--text-3);letter-spacing:.04em;margin-bottom:5px}
+  .tooltip .tt-main{display:flex;align-items:baseline;justify-content:space-between;gap:14px;color:var(--text)}
+  .tooltip .tt-main b{font-size:15px;font-weight:680;font-variant-numeric:tabular-nums}
+  .tooltip .tt-sub{margin-top:3px;color:var(--text-3);font-variant-numeric:tabular-nums}
+  .legend{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 20px 0;font-size:11.5px;color:var(--text-2)}
+  .legend i{width:8px;height:8px;border-radius:2px;display:inline-block;margin-right:6px;vertical-align:middle}
+
+  /* 分布图 */
+  .dist-body{display:flex;align-items:center;gap:18px;padding:6px 18px 18px;flex-wrap:wrap}
+  .donut-wrap{position:relative;width:172px;height:172px;flex:0 0 172px;margin:2px auto}
+  .donut-wrap svg{width:100%;height:100%;display:block}
+  .donut-center{position:absolute;inset:0;display:grid;place-content:center;text-align:center;pointer-events:none}
+  .donut-center .dc-value{font-size:24px;font-weight:680;line-height:1.1;font-variant-numeric:tabular-nums}
+  .donut-center .dc-label{font-size:10.5px;color:var(--text-3);letter-spacing:.08em;margin-top:4px}
+  .dist-list{list-style:none;margin:0;padding:0;flex:1 1 168px;min-width:150px;display:grid;gap:9px}
+  .dist-list li{display:grid;grid-template-columns:10px minmax(0,1fr) auto;align-items:center;gap:9px;font-size:12.5px;color:var(--text-2);padding:2px 0;cursor:default}
+  .dist-list .swatch{width:9px;height:9px;border-radius:3px}
+  .dist-list .name{color:var(--text)}
+  .dist-list .name small{display:block;color:var(--text-3);font-size:10.5px;letter-spacing:.02em}
+  .dist-list .pct{font-variant-numeric:tabular-nums;font-weight:620;color:var(--text);font-size:12.5px}
+  .dist-list li:hover .name{color:#fff}
+
+  /* 部门条 */
+  .biz-pad{padding:14px 18px 16px;display:grid;gap:12px}
+  .biz-row{display:grid;grid-template-columns:96px minmax(0,1fr) 58px;align-items:center;gap:12px}
+  .biz-name{font-size:12px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .biz-track{height:9px;border-radius:6px;background:rgba(148,185,255,.075);overflow:hidden;position:relative}
+  .biz-fill{
+    height:100%;width:0;border-radius:6px;
+    background:linear-gradient(90deg,rgba(76,141,255,.95),rgba(47,224,208,.92));
+    box-shadow:0 0 16px -4px rgba(47,224,208,.8);
+    transition:width .85s cubic-bezier(.22,.7,.2,1);
+  }
+  .biz-val{font-size:12px;font-weight:620;text-align:right;font-variant-numeric:tabular-nums;color:var(--text)}
+  .biz-val small{display:block;font-weight:500;font-size:10.5px;color:var(--text-3);letter-spacing:.02em}
+  .biz-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid var(--stroke-soft);padding-top:12px;margin-top:2px;font-size:11.5px;color:var(--text-3);flex-wrap:wrap}
+  .biz-foot b{color:var(--text-2);font-weight:600;font-variant-numeric:tabular-nums}
+
+  /* 时间线 */
+  .timeline{padding:14px 18px 16px;position:relative}
+  .timeline::before{content:"";position:absolute;left:29px;top:20px;bottom:26px;width:1px;background:linear-gradient(180deg,rgba(76,141,255,.55),rgba(47,224,208,.18),transparent)}
+  .tl-item{position:relative;display:grid;grid-template-columns:22px minmax(0,1fr);gap:12px;padding:7px 0}
+  .tl-dot{width:9px;height:9px;border-radius:50%;margin:5px 0 0 6px;background:var(--navy-700);border:2px solid var(--cyan);box-shadow:0 0 0 3px rgba(47,224,208,.10);z-index:1;position:relative}
+  .tl-item[data-kind="ok"] .tl-dot{border-color:var(--green);box-shadow:0 0 0 3px rgba(73,226,166,.10)}
+  .tl-item[data-kind="warn"] .tl-dot{border-color:var(--amber);box-shadow:0 0 0 3px rgba(242,196,107,.10)}
+  .tl-item[data-kind="info"] .tl-dot{border-color:var(--blue);box-shadow:0 0 0 3px rgba(76,141,255,.12)}
+  .tl-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .tl-title{font-size:12.5px;font-weight:600;color:var(--text);letter-spacing:.01em}
+  .tl-time{font-size:10.5px;color:var(--text-3);font-family:var(--mono);letter-spacing:.02em}
+  .tl-desc{margin-top:2px;font-size:11.5px;color:var(--text-3);line-height:1.55}
+  .tl-desc em{font-style:normal;color:var(--text-2)}
+
+  /* 表格 */
+  .table-wrap{overflow-x:auto;padding:6px 8px 14px;-webkit-overflow-scrolling:touch}
+  table{width:100%;border-collapse:separate;border-spacing:0;min-width:620px}
+  thead th{text-align:left;font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--text-3);padding:11px 10px;white-space:nowrap;border-bottom:1px solid var(--stroke-soft);background:transparent}
+  thead th:first-child{border-radius:8px 0 0 0}
+  thead th:last-child{border-radius:0 8px 0 0;text-align:right}
+  tbody td{padding:11px 10px;font-size:12.5px;color:var(--text-2);border-bottom:1px solid rgba(148,185,255,.06);white-space:nowrap;vertical-align:middle}
+  tbody tr{transition:background .16s ease}
+  tbody tr:hover{background:rgba(76,141,255,.055)}
+  tbody tr:last-child td{border-bottom:0}
+  .t-project{color:var(--text);font-weight:600;letter-spacing:.01em}
+  .t-sub{display:block;margin-top:2px;font-size:10.5px;color:var(--text-3);font-weight:400;letter-spacing:.02em}
+  .t-cap{display:inline-flex;align-items:center;gap:7px}
+  .t-cap i{width:6px;height:6px;border-radius:2px;display:block}
+  .t-time{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono);font-size:12px;color:var(--text-2)}
+  .t-empty{padding:28px 10px;text-align:center;color:var(--text-3);font-size:12.5px}
+
+  .status{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;letter-spacing:.02em;padding:4px 9px;border-radius:7px;border:1px solid transparent;white-space:nowrap}
+  .status i{width:5px;height:5px;border-radius:50%;display:block;background:currentColor}
+  .status.done{color:#7FF0C0;background:rgba(73,226,166,.10);border-color:rgba(73,226,166,.22)}
+  .status.running{color:#8FD0FF;background:rgba(76,141,255,.12);border-color:rgba(76,141,255,.26)}
+  .status.running i{animation:pulse 1.4s ease-in-out infinite}
+  .status.waiting{color:#FFD18C;background:rgba(242,196,107,.10);border-color:rgba(242,196,107,.24)}
+  .status.failed{color:#FF9EAE;background:rgba(255,122,144,.10);border-color:rgba(255,122,144,.24)}
+
+  .filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 18px}
+  .filter-btn{
+    appearance:none;font-family:inherit;font-size:12px;font-weight:600;letter-spacing:.02em;color:var(--text-3);
+    background:rgba(255,255,255,.028);border:1px solid var(--stroke-soft);padding:6px 12px;border-radius:8px;cursor:pointer;
+    display:inline-flex;align-items:center;gap:7px;transition:color .16s ease,background .16s ease,border-color .16s ease;
+  }
+  .filter-btn span{font-size:10.5px;color:var(--text-3);font-variant-numeric:tabular-nums;font-weight:600}
+  .filter-btn:hover{color:var(--text);border-color:rgba(148,185,255,.26)}
+  .filter-btn[aria-pressed="true"]{color:#EAF4FF;background:linear-gradient(180deg,rgba(76,141,255,.24),rgba(47,224,208,.10));border-color:rgba(120,180,255,.38)}
+  .filter-btn[aria-pressed="true"] span{color:#BFE4FF}
+
+  /* 洞察 */
+  .insights{padding:14px 18px 16px;display:grid;gap:11px}
+  .insight{
+    border:1px solid var(--stroke-soft);border-radius:12px;padding:12px 13px;
+    background:linear-gradient(180deg,rgba(255,255,255,.032),rgba(255,255,255,.008));
+    display:grid;grid-template-columns:26px minmax(0,1fr);gap:11px;align-items:start;
+  }
+  .insight .badge-ico{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:rgba(76,141,255,.12);border:1px solid rgba(120,180,255,.22)}
+  .insight .badge-ico svg{width:13px;height:13px}
+  .insight h4{margin:0 0 3px;font-size:12.5px;font-weight:620;color:var(--text);letter-spacing:.01em}
+  .insight p{margin:0;font-size:11.5px;line-height:1.62;color:var(--text-3)}
+  .insight p b{color:var(--text-2);font-weight:600;font-variant-numeric:tabular-nums}
+
+  /* 页脚 */
+  .foot{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-top:18px;padding:14px 4px 0;border-top:1px solid var(--stroke-soft);font-size:11.5px;color:var(--text-3)}
+  .foot .foot-right{display:flex;align-items:center;gap:10px}
+  .foot-ver{font-family:var(--mono);font-size:10.5px;color:var(--text-3);letter-spacing:.03em}
+
+  /* 动效 */
+  @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @keyframes flashDim{0%{opacity:1}45%{opacity:.35}100%{opacity:1}}
+  .reveal{animation:rise .55s cubic-bezier(.22,.7,.2,1) both;animation-delay:var(--d,0ms)}
+  .refreshing .kpi-value,.refreshing .chip-total,.refreshing .dist-list,.refreshing .biz-pad,
+  .refreshing .timeline,.refreshing .table-wrap{animation:flashDim .42s ease}
+  .refreshing .card{border-color:rgba(120,190,255,.22);transition:border-color .3s ease}
+</style>
+
+<style id="embedded-preview-scrollbar">html{scrollbar-width:none;-ms-overflow-style:none}html::-webkit-scrollbar,body::-webkit-scrollbar{width:0;height:0;display:none}</style>
+</head>
+<body>
+<div class="bg" aria-hidden="true"></div>
+
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none">
+          <defs>
+            <linearGradient id="bm" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#7FB6FF"/><stop offset=".55" stop-color="#4C8DFF"/><stop offset="1" stop-color="#2FE0D0"/>
+            </linearGradient>
+          </defs>
+          <path d="M4 17.5V7.2c0-.6.7-.9 1.1-.5l5.4 5.3c.3.3.7.3 1 0l5.4-5.3c.4-.4 1.1-.1 1.1.5v10.3" stroke="url(#bm)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="4" cy="18.2" r="1.6" fill="#2FE0D0"/>
+          <circle cx="18" cy="18.2" r="1.6" fill="#4C8DFF" opacity=".9"/>
+          <circle cx="11" cy="12.6" r="1.1" fill="#9BD4FF"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1>智能工作台运营驾驶舱</h1>
+        <div class="sub"><b>HYPERAGENT OS</b><span aria-hidden="true">·</span><span>企业智能工作台运营中心</span></div>
+      </div>
+    </div>
+
+    <div class="top-meta">
+      <div class="meta-chip" id="chipDate">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 11h18"/>
+        </svg>
+        <span>2026 年 3 月 18 日 周三</span>
+      </div>
+      <div class="meta-chip" id="chipLive">
+        <span class="live-dot" aria-hidden="true"></span>
+        <span>实时状态</span>
+        <span style="color:#B7F7DC">运行良好</span>
+      </div>
+      <div class="demo-badge" title="本页全部指标、图表与任务记录均为虚构演示数据"><i></i>演示数据</div>
+    </div>
+  </header>
+
+  <section class="toolbar" aria-label="筛选与刷新">
+    <div class="segmented" role="tablist" aria-label="时间范围">
+      <button type="button" role="tab" data-range="7" aria-selected="true">近 7 天</button>
+      <button type="button" role="tab" data-range="30" aria-selected="false">近 30 天</button>
+      <button type="button" role="tab" data-range="quarter" aria-selected="false">本季度</button>
+    </div>
+    <div class="toolbar-right">
+      <span class="range-note" id="rangeNote">统计区间 <b>2026.03.12 – 2026.03.18</b></span>
+      <button type="button" class="btn-ghost" id="refreshBtn" title="重新计算演示数据">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 11a8 8 0 1 0-2.3 6.1"/><path d="M20 4v7h-7"/>
+        </svg>
+        <span id="refreshLabel">刷新数据</span>
+      </button>
+    </div>
+  </section>
+
+  <main>
+    <section class="kpis grid" id="kpiGrid" aria-label="核心指标"></section>
+
+    <div class="grid row-main" style="margin-top:var(--gap)">
+      <section class="card reveal" style="--d:120ms">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title"><span class="bar"></span>任务趋势</h2>
+            <p class="card-sub">Agent 任务量与自动化完成数 · 悬停查看明细</p>
+          </div>
+          <div class="card-tools">
+            <span class="chip-total" id="trendTotal">累计 <b>0</b> 任务</span>
+          </div>
+        </div>
+        <div class="legend">
+          <span><i style="background:#4C8DFF"></i>总任务量</span>
+          <span><i style="background:#2FE0D0"></i>自动化完成</span>
+          <span style="color:var(--text-3)">单位：次 / 天</span>
+        </div>
+        <div class="chart-pad">
+          <div class="chart-wrap" id="trendWrap">
+            <div id="trendChart"></div>
+            <div class="tooltip" id="trendTip" role="status" aria-live="off"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card reveal" style="--d:180ms">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title"><span class="bar"></span>模型调用分布</h2>
+            <p class="card-sub">按底层模型统计调用占比</p>
+          </div>
+          <div class="card-tools"><span class="chip-total" id="distTotal">总计 <b>0</b> 次</span></div>
+        </div>
+        <div class="dist-body">
+          <div class="donut-wrap" id="donutWrap" aria-hidden="true">
+            <div id="donutChart"></div>
+            <div class="donut-center">
+              <div class="dc-value" id="donutTotal">0</div>
+              <div class="dc-label">调用总数</div>
+            </div>
+          </div>
+          <ul class="dist-list" id="distList"></ul>
+        </div>
+      </section>
+    </div>
+
+    <div class="grid row-lower" style="margin-top:var(--gap)">
+      <section class="card reveal" style="--d:240ms">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title"><span class="bar"></span>最近任务</h2>
+            <p class="card-sub">最近执行的企业级 Agent 任务明细</p>
+          </div>
+          <div class="card-tools"><span class="chip-total" id="taskCount">共 <b>0</b> 条</span></div>
+        </div>
+        <div class="filters" id="taskFilters" role="group" aria-label="任务状态筛选" style="margin-top:12px"></div>
+        <div class="table-wrap">
+          <table>
+            <caption class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">最近任务列表（演示数据）</caption>
+            <thead>
+              <tr><th scope="col">项目</th><th scope="col">Agent 能力</th><th scope="col">状态</th><th scope="col">耗时</th></tr>
+            </thead>
+            <tbody id="taskBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="stack">
+        <section class="card reveal" style="--d:300ms">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title"><span class="bar"></span>各业务部门采用情况</h2>
+              <p class="card-sub">活跃工作区占比 · 按使用深度排序</p>
+            </div>
+            <div class="card-tools"><span class="chip-total" id="bizTotal">平均 <b>0%</b></span></div>
+          </div>
+          <div class="biz-pad" id="bizBars"></div>
+        </section>
+
+        <section class="card reveal" style="--d:360ms">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title"><span class="bar"></span>自动化执行时间线</h2>
+              <p class="card-sub">近期关键自动化事件与洞察</p>
+            </div>
+          </div>
+          <div class="timeline" id="timeline"></div>
+        </section>
+
+        <section class="card reveal" style="--d:420ms">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title"><span class="bar"></span>洞察与建议</h2>
+              <p class="card-sub">基于当前周期的运营洞察与优化建议</p>
+            </div>
+          </div>
+          <div class="insights" id="insights"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="foot">
+    <span>HyperAgent OS · 企业智能工作台运营驾驶舱 · 本页所有数据均为虚构演示数据，不代表任何真实业务表现</span>
+    <span class="foot-right">
+      <span class="demo-badge" style="padding:5px 10px;font-size:10.5px"><i></i>DEMO DATA</span>
+      <span class="foot-ver">BUILD 2026.03 · OFFLINE</span>
+    </span>
+  </footer>
+</div>
+<script>
+(function () {
+  'use strict';
+
+  /* =========================================================
+     虚构演示数据集（全部数据均为演示，非真实业务数据）
+     ========================================================= */
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var COLORS = ['#4C8DFF', '#2FE0D0', '#9B8CFF', '#49E2A6', '#F2C46B'];
+  var MODEL_NAMES = ['HA-Reason 2', 'HA-Fast 1.5', 'HA-Vision 1', 'HA-Coder 2', 'HA-Lite 1'];
+  var MODEL_NOTES = ['深度推理', '低延迟对话', '多模态解析', '代码与数据', '轻量批处理'];
+
+  var WEEK = ['三', '四', '五', '六', '日', '一', '二'];
+  var DATES = ['03-12', '03-13', '03-14', '03-15', '03-16', '03-17', '03-18'];
+
+  var DATASETS = {
+    '7': {
+      label: '近 7 天',
+      range: '2026.03.12 – 2026.03.18',
+      kpis: [
+        { key: 'workspaces', label: '活跃工作区', value: 1284, unit: '个', delta: 6.2, good: true, note: '较上周', spark: [18, 21, 20, 26, 24, 29, 31] },
+        { key: 'tasks', label: 'Agent 任务数', value: 18420, unit: '次', delta: 12.4, good: true, note: '较上周', spark: [20, 24, 22, 28, 26, 33, 36] },
+        { key: 'automation', label: '自动化完成率', value: 87.6, unit: '%', delta: 2.1, good: true, note: '较上周', spark: [14, 15, 16, 17, 16, 18, 19] },
+        { key: 'delivery', label: '平均交付时长', value: 2.4, unit: '小时', delta: -8.3, good: true, note: '较上周', spark: [30, 28, 27, 26, 25, 24, 22] },
+        { key: 'saved', label: '本月节省工时', value: 3240, unit: '小时', delta: 9.8, good: true, note: '较上周', spark: [12, 15, 14, 18, 20, 23, 26] }
+      ],
+      trend: {
+        labels: WEEK, dates: DATES,
+        total: [2380, 2560, 2410, 2280, 2520, 2890, 3380],
+        auto: [1980, 2160, 2050, 1960, 2220, 2540, 3040]
+      },
+      models: [38.4, 26.8, 14.6, 11.3, 8.9],
+      departments: [
+        { name: '研发中心', pct: 92, workspaces: 386 },
+        { name: '市场与增长', pct: 84, workspaces: 254 },
+        { name: '客户成功', pct: 79, workspaces: 218 },
+        { name: '销售运营', pct: 71, workspaces: 196 },
+        { name: '财务与法务', pct: 63, workspaces: 142 },
+        { name: '人力资源', pct: 54, workspaces: 88 }
+      ],
+      tasks: [
+        { project: '季度经营分析报告', sub: 'FP&A · 财务分析', capability: '数据分析', color: '#4C8DFF', status: 'done', time: '4 分 12 秒' },
+        { project: '客户工单自动分派', sub: 'CS-Ops · 工单中心', capability: '流程编排', color: '#2FE0D0', status: 'running', time: '进行中' },
+        { project: '营销素材批量生成', sub: 'Growth · 素材工厂', capability: '内容生成', color: '#9B8CFF', status: 'done', time: '2 分 48 秒' },
+        { project: '合同条款风险审阅', sub: 'Legal · 合同库', capability: '文档理解', color: '#49E2A6', status: 'waiting', time: '排队中' },
+        { project: '代码评审助手', sub: 'R&D · 研发效能', capability: '代码审查', color: '#F2C46B', status: 'done', time: '1 分 36 秒' },
+        { project: '招聘简历初筛', sub: 'HR · 人才库', capability: '信息抽取', color: '#4C8DFF', status: 'failed', time: '0 分 52 秒' }
+      ],
+      timeline: [
+        { kind: 'ok', title: '夜间批处理任务全部完成', time: '今日 02:10', desc: '12 个自动化流程执行成功，处理 <em>1,840</em> 份文档，平均耗时下降 <em>6%</em>。' },
+        { kind: 'info', title: '客户成功团队启用新工作流', time: '昨日 16:40', desc: '「工单自动分派」上线后，首次响应时长缩短至 <em>3.2 分钟</em>。' },
+        { kind: 'warn', title: 'OCR 队列出现短时积压', time: '昨日 11:05', desc: '峰值并发达到 <em>320</em>，队列在 8 分钟内自动恢复，无需人工介入。' },
+        { kind: 'ok', title: '月度节省工时突破 3,240 小时', time: '03-16 09:20', desc: '相较上月同期提升 <em>9.8%</em>，主要来自研发与财务场景。' }
+      ],
+      insights: [
+        { title: '建议：为 OCR 配置弹性并发', text: '近 7 天有 <b>3 次</b> 队列等待超过 5 分钟，建议将 OCR 并发上限从 200 提升至 300，预计可减少 <b>18%</b> 的排队时长。' },
+        { title: '洞察：研发中心使用深度领先', text: '研发中心活跃工作区占比 <b>92%</b>，但「代码审查」任务的自动化完成率仅为 <b>81%</b>，仍有优化空间。' },
+        { title: '建议：把高频流程沉淀为模板', text: '「周报汇总」「合同审阅」出现频次最高，可沉淀为 <b>企业级 Agent 模板</b>，预计每周再节省 <b>120 小时</b>。' }
+      ]
+    },
+    '30': {
+      label: '近 30 天',
+      range: '2026.02.17 – 2026.03.18',
+      kpis: [
+        { key: 'workspaces', label: '活跃工作区', value: 2146, unit: '个', delta: 18.5, good: true, note: '较上一周期', spark: [12, 15, 17, 19, 21, 24, 27] },
+        { key: 'tasks', label: 'Agent 任务数', value: 78640, unit: '次', delta: 21.6, good: true, note: '较上一周期', spark: [16, 20, 19, 25, 24, 30, 34] },
+        { key: 'automation', label: '自动化完成率', value: 85.9, unit: '%', delta: 1.8, good: true, note: '较上一周期', spark: [13, 14, 15, 14, 17, 18, 18] },
+        { key: 'delivery', label: '平均交付时长', value: 2.8, unit: '小时', delta: -5.6, good: true, note: '较上一周期', spark: [28, 28, 27, 26, 25, 24, 24] },
+        { key: 'saved', label: '本月节省工时', value: 12880, unit: '小时', delta: 16.2, good: true, note: '较上一周期', spark: [10, 13, 15, 18, 21, 25, 28] }
+      ],
+      trend: {
+        labels: ['02-17', '02-21', '02-25', '03-01', '03-05', '03-09', '03-13', '03-18'],
+        dates: ['02-17', '02-21', '02-25', '03-01', '03-05', '03-09', '03-13', '03-18'],
+        total: [1980, 2210, 2540, 2860, 3120, 3380, 3620, 3860],
+        auto: [1640, 1860, 2140, 2420, 2680, 2910, 3140, 3380]
+      },
+      models: [36.2, 28.4, 15.1, 12.0, 8.3],
+      departments: [
+        { name: '研发中心', pct: 94, workspaces: 512 },
+        { name: '市场与增长', pct: 86, workspaces: 368 },
+        { name: '客户成功', pct: 82, workspaces: 296 },
+        { name: '销售运营', pct: 74, workspaces: 258 },
+        { name: '财务与法务', pct: 66, workspaces: 186 },
+        { name: '人力资源', pct: 57, workspaces: 124 }
+      ],
+      tasks: [
+        { project: '季度经营分析报告', sub: 'FP&A · 财务分析', capability: '数据分析', color: '#4C8DFF', status: 'done', time: '4 分 12 秒' },
+        { project: '客户工单自动分派', sub: 'CS-Ops · 工单中心', capability: '流程编排', color: '#2FE0D0', status: 'running', time: '进行中' },
+        { project: '营销素材批量生成', sub: 'Growth · 素材工厂', capability: '内容生成', color: '#9B8CFF', status: 'done', time: '2 分 48 秒' },
+        { project: '合同条款风险审阅', sub: 'Legal · 合同库', capability: '文档理解', color: '#49E2A6', status: 'waiting', time: '排队中' },
+        { project: '代码评审助手', sub: 'R&D · 研发效能', capability: '代码审查', color: '#F2C46B', status: 'done', time: '1 分 36 秒' },
+        { project: '招聘简历初筛', sub: 'HR · 人才库', capability: '信息抽取', color: '#4C8DFF', status: 'done', time: '1 分 08 秒' }
+      ],
+      timeline: [
+        { kind: 'ok', title: '月度自动化流程稳定运行', time: '今日 08:30', desc: '30 天内共执行 <em>78,640</em> 次任务，自动化完成率稳定在 <em>85.9%</em> 以上。' },
+        { kind: 'info', title: '财务与法务团队完成推广', time: '03-12 14:20', desc: '合同审阅场景覆盖 <em>186</em> 个工作区，平均审阅时长下降 <em>34%</em>。' },
+        { kind: 'warn', title: '夜间批处理窗口出现波动', time: '03-06 02:15', desc: '批处理队列在 02:15 出现短暂抖动，自动重试后 <em>全部成功</em>。' },
+        { kind: 'ok', title: '节省工时环比提升 16.2%', time: '03-01 10:00', desc: '本月累计节省 <em>12,880</em> 小时，相当于 <em>78</em> 名全职员工的工作量。' }
+      ],
+      insights: [
+        { title: '建议：扩大财务场景的模板复用', text: '财务与法务的活跃工作区占比升至 <b>66%</b>，可优先推广合同审阅与费用稽核模板，预计再提升 <b>8 个百分点</b>。' },
+        { title: '洞察：低峰时段批处理占比上升', text: '22:00–06:00 的任务占比达到 <b>31%</b>，建议继续引导批处理任务在低峰运行，降低峰值排队。' },
+        { title: '建议：关注人力资源场景的接入率', text: '人力资源的活跃工作区占比为 <b>57%</b>，低于全公司均值，建议开展一次面向 HR 的 Agent 工作坊。' }
+      ]
+    },
+    'quarter': {
+      label: '本季度',
+      range: '2026.01.01 – 2026.03.18',
+      kpis: [
+        { key: 'workspaces', label: '活跃工作区', value: 2864, unit: '个', delta: 32.4, good: true, note: '较上季度', spark: [8, 12, 16, 20, 24, 28, 32] },
+        { key: 'tasks', label: 'Agent 任务数', value: 284120, unit: '次', delta: 38.7, good: true, note: '较上季度', spark: [10, 15, 14, 21, 24, 30, 36] },
+        { key: 'automation', label: '自动化完成率', value: 86.8, unit: '%', delta: 3.4, good: true, note: '较上季度', spark: [12, 13, 15, 15, 17, 18, 19] },
+        { key: 'delivery', label: '平均交付时长', value: 3.1, unit: '小时', delta: -11.2, good: true, note: '较上季度', spark: [30, 29, 28, 27, 26, 25, 23] },
+        { key: 'saved', label: '本月节省工时', value: 38650, unit: '小时', delta: 27.5, good: true, note: '较上季度', spark: [9, 13, 16, 20, 24, 29, 33] }
+      ],
+      trend: {
+        labels: ['01-08', '01-16', '01-24', '02-02', '02-10', '02-18', '02-26', '03-06', '03-11', '03-18'],
+        dates: ['01-08', '01-16', '01-24', '02-02', '02-10', '02-18', '02-26', '03-06', '03-11', '03-18'],
+        total: [1860, 2040, 2380, 2620, 2940, 3260, 3480, 3720, 3960, 4180],
+        auto: [1520, 1680, 1980, 2200, 2480, 2760, 2980, 3200, 3440, 3660]
+      },
+      models: [34.8, 29.1, 15.6, 12.5, 8.0],
+      departments: [
+        { name: '研发中心', pct: 96, workspaces: 682 },
+        { name: '市场与增长', pct: 88, workspaces: 486 },
+        { name: '客户成功', pct: 84, workspaces: 392 },
+        { name: '销售运营', pct: 77, workspaces: 324 },
+        { name: '财务与法务', pct: 69, workspaces: 246 },
+        { name: '人力资源', pct: 61, workspaces: 168 }
+      ],
+      tasks: [
+        { project: '季度经营分析报告', sub: 'FP&A · 财务分析', capability: '数据分析', color: '#4C8DFF', status: 'done', time: '4 分 12 秒' },
+        { project: '客户工单自动分派', sub: 'CS-Ops · 工单中心', capability: '流程编排', color: '#2FE0D0', status: 'done', time: '1 分 54 秒' },
+        { project: '营销素材批量生成', sub: 'Growth · 素材工厂', capability: '内容生成', color: '#9B8CFF', status: 'done', time: '2 分 48 秒' },
+        { project: '合同条款风险审阅', sub: 'Legal · 合同库', capability: '文档理解', color: '#49E2A6', status: 'done', time: '3 分 06 秒' },
+        { project: '代码评审助手', sub: 'R&D · 研发效能', capability: '代码审查', color: '#F2C46B', status: 'done', time: '1 分 36 秒' },
+        { project: '招聘简历初筛', sub: 'HR · 人才库', capability: '信息抽取', color: '#4C8DFF', status: 'failed', time: '0 分 52 秒' }
+      ],
+      timeline: [
+        { kind: 'ok', title: '季度任务规模突破 28 万次', time: '今日 09:00', desc: '累计执行 <em>284,120</em> 次 Agent 任务，较上季度增长 <em>38.7%</em>。' },
+        { kind: 'info', title: '企业级模板库完成首轮沉淀', time: '03-10 15:30', desc: '已沉淀 <em>46</em> 个高频场景模板，覆盖研发、财务、客户成功等团队。' },
+        { kind: 'warn', title: '招聘简历初筛任务失败率偏高', time: '03-04 11:20', desc: '失败主要集中在非标准格式简历，建议升级解析模型并增加 <em>格式兜底</em>。' },
+        { kind: 'ok', title: '平均交付时长降至 3.1 小时', time: '02-20 10:40', desc: '较上季度缩短 <em>11.2%</em>，自动化编排覆盖率提升是主要驱动因素。' }
+      ],
+      insights: [
+        { title: '建议：把季度增长转化为留存', text: '本季度活跃工作区增长 <b>32.4%</b>，建议针对新接入工作区推送「首周最佳实践」，提升 <b>30 天留存</b>。' },
+        { title: '洞察：研发中心已接近全覆盖', text: '研发中心活跃工作区占比达到 <b>96%</b>，后续增长空间有限，建议把重点转向深度使用与高阶能力。' },
+        { title: '建议：优化失败任务的兜底策略', text: '失败任务中 <b>62%</b> 来自非结构化输入，建议为简历初筛与合同审阅增加格式解析兜底与人工复核节点。' }
+      ]
+    }
+  };
+
+  var state = {
+    range: '7',
+    filter: 'all',
+    refreshing: false,
+    dataset: DATASETS['7'],
+    base: DATASETS['7']
+  };
+
+  /* =========================================================
+     工具函数
+     ========================================================= */
+  function $(id) { return document.getElementById(id); }
+
+  function svgEl(tag, attrs) {
+    var el = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      for (var k in attrs) {
+        if (Object.prototype.hasOwnProperty.call(attrs, k)) el.setAttribute(k, attrs[k]);
+      }
+    }
+    return el;
+  }
+
+  function fmtInt(n) { return Math.round(n).toLocaleString('en-US'); }
+
+  function fmtValue(kpi) {
+    if (kpi.key === 'automation') return Number(kpi.value).toFixed(1) + '<span class="unit">%</span>';
+    if (kpi.key === 'delivery') return Number(kpi.value).toFixed(1) + '<span class="unit">小时</span>';
+    return fmtInt(kpi.value) + '<span class="unit">' + kpi.unit + '</span>';
+  }
+
+  function deltaHtml(d, good) {
+    var cls = d > 0 ? 'up' : d < 0 ? 'down' : 'flat';
+    var arrow = d > 0 ? 'M6 1l5 9H1z' : d < 0 ? 'M6 10L1 1h10z' : 'M1 6h10';
+    var txt = (d > 0 ? '+' : '') + d.toFixed(1) + '%';
+    return '<span class="delta ' + cls + '" title="与对比周期相比"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="' + arrow + '" fill="currentColor"/></svg>' + txt + '</span>';
+  }
+
+  var STATUS_META = {
+    all: { label: '全部', cls: '' },
+    done: { label: '已完成', cls: 'done' },
+    running: { label: '运行中', cls: 'running' },
+    waiting: { label: '排队中', cls: 'waiting' },
+    failed: { label: '失败', cls: 'failed' }
+  };
+
+  /* =========================================================
+     KPI 卡片
+     ========================================================= */
+  var KPI_ICONS = {
+    workspaces: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>',
+    tasks: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14M5 12h9M5 17h6"/><path d="M17.5 15.5l2 2 3-3.5"/></svg>',
+    automation: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg>',
+    delivery: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+    saved: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M12 7v5l4 1.5"/><path d="M19 3v5h-5"/></svg>'
+  };
+
+  var sparkSeq = 0;
+
+  function sparkSvg(points) {
+    var w = 112, h = 44, pad = 4;
+    var gradId = 'sp' + (++sparkSeq);
+    var min = Math.min.apply(null, points), max = Math.max.apply(null, points);
+    var span = (max - min) || 1;
+    var pts = points.map(function (v, i) {
+      var x = pad + (i / (points.length - 1)) * (w - pad * 2);
+      var y = h - pad - ((v - min) / span) * (h - pad * 2);
+      return [x, y];
+    });
+    var line = pts.map(function (p, i) { return (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join(' ');
+    var area = line + ' L' + pts[pts.length - 1][0].toFixed(1) + ' ' + h + ' L' + pts[0][0].toFixed(1) + ' ' + h + ' Z';
+    return '<svg class="spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" aria-hidden="true">' +
+      '<defs><linearGradient id="sp' + gradId + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4C8DFF" stop-opacity=".35"/><stop offset="1" stop-color="#2FE0D0" stop-opacity="0"/></linearGradient></defs>' +
+      '<path d="' + area + '" fill="url(#sp' + gradId + ')"/>' +
+      '<path d="' + line + '" fill="none" stroke="#5FA8FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<circle cx="' + pts[pts.length - 1][0].toFixed(1) + '" cy="' + pts[pts.length - 1][1].toFixed(1) + '" r="2.2" fill="#2FE0D0"/>' +
+      '</svg>';
+  }
+
+  function renderKpis() {
+    var grid = $('kpiGrid');
+    var data = state.dataset.kpis;
+    var html = '';
+    data.forEach(function (k, i) {
+      html += '<article class="card kpi reveal" style="--d:' + (i * 55) + 'ms">' +
+        '<div class="kpi-label"><span>' + k.label + '</span>' + (KPI_ICONS[k.key] || '') + '</div>' +
+        '<div class="kpi-value">' + fmtValue(k) + '</div>' +
+        '<div class="kpi-foot">' + deltaHtml(k.delta, k.good) + '<span class="kpi-note">' + k.note + '</span></div>' +
+        sparkSvg(k.spark) +
+        '</article>';
+    });
+    grid.innerHTML = html;
+  }
+
+  /* =========================================================
+     趋势图（SVG 面积 + 折线 + 悬停提示）
+     ========================================================= */
+  var trendGeom = null;
+
+  function niceMax(v) {
+    var steps = [1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000];
+    for (var i = 0; i < steps.length; i++) if (v <= steps[i]) return steps[i];
+    return Math.ceil(v / 2000) * 2000;
+  }
+
+  function renderTrend() {
+    var host = $('trendChart');
+    var tip = $('trendTip');
+    var t = state.dataset.trend;
+    var n = t.labels.length;
+    var W = 760, H = 292;
+    var m = { top: 18, right: 18, bottom: 34, left: 46 };
+    var pw = W - m.left - m.right;
+    var ph = H - m.top - m.bottom;
+    var rawMax = Math.max.apply(null, t.total.concat(t.auto));
+    var max = niceMax(rawMax * 1.12);
+    var stepX = n > 1 ? pw / (n - 1) : pw;
+
+    var xAt = function (i) { return m.left + (n > 1 ? i * stepX : pw / 2); };
+    var yAt = function (v) { return m.top + ph - (v / max) * ph; };
+
+    var totalPts = t.total.map(function (v, i) { return [xAt(i), yAt(v)]; });
+    var autoPts = t.auto.map(function (v, i) { return [xAt(i), yAt(v)]; });
+
+    function poly(pts) {
+      return pts.map(function (p, i) { return (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join(' ');
+    }
+    var totalLine = poly(totalPts);
+    var autoLine = poly(autoPts);
+    var totalArea = totalLine + ' L' + totalPts[n - 1][0].toFixed(1) + ' ' + (m.top + ph) + ' L' + totalPts[0][0].toFixed(1) + ' ' + (m.top + ph) + ' Z';
+    var autoArea = autoLine + ' L' + autoPts[n - 1][0].toFixed(1) + ' ' + (m.top + ph) + ' L' + autoPts[0][0].toFixed(1) + ' ' + (m.top + ph) + ' Z';
+
+    var grid = '';
+    for (var g = 0; g <= 4; g++) {
+      var gy = m.top + ph - (g / 4) * ph;
+      var val = Math.round((max / 4) * g);
+      grid += '<line x1="' + m.left + '" y1="' + gy.toFixed(1) + '" x2="' + (W - m.right) + '" y2="' + gy.toFixed(1) + '" stroke="rgba(148,185,255,.10)" stroke-width="1"/>';
+      grid += '<text x="' + (m.left - 10) + '" y="' + (gy + 4).toFixed(1) + '" text-anchor="end" font-size="11" fill="#6E82A8" font-family="inherit">' + (val >= 1000 ? (val / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : val) + '</text>';
+    }
+
+    var xLabels = '';
+    var showEvery = n > 7 ? 2 : 1;
+    t.labels.forEach(function (lb, i) {
+      if (i % showEvery !== 0 && i !== n - 1) return;
+      xLabels += '<text x="' + xAt(i).toFixed(1) + '" y="' + (m.top + ph + 22) + '" text-anchor="middle" font-size="11" fill="#6E82A8" font-family="inherit">' + lb + '</text>';
+    });
+
+    var dots = '';
+    totalPts.forEach(function (p, i) {
+      dots += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="3" fill="#0A1729" stroke="#4C8DFF" stroke-width="1.6"/>';
+    });
+    autoPts.forEach(function (p, i) {
+      dots += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="2.6" fill="#0A1729" stroke="#2FE0D0" stroke-width="1.6"/>';
+    });
+
+    var hitW = Math.max(24, Math.min(stepX, 70));
+    var hits = '';
+    totalPts.forEach(function (p, i) {
+      hits += '<rect class="trend-hit" data-i="' + i + '" x="' + (p[0] - hitW / 2).toFixed(1) + '" y="' + m.top + '" width="' + hitW.toFixed(1) + '" height="' + ph + '" fill="transparent"/>';
+    });
+
+    host.innerHTML =
+      '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="近 ' + n + ' 个时间点任务趋势图">' +
+        '<defs>' +
+          '<linearGradient id="tgArea" x1="0" y1="0" x2="0" y2="1">' +
+            '<stop offset="0" stop-color="#4C8DFF" stop-opacity=".34"/>' +
+            '<stop offset=".65" stop-color="#4C8DFF" stop-opacity=".08"/>' +
+            '<stop offset="1" stop-color="#4C8DFF" stop-opacity="0"/>' +
+          '</linearGradient>' +
+          '<linearGradient id="taArea" x1="0" y1="0" x2="0" y2="1">' +
+            '<stop offset="0" stop-color="#2FE0D0" stop-opacity=".22"/>' +
+            '<stop offset="1" stop-color="#2FE0D0" stop-opacity="0"/>' +
+          '</linearGradient>' +
+          '<linearGradient id="tgLine" x1="0" y1="0" x2="1" y2="0">' +
+            '<stop offset="0" stop-color="#7FB6FF"/><stop offset="1" stop-color="#4C8DFF"/>' +
+          '</linearGradient>' +
+        '</defs>' +
+        grid +
+        '<path d="' + totalArea + '" fill="url(#tgArea)"/>' +
+        '<path d="' + autoArea + '" fill="url(#taArea)"/>' +
+        '<path d="' + totalLine + '" fill="none" stroke="url(#tgLine)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '<path d="' + autoLine + '" fill="none" stroke="#2FE0D0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="1 0"/>' +
+        dots +
+        xLabels +
+        '<g class="trend-hits">' + hits + '</g>' +
+      '</svg>';
+
+    trendGeom = { pts: totalPts, autoPts: autoPts, W: W, H: H, n: n, t: t };
+
+    var hitsEls = host.querySelectorAll('.trend-hit');
+    Array.prototype.forEach.call(hitsEls, function (el) {
+      el.addEventListener('mouseenter', function () { showTrendTip(parseInt(el.getAttribute('data-i'), 10)); });
+      el.addEventListener('mousemove', function (ev) { moveTrendTip(ev); });
+      el.addEventListener('mouseleave', hideTrendTip);
+      el.addEventListener('touchstart', function (ev) {
+        ev.preventDefault();
+        var idx = parseInt(el.getAttribute('data-i'), 10);
+        showTrendTip(idx);
+        var touch = ev.touches && ev.touches[0];
+        if (touch) placeTipAtClient(touch.clientX, touch.clientY);
+      }, { passive: false });
+    });
+
+    host.onmouseleave = hideTrendTip;
+
+    $('trendTotal').innerHTML = '累计 <b>' + fmtInt(t.total.reduce(function (a, b) { return a + b; }, 0)) + '</b> 任务';
+    hideTrendTip();
+  }
+
+  var tipState = { idx: -1 };
+
+  function showTrendTip(i) {
+    if (!trendGeom || i < 0 || i >= trendGeom.n) return;
+    var tip = $('trendTip');
+    var t = trendGeom.t;
+    var total = t.total[i];
+    var auto = t.auto[i];
+    var rate = total ? (auto / total * 100) : 0;
+    tip.innerHTML =
+      '<div class="tt-title">' + (t.dates ? t.dates[i] : t.labels[i]) + '</div>' +
+      '<div class="tt-main"><span>总任务</span><b>' + fmtInt(total) + '</b></div>' +
+      '<div class="tt-sub">自动化完成 ' + fmtInt(auto) + ' · ' + rate.toFixed(1) + '%</div>';
+    var u = unitFactor();
+    tipState.idx = i;
+    tip.style.left = (trendGeom.pts[i][0] * u) + 'px';
+    tip.style.top = (trendGeom.pts[i][1] * u) + 'px';
+    tip.classList.add('on');
+  }
+
+  function unitFactor() {
+    var wrap = $('trendWrap');
+    var svg = wrap.querySelector('svg');
+    if (!svg) return 1;
+    return svg.getBoundingClientRect().width / trendGeom.W;
+  }
+
+  function placeTipAtClient(cx, cy) {
+    if (!trendGeom || tipState.idx < 0) return;
+    var wrap = $('trendWrap');
+    var r = wrap.getBoundingClientRect();
+    var tip = $('trendTip');
+    var x = cx - r.left;
+    var y = cy - r.top;
+    var half = tip.offsetWidth / 2 + 6;
+    x = Math.max(half, Math.min(r.width - half, x));
+    tip.style.left = x + 'px';
+    tip.style.top = Math.max(26, y) + 'px';
+  }
+
+  function moveTrendTip(ev) {
+    if (!trendGeom) return;
+    var wrap = $('trendWrap');
+    var r = wrap.getBoundingClientRect();
+    var tip = $('trendTip');
+    var x = ev.clientX - r.left;
+    var y = ev.clientY - r.top;
+    var half = tip.offsetWidth / 2 + 6;
+    x = Math.max(half, Math.min(r.width - half, x));
+    tip.style.left = x + 'px';
+    tip.style.top = Math.max(26, y) + 'px';
+  }
+
+  function hideTrendTip() {
+    var tip = $('trendTip');
+    if (tip) tip.classList.remove('on');
+    tipState.idx = -1;
+  }
+
+  /* =========================================================
+     模型调用分布
+     ========================================================= */
+  function renderModels() {
+    var values = state.dataset.models;
+    var sum = values.reduce(function (a, b) { return a + b; }, 0);
+    var host = $('donutChart');
+    var R = 70, C = 100, stroke = 20;
+    var circ = 2 * Math.PI * R;
+    var offset = 0;
+    var arcs = '';
+    values.forEach(function (v, i) {
+      var frac = v / sum;
+      var len = frac * circ;
+      var color = COLORS[i % COLORS.length];
+      arcs += '<circle cx="' + C + '" cy="' + C + '" r="' + R + '" fill="none" stroke="' + color + '" stroke-width="' + stroke + '" ' +
+        'stroke-dasharray="' + Math.max(0, len - 2.2).toFixed(2) + ' ' + circ.toFixed(2) + '" ' +
+        'stroke-dashoffset="' + (-offset).toFixed(2) + '" transform="rotate(-90 ' + C + ' ' + C + ')"/>';
+      offset += len;
+    });
+
+    host.innerHTML =
+      '<svg viewBox="0 0 200 200" role="img" aria-label="模型调用分布环形图">' +
+        '<circle cx="' + C + '" cy="' + C + '" r="' + R + '" fill="none" stroke="rgba(148,185,255,.08)" stroke-width="' + stroke + '"/>' +
+        arcs +
+      '</svg>';
+
+    var tasksKpi = state.dataset.kpis.filter(function (k) { return k.key === 'tasks'; })[0];
+    var calls = tasksKpi ? tasksKpi.value : 0;
+    $('donutTotal').textContent = calls >= 1000 ? (calls / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(calls);
+    $('distTotal').innerHTML = '总计 <b>' + fmtInt(calls) + '</b> 次';
+
+    var list = $('distList');
+    var html = '';
+    values.forEach(function (v, i) {
+      html += '<li title="' + MODEL_NAMES[i] + ' · ' + MODEL_NOTES[i] + '">' +
+        '<span class="swatch" style="background:' + COLORS[i % COLORS.length] + '"></span>' +
+        '<span class="name">' + MODEL_NAMES[i] + '<small>' + MODEL_NOTES[i] + '</small></span>' +
+        '<span class="pct">' + v.toFixed(1) + '%</span></li>';
+    });
+    list.innerHTML = html;
+  }
+
+  /* =========================================================
+     业务部门采用情况
+     ========================================================= */
+  function renderDepartments() {
+    var deps = state.dataset.departments;
+    var host = $('bizBars');
+    var html = '';
+    deps.forEach(function (d) {
+      html += '<div class="biz-row">' +
+        '<span class="biz-name" title="' + d.name + '">' + d.name + '</span>' +
+        '<div class="biz-track" role="progressbar" aria-valuenow="' + d.pct + '" aria-valuemin="0" aria-valuemax="100" aria-label="' + d.name + ' 活跃工作区占比"><div class="biz-fill" data-pct="' + d.pct + '"></div></div>' +
+        '<span class="biz-val">' + d.pct + '%<small>' + d.workspaces + ' 个工作区</small></span>' +
+        '</div>';
+    });
+    var avg = Math.round(deps.reduce(function (a, b) { return a + b.pct; }, 0) / deps.length);
+    html += '<div class="biz-foot"><span>覆盖 ' + deps.length + ' 大业务部门</span><span>平均采用率 <b>' + avg + '%</b></span></div>';
+    host.innerHTML = html;
+    $('bizTotal').innerHTML = '平均 <b>' + avg + '%</b>';
+
+    var fills = host.querySelectorAll('.biz-fill');
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        Array.prototype.forEach.call(fills, function (el) {
+          el.style.width = el.getAttribute('data-pct') + '%';
+        });
+      });
+    });
+  }
+
+  /* =========================================================
+     最近任务表 + 筛选
+     ========================================================= */
+  function renderFilters() {
+    var tasks = state.dataset.tasks;
+    var counts = { all: tasks.length, done: 0, running: 0, waiting: 0, failed: 0 };
+    tasks.forEach(function (t) { counts[t.status] = (counts[t.status] || 0) + 1; });
+    var host = $('taskFilters');
+    var order = ['all', 'done', 'running', 'waiting', 'failed'];
+    var html = '';
+    order.forEach(function (key) {
+      var meta = STATUS_META[key];
+      html += '<button type="button" class="filter-btn" data-filter="' + key + '" aria-pressed="' + (state.filter === key ? 'true' : 'false') + '">' +
+        meta.label + '<span>' + (counts[key] || 0) + '</span></button>';
+    });
+    host.innerHTML = html;
+    Array.prototype.forEach.call(host.querySelectorAll('.filter-btn'), function (btn) {
+      btn.addEventListener('click', function () {
+        state.filter = btn.getAttribute('data-filter');
+        Array.prototype.forEach.call(host.querySelectorAll('.filter-btn'), function (b) {
+          b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+        });
+        renderTasks();
+      });
+    });
+  }
+
+  function renderTasks() {
+    var tasks = state.dataset.tasks.filter(function (t) {
+      return state.filter === 'all' || t.status === state.filter;
+    });
+    var body = $('taskBody');
+    if (!tasks.length) {
+      body.innerHTML = '<tr><td colspan="4" class="t-empty">当前筛选条件下暂无任务（演示数据）</td></tr>';
+    } else {
+      var html = '';
+      tasks.forEach(function (t) {
+        var meta = STATUS_META[t.status] || STATUS_META.all;
+        html += '<tr>' +
+          '<td><span class="t-project">' + t.project + '</span><span class="t-sub">' + t.sub + '</span></td>' +
+          '<td><span class="t-cap"><i style="background:' + t.color + '"></i>' + t.capability + '</span></td>' +
+          '<td><span class="status ' + meta.cls + '"><i></i>' + meta.label + '</span></td>' +
+          '<td class="t-time">' + t.time + '</td>' +
+          '</tr>';
+      });
+      body.innerHTML = html;
+    }
+    $('taskCount').innerHTML = '共 <b>' + tasks.length + '</b> 条';
+  }
+
+  /* =========================================================
+     时间线 + 洞察（洞察卡片动态追加到时间线卡片下方）
+     ========================================================= */
+  function renderTimeline() {
+    var host = $('timeline');
+    var items = state.dataset.timeline;
+    var html = '';
+    items.forEach(function (it) {
+      html += '<div class="tl-item" data-kind="' + it.kind + '">' +
+        '<span class="tl-dot" aria-hidden="true"></span>' +
+        '<div><div class="tl-head"><span class="tl-title">' + it.title + '</span><span class="tl-time">' + it.time + '</span></div>' +
+        '<p class="tl-desc">' + it.desc + '</p></div>' +
+        '</div>';
+    });
+    host.innerHTML = html;
+  }
+
+  function ensureInsightsCard() {
+    var host = $('insights');
+    if (host) return host;
+    var tlCard = document.getElementById('timeline').closest('.card');
+    var card = document.createElement('section');
+    card.className = 'card reveal';
+    card.style.setProperty('--d', '420ms');
+    card.innerHTML = '<div class="card-head"><div><h2 class="card-title"><span class="bar"></span>洞察与建议</h2>' +
+      '<p class="card-sub">基于当前周期演示数据的运营建议</p></div></div><div class="insights" id="insights"></div>';
+    tlCard.parentNode.insertBefore(card, tlCard.nextSibling);
+    return $('insights');
+  }
+
+  function renderInsights() {
+    var host = ensureInsightsCard();
+    var icon = '<svg viewBox="0 0 24 24" fill="none" stroke="#8FD0FF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0-3.5 10.9V16h7v-2.1A6 6 0 0 0 12 3Z"/><path d="M9.5 19h5M10.5 21.5h3"/></svg>';
+    var html = '';
+    state.dataset.insights.forEach(function (it) {
+      html += '<div class="insight"><span class="badge-ico">' + icon + '</span><div><h4>' + it.title + '</h4><p>' + it.text + '</p></div></div>';
+    });
+    host.innerHTML = html;
+  }
+
+  /* =========================================================
+     渲染总控
+     ========================================================= */
+  function flashRefresh() {
+    document.body.classList.add('refreshing');
+    window.setTimeout(function () { document.body.classList.remove('refreshing'); }, 520);
+  }
+
+  function renderAll(animate) {
+    var ds = state.dataset;
+    $('rangeNote').innerHTML = '统计区间 <b>' + ds.range + '</b>';
+    renderKpis();
+    renderTrend();
+    renderModels();
+    renderDepartments();
+    renderFilters();
+    renderTasks();
+    renderTimeline();
+    renderInsights();
+    if (animate) flashRefresh();
+  }
+
+  /* =========================================================
+     时间范围切换
+     ========================================================= */
+  function setRange(range) {
+    var next = DATASETS[range];
+    if (!next || state.range === range) return;
+    state.range = range;
+    state.base = next;
+    state.dataset = JSON.parse(JSON.stringify(next));
+    state.filter = 'all';
+    Array.prototype.forEach.call(document.querySelectorAll('.segmented button'), function (btn) {
+      btn.setAttribute('aria-selected', btn.getAttribute('data-range') === range ? 'true' : 'false');
+    });
+    renderAll(true);
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.segmented button'), function (btn) {
+    btn.addEventListener('click', function () {
+      setRange(btn.getAttribute('data-range'));
+    });
+  });
+
+  /* =========================================================
+     刷新按钮：基于当前范围做极小扰动后重算
+     ========================================================= */
+  function jitterData() {
+    var ds = JSON.parse(JSON.stringify(state.base));
+    ds.kpis.forEach(function (k) {
+      var jitter;
+      if (k.key === 'automation') jitter = (Math.random() - 0.5) * 0.6;
+      else if (k.key === 'delivery') jitter = (Math.random() - 0.5) * 0.08;
+      else jitter = (Math.random() - 0.5) * Math.max(2, k.value * 0.004);
+      if (k.key === 'automation') k.value = Math.max(60, Math.min(99.9, k.value + jitter));
+      else if (k.key === 'delivery') k.value = Math.max(0.5, k.value + jitter);
+      else k.value = Math.max(1, Math.round(k.value + jitter));
+      k.spark = k.spark.map(function (v) { return Math.max(1, v + (Math.random() - 0.5) * 1.6); });
+    });
+    ds.trend.total = ds.trend.total.map(function (v) { return Math.max(1, Math.round(v + (Math.random() - 0.5) * 160)); });
+    ds.trend.auto = ds.trend.auto.map(function (v, i) {
+      return Math.min(ds.trend.total[i], Math.max(1, Math.round(v + (Math.random() - 0.5) * 110)));
+    });
+    ds.models = ds.models.map(function (v) { return Math.max(1, v + (Math.random() - 0.5) * 0.8); });
+    var rawSum = ds.models.reduce(function (a, b) { return a + b; }, 0);
+    ds.models = ds.models.map(function (v) { return Math.round(v / rawSum * 1000) / 10; });
+    var rounded = ds.models.reduce(function (a, b) { return a + b; }, 0);
+    ds.models[0] = Math.round((ds.models[0] + (100 - rounded)) * 10) / 10;
+    state.dataset = ds;
+  }
+
+  var refreshBtn = $('refreshBtn');
+  var refreshLabel = $('refreshLabel');
+  refreshBtn.addEventListener('click', function () {
+    if (state.refreshing) return;
+    state.refreshing = true;
+    refreshBtn.disabled = true;
+    refreshBtn.querySelector('svg').classList.add('spin');
+    refreshLabel.textContent = '正在刷新…';
+    window.setTimeout(function () {
+      jitterData();
+      renderAll(true);
+      refreshBtn.disabled = false;
+      refreshBtn.querySelector('svg').classList.remove('spin');
+      refreshLabel.textContent = '刷新数据';
+      state.refreshing = false;
+    }, 620);
+  });
+
+  /* =========================================================
+     状态时钟（保持“实时”观感）
+     ========================================================= */
+  function tickClock() {
+    var chip = $('chipLive');
+    if (!chip) return;
+    var d = new Date();
+    var hh = String(d.getHours()).padStart(2, '0');
+    var mm = String(d.getMinutes()).padStart(2, '0');
+    var live = chip.querySelector('.live-time');
+    if (!live) {
+      live = document.createElement('span');
+      live.className = 'live-time';
+      live.style.cssText = 'color:#B7F7DC;font-variant-numeric:tabular-nums';
+      chip.appendChild(live);
+    }
+    live.textContent = hh + ':' + mm;
+  }
+
+  /* =========================================================
+     初始化
+     ========================================================= */
+  function init() {
+    renderAll(false);
+    tickClock();
+    window.setInterval(tickClock, 30000);
+    window.addEventListener('resize', function () {
+      if (trendGeom) hideTrendTip();
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) hideTrendTip();
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
+</script>
+</body>
+</html>

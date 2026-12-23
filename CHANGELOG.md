@@ -8,12 +8,23 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 - 后续版本内容尚未归档。
 
-## [Web 0.2.126] - 2026-12-23（HyperAgent Web）
+## [Web 0.2.127] - 2026-12-23（HyperAgent Web）
 
+- 修复 Docker arm64 离线包构建：官方 `clamav/clamav:stable` 镜像不提供 arm64 manifest，改为从 amd64 数据阶段提取与 CPU 架构无关的病毒特征库，最终运行镜像仍按目标架构构建并执行冒烟扫描。
 - Web 离线发行新增 Docker amd64 / arm64 包，与 Linux x86_64 / aarch64 原生包同步发布；离线包包含 Windows 与 Linux 的启停、升级脚本，并支持从原生 Linux 安装跨版本迁移到 Docker。
 - 定时任务与聊天统一 Agent、模型和工具能力选择，支持手动覆盖；修复已退役内置能力处理、后台运行提醒恢复及任务状态同步。
 - 精简聊天输入区视觉能力状态图标，移除“支持 / 不支持 / 未知”外框并保留悬停、展开和禁用反馈。
 - 项目开源许可证调整为 AGPL-3.0-only，补充商业授权、贡献者许可和授权规则说明。
+
+## [Web 0.2.126] - 2026-12-23（构建失败，未发布）
+
+- 功能测试和 Linux x86_64 / aarch64 原生包构建成功；Docker arm64 离线包在解析 `clamav/clamav:stable` 时发现该镜像没有 arm64 manifest，发布未继续。标签 `web-v0.2.126` 已占用，修复后使用 `0.2.127` 发布。
+
+## [官网 0.1.11] - 2026-12-23（HyperAgent Website）
+
+- 新增 HyperAgent OS 产品全景页，首页与下载页统一新版品牌、导航和 GitHub 源码入口。
+- 整合产品介绍、交互演示及图片、音频和视频资源，并随官网 Docker 离线包发布。
+- 下载页继续使用稳定发行链接，桌面下载子页由发布流程自动生成和刷新，无需随每次发布手动改写。
 
 ## [Windows 桌面版 0.2.125] - 2026-12-21
 

@@ -46,8 +46,8 @@ The release entries below record the source HydroAgent history. They are not Hyp
 - macOS Intel `macos-x86_64-v0.2.98` 于 2026-11-30 被版本校验拒绝，未生成产物；标签已占用，修复发布须使用下一个未占用版本。
 - macOS Intel `macos-x86_64-v0.2.99` 的首次运行因 OSS 缺少 Apple Silicon 专属清单而未通过版本校验，未生成产物；标签已占用。
 - HyperAgent Web `web-v0.2.115` 指向提交 `afd936406642b1f9a9b98c7049f0bc584535012f`。发布 CI [#48298645366](https://github.com/ynzys/HyperAgent/actions/runs/48298645366) 由 tag push 触发并成功，前后端测试、Linux x86_64/aarch64 打包与冒烟测试、GitHub Release 和 OSS 上传均通过。x86_64 包 SHA-256 为 `3b9862feb2005d3f2c0fba002f90e0bd4f3c56b32d70ba1d23512ba91491e41b`，aarch64 包 SHA-256 为 `c3d295c66f5172cdaacb0f2d9e8445ff923c45301af45ccd9a8c2099d6619772`。[GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/web-v0.2.115) · [OSS 下载页](https://hdupdate.myseek.fun/hyperagent/web/download.html) · [OSS latest.json](https://hdupdate.myseek.fun/hyperagent/web/latest.json)
-- Web 最新成功发布版本：`0.2.125`。`web-v0.2.123` 因前端测试缺少 Tauri 事件 mock 而失败，标签保留并记录为未发布。
-- 仓库当前版本：`0.2.126`；Windows `v0.2.125`、Apple Silicon `macos-aarch64-v0.2.119`、Intel `macos-x86_64-v0.2.125`、Web `web-v0.2.125`、Android `android-v0.2.112`、iOS `ios-v0.2.112` 和官网 `website-v0.1.10` 为各通道最新成功发布版本。本次 Web 发布内容详见 [CHANGELOG.md](../CHANGELOG.md)。
+- Web 最新成功发布版本：`0.2.125`。`web-v0.2.123` 因前端测试缺少 Tauri 事件 mock 而失败；`web-v0.2.126` 的功能测试和两种 Linux 原生包成功，但 Docker arm64 离线包因 `clamav/clamav:stable` 没有 arm64 manifest 而失败。两个标签均保留，不能复用；修复后使用 `0.2.127` 发布。
+- 仓库当前版本：`0.2.127`；Windows `v0.2.125`、Apple Silicon `macos-aarch64-v0.2.119`、Intel `macos-x86_64-v0.2.125`、Web `web-v0.2.125`、Android `android-v0.2.112`、iOS `ios-v0.2.112` 和官网 `website-v0.1.11` 为各通道最新成功发布版本。本次 Web 发布内容详见 [CHANGELOG.md](../CHANGELOG.md)。
 - Android 最新成功发布版本：`0.2.112`。本轮 Android 与 iOS 共用版本号 `0.2.112`，`android-v0.2.111` 已被占用但无成功发布记录。
 - HyperAgent Android `android-v0.2.107` 指向提交 `81aad244a7755a5df246c37586239ef63f16309a`。CI run [#48485133194](https://github.com/ynzys/HyperAgent/actions/runs/48485133194) 由 tag push 触发并成功；本机 Windows 自托管 Runner 构建并验证正式 APK 签名，GitHub Release 和 OSS 下载清单均已核验。APK versionCode 为 `20107`，SHA-256：`82d657df044eff196cb1e7f4000bf1acf9ec452a545675b7a885076285939f7a`。[GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/android-v0.2.107) · [Android 下载页](https://hdupdate.myseek.fun/hyperagent/app/android/download.html)
 - HyperAgent Android `android-v0.2.105` 指向提交 `74e51e69d8e1940af7596f675bf116e13fdc66bd`。tag push 工作流成功，已发布签名 APK、GitHub Release 与 OSS 下载清单。APK SHA-256：`557b8dcbfaa06ad0b1ce65db1d034d2279f88ba18d3ee084ec363012df70e0c7`。[Android CI #48246527467](https://github.com/ynzys/HyperAgent/actions/runs/48246527467) · [GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/android-v0.2.105)
@@ -66,7 +66,8 @@ The release entries below record the source HydroAgent history. They are not Hyp
 - iOS `ios-v0.2.99` 指向 `465b3c892cd188f39c7982555fb4c9233512447f`。签名 IPA、包内配置检查、GitHub Release 和 TestFlight 上传均通过。[iOS CI](https://github.com/ynzys/HydroAgent/actions/runs/46276396078)
 - iOS App `0.2.98` 在 Swift 插件协议校验失败，未生成 IPA 或上传 TestFlight。修复使用新版本 `0.2.99`。[CI 记录](https://github.com/ynzys/HydroAgent/actions/runs/46276122012)
 - iOS App 使用平台专属标签 `ios-vX.Y.Z`；版本号遵循 Android/iOS 共用的移动端版本序列。正式发布记录见 GitHub Release，IPA 同时上传至 TestFlight。
-- 下一次官网发布：`0.1.11`（准备中，当前稳定版本仍为 `0.1.10`）。
+- 当前官网版本：`0.1.11`
+- 官网 `0.1.11` 指向发布提交 `9351f3dd0803da2dd176d097d8b7f2eec044f06c`。CI run [#51364471651](https://github.com/ynzys/HyperAgent/actions/runs/51364471651) 由 `website-v0.1.11` tag push 触发并成功；桌面发行页生成、Docker 冒烟、GitHub Release、OSS 网站包、稳定文件和保留策略均已核验。网站包 SHA-256 为 `3f9ec7cdd403dd983f62350de938d5cd17d1c3a929089a89dfd5d7dda1876baa`，大小为 `13145183` bytes；首页、产品全景页、下载页、隐私政策页及演示媒体已公开发布。[GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/website-v0.1.11) · [官网首页](https://hdupdate.myseek.fun/hyperagent/website/index.html) · [产品全景](https://hdupdate.myseek.fun/hyperagent/website/hyperagent-os.html)
 - 官网 `0.1.10` 指向提交 `294a63207313944d1e4d496b943a2bcdddf7fff4`。CI run [#50182674199](https://github.com/ynzys/HyperAgent/actions/runs/50182674199) 由 `website-v0.1.10` tag push 触发并成功；Docker 冒烟、GitHub Release、OSS 网站包和稳定文件发布均已核验。网站包 SHA-256 为 `77673247d87731d2df768c7271a7f74ebe42573f0c68badf2bb5fbb96d67eb23`，大小为 `258711` bytes；隐私政策页已公开发布。[GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/website-v0.1.10) · [隐私政策](https://hdupdate.myseek.fun/hyperagent/website/privacy.html)
 - 标签 `v0.2.96`、`web-v0.2.96`、`android-v0.2.88` 与 `ios-v0.2.94` 已推送，但一次推送包含 4 个标签，超过 [GitHub push 事件的标签数限制](https://docs.github.com/en/webhooks/webhook-events-and-payloads#push)，因此没有触发构建或生成发布产物；本次使用新版本重新发布。
 - 发布基线提交：`5ba2cb0a2d6edf169d380f258cd33fd435c77d92`（桌面/Web `0.2.83` 发布记录已核验）。
@@ -125,6 +126,7 @@ The release entries below record the source HydroAgent history. They are not Hyp
 - 官网 `0.1.8`：官网桌面下载入口改用稳定 OSS 页面，桌面发布成功后自动刷新最近三个版本。
 - 官网 `0.1.9`：移除官网首页与下载页中指向 GitHub 仓库的入口。
 - 官网 `0.1.10`：新增可用于 App Store Connect 的公开隐私政策页面，补充官网页脚入口，并在官网发布工作流中加入隐私页冒烟检查。
+- 官网 `0.1.11`：新增 HyperAgent OS 产品全景页，统一新版首页、下载页和导航，恢复 GitHub 源码入口并整合交互演示与媒体资源；发布流程自动生成桌面下载子页并刷新稳定站点。当前官网包约 12.5 MiB，主要来自随包发布的演示视频与音频。
 - 桌面/Web `0.2.82`：新增 Qwen 实时语音输入及移动端支持；完善推理等级和 Anthropic thinking 摘要；六个内置推理模板改为可持久化定义并允许编辑；修复聊天草稿预览路径插入，并修复普通用户模型授权对配置档主模型的识别。
 - 桌面/Web `0.2.81`：新增 Agent、Skill 与 MCP 配置助手，强化资源包校验、整包更新与同名冲突处理，并支持受项目边界约束的本地包导入。
 - 桌面/Web `0.2.80`：新会话标题在创建时本地化并持久化；新增 Agent 资源管理与来源校验；改进运行取消、工作区布局和预览宽度，并统一界面图标与主题样式。

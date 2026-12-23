@@ -1,6 +1,9 @@
+# Virus definitions are architecture-independent. The official ClamAV image has
+# no arm64 manifest, so extract its data from the amd64 stage for every target.
+ARG SIGNATURES_PLATFORM=linux/amd64
 FROM node:22-bookworm-slim AS node
-FROM clamav/clamav:stable AS signatures
-FROM python:3.11-slim-bookworm
+FROM --platform=$SIGNATURES_PLATFORM clamav/clamav:stable AS signatures
+FROM python:3.11-slim-bookworm AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends clamav libstdc++6 ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 hyperagent \

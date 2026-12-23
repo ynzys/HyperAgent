@@ -1731,7 +1731,7 @@ dependencies = [
 
 [[package]]
 name = "hyperagent"
-version = "0.2.126"
+version = "0.2.127"
 dependencies = [
  "hex",
  "log",

@@ -39,6 +39,8 @@ The release records below document historical HydroAgent website packages. New H
 
 官网 `0.1.10` 已完成发布：tag `website-v0.1.10` 指向提交 `294a63207313944d1e4d496b943a2bcdddf7fff4`，CI run [50182674199](https://github.com/ynzys/HyperAgent/actions/runs/50182674199) 成功，Docker 冒烟、OSS 上传、稳定网站文件发布、GitHub Release 和保留策略清理均通过。官网包 URL 为 `https://hdupdate.myseek.fun/hyperagent/website/releases/website-v0.1.10/HyperAgent-website-0.1.10.zip`，SHA-256 为 `77673247d87731d2df768c7271a7f74ebe42573f0c68badf2bb5fbb96d67eb23`，大小为 258,711 字节；隐私政策页 `https://hdupdate.myseek.fun/hyperagent/website/privacy.html` 返回 HTTP 200，发布包中包含 `website/privacy.html`。
 
+官网 `0.1.11` 已完成发布：tag `website-v0.1.11` 指向提交 `9351f3dd0803da2dd176d097d8b7f2eec044f06c`，CI run [#51364471651](https://github.com/ynzys/HyperAgent/actions/runs/51364471651) 由 tag push 触发并成功，桌面发行页生成、Docker 构建与冒烟、OSS 上传、稳定网站文件发布、GitHub Release 和保留策略清理均通过。官网包 URL 为 `https://hdupdate.myseek.fun/hyperagent/website/releases/website-v0.1.11/HyperAgent-website-0.1.11.zip`，SHA-256 为 `3f9ec7cdd403dd983f62350de938d5cd17d1c3a929089a89dfd5d7dda1876baa`，大小为 13,145,183 字节；GitHub Release 摘要、OSS `latest.json` 与从 OSS 直接下载的 ZIP 摘要一致。首页、HyperAgent OS 产品全景页、下载页、隐私政策页、样式、脚本、演示视频及稳定桌面下载页均返回 HTTP 200；首页包含 GitHub 源码入口和新版产品全景链接，下载页保留稳定桌面与 Linux Web 发行链接。OSS 保留 `website-v0.1.9`、`website-v0.1.10` 和 `website-v0.1.11`，`website-v0.1.8` 已清理。
+
 官网 `0.1.8` 的桌面下载入口使用稳定 OSS 地址 `https://hdupdate.myseek.fun/hydroagent/website/desktop/`。每次桌面发布成功后，`Refresh stable desktop download pages` 工作流会自动重建并上传最近三个桌面版本和安装帮助页，无需重新发布官网 Docker 包。
 
 ## 发布步骤

@@ -347,6 +347,14 @@ class Store:
               model_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT,
               list_order INTEGER NOT NULL DEFAULT 0, permission_policy_json TEXT NOT NULL DEFAULT '{}'
             );
+            CREATE TABLE IF NOT EXISTS browser_screenshots (
+              capture_id TEXT PRIMARY KEY,
+              conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+              run_folder TEXT NOT NULL, filename TEXT NOT NULL, sha256 TEXT NOT NULL,
+              created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS browser_screenshots_history
+              ON browser_screenshots(conversation_id, created_at DESC);
             CREATE TABLE IF NOT EXISTS agent_service_apps (
               id TEXT PRIMARY KEY,
               name TEXT NOT NULL,
@@ -2288,6 +2296,28 @@ class Store:
         except Exception:
             conn.rollback()
             raise
+
+    def register_browser_screenshot(self, conversation_id: str, capture_id: str, path: Path, digest: str) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                'INSERT INTO browser_screenshots (conversation_id, capture_id, run_folder, filename, sha256, created_at) '
+                'VALUES (?, ?, ?, ?, ?, ?)',
+                (conversation_id, capture_id, path.parent.name, path.name, digest, now()),
+            )
+
+    def browser_screenshot(self, conversation_id: str, capture_id: str):
+        return self.conn.execute(
+            'SELECT run_folder, filename, sha256 FROM browser_screenshots WHERE conversation_id=? AND capture_id=?',
+            (conversation_id, capture_id),
+        ).fetchone()
+
+    def browser_screenshot_history(self, conversation_id: str, offset: int) -> list[dict]:
+        rows = self.conn.execute(
+            'SELECT capture_id, run_folder, filename, created_at FROM browser_screenshots '
+            'WHERE conversation_id=? ORDER BY created_at DESC, rowid DESC LIMIT 20 OFFSET ?',
+            (conversation_id, offset),
+        )
+        return [dict(row) for row in rows]
 
     def open_project(self, path: str) -> Project:
         resolved = Path(path).expanduser().resolve()

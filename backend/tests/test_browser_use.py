@@ -378,6 +378,66 @@ def test_browser_screenshot_masks_sensitive_fields_only() -> None:
             assert pixel == pytest.approx(expected, abs=6), row
 
 
+def test_select_saved_screenshots_across_close_and_restart(tmp_path, monkeypatch):
+    import io
+    import queue
+    import threading
+    from types import SimpleNamespace
+    from app.browser_use import ScreenshotDelivery, _BrowserSession
+    from app.store import Store
+
+    store = Store(tmp_path / 'state.sqlite3')
+    project = store.open_project(str(tmp_path))
+    chat = store.create_conversation(project.id).id
+    other = store.create_conversation(project.id).id
+    manager = BrowserComponentManager(tmp_path / 'components')
+    monkeypatch.setattr(manager, 'status', lambda: {'ready': False})
+    sessions = BrowserSessions(manager, store=store)
+    session = _BrowserSession.__new__(_BrowserSession)
+    session.manager, session.keys, session.mode = manager, [], 'headed'
+    session.lock, session.closed = threading.RLock(), False
+    session.process = SimpleNamespace(stdin=io.StringIO(), wait=lambda **kw: 0)
+    session.responses = queue.Queue()
+    session.responses.put('{"ok":true,"image":"b2xk"}')
+    session.responses.put('{"ok":true,"image":"bmV3"}')
+    sessions.sessions[chat] = session
+
+    def tools_for(conversation, run_id):
+        delivery = ScreenshotDelivery(run_id)
+        bundle = create_browser_use_bundle(run_id=run_id, session_id=conversation, sessions=sessions,
+            project=project, vision=True, screenshot_delivery=delivery)
+        return {b.name: b.tool for b in bundle.bindings}, delivery
+
+    tools, delivery = tools_for(chat, 'first')
+    first, last = [tools['browser_screenshot'].invoke({}) for _ in range(2)]
+    request = {'capture_id': first['capture_id'], 'reason': 'chart'}
+    assert tools['browser_send_screenshot'].invoke(request)['source'] == 'file'
+    assert delivery.take() == 'b2xk'
+    assert tools['browser_send_screenshot'].invoke(dict(request, capture_id=last['capture_id']))['source'] == 'memory'
+    assert delivery.take() == 'bmV3'
+    tools['browser_finish'].invoke({})
+    sessions.shutdown()
+    store.close()
+    store = Store(tmp_path / 'state.sqlite3')
+    sessions = BrowserSessions(manager, store=store)
+    tools, delivery = tools_for(chat, 'resumed')
+    listing = tools['browser_component_status'].invoke({'screenshot_offset': 0})['screenshots']
+    assert [row['capture_id'] for row in listing] == [last['capture_id'], first['capture_id']]
+    assert tools['browser_send_screenshot'].invoke(request)['source'] == 'file'
+    assert delivery.take() == 'b2xk' and not sessions.has(chat)
+    foreign, denied = tools_for(other, 'other')
+    assert foreign['browser_component_status'].invoke({'screenshot_offset': 0})['screenshots'] == []
+    assert not foreign['browser_send_screenshot'].invoke(request)['ok'] and denied.take() is None
+    path = Path(first['saved_path'])
+    path.write_bytes(b'new')
+    assert not tools['browser_send_screenshot'].invoke(request)['ok']
+    path.unlink()
+    assert not tools['browser_send_screenshot'].invoke(request)['ok'] and delivery.take() is None
+    store.delete_conversation(chat)
+    assert not store.browser_screenshot_history(chat, 0) and Path(last['saved_path']).exists()
+    store.close()
+
+
 def test_browser_screenshot_persistence_is_optional_without_project_root(tmp_path: Path) -> None:
     import base64
     import app.browser_use as browser_use
@@ -490,7 +550,8 @@ def test_browser_checks_cache_probes_and_retry_on_install(tmp_path, monkeypatch)
 
 
 @pytest.mark.parametrize('decision', ['approve', 'reject'])
-def test_screenshot_approval_resume_and_checkpoint(tmp_path, decision):
+@pytest.mark.parametrize('closed', [True, False])
+def test_screenshot_approval_resume_and_checkpoint(tmp_path, decision, closed):
     import threading
     from langchain.agents import create_agent
     from langchain.agents.middleware import HumanInTheLoopMiddleware
@@ -515,12 +576,22 @@ def test_screenshot_approval_resume_and_checkpoint(tmp_path, decision):
     session.closed = False
     session.capture_id = '1234567890abcdef'
     session.capture = 'ZmFrZS1pbWFnZQ=='
-    sessions.sessions['chat'] = session
+    chat = 'chat'
+    if closed:
+        import hashlib
+        from app.store import Store
+        from app.browser_use import _persist_screenshot
+        sessions.store = Store(tmp_path / 'state.sqlite3')
+        chat = sessions.store.create_conversation(sessions.store.open_project(str(tmp_path)).id).id
+        path = _persist_screenshot(session.capture, tmp_path / 'output/playwright/browser-use/a', session.capture_id)
+        sessions.store.register_browser_screenshot(chat, session.capture_id, path, hashlib.sha256(b'fake-image').hexdigest())
+    else:
+        sessions.sessions[chat] = session
     checkpoint = InMemorySaver()
     config = {'configurable': {'thread_id': 'chat'}}
     def invoke(run_id, message, response):
         delivery = ScreenshotDelivery(run_id)
-        bundle = create_browser_use_bundle(run_id=run_id, session_id='chat', sessions=sessions,
+        bundle = create_browser_use_bundle(run_id=run_id, session_id=chat, sessions=sessions, project_root=tmp_path,
                                            vision=True, screenshot_delivery=delivery)
         model = Recorder(responses=[response])
         agent = create_agent(model, tools=bundle.tools, checkpointer=checkpoint, middleware=[
@@ -541,6 +612,8 @@ def test_screenshot_approval_resume_and_checkpoint(tmp_path, decision):
     assert ['data:image/jpeg' in entry for entry in received] == [False, decision == 'approve', False]
     assert 'data:image/jpeg' not in str(resumed)
     assert all('data:image/jpeg' not in str(item.checkpoint) for item in checkpoint.list(config))
+    if closed:
+        sessions.store.close()
 
 
 

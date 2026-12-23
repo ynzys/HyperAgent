@@ -170,7 +170,7 @@ class RuntimeService:
         if WEB_ACCESS_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(WEB_ACCESS_CAPABILITY, create_web_access_bundle)
         self.components = BrowserComponentManager(self.store.path.parent / "components")
-        self.browser_sessions = BrowserSessions(self.components)
+        self.browser_sessions = BrowserSessions(self.components, store=self.store)
         if billing_store is None and BROWSER_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(
                 BROWSER_CAPABILITY,

@@ -37,7 +37,7 @@ const http = require('node:http');
 const { chromium } = require(process.env.HA_CORE);
 const daily = ['daily','daily_background'].includes(process.env.HA_BROWSER_MODE);
 const background = process.env.HA_BROWSER_MODE==='daily_background';
-const created = new WeakSet();
+const ownedTabs = new Set();
 let browser, page, proxy, nextTab = 1;
 const tabs = new Map();
 function registerTab(tab) {
@@ -50,6 +50,7 @@ function registerTab(tab) {
   tab.setDefaultTimeout(10000);
   tab.on('close',()=>{
     tabs.delete(id);
+    ownedTabs.delete(tab);
     if (page===tab) page = [...tabs.values()].at(-1);
     if (!daily && !tabs.size && browser?.isConnected()) browser.close().catch(()=>{});
   });
@@ -97,7 +98,12 @@ async function start() {
     const context = browser.contexts()[0];
     context.pages().forEach(registerTab);
     context.on('page', registerTab);
-    page = tabs.values().next().value;
+    // Extension page order is not the user's active-tab order. Prefer an
+    // already-open public page so a leading new-tab/about:blank page is not
+    // mistaken for the page the user asked us to inspect.
+    page = [...tabs.values()].find(tab => {
+      try { return Boolean(publicTab(tab)); } catch { return false; }
+    }) || tabs.values().next().value;
     return;
   }
   proxy = http.createServer(async (req,res) => {
@@ -145,7 +151,17 @@ async function start() {
   page = await context.newPage();
 }
 async function run(c) {
-  if (c.op==='close') { await browser?.close(); return {ok:true}; }
+  if (c.op==='close') {
+    let closedTabs = 0, failedTabs = 0;
+    if (daily && c.close_pages) {
+      for (const tab of [...ownedTabs]) {
+        try { await tab.close(); closedTabs++; } catch { failedTabs++; }
+      }
+    }
+    if (!daily) await browser?.close();
+    return {ok:failedTabs===0, closed_tabs:closedTabs, failed_tabs:failedTabs,
+      error:failedTabs ? 'Some authorized tabs could not be closed.' : undefined};
+  }
   if (daily && !browser) {
     try { await start(); }
     catch { return {ok:false,connection_failed:true,error:'Install or update the Playwright extension in the Default profile of '+process.env.HA_DAILY_BROWSER+' and approve the connection within 45 seconds. Do not retry automatically.'}; }
@@ -155,7 +171,7 @@ async function run(c) {
     if (tabs.size>=16) return {ok:false,error:'Tab limit reached'};
     await destination(c.url);
     page = await browser.contexts()[0].newPage();
-    created.add(page);
+    ownedTabs.add(page);
   } else if (!page && c.op==='open') {
     if (browser?.isConnected()) page = await browser.contexts()[0].newPage();
     else await start();
@@ -169,7 +185,7 @@ async function run(c) {
     const target = tabs.get(c.tab_id);
     if (!target) return {ok:false,error:'Unknown tab. List tabs again.'};
     if (c.op==='close_tab') {
-      if (daily && !created.has(target)) return {ok:false,error:'Only tabs opened by browser_open can be closed in a daily browser.'};
+      if (daily && !ownedTabs.has(target)) return {ok:false,error:'Only tabs opened by browser_open can be closed in a daily browser.'};
       if (!daily && tabs.size===1) return {ok:false,error:'Use browser_finish to close the last tab.'};
       await target.close();
       return run({op:'tabs'});
@@ -279,6 +295,10 @@ class BrowserModeInput(BrowserUseInput):
 
 class BrowserSetupInput(BrowserUseInput):
     mode: BrowserMode | None = Field(default=None, description='Install for this mode before switching. Defaults to the active or default mode.')
+
+
+class BrowserFinishInput(BrowserUseInput):
+    close_pages: bool = Field(default=False, description='In daily mode, close only tabs created by this conversation through browser_open before disconnecting. Existing authorized tabs remain open. Defaults to false.')
 
 
 class OpenInput(BrowserUseInput):
@@ -682,9 +702,14 @@ def create_browser_use_bundle(*, run_id: str, component_root: Path | None = None
             return {'ok': False, 'error': 'Delivery unavailable or another screenshot already queued'}
         return {'ok': True, 'queued_for_next_visual_request': True, 'source': 'file'}
 
-    def finish() -> dict[str, Any]:
+    def finish(close_pages: bool = False) -> dict[str, Any]:
+        session = sessions.get(session_id)
+        if session and session.mode.startswith('daily'):
+            result = session.call('close', cancel_event, close_pages=close_pages)
+            sessions.finish(session_id)
+            return result
         sessions.finish(session_id)
-        return {'ok': True}
+        return {'ok': True, 'closed_tabs': 0, 'failed_tabs': 0}
 
     def close_bundle():
         delivery.close()
@@ -704,7 +729,7 @@ def create_browser_use_bundle(*, run_id: str, component_root: Path | None = None
         StructuredTool.from_function(name="browser_fill", description="Fill one input by exact accessible role and name. Never include secrets in a returned summary.", args_schema=FillInput, func=fill),
         StructuredTool.from_function(name="browser_press", description="Press a limited navigation key on an element identified by exact role and name.", args_schema=PressInput, func=press),
         StructuredTool.from_function(name="browser_screenshot", description="Capture the current viewport as a size-limited JPEG for visual fallback. Save it to the current project at output/playwright/browser-use/<run-id>/. Local only. May contain sensitive data. Sending requires separate approval.", func=screenshot),
-        StructuredTool.from_function(name='browser_finish', description='Close the isolated browser or disconnect the daily browser without closing its tabs. Clear memory screenshots and keep project files.', func=finish),
+        StructuredTool.from_function(name='browser_finish', description='End this browser session. Defaults to disconnecting the daily browser without closing any tabs. In daily mode, close_pages=true closes only tabs created by this conversation through browser_open; existing authorized tabs are never closed. Isolated browsers are closed as before.', args_schema=BrowserFinishInput, func=finish),
     )
     if vision:
         tools += (StructuredTool.from_function(name='browser_send_screenshot', args_schema=SendInput,
@@ -718,6 +743,7 @@ def create_browser_use_bundle(*, run_id: str, component_root: Path | None = None
             'Use the active mode or default unless the user explicitly requests a different mode. '
             'Daily mode uses the configured browser, its signed-in account and its normal network access. Public URL checks do not isolate the network requests made by the page. Explain extension consent only when establishing a new connection. Reuse the active daily connection across Runs without asking again or calling browser_set_mode for the same mode. Only access user-authorized tabs. Use browser_tabs or browser_inspect for existing tabs. Never retry a declined connection or change defaults. '
             'Before browser_set_mode explain loss of isolated tabs, login, form data and memory-only screenshots. Daily tabs stay open but reconnecting needs fresh extension consent. Never use browser_finish to switch modes. '
+            'In daily mode only browser_open-created tabs are owned by this conversation; browser_close_tab and browser_finish(close_pages=true) must never close existing user-authorized tabs. '
             'For human verification stop and wait for the user. In headed mode the user can act in the window. '
             'Use DOM and accessibility first. Never enter secrets. Even with Full access, before any consequential '
             'action (payments, orders, publishing, messaging, deletion, account or permission changes, sensitive '

@@ -118,12 +118,12 @@ def test_daily_extension_worker_scope_and_disconnect(tmp_path, monkeypatch):
       require('fs').appendFileSync(__filename+'.connections','1');
       const context=new EventEmitter();
       const tab=Object.assign(new EventEmitter(), {url:()=> 'https://8.8.8.8/test?private=1',
-        setDefaultTimeout:()=>{}, close:()=>{throw Error()}, bringToFront:()=>{throw Error()},
+        setDefaultTimeout:()=>{}, close:async()=>{require('fs').writeFileSync(__filename+'.tab_closed','ok'); tab.emit('close')}, bringToFront:()=>{throw Error()},
         title:()=> 'Authorized', locator:()=>({count:()=>0,evaluateAll:()=>false,innerText:()=>'',ariaSnapshot:()=>''})});
       context.pages=()=>require('fs').existsSync(__filename+'.empty') ? [] : [tab];
       context.newPage=async ()=>{
         const newTab=Object.assign(new EventEmitter(), {url:tab.url, setDefaultTimeout:tab.setDefaultTimeout,
-          goto:async()=>{}, title:tab.title, locator:tab.locator, close:async()=>newTab.emit('close')});
+          goto:async()=>{}, title:tab.title, locator:tab.locator, close:async()=>{require('fs').appendFileSync(__filename+'.owned_closed','1'); newTab.emit('close')}});
         context.emit('page', newTab);
         return newTab;
       };
@@ -154,6 +154,13 @@ def test_daily_extension_worker_scope_and_disconnect(tmp_path, monkeypatch):
         assert connections.read_text() == '11'
         assert tools['browser_switch_tab'].invoke({'tab_id': 1})['title'] == 'Authorized'
         assert not tools['browser_close_tab'].invoke({'tab_id': 1})['ok']
+        assert not Path(str(fake)+'.tab_closed').exists()
+        assert tools['browser_tabs'].invoke({}) == listing
+        finish_result = tools['browser_finish'].invoke({'close_pages': True})
+        assert finish_result['ok'] and finish_result['closed_tabs'] == 0 and finish_result['failed_tabs'] == 0
+        assert not Path(str(fake)+'.tab_closed').exists()
+        assert Path(str(fake)+'.closed').is_file()
+        tools['browser_tabs'].invoke({})
         assert not tools['browser_set_mode'].invoke({'mode': 'daily'})['ok']
         assert sessions.get('r').mode == manager.default_mode == 'daily_background'
         manager.set_browser_preferences(False, 'chrome', True)
@@ -179,7 +186,7 @@ def test_daily_extension_worker_scope_and_disconnect(tmp_path, monkeypatch):
 
         cancel_on_reply(sessions.get('r', create=True), True)
         assert not sessions.has('r')
-        assert connections.read_text() == '111'
+        assert connections.read_text() == '1111'
         Path(str(fake)+'.empty').touch()
         assert tools['browser_tabs'].invoke({}) == {'ok': True, 'tabs': []}
         attached = sessions.get('r')
@@ -190,7 +197,14 @@ def test_daily_extension_worker_scope_and_disconnect(tmp_path, monkeypatch):
         assert len(opened_tabs) == 1
         assert tools['browser_close_tab'].invoke({'tab_id': opened_tabs[0]['id']}) == {'ok': True, 'tabs': []}
         assert sessions.get('r') is attached
-        assert connections.read_text() == '1111'
+        assert tools['browser_open'].invoke({'url': 'https://8.8.8.8/test'})['ok']
+        assert len(tools['browser_tabs'].invoke({})['tabs']) == 1
+        finish_result = tools['browser_finish'].invoke({'close_pages': True})
+        assert finish_result['ok'] and finish_result['closed_tabs'] == 1 and finish_result['failed_tabs'] == 0
+        assert Path(str(fake)+'.owned_closed').read_text() == '11'
+        assert not Path(str(fake)+'.tab_closed').exists()
+        assert not sessions.has('r')
+        assert connections.read_text() == '11111'
     finally:
         sessions.shutdown()
 

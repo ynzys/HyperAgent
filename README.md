@@ -70,7 +70,9 @@ Web Access uses DuckDuckGo by default. To use Tavily, register at [Tavily](https
 
 For MCP and other local integrations, **Settings -> Environment** manages only generic variables without a dedicated Settings owner. Model and Tavily variables remain exclusively in their owning Settings pages. Values are never returned, and MCP entries can reference generic variables as `${VARIABLE_NAME}`.
 
-On desktop, select **Browser use** in the chat network menu to interact with public pages in an isolated browser. **Settings -> Runtime components** shows which local dependencies HyperAgent can reuse. Tool-driven installation and sending a screenshot to a vision model each require approval, even with full access. See the [Browser Use guide and smoke tests](docs/HyperAgent-浏览器自动化内置能力计划.md).
+On desktop, select **Browser use** in the chat network menu. The isolated browser opens in a visible window by default. To start future sessions in headless mode, turn off **Settings → Runtime components → Show browser window**. You can also ask the assistant to switch modes for the current conversation. Switching restarts that browser with a blank page and discards its tabs, sign-ins and unsaved work.
+
+Tool-driven installation, mode changes and sending screenshots to a vision model each require approval, even with full access. See the [Browser Use guide and smoke tests](docs/HyperAgent-浏览器自动化内置能力计划.md).
 
 ### Isolated data root for development and review
 

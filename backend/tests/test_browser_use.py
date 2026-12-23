@@ -14,6 +14,51 @@ from app.runtime import _browser_screenshot_policy
 from langchain_core.messages import AIMessage
 
 
+def test_browser_mode_is_scoped_and_preserves_old_session_on_failure(tmp_path, monkeypatch):
+    import app.browser_use as browser_use
+
+    class Session:
+        fail = False
+
+        def __init__(self, manager, mode=None):
+            self.mode = mode or manager.default_mode
+            self.closed = False
+
+        def call(self, op, cancel_event):
+            assert op == 'start'
+            return {'ok': not self.fail}
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(browser_use, '_BrowserSession', Session)
+    manager = BrowserComponentManager(tmp_path)
+    sessions = BrowserSessions(manager)
+    try:
+        original = sessions.get('a', create=True)
+        other = sessions.get('b', create=True)
+        manager.set_window_visible(False)
+        assert sessions.get('c', create=True).mode == 'headless'
+        assert original.mode == other.mode == 'headed'
+        manager.set_window_visible(True)
+        bundle = create_browser_use_bundle(run_id='r', session_id='a', sessions=sessions)
+        tools = {item.name: item.tool for item in bundle.bindings}
+        switch = tools['browser_set_mode']
+        assert not switch.invoke({'mode': 'headed'})['changed']
+        Session.fail = True
+        assert not switch.invoke({'mode': 'headless'})['ok']
+        assert sessions.get('a') is original and not original.closed
+        Session.fail = False
+        assert switch.invoke({'mode': 'headless'})['changed']
+        assert original.closed and not other.closed
+        status = tools['browser_component_status'].invoke({})
+        assert status['active_mode'] == 'headless' and status['default_mode'] == 'headed'
+        sessions.finish('a')
+        assert sessions.get('a', create=True).mode == 'headed'
+    finally:
+        sessions.shutdown()
+
+
 def test_browser_component_manager_uses_user_component_root(tmp_path: Path) -> None:
     root = tmp_path / "components"
     manager = BrowserComponentManager(root)
@@ -137,6 +182,7 @@ def test_browser_bundle_is_explicit_and_setup_requires_approval(tmp_path: Path) 
     tools = {binding.name: binding for binding in bundle.bindings}
 
     assert set(tools) == {
+        "browser_set_mode",
         "browser_component_status",
         "browser_setup",
         "browser_open",
@@ -165,7 +211,7 @@ def test_browser_approvals_are_not_removed_by_full_access(tmp_path: Path, vision
     from app.models import PermissionPolicy
 
     bundle = create_browser_use_bundle(run_id="test", component_root=tmp_path, vision=vision)
-    mandatory = {"browser_setup"}
+    mandatory = {"browser_setup", "browser_set_mode"}
     if vision:
         mandatory.add("browser_send_screenshot")
     controlled = mandatory | {"browser_click", "browser_fill", "browser_press"}

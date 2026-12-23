@@ -241,11 +241,25 @@ class BrowserComponentManager(ComponentManager):
                 return exe
         return None
 
+    @property
+    def default_mode(self):
+        return 'headless' if (self.root / '.browser-headless').is_file() else 'headed'
+
+    def set_window_visible(self, visible: bool):
+        with self.lock:
+            marker = self.root / '.browser-headless'
+            if visible:
+                marker.unlink(missing_ok=True)
+            else:
+                self.root.mkdir(parents=True, exist_ok=True)
+                marker.touch()
+
     def status(self, *, details=False):
         with self.lock:
             exe = self.browser()
             core_ok = self._core_ready()
-            state = {'ready': bool(exe and core_ok), 'browser': exe.name if exe else None}
+            state = {'ready': bool(exe and core_ok), 'browser': exe.name if exe else None,
+                     'default_mode': self.default_mode}
             items = []
             for key, spec in self.specs.items():
                 item = self.describe(key)

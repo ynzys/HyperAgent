@@ -585,6 +585,7 @@ export type ApplicationSettings = {
   persist_im_bindings?: boolean;
 };
 export type ComponentStatus = {
+  default_mode?: "headed" | "headless";
   root: string; target: string; browser: string | null; ready: boolean; installing: string;
   items: Array<{ id: string; name: string; version: string; path: string; installed: boolean; available?: boolean; issue?: "repair" | "incompatible";
     source?: "system" | "managed" | null; resolved_version?: string | null; resolved_path?: string | null; owned: boolean;
@@ -2467,6 +2468,7 @@ export const api = {
   })),
   previewSchedule: (cron: string, timezone: string) => IS_WEB_MODE ? webCatalogRequest<{ next_runs: string[] }>(`/schedules/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`) : request<{ next_runs: string[] }>(`/schedules/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`),
   components: () => request<ComponentStatus>("/components"),
+  setBrowserWindow: (visible: boolean) => request<ComponentStatus>("/components/browser/window?visible=" + visible, { method: "PUT" }),
   installBrowser: () => request<ComponentStatus>("/components/install/browser", { method: "POST" }),
   removeComponent: (id: string) => request<ComponentStatus>("/components/" + encodeURIComponent(id), { method: "DELETE" }),
   webSettings: () => IS_WEB_MODE ? webCatalogRequest<WebSettings>("/admin/settings/web") : request<WebSettings>("/web-settings"),

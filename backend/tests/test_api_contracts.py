@@ -53,6 +53,21 @@ def test_tool_catalog_loads_builtin_capabilities_on_demand(main_app, monkeypatch
     assert calls == [None, None]
 
 
+def test_browser_window_default_requires_write_token(main_app, monkeypatch, tmp_path):
+    from app.browser_components import BrowserComponentManager
+
+    manager = BrowserComponentManager(tmp_path / 'components')
+    monkeypatch.setattr(main_app.service, 'components', manager)
+    client = TestClient.__mro__[1](main_app.app)
+    endpoint = '/components/browser/window'
+    headers = {main_app.RUNTIME_WRITE_TOKEN_HEADER: main_app.RUNTIME_WRITE_TOKEN}
+    assert client.put(endpoint + '?visible=false').status_code == 403
+    assert manager.default_mode == 'headed'
+    assert client.put(endpoint + '?visible=false', headers=headers).json()['default_mode'] == 'headless'
+    assert BrowserComponentManager(manager.root).default_mode == 'headless'
+    assert client.put(endpoint + '?visible=true', headers=headers).json()['default_mode'] == 'headed'
+
+
 def test_browser_component_endpoints_require_runtime_write_token_and_share_manager(main_app, monkeypatch):
     calls = []
 

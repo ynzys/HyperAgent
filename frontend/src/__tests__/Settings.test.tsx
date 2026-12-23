@@ -79,6 +79,23 @@ const builtInTemplates: ReasoningTemplateRecord[] = [
 describe("Settings model capabilities", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it("defaults to a visible browser and saves headless mode for future sessions", async () => {
+    const state = { root: "components", target: "windows", browser: null, ready: false, installing: "", items: [] };
+    const hidden = { ...state, default_mode: "headless" as const };
+    const read = vi.spyOn(api, "components").mockResolvedValue(state);
+    const save = vi.spyOn(api, "setBrowserWindow").mockImplementation(async () => {
+      read.mockResolvedValue(hidden);
+      return hidden;
+    });
+    renderSettings(undefined, undefined, "basic", [profile], vi.fn().mockResolvedValue(undefined), "components");
+    const toggle = await screen.findByRole("switch", { name: "Show browser window" });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    expect(save).toHaveBeenCalledWith(false);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+  });
+
   it("shows managed browser components and only enables removal of unused dependencies", async () => {
     vi.spyOn(api, "components").mockResolvedValue({
       root: "C:/Users/test/.hyperagent/components",

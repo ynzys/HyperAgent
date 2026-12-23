@@ -2008,6 +2008,7 @@
 }
 
 .run-completion-reminder-setting { min-height: var(--control-height); display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text-secondary); font-size: var(--font-size-label); }
+.web-default-row .settings-toggle:focus-visible,
 .run-completion-reminder-setting .settings-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .run-completion-voice-text { width: 100%; min-height: 64px; box-sizing: border-box; padding: 9px 12px; border: 1px solid var(--border-input); border-radius: var(--radius-md); background: var(--canvas); color: var(--text-strong); font: var(--font-size-body)/1.4 var(--font-sans); resize: vertical; }
 .run-completion-voice-text:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

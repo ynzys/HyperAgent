@@ -2,6 +2,16 @@
 
 Local-first agent runtime and its first project-scoped desktop application.
 
+## Licensing / 开源与商业授权
+
+Unless otherwise noted, HyperAgent is licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (SPDX: `AGPL-3.0-only`). Commercial use is permitted. If you modify the program and your version supports remote network interaction, you must prominently offer all users who interact with it remotely free access to the Corresponding Source of that version under Section 13. Third-party components retain their own licenses.
+
+For closed-source distribution or hosted modifications that you cannot offer under the AGPL, [request a separate commercial license](COMMERCIAL-LICENSE.md#english). Only an effective written agreement grants alternative rights, limited to the code it covers. See [contribution terms](CONTRIBUTING.md) before submitting changes.
+
+**开源使用**　除另有标注外，HyperAgent 采用 [GNU AGPL 第 3 版](LICENSE)（仅限该版本）。个人和企业均可遵守协议免费使用、修改和分发，也可以收费销售或提供服务。详见[中文许可说明与常见问题](docs/LICENSING.zh-CN.md)。
+
+**商业授权**　若计划闭源交付产品或运营修改版网络服务，且无法履行适用的 AGPL 义务，请在交付或上线前[申请独立商业授权](COMMERCIAL-LICENSE.md)。授权范围及费用由双方书面约定。提交代码前请阅读[贡献指南](CONTRIBUTING.md)。
+
 ## Current implementation
 
 The current application is a local personal workflow, not a hosted multi-user service.

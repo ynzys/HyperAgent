@@ -68,6 +68,24 @@ def test_browser_window_default_requires_write_token(main_app, monkeypatch, tmp_
     assert client.put(endpoint + '?visible=true', headers=headers).json()['default_mode'] == 'headed'
 
 
+def test_daily_browser_preferences_are_desktop_write_protected(main_app, monkeypatch, tmp_path):
+    from app.browser_components import BrowserComponentManager
+
+    manager = BrowserComponentManager(tmp_path)
+    manager.set_window_visible(False)
+    monkeypatch.setattr(main_app.service, 'components', manager)
+    client = TestClient.__mro__[1](main_app.app)
+    endpoint = '/components/browser/preferences?daily=true&daily_browser=chrome&background=true'
+    headers = {main_app.RUNTIME_WRITE_TOKEN_HEADER: main_app.RUNTIME_WRITE_TOKEN}
+    assert client.put(endpoint).status_code == 403
+    assert client.put(endpoint.replace('chrome', 'other'), headers=headers).status_code == 422
+    assert manager.default_mode == 'headless'
+    assert client.put(endpoint, headers=headers).json()['default_mode'] == 'daily_background'
+    assert BrowserComponentManager(tmp_path).default_mode == 'daily_background'
+    result = client.put(endpoint.replace('daily=true', 'daily=false'), headers=headers).json()
+    assert result['default_mode'] == 'headless' and result['daily_browser'] == 'chrome'
+
+
 def test_browser_component_endpoints_require_runtime_write_token_and_share_manager(main_app, monkeypatch):
     calls = []
 

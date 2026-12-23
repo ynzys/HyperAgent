@@ -3287,6 +3287,14 @@ if not WEB_MODE:
             raise HTTPException(409, "Could not save browser window preference") from exc
         return service.components.status(details=True)
 
+    @app.put("/components/browser/preferences")
+    def set_browser_preferences(daily: bool, daily_browser: Literal['chrome', 'msedge'], background: bool):
+        try:
+            service.components.set_browser_preferences(daily, daily_browser, background)
+        except OSError as exc:
+            raise HTTPException(409, "Could not save browser preferences") from exc
+        return service.components.status(details=True)
+
     @app.post("/components/install/browser")
     def install_browser_components():
         try:

@@ -53,8 +53,144 @@ def test_browser_mode_is_scoped_and_preserves_old_session_on_failure(tmp_path, m
         assert original.closed and not other.closed
         status = tools['browser_component_status'].invoke({})
         assert status['active_mode'] == 'headless' and status['default_mode'] == 'headed'
+        assert status['checked_mode'] == 'headless'
+        assert tools['browser_component_status'].invoke({'mode': 'daily'})['checked_mode'] == 'daily'
+        installed_modes = []
+
+        def install(*, mode):
+            installed_modes.append(mode)
+            return {'ready': True, 'checked_mode': mode}
+
+        monkeypatch.setattr(manager, 'install', install)
+        assert tools['browser_setup'].invoke({})['ok']
+        assert tools['browser_setup'].invoke({'mode': 'daily_background'})['ok']
+        assert installed_modes == ['headless', 'daily_background']
         sessions.finish('a')
         assert sessions.get('a', create=True).mode == 'headed'
+    finally:
+        sessions.shutdown()
+
+
+def test_daily_setup_skips_chromium_and_keeps_old_install_removable(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app.browser_components import CORE, NODE
+    previous = BrowserComponentManager(tmp_path)
+    old_dir = tmp_path / 'playwright-core' / '1.62.0' / previous.target
+    (old_dir / 'package').mkdir(parents=True)
+    (old_dir / '.component').write_text('playwright-core@1.62.0')
+    (old_dir / 'package' / 'cli.js').touch()
+    manager = BrowserComponentManager(tmp_path)
+    manager.set_browser_preferences(True, 'chrome', False)
+    calls = []
+    monkeypatch.setattr(manager, 'ensure', calls.append)
+    monkeypatch.setattr(manager, '_core_ready', lambda: True)
+    monkeypatch.setattr(manager, 'daily_executable', lambda channel: None)
+    monkeypatch.setattr(manager, 'resolve', lambda key: SimpleNamespace(
+        path=tmp_path, source='system', version='1') if key == NODE else None)
+    assert not manager.install()['ready']
+    assert calls == [NODE, CORE]
+    state = manager.status(details=True)
+    assert state['playwright-core']['version'] != '1.62.0'
+    assert state['items'][-1]['retired']
+    manager.remove('playwright-core@1.62.0')
+    assert not old_dir.exists()
+
+
+def test_daily_extension_worker_scope_and_disconnect(tmp_path, monkeypatch):
+    import shutil
+    import threading
+    from app.browser_components import BrowserComponentManager
+
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Requires Node')
+    manager = BrowserComponentManager(tmp_path)
+    manager.set_browser_preferences(True, 'chrome', True)
+    fake = tmp_path / 'fixture.cjs'
+    fake.write_text("""
+    const {EventEmitter} = require('node:events');
+    exports.chromium = {connectOverCDP:async (url, opts)=>{
+      const h=opts.headers;
+      if(url!=='extension://chrome' || !opts.noDefaults || h['x-playwright-extension-token'] ||
+         h['x-playwright-extension-tab-group']!=='false' ||
+         h['x-playwright-extension-close-tabs-on-disconnect']!=='false' ||
+         h['x-playwright-extension-background']!=='true') throw Error();
+      require('fs').appendFileSync(__filename+'.connections','1');
+      const context=new EventEmitter();
+      const tab=Object.assign(new EventEmitter(), {url:()=> 'https://8.8.8.8/test?private=1',
+        setDefaultTimeout:()=>{}, close:()=>{throw Error()}, bringToFront:()=>{throw Error()},
+        title:()=> 'Authorized', locator:()=>({count:()=>0,evaluateAll:()=>false,innerText:()=>'',ariaSnapshot:()=>''})});
+      context.pages=()=>require('fs').existsSync(__filename+'.empty') ? [] : [tab];
+      context.newPage=async ()=>{
+        const newTab=Object.assign(new EventEmitter(), {url:tab.url, setDefaultTimeout:tab.setDefaultTimeout,
+          goto:async()=>{}, title:tab.title, locator:tab.locator, close:async()=>newTab.emit('close')});
+        context.emit('page', newTab);
+        return newTab;
+      };
+      return Object.assign(new EventEmitter(),{contexts:()=>[context],close:()=>require('fs').writeFileSync(__filename+'.closed','ok')});
+    }};
+    """, encoding='utf-8')
+    monkeypatch.setattr(type(manager), 'node', property(lambda self: Path(node)))
+    monkeypatch.setattr(manager, 'daily_executable', lambda channel: Path(node))
+    monkeypatch.setattr(manager, '_core_ready', lambda: True)
+    env = manager.env()
+    monkeypatch.setattr(manager, 'env', lambda: {**env, 'HA_CORE': str(fake)})
+    sessions = BrowserSessions(manager)
+    try:
+        bundle = create_browser_use_bundle(run_id='first', session_id='r', sessions=sessions)
+        tools = {item.name: item.tool for item in bundle.bindings}
+        listing = tools['browser_tabs'].invoke({})
+        assert listing['ok'], listing
+        assert listing['tabs'] == [{'id': 1, 'active': True, 'url': 'https://8.8.8.8/test'}]
+        bundle.close()
+        bundle = create_browser_use_bundle(run_id='second', session_id='r', sessions=sessions)
+        tools = {item.name: item.tool for item in bundle.bindings}
+        assert tools['browser_tabs'].invoke({}) == listing
+        connections = Path(str(fake) + '.connections')
+        assert connections.read_text() == '1'
+        tools['browser_finish'].invoke({})
+        assert not sessions.has('r')
+        assert tools['browser_tabs'].invoke({}) == listing
+        assert connections.read_text() == '11'
+        assert tools['browser_switch_tab'].invoke({'tab_id': 1})['title'] == 'Authorized'
+        assert not tools['browser_close_tab'].invoke({'tab_id': 1})['ok']
+        assert not tools['browser_set_mode'].invoke({'mode': 'daily'})['ok']
+        assert sessions.get('r').mode == manager.default_mode == 'daily_background'
+        manager.set_browser_preferences(False, 'chrome', True)
+        assert tools['browser_set_mode'].invoke({'mode': 'daily_background'})['changed'] is False
+        assert manager.default_mode == 'headed'
+        tools['browser_finish'].invoke({})
+        assert Path(str(fake)+'.closed').is_file()
+        manager.set_browser_preferences(True, 'chrome', True)
+
+        def cancel_on_reply(session, is_first_connection):
+            cancelled = threading.Event()
+            get_response = session.responses.get
+
+            def get_and_cancel(*args, **kwargs):
+                reply = get_response(*args, **kwargs)
+                cancelled.set()
+                return reply
+
+            with monkeypatch.context() as patch:
+                patch.setattr(session.responses, 'get', get_and_cancel)
+                assert session.call('tabs', cancelled) == {'ok': False, 'error': 'Cancelled'}
+            assert session.closed is is_first_connection
+
+        cancel_on_reply(sessions.get('r', create=True), True)
+        assert not sessions.has('r')
+        assert connections.read_text() == '111'
+        Path(str(fake)+'.empty').touch()
+        assert tools['browser_tabs'].invoke({}) == {'ok': True, 'tabs': []}
+        attached = sessions.get('r')
+        cancel_on_reply(attached, False)
+        assert sessions.get('r') is attached
+        assert tools['browser_open'].invoke({'url': 'https://8.8.8.8/test'})['ok']
+        opened_tabs = tools['browser_tabs'].invoke({})['tabs']
+        assert len(opened_tabs) == 1
+        assert tools['browser_close_tab'].invoke({'tab_id': opened_tabs[0]['id']}) == {'ok': True, 'tabs': []}
+        assert sessions.get('r') is attached
+        assert connections.read_text() == '1111'
     finally:
         sessions.shutdown()
 
@@ -244,6 +380,7 @@ def test_browser_screenshot_is_held_until_explicit_send_and_added_once(tmp_path:
     from types import SimpleNamespace
 
     def fake_init(self, manager):
+        self.mode = manager.default_mode
         self.lock = threading.RLock()
         self.closed = False
         self.capture = self.capture_id = None
@@ -391,7 +528,7 @@ def test_select_saved_screenshots_across_close_and_restart(tmp_path, monkeypatch
     chat = store.create_conversation(project.id).id
     other = store.create_conversation(project.id).id
     manager = BrowserComponentManager(tmp_path / 'components')
-    monkeypatch.setattr(manager, 'status', lambda: {'ready': False})
+    monkeypatch.setattr(manager, 'status', lambda **kwargs: {'ready': False})
     sessions = BrowserSessions(manager, store=store)
     session = _BrowserSession.__new__(_BrowserSession)
     session.manager, session.keys, session.mode = manager, [], 'headed'
@@ -453,6 +590,8 @@ def test_browser_session_expires_after_conversation_idle_timeout(tmp_path: Path,
     manager = BrowserComponentManager(tmp_path / "components")
 
     class FakeSession:
+        mode = 'headed'
+
         def __init__(self, component_manager, screenshot_dir=None):
             self.manager = component_manager
             self.screenshot_dir = screenshot_dir
@@ -464,13 +603,17 @@ def test_browser_session_expires_after_conversation_idle_timeout(tmp_path: Path,
 
     monkeypatch.setattr(browser_use, "_BrowserSession", FakeSession)
     sessions = BrowserSessions(manager, idle_timeout_seconds=0.02, reap_interval_seconds=0.005)
+    daily = sessions.get('daily-chat', create=True)
+    daily.mode = 'daily'
     session = sessions.get("conversation-id", create=True)
     deadline = time.monotonic() + 1
     while not session.closed and time.monotonic() < deadline:
         time.sleep(0.01)
     assert session.closed is True
     assert sessions.has("conversation-id") is False
+    assert sessions.get('daily-chat') is daily and not daily.closed
     sessions.shutdown()
+    assert daily.closed
 
 
 @pytest.mark.parametrize('outcome', ['cancel', 'close', 'different-model', 'success', 'failure'])

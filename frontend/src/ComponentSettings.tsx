@@ -40,7 +40,15 @@ export function ComponentSettings() {
   }
 
   const disabled = busy || Boolean(state?.installing);
-  const visible = state?.default_mode !== "headless";
+  const daily = state?.daily ?? false;
+  const browser = state?.daily_browser ?? "msedge";
+  const background = state?.background ?? false;
+  const checked = daily ? background : state?.default_mode !== "headless";
+  const toggleLabel = t(daily ? "components.background" : "components.showWindow");
+  function saveMode(action: () => Promise<ComponentStatus>) {
+    setSavingMode(true);
+    void perform(action).finally(() => setSavingMode(false));
+  }
   return <section className="settings-page web-settings-page">
     <header className="settings-page-header">
       <div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("components.title")}</h1><p>{t("components.intro")}</p></div>
@@ -48,15 +56,40 @@ export function ComponentSettings() {
     <div className="web-settings-form">
       {error && <div className="form-error" role="alert">{error}</div>}
       <section className="appearance-section web-settings-section">
-        <h2>{t("chat.networkModeBrowser")} {state?.ready && ' · ' + t("components.ready")}</h2>
+        <h2>{t("chat.networkModeBrowser")} {state?.ready && ' · ' + t(daily ? "components.dependenciesReady" : "components.ready")}</h2>
+        <label htmlFor="browser-environment">{t("components.environment")}</label>
+        <select id="browser-environment" className="settings-select" disabled={disabled || !state}
+          value={daily ? "daily" : "isolated"} onChange={event => {
+            const useDaily = event.target.value === "daily";
+            saveMode(() => api.setBrowserPreferences(useDaily, browser, background));
+          }}>
+          <option value="isolated">{t("components.isolated")}</option>
+          <option value="daily">{t("components.daily")}</option>
+        </select>
+        <p className="web-settings-section-description">{t("components.scope")}</p>
+        {daily && <>
+          <label htmlFor="daily-browser">{t("components.channel")}</label>
+          <select id="daily-browser" className="settings-select" value={browser} disabled={disabled}
+            onChange={event => {
+              const channel = event.target.value === "chrome" ? "chrome" : "msedge";
+              saveMode(() => api.setBrowserPreferences(true, channel, background));
+            }}>
+            <option value="msedge">Microsoft Edge</option><option value="chrome">Google Chrome</option>
+          </select>
+          {!state?.browser && <p className="form-error" role="alert">{t("components.channelMissing")}</p>}
+          <p className="web-settings-section-description">{t("components.extensionHint")}</p>
+          <footer className="settings-save-footer">
+            <button type="button" className="primary" disabled={disabled} onClick={() => void api.openExternalUrl(
+              "https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm"
+            ).catch(reason => setError(String(reason)))}>{t("components.extension")}</button>
+          </footer>
+        </>}
         <div className="web-default-row">
-          <div><strong>{t("components.showWindow")}</strong><small id="browser-window-hint">{t("components.windowHint")}</small></div>
-          <button type="button" role="switch" className={visible ? "settings-toggle enabled" : "settings-toggle"}
-            aria-checked={visible} aria-label={t("components.showWindow")} aria-describedby="browser-window-hint"
-            disabled={disabled || !state} onClick={() => {
-              setSavingMode(true);
-              void perform(() => api.setBrowserWindow(!visible)).finally(() => setSavingMode(false));
-            }}><span /></button>
+          <div><strong>{toggleLabel}</strong><small id="browser-window-hint">{t(daily ? "components.backgroundHint" : "components.windowHint")}</small></div>
+          <button type="button" role="switch" className={checked ? "settings-toggle enabled" : "settings-toggle"}
+            aria-checked={checked} aria-label={toggleLabel} aria-describedby="browser-window-hint"
+            disabled={disabled || !state} onClick={() => saveMode(() => daily
+              ? api.setBrowserPreferences(true, browser, !background) : api.setBrowserWindow(!checked))}><span /></button>
         </div>
         <p className="web-settings-section-description">{t("components.hint")}</p>
         <p className="web-settings-section-description" style={{ overflowWrap: "anywhere" }}>{state?.root}<br />{state?.browser}</p>
@@ -67,9 +100,9 @@ export function ComponentSettings() {
         </footer>
       </section>
       {state?.items.map(item => <section key={item.id} className="appearance-section web-settings-section">
-        <h2>{item.name} · {item.resolved_version ?? item.version}</h2>
+        <h2>{item.name} · {item.resolved_version ?? item.version}{item.retired && ' · ' + t("components.retired")}</h2>
         <p className="web-settings-section-description" style={{ overflowWrap: "anywhere" }}>
-          {item.issue ? t(item.issue === "repair" ? "components.repair" : "components.incompatible") : item.source === "system" ? t("components.system") : item.installed ? t("components.managed") + " · " + (item.size / 1048576).toFixed(1) + " MiB" : item.name === "chromium" && state.browser ? t("components.optional") : t("components.missing")} · {item.source === "system" ? item.resolved_version : state.target} · {consumers(item.consumers)}
+          {item.issue ? t(item.issue === "repair" ? "components.repair" : "components.incompatible") : item.source === "system" ? t("components.system") : item.installed ? t("components.managed") + " · " + (item.size / 1048576).toFixed(1) + " MiB" : item.name === "chromium" && (daily || state.browser) ? t("components.optional") : t("components.missing")} · {item.source === "system" ? item.resolved_version : state.target} · {consumers(item.consumers)}
           {item.active > 0 && " · " + t("components.used")}<br />{item.resolved_path ?? item.path}
           {item.required_by.length > 0 && <><br />{t("components.required")} {item.required_by.join(", ")}</>}
         </p>

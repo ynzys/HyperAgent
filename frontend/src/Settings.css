@@ -1958,6 +1958,10 @@
   line-height: 1.55;
 }
 
+.web-settings-section > .settings-select + .web-settings-section-description {
+  margin-top: 8px;
+}
+
 .web-settings-section form {
   display: grid;
   gap: 14px;

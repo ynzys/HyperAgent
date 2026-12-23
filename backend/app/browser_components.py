@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -17,8 +18,8 @@ from .components import Component, ComponentLocation, ComponentManager
 
 BROWSER_CAPABILITY = 'builtin:browser'
 NODE_VERSION = '24.14.1'
-PLAYWRIGHT_VERSION = '1.62.0'
-# nodejs.org/dist/v24.14.1/SHASUMS256.txt and frontend/package-lock.json
+PLAYWRIGHT_VERSION = '1.66.1'
+# nodejs.org/dist/v24.14.1/SHASUMS256.txt and npm dist.integrity for playwright-core
 _NODE_HASHES = {
     'windows-x64': '58e74bf02fc5bbacc41dcb8bef089961cd5bddd37830b87784e4fc624d145d1f',
     'windows-arm64': '557ba2ad04fd08464edc2ee3e399b58ff11eaba35a00bb05671661557dc6f79e',
@@ -27,7 +28,7 @@ _NODE_HASHES = {
     'linux-arm64': '71e427e28b78846f201d4d5ecc30cb13d1508ca099ef3871889a1256c7d6f67e',
     'linux-x64': '84d38715d449447117d05c3e71acd78daa49d5b1bfa8aacf610303920c3322be',
 }
-_CORE_HASH = base64.b64decode('nsNRyq0r2zsG8AcRHWknc9QRA5XCueC7gWMrs+Gx2tlZn9hcl8zudfh00lhJPY1DE7NmZ6bDsT9g2yey8mXljA==').hex()
+_CORE_HASH = base64.b64decode('lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==').hex()
 NODE = f'node@{NODE_VERSION}'
 CORE = f'playwright-core@{PLAYWRIGHT_VERSION}'
 CHROMIUM = f'chromium@{PLAYWRIGHT_VERSION}'
@@ -69,6 +70,15 @@ class BrowserComponentManager(ComponentManager):
         self._checks = {}
         self._skip_system_core = False
         self._node_incompatible = False
+        # Keep previous managed installations removable without selecting them for new runs.
+        for name, entry, requires in [('playwright-core', 'package/cli.js', (NODE,)),
+                                      ('chromium', 'executable', ('playwright-core@1.62.0',))]:
+            previous = Component(name, '1.62.0', entry, self._retired, requires)
+            self.register(BROWSER_CAPABILITY, previous)
+
+    @staticmethod
+    def _retired(stage):
+        raise RuntimeError('This component version has been retired')
 
     def _cached(self, key, paths, check, ttl=30):
         try:
@@ -241,8 +251,44 @@ class BrowserComponentManager(ComponentManager):
                 return exe
         return None
 
+    def daily_executable(self, channel: str) -> Path | None:
+        names = ('msedge.exe', 'Microsoft Edge', 'microsoft-edge') if channel == 'msedge' else (
+            'chrome.exe', 'Google Chrome', 'google-chrome')
+        return next((exe for exe in system_browsers() if exe.name in names and exe.is_file()), None)
+
+    def browser_preferences(self):
+        try:
+            data = json.loads((self.root / '.browser-preferences.json').read_text('utf-8'))
+        except (OSError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        return {
+            'daily': data.get('daily') is True,
+            'daily_browser': data.get('daily_browser') if data.get('daily_browser') in ('chrome', 'msedge')
+                             else ('msedge' if os.name == 'nt' else 'chrome'),
+            'background': data.get('background') is True,
+        }
+
+    def set_browser_preferences(self, daily: bool, daily_browser: str, background: bool):
+        if daily_browser not in ('msedge', 'chrome'):
+            raise ValueError('Unsupported browser')
+        with self.lock:
+            self.root.mkdir(parents=True, exist_ok=True)
+            path = self.root / '.browser-preferences.json'
+            with tempfile.NamedTemporaryFile(dir=self.root, mode='w', delete=False) as out:
+                temp = Path(out.name)
+                json.dump(dict(daily=daily, daily_browser=daily_browser, background=background), out)
+            try:
+                temp.replace(path)
+            finally:
+                temp.unlink(missing_ok=True)
+
     @property
     def default_mode(self):
+        prefs = self.browser_preferences()
+        if prefs['daily']:
+            return 'daily_background' if prefs['background'] else 'daily'
         return 'headless' if (self.root / '.browser-headless').is_file() else 'headed'
 
     def set_window_visible(self, visible: bool):
@@ -254,14 +300,21 @@ class BrowserComponentManager(ComponentManager):
                 self.root.mkdir(parents=True, exist_ok=True)
                 marker.touch()
 
-    def status(self, *, details=False):
+    def status(self, *, details=False, mode: str | None = None):
         with self.lock:
-            exe = self.browser()
+            prefs = self.browser_preferences()
+            default_mode = self.default_mode
+            checked_mode = mode or default_mode
+            daily_mode = checked_mode.startswith('daily')
+            exe = self.daily_executable(prefs['daily_browser']) if daily_mode else self.browser()
             core_ok = self._core_ready()
             state = {'ready': bool(exe and core_ok), 'browser': exe.name if exe else None,
-                     'default_mode': self.default_mode}
+                     'default_mode': default_mode, 'checked_mode': checked_mode, **prefs}
             items = []
             for key, spec in self.specs.items():
+                retired = key in ('playwright-core@1.62.0', 'chromium@1.62.0')
+                if retired and not self.owned(key):
+                    continue
                 item = self.describe(key)
                 if item['owned'] and not item['installed'] and not item['available']:
                     item['issue'] = 'repair'
@@ -271,11 +324,14 @@ class BrowserComponentManager(ComponentManager):
                     item['issue'] = 'incompatible'
                 elif key == CORE and item['available'] and not core_ok:
                     item['issue'] = 'repair'
-                elif key == CHROMIUM and item['installed'] and (not self._managed_browser() or not core_ok or not exe):
+                elif key == CHROMIUM and item['installed'] and not daily_mode and (not self._managed_browser() or not core_ok or not exe):
                     item['issue'] = 'repair'
                 if 'issue' in item:
                     item['available'] = False
                 items.append(item)
+                if retired:
+                    item['retired'] = True
+                    continue
                 state[spec.name] = {k: item[k] for k in ('installed','version','available','source',
                                     'resolved_version','resolved_path','issue') if k in item}
             if details:
@@ -288,8 +344,9 @@ class BrowserComponentManager(ComponentManager):
             super().remove(key)
             self._checks.clear()
 
-    def install(self):
+    def install(self, *, mode: str | None = None):
         with self.lock:
+            target_mode = mode or self.default_mode
             self._checks.clear()
             self._sizes.clear()
             self._skip_system_core = False
@@ -305,9 +362,11 @@ class BrowserComponentManager(ComponentManager):
                     self.ensure(CORE, repair=True)
                 if not self._core_ready():
                     raise RuntimeError('Playwright Core validation failed')
+            if target_mode.startswith('daily'):
+                return self.status(mode=target_mode)
             if not self.browser():
                 self.ensure(CHROMIUM, repair=True)
-            result = self.status()
+            result = self.status(mode=target_mode)
             if not result['ready']:
                 raise RuntimeError('Chromium launch failed. Check system libraries and sandbox support.')
             return result

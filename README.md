@@ -80,9 +80,16 @@ Web Access uses DuckDuckGo by default. To use Tavily, register at [Tavily](https
 
 For MCP and other local integrations, **Settings -> Environment** manages only generic variables without a dedicated Settings owner. Model and Tavily variables remain exclusively in their owning Settings pages. Values are never returned, and MCP entries can reference generic variables as `${VARIABLE_NAME}`.
 
-On desktop, select **Browser use** in the chat network menu. The isolated browser opens in a visible window by default. To start future sessions in headless mode, turn off **Settings → Runtime components → Show browser window**. You can also ask the assistant to switch modes for the current conversation. Switching restarts that browser with a blank page and discards its tabs, sign-ins and unsaved work.
+On desktop, select **Browser use** in the chat network menu. Choose the default environment in **Settings → Runtime components**. Changes apply to new browser sessions. Asking the assistant to switch modes affects only the current browser session and requires approval. New sessions use your saved defaults. Only isolated browsers time out after 30 minutes of inactivity.
 
-Tool-driven installation, mode changes and sending screenshots to a vision model each require approval, even with full access. See the [Browser Use guide and smoke tests](docs/HyperAgent-浏览器自动化内置能力计划.md).
+- **Isolated browser** opens a visible window by default. Turn off **Show browser window** for headless operation. Switching away closes the isolated browser and discards its tabs, sign-ins and unsaved work.
+- **Everyday browser** connects to Edge or Chrome through the [Playwright extension](https://github.com/microsoft/playwright/blob/main/packages/extension/README.md). Install it in the selected browser’s Default profile and approve the tabs to share on each connection. The assistant can use signed-in accounts and read page content. **Work in background** reduces focus changes while keeping a visible window. The same conversation reuses the authorized connection across runs, even after idle periods. Ask the assistant to disconnect when finished. Your tabs stay open and reconnecting requires fresh consent.
+
+The desktop browser tool now requires Playwright Core 1.66.1. Use **Install and check** in Runtime components if the new version is missing.
+
+Browser use saves screenshots in your project under `output/playwright/browser-use/<run-id>/`. Taking a screenshot does not send it to a model. Even after closing the browser or restarting HyperAgent, you can ask the assistant to list saved screenshots from the same conversation and send one by its `capture_id`. HyperAgent uses the original image in memory when available. Otherwise, it reads the saved file and checks that it matches the original.
+
+Each screenshot sent to a vision model requires separate approval, even with full access. Tool-driven installation and browser mode changes also require approval. See the [Browser Use guide and smoke tests](docs/HyperAgent-浏览器自动化内置能力计划.md).
 
 ### Isolated data root for development and review
 

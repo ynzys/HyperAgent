@@ -79,6 +79,31 @@ const builtInTemplates: ReasoningTemplateRecord[] = [
 describe("Settings model capabilities", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it("keeps background operation separate from the isolated window switch", async () => {
+    let state: Awaited<ReturnType<typeof api.components>> = { root: "components", target: "windows", browser: null, ready: false, installing: "", items: [] };
+    vi.spyOn(api, "components").mockImplementation(async () => state);
+    const save = vi.spyOn(api, "setBrowserPreferences").mockImplementation(async (daily, daily_browser, background) => {
+      state = { ...state, daily, daily_browser, background };
+      return state;
+    });
+    renderSettings(undefined, undefined, "basic", [profile], vi.fn().mockResolvedValue(undefined), "components");
+    const environment = await screen.findByLabelText("Default browser environment");
+    await waitFor(() => expect(environment).toBeEnabled());
+    fireEvent.change(environment, { target: { value: "daily" } });
+    const channel = await screen.findByLabelText("Browser to connect");
+    expect(screen.queryByLabelText("Show browser window")).toBeNull();
+    await waitFor(() => expect(channel).toBeEnabled());
+    fireEvent.change(channel, { target: { value: "chrome" } });
+    await waitFor(() => expect(channel).toHaveValue("chrome"));
+    const toggle = screen.getByLabelText("Work in background");
+    await waitFor(() => expect(toggle).toBeEnabled());
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(save).toHaveBeenLastCalledWith(true, "chrome", true);
+    fireEvent.change(environment, { target: { value: "isolated" } });
+    expect(await screen.findByLabelText("Show browser window")).toBeChecked();
+  });
+
   it("defaults to a visible browser and saves headless mode for future sessions", async () => {
     const state = { root: "components", target: "windows", browser: null, ready: false, installing: "", items: [] };
     const hidden = { ...state, default_mode: "headless" as const };

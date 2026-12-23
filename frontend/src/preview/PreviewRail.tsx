@@ -1883,7 +1883,7 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
         {activeTab?.kind === "file" && activeKind !== "canvas" && project && <SavePreviewFileButton tab={activeTab} projectId={project.id} />}
         {activePageActions}
         {activeImageActions}
-        {activeTab && activeTab.kind !== "terminal" && activeKind !== "canvas" && !activeTab.previewUrl && !IS_WEB_MODE && <button type="button" onClick={() => void openActiveExternally()} title={t("preview.openExternally")} aria-label={t("preview.openExternally")}><ExternalLink size={15} /></button>}
+        {activeTab && activeTab.kind !== "terminal" && activeKind !== "canvas" && !activeTab.previewUrl && (!IS_WEB_MODE || activeTab.kind === "web") && <button type="button" onClick={() => void openActiveExternally()} title={t("preview.openExternally")} aria-label={t("preview.openExternally")}><ExternalLink size={15} /></button>}
         {activeTab?.kind === "file" && activeTab.source !== "local" && !activeTab.previewUrl && !IS_WEB_MODE && <button type="button" onClick={() => project && void openResourceExternally(project.id, activeTab.path, true)} title={t("preview.revealExplorer")} aria-label={t("preview.revealExplorer")}><FolderOpen size={16} /></button>}
         {(activeTab || !explorerVisible) && <button type="button" onClick={toggleExplorerVisibility} title={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")} aria-label={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")}>{explorerVisible ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}</button>}
       </div>

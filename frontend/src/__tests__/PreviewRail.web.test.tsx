@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../product", async () => {
@@ -47,6 +47,25 @@ describe("PreviewRail Web mode", () => {
     expect(openProjectDirectory).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Refresh files" }));
     expect(openProjectDirectory).not.toHaveBeenCalled();
+  });
+
+  it("opens a web tab in a browser tab while keeping server-side local resource actions hidden", async () => {
+    const publishedUrl = "https://webpub.myseek.fun/published/eddcea48b3eaee02/index.html";
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: publishedUrl });
+    const openWindow = vi.spyOn(window, "open").mockReturnValue(null);
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open web page" }));
+
+    const address = await screen.findByRole("textbox", { name: "Web address" });
+    await waitFor(() => expect(address).toHaveValue(publishedUrl));
+    const openExternally = screen.getByRole("button", { name: "Open externally" });
+    expect(screen.queryByRole("button", { name: "Open project folder" })).not.toBeInTheDocument();
+    fireEvent.click(openExternally);
+
+    await waitFor(() => expect(openWindow).toHaveBeenCalledWith(publishedUrl, "_blank", "noopener,noreferrer"));
   });
 
   it("uses loaded workspace files to resolve partial paths in Web mode", async () => {

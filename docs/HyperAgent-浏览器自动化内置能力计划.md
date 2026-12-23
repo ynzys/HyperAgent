@@ -138,6 +138,8 @@ backend/.venv/Scripts/python.exe -m pytest backend/tests/test_browser_use.py::te
 
 Windows 桌面开发版已通过用户冒烟测试。使用本机 Edge 另行验证了从有界面切到无头再切回的过程，可见窗口数依次为 1、0、1。自动化测试覆盖默认设置持久化、写入令牌校验、完全访问下的切换审批、会话隔离及启动失败时保留原会话。
 
+macOS 已补充两层自动化入口。`backend/tests/test_browser_macos.py` 覆盖 Intel 与 Apple Silicon 的目标路径、系统 Chrome/Edge 文件名、macOS 浏览器候选路径和 Node 归档解压。`.github/workflows/macos-browser-tests.yml` 在 `macos-15-intel` 与 `macos-15` 上运行现有浏览器测试，并通过 `backend/tests/test_browser_macos_integration.py` 下载托管 Node、Playwright Core 和 Chromium，启动无头隔离浏览器访问公开页面并保存截图。真实 Chrome/Edge 扩展授权仍需在 macOS 桌面环境完成人工冒烟。
+
 旧版隔离环境验证记录。已验证 Node 24.14.1 与1.62.0 版本的 Playwright Core 可安装，SHA 校验和 Node 启动检查成功。使用本机 Edge 打开公开 HTTPS 页面、读取页面内容并捕获不回显截图的本地引用均成功。没有因 Edge 可用而安装 Chromium。
 
 还需要以下验证：

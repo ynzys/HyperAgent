@@ -536,18 +536,18 @@
   padding: 0;
   display: inline-grid;
   place-items: center;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-xs);
+  border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
 }
-.model-picker-vision-marker.supported { border-color: var(--accent); background: transparent; color: var(--accent); }
+.model-picker-vision-marker.supported { background: transparent; color: var(--accent); }
 .model-picker-vision-marker.supported svg { fill: none; }
 .model-picker-vision-marker.supported svg circle { fill: currentColor; stroke: currentColor; }
-.model-picker-vision-marker.unsupported { border-style: dashed; }
-.model-picker-vision-marker.unknown { border-style: dotted; }
+.model-picker-vision-marker.unsupported,
+.model-picker-vision-marker.unknown { background: transparent; }
 .model-picker-vision-marker:hover:not(:disabled),
-.model-picker-vision-marker[aria-expanded="true"] { border-color: var(--border-control); background: var(--surface-hover-alt); color: var(--text-strong); }
+.model-picker-vision-marker[aria-expanded="true"] { background: var(--surface-hover-alt); color: var(--text-strong); }
 .model-picker-vision-marker:disabled { cursor: not-allowed; opacity: .45; }
 .model-picker-vision-menu {
   width: max-content;

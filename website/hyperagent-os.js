@@ -56,15 +56,4 @@
     });
   }
 
-  const voiceStop = document.querySelector('.voice-stop');
-  const liveLabel = document.querySelector('.live-label');
-  const micLive = document.querySelector('.mic-live');
-  if (voiceStop && liveLabel && micLive) {
-    voiceStop.addEventListener('click', () => {
-      const stopped = voiceStop.classList.toggle('is-stopped');
-      voiceStop.innerHTML = stopped ? '<span></span>重新录入' : '<span></span>结束录入';
-      liveLabel.innerHTML = stopped ? 'VOICE INPUT PAUSED' : '<i></i> LIVE TRANSCRIPTION';
-      micLive.innerHTML = stopped ? '<i></i>录入已暂停' : '<i></i>实时录入中';
-    });
-  }
 })();

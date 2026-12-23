@@ -50,7 +50,7 @@
         <div class="stage-window" role="img" aria-label="HyperAgent 工作区示意，包含项目导航、实时语音录入、Agent 对话与成果预览">
           <div class="stage-topbar">
             <div class="stage-app"><img src="assets/hyperagent-app-icon.svg" alt="" width="16" height="16"><b>HyperDesktop</b></div>
-            <div class="stage-project">hydro-lab <span>⌄</span></div>
+            <div class="stage-project">HyperOntology <span>⌄</span></div>
             <div class="stage-actions"><span>◌</span><span>⋯</span></div>
           </div>
           <div class="stage-body">
@@ -78,7 +78,7 @@
                 <div class="stage-artifact"><span class="artifact-icon">✦</span><div><b>HyperAgent OS 产品介绍.html</b><small>已创建 · 可预览</small></div></div>
               </div>
               <div class="stage-composer"><span class="mic-live"><i></i>实时录入中</span><span class="composer-text">继续补充你的想法…</span><span class="composer-action">⌁</span><span class="composer-send">↑</span></div>
-              <div class="stage-footer"><span>OpenAI Compatible</span><span>Full Access · local workspace</span></div>
+              <div class="stage-footer"><span>OpenAI Compatible</span><span>Local workspace</span></div>
             </section>
             <aside class="stage-preview">
               <div class="preview-bar"><b>预览</b><span>⋯</span></div>
@@ -106,20 +106,17 @@
         </div>
         <div class="product-forms">
           <article class="product-form product-form-featured reveal">
-            <div class="form-number">1</div>
             <div class="form-icon form-icon-desktop">▱</div>
             <div class="form-copy"><p class="form-label">DESKTOP WORKBENCH</p><h3>HyperDesktop</h3><p>面向开发、研究、创作和复杂任务的本地智能工作台。</p></div>
             <div class="form-use"><small>本机智能</small><b>围绕本地项目深度工作</b></div>
           </article>
           <article class="product-form reveal">
-            <div class="form-number">2</div>
             <div class="form-icon form-icon-cloud">◌</div>
             <div class="form-copy"><p class="form-label">WEB WORKSPACE</p><h3>HyperCloud</h3><p>面向跨设备访问、团队协作与远程部署的网页工作空间。</p></div>
             <div class="form-use"><small>网络协作</small><b>远程在线完成项目任务</b></div>
           </article>
           <article class="product-form reveal">
-            <div class="form-number">3</div>
-            <div class="form-icon form-icon-app">⌁</div>
+            <div class="form-icon form-icon-app"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><path d="M12 18h.01"/></svg></div>
             <div class="form-copy"><p class="form-label">MOBILE COMPANION</p><h3>HyperAgent App</h3><p>面向移动办公、语音交互和即时任务的随身 Agent 入口。</p></div>
             <div class="form-use"><small>随身执行</small><b>随手记录，随时执行</b></div>
           </article>
@@ -135,17 +132,17 @@
         </div>
         <div class="capability-list">
           <article class="capability-row reveal">
-            <div class="capability-index">1</div><div class="capability-title"><span class="capability-mark mark-violet">◈</span><h3>基础模型配置和兼容</h3></div>
+            <div class="capability-title"><span class="capability-mark mark-violet">◈</span><h3>基础模型配置和兼容</h3></div>
             <div class="capability-detail"><p>兼容 OpenAI、Anthropic 与 Google Gemini 接口，并支持 OpenAI Compatible 端点和私有部署模型，可按任务配置推理等级。</p></div>
             <div class="capability-value"><b>把选择权留给你，让每一类任务都用合适的模型。</b></div>
           </article>
           <article class="capability-row reveal">
-            <div class="capability-index">2</div><div class="capability-title"><span class="capability-mark mark-cyan">⌕</span><h3>网页搜索、深度研究和浏览器自动控制</h3></div>
+            <div class="capability-title"><span class="capability-mark mark-cyan">⌕</span><h3>网页搜索、深度研究和浏览器自动控制</h3></div>
             <div class="capability-detail"><p>从公开网页检索资料、生成带引用的研究报告，也可以在受控浏览器中完成查阅、填写与操作。</p></div>
             <div class="capability-value"><b>让 Agent 从“知道”走向“查到并完成”。</b></div>
           </article>
           <article class="capability-row reveal">
-            <div class="capability-index">3</div><div class="capability-title"><span class="capability-mark mark-amber">◫</span><h3>语音、视频与 PDF 理解</h3></div>
+            <div class="capability-title"><span class="capability-mark mark-amber">◫</span><h3>语音、视频与 PDF 理解</h3></div>
             <div class="capability-detail"><p>支持语音识别、视频理解、PDF 与普通文档识别，并提供 OCR 模式，把复杂资料变成可继续处理的上下文。</p></div>
             <div class="capability-value"><b>不用先整理资料，直接把真实世界交给 Agent。</b></div>
           </article>
@@ -160,13 +157,12 @@
           <p class="section-kicker">03 / REAL-TIME VOICE INPUT</p>
           <h2 id="voice-title">说出来，<br><span>就进入工作流。</span></h2>
           <p>实时语音识别录入，让会议想法、现场记录和临时灵感直接进入 HyperAgent。边说边转写，随时继续追问、整理和执行。</p>
-          <div class="voice-points"><span><i>✓</i> 实时转写</span><span><i>✓</i> 可编辑上下文</span><span><i>✓</i> 语音直接驱动任务</span></div>
+          <div class="voice-points"><span><i aria-hidden="true"></i> 实时转写</span><span><i aria-hidden="true"></i> 可编辑上下文</span><span><i aria-hidden="true"></i> 语音直接驱动任务</span></div>
         </div>
         <div class="voice-console reveal reveal-delay">
-          <div class="voice-console-top"><span class="live-label"><i></i> LIVE TRANSCRIPTION</span><span>中文 · 自动识别</span></div>
+          <div class="voice-console-top"><span class="live-label"><i></i> LIVE TRANSCRIPTION</span><span class="voice-language">中文 · 自动识别</span></div>
           <div class="voice-wave" aria-hidden="true"><i style="--h:18px"></i><i style="--h:34px"></i><i style="--h:52px"></i><i style="--h:28px"></i><i style="--h:70px"></i><i style="--h:42px"></i><i style="--h:84px"></i><i style="--h:32px"></i><i style="--h:58px"></i><i style="--h:26px"></i><i style="--h:46px"></i><i style="--h:74px"></i><i style="--h:38px"></i><i style="--h:62px"></i><i style="--h:22px"></i><i style="--h:50px"></i><i style="--h:30px"></i><i style="--h:68px"></i><i style="--h:36px"></i><i style="--h:54px"></i></div>
           <p class="transcript"><span class="transcript-cursor"></span>把刚才的讨论整理成一份项目决策记录，标出已经确定的事项，以及还需要继续研究的部分。</p>
-          <div class="voice-console-bottom"><span>识别完成 <b>98.4%</b></span><button class="voice-stop" type="button"><span></span>结束录入</button></div>
         </div>
       </div>
     </section>
@@ -174,7 +170,7 @@
     <section class="creation-section section-dark" aria-labelledby="creation-title">
       <div class="section-shell">
         <div class="creation-layout">
-          <div class="creation-copy reveal"><p class="section-kicker">04 / AGI CREATION</p><h2 id="creation-title">理解之后，<br>继续创作。</h2><p>HyperAgent 不止处理文字。它可以把思路继续变成图片、视频、语音和播客，让创意从概念走向成品。</p><a class="inline-link" href="#workspace">看见完整工作区</a></div>
+          <div class="creation-copy reveal"><p class="section-kicker">04 / AGI CREATION</p><h2 id="creation-title">理解之后，<br>继续创作。</h2><p>HyperAgent 不止处理文字。它可以把思路继续变成图片、视频、语音和播客，让创意从概念走向成品。</p></div>
           <div class="creation-stage reveal reveal-delay">
             <div class="creation-orb orb-a"></div><div class="creation-orb orb-b"></div>
             <div class="creation-node node-image"><span>▧</span><b>生图</b><small>视觉概念</small></div>
@@ -195,8 +191,8 @@
           <p>HyperAgent 可以接入和组合多种能力，也能按计划自动执行。它会随你的工作方式一起成长。</p>
         </div>
         <div class="capability-list">
-          <article class="capability-row reveal"><div class="capability-index">1</div><div class="capability-title"><span class="capability-mark mark-violet">✦</span><h3>Skill、MCP、Agent 和工具扩展</h3></div><div class="capability-detail"><p>安装或自主开发 Skill、MCP、Agent 和工具，持续把团队经验沉淀为可复用能力。</p></div><div class="capability-value"><b>把一次性的经验，变成长期可调用的生产力。</b></div></article>
-          <article class="capability-row reveal"><div class="capability-index">2</div><div class="capability-title"><span class="capability-mark mark-cyan">◷</span><h3>定时任务与能力组合</h3></div><div class="capability-detail"><p>任意组合模型、搜索、Skill、MCP 和 Agent，按时间自动触发研究、整理、提醒与交付。</p></div><div class="capability-value"><b>让重复工作在你离开屏幕之后继续运行。</b></div></article>
+          <article class="capability-row reveal"><div class="capability-title"><span class="capability-mark mark-violet">✦</span><h3>Skill、MCP、Agent 和工具扩展</h3></div><div class="capability-detail"><p>安装或自主开发 Skill、MCP、Agent 和工具，持续把团队经验沉淀为可复用能力。</p></div><div class="capability-value"><b>把一次性的经验，变成长期可调用的生产力。</b></div></article>
+          <article class="capability-row reveal"><div class="capability-title"><span class="capability-mark mark-cyan">◷</span><h3>定时任务与能力组合</h3></div><div class="capability-detail"><p>任意组合模型、搜索、Skill、MCP 和 Agent，按时间自动触发研究、整理、提醒与交付。</p></div><div class="capability-value"><b>让重复工作在你离开屏幕之后继续运行。</b></div></article>
         </div>
       </div>
     </section>
@@ -206,7 +202,7 @@
         <div class="workspace-grid">
           <div class="workspace-panel workspace-panel-main reveal">
             <div class="workspace-panel-head"><span>成果预览</span><span>HTML · 可编辑</span></div>
-            <div class="workspace-browser"><div class="browser-bar"><span>hyperagent.local</span><b>◌</b></div><div class="browser-content"><span class="browser-kicker">PROJECT BRIEF</span><h3>AI 进入真实工作</h3><p>从理解任务，到完成交付，所有上下文都在工作区里保持连贯。</p><div class="browser-blocks"><div><strong>1</strong><b>理解</b><small>模型与资料</small></div><div><strong>2</strong><b>执行</b><small>搜索与工具</small></div><div><strong>3</strong><b>交付</b><small>文件与预览</small></div></div><div class="browser-foot"><span>已生成 12 个文件</span><span>最后更新 刚刚</span></div></div></div>
+            <div class="workspace-browser"><div class="browser-bar"><span>hyperagent.local</span><b>◌</b></div><div class="browser-content"><span class="browser-kicker">PROJECT BRIEF</span><h3>AI 进入真实工作</h3><p>从理解任务，到完成交付，所有上下文都在工作区里保持连贯。</p><div class="browser-blocks"><div><b>理解</b><small>模型与资料</small></div><div><b>执行</b><small>搜索与工具</small></div><div><b>交付</b><small>文件与预览</small></div></div><div class="browser-foot"><span>已生成 12 个文件</span><span>最后更新 刚刚</span></div></div></div>
           </div>
           <div class="workspace-stack">
             <div class="workspace-mini reveal"><span class="mini-kind kind-file">MD</span><div><b>研究报告.md</b><small>可继续追问</small></div></div>
@@ -223,10 +219,10 @@
       <div class="section-shell">
         <div class="section-intro reveal"><div><p class="section-kicker">07 / OPEN · PERSONAL · SUPPORTED</p><h2 id="system-title">你的系统，<br>你来定义。</h2></div><p>HyperAgent OS 保持开放，也保持清晰。你可以定制外观、掌握部署方式，并获得持续的安装与使用支持。</p></div>
         <div class="system-grid">
-          <article class="system-item reveal"><span class="system-index">1</span><span class="system-icon">◒</span><h3>自由定制色调外观</h3><p>以软件自身的主题系统为基础，自由选择深浅色调和高辨识度的工作环境。</p></article>
-          <article class="system-item reveal"><span class="system-index">2</span><span class="system-icon">⌘</span><h3>代码开源，商业应用需授权</h3><p>核心代码开放可见，企业商业应用、集成和服务支持遵循商业授权规则。</p></article>
-          <article class="system-item reveal"><span class="system-index">3</span><span class="system-icon">↻</span><h3>桌面与 App 自动更新发现</h3><p>持续发现新版本，及时获取能力、体验和安全更新，降低维护成本。</p></article>
-          <article class="system-item reveal"><span class="system-index">4</span><span class="system-icon">▹</span><h3>系列安装与使用视频服务</h3><p>从安装部署到实际使用，配套系列视频与服务支持，帮助团队快速进入状态。</p></article>
+          <article class="system-item reveal"><span class="system-icon">◒</span><h3>自由定制色调外观</h3><p>以软件自身的主题系统为基础，自由选择深浅色调和高辨识度的工作环境。</p></article>
+          <article class="system-item reveal"><span class="system-icon">⌘</span><h3>代码开源，商业应用需授权</h3><p>核心代码开放可见，企业商业应用、集成和服务支持遵循商业授权规则。</p></article>
+          <article class="system-item reveal"><span class="system-icon">↻</span><h3>桌面与 App 自动更新发现</h3><p>持续发现新版本，及时获取能力、体验和安全更新，降低维护成本。</p></article>
+          <article class="system-item reveal"><span class="system-icon">▷</span><h3>系列安装与使用视频服务</h3><p>从安装部署到实际使用，配套系列视频与服务支持，帮助团队快速进入状态。</p></article>
         </div>
       </div>
     </section>
@@ -241,15 +237,15 @@
     <section class="services-section section-light" id="services" aria-labelledby="services-title">
       <div class="section-shell">
         <div class="services-layout">
-          <div class="services-copy reveal"><p class="section-kicker">08 / ENTERPRISE FDE SERVICES</p><h2 id="services-title">让 HyperAgent<br><span>落到你的业务现场。</span></h2><p>企业可以获得现场咨询、培训和二次开发支持。我们帮助你把模型、工具和工作流，真正接入团队的日常工作。</p><div class="service-links"><a href="mailto:zhangyuesheng@hydrocoder.com">zhangyuesheng@hydrocoder.com</a><small>北京智水工坊数字科技有限公司</small></div></div>
-          <div class="service-offers reveal reveal-delay"><div class="offer-line"><span>1</span><div><b>企业 FDE 现场咨询</b><small>梳理场景、设计 Agent 工作流与部署路径</small></div></div><div class="offer-line"><span>2</span><div><b>团队培训</b><small>从安装、使用到能力扩展的系列学习支持</small></div></div><div class="offer-line"><span>3</span><div><b>二次开发与定制</b><small>接入业务系统，扩展工具、Agent 与私有能力</small></div></div></div>
+          <div class="services-copy reveal"><p class="section-kicker">08 / ENTERPRISE FDE SERVICES</p><h2 id="services-title">让 HyperAgent<br><span>落到你的业务现场。</span></h2><p>企业可以获得现场咨询、培训和二次开发支持。我们帮助你把模型、工具和工作流，真正接入团队的日常工作。</p></div>
+          <div class="service-offers reveal reveal-delay"><div class="offer-line"><span class="offer-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg></span><div><b>企业 FDE 现场咨询</b><small>梳理场景、设计 Agent 工作流与部署路径</small></div></div><div class="offer-line"><span class="offer-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></svg></span><div><b>团队培训</b><small>从安装、使用到能力扩展的系列学习支持</small></div></div><div class="offer-line"><span class="offer-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg></span><div><b>二次开发与定制</b><small>接入业务系统，扩展工具、Agent 与私有能力</small></div></div></div>
         </div>
-        <div class="contact-qr reveal"><div class="qr-intro"><span>KEEP IN TOUCH</span><b>扫码了解更多</b><small>视频号 · 公众号 · 联系人</small></div><figure><img src="assets/hydroontology-wechat-qr.jpg" alt="HydroOntology 公众号二维码"><figcaption>公众号</figcaption></figure><figure><img src="assets/hydrocoder-channels-qr.jpg" alt="HydroCoder 视频号二维码"><figcaption>视频号</figcaption></figure><figure><img src="assets/zhang-yuesheng-contact-qr.jpg" alt="联系人二维码"><figcaption>联系人</figcaption></figure></div>
+        <div class="contact-qr reveal"><div class="qr-intro"><span>KEEP IN TOUCH</span><b>扫码了解更多</b><small>视频号 · 公众号 · 联系人</small><div class="contact-details"><a href="mailto:zhangyuesheng@hydrocoder.com">zhangyuesheng@hydrocoder.com</a><small>北京智水工坊数字科技有限公司</small></div></div><figure><img src="assets/hydroontology-wechat-qr.jpg" alt="HydroOntology 公众号二维码"><figcaption>公众号</figcaption></figure><figure><img src="assets/hydrocoder-channels-qr.jpg" alt="HydroCoder 视频号二维码"><figcaption>视频号</figcaption></figure><figure><img src="assets/zhang-yuesheng-contact-qr.jpg" alt="联系人二维码"><figcaption>联系人</figcaption></figure></div>
       </div>
     </section>
   </main>
 
-  <a class="back-to-top" href="#top" aria-label="回到顶部" title="回到顶部">↑</a>
+  <a class="back-to-top" href="#top" aria-label="回到顶部" title="回到顶部"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7" /></svg></a>
 
   <footer class="os-footer"><a class="os-brand footer-brand" href="#top"><img src="assets/hyperagent-app-icon.svg" alt="" width="27" height="27"><span>HyperAgent <em>OS</em></span></a><span>为真实工作而构建。</span><div><a href="#products">产品形态</a><a href="#capabilities">核心能力</a><a href="#services">商业服务</a></div><small>© 2026 HyperAgent</small></footer>
   <script src="hyperagent-os.js" defer></script>

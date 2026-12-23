@@ -43,7 +43,7 @@ The release records below document historical HydroAgent website packages. New H
 
 官网 `0.1.8` 的桌面下载入口使用稳定 OSS 地址 `https://hdupdate.myseek.fun/hydroagent/website/desktop/`。每次桌面发布成功后，`Refresh stable desktop download pages` 工作流会自动重建并上传最近三个桌面版本和安装帮助页，无需重新发布官网 Docker 包。
 
-下一次官网发布 `0.1.12` 准备中：恢复首页“打开 Web 版演示”入口，并在首页、HyperAgent OS 产品全景页、下载页和隐私政策页顶部导航统一加入“Web 演示”，同时更新样式缓存标记。当前稳定版本仍为 `0.1.11`。
+官网 `0.1.12` 已完成发布：tag `website-v0.1.12` 指向提交 `3a6f7a8debfd1659cafe901d21b179bc351629cd`，CI run [#51375975767](https://github.com/ynzys/HyperAgent/actions/runs/51375975767) 由 tag push 触发并成功，桌面发行页生成、Docker 构建与冒烟、OSS 上传、稳定网站文件发布、GitHub Release 和保留策略清理均通过。官网包 URL 为 `https://hdupdate.myseek.fun/hyperagent/website/releases/website-v0.1.12/HyperAgent-website-0.1.12.zip`，SHA-256 为 `6e8a66b4397c5adcbc902143a119b742737aef1917f86cdef2e3e7c150787ed7`，大小为 13,145,577 字节；GitHub Release、OSS `latest.json` 与从 OSS 和 GitHub 下载的 ZIP 大小及摘要一致。首页、HyperAgent OS 产品全景页、下载页、隐私政策页、样式和稳定桌面下载页均返回 HTTP 200；首页及全站顶部导航包含新版 Web 演示入口。OSS 保留 `website-v0.1.10`、`website-v0.1.11` 和 `website-v0.1.12`，`website-v0.1.9` 已清理。
 
 ## 发布步骤
 

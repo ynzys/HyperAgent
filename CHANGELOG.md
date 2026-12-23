@@ -8,6 +8,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 - 后续版本内容尚未归档。
 
+## [Web 0.2.126] - 2026-12-23（HyperAgent Web）
+
+- Web 离线发行新增 Docker amd64 / arm64 包，与 Linux x86_64 / aarch64 原生包同步发布；离线包包含 Windows 与 Linux 的启停、升级脚本，并支持从原生 Linux 安装跨版本迁移到 Docker。
+- 定时任务与聊天统一 Agent、模型和工具能力选择，支持手动覆盖；修复已退役内置能力处理、后台运行提醒恢复及任务状态同步。
+- 精简聊天输入区视觉能力状态图标，移除“支持 / 不支持 / 未知”外框并保留悬停、展开和禁用反馈。
+- 项目开源许可证调整为 AGPL-3.0-only，补充商业授权、贡献者许可和授权规则说明。
+
 ## [Windows 桌面版 0.2.125] - 2026-12-21
 
 - 发布 Windows x86_64 安装包、签名更新清单和 OSS 更新入口。

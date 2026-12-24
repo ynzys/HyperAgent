@@ -27,7 +27,7 @@
   margin: 0;
   overflow-wrap: anywhere;
   font-size: var(--font-size-control);
-  font-weight: 550;
+  font-weight: var(--font-weight-emphasis);
 }
 
 .message-image-preview-dialog > header button {

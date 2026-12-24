@@ -22,7 +22,7 @@
 
 .conversation-confirmation strong {
   color: var(--text-strong);
-  font-weight: 650;
+  font-weight: var(--font-weight-emphasis);
 }
 
 .conversation-confirmation footer {

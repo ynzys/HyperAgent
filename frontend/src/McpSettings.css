@@ -13,7 +13,7 @@
 .mcp-scope-tabs button:disabled { cursor: not-allowed; opacity: .5; }
 .mcp-settings-layout { min-height: 520px; display: grid; grid-template-columns: minmax(250px, .36fr) minmax(0, 1fr); overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-control); }
 .mcp-catalog { display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--surface-rail); }
-.mcp-catalog-heading { min-height: 43px; padding: 0 13px; display: flex; align-items: center; justify-content: space-between; color: var(--text-muted); font-size: var(--font-size-meta); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.mcp-catalog-heading { min-height: 43px; padding: 0 13px; display: flex; align-items: center; justify-content: space-between; color: var(--text-muted); font-size: var(--font-size-meta); font-weight: var(--font-weight-emphasis); letter-spacing: .04em; text-transform: uppercase; }
 .mcp-catalog-heading > div { display: flex; align-items: center; gap: 7px; }
 .mcp-catalog-add { width: var(--icon-button-size-compact); height: var(--icon-button-size-compact); display: inline-grid; place-items: center; border: 1px solid transparent; border-radius: var(--radius-xs); background: transparent; color: var(--text-link); }
 .mcp-catalog-add:hover { border-color: var(--border-selected); background: var(--surface-selected); color: var(--text-strong); }
@@ -21,7 +21,7 @@
 .mcp-list-item { width: 100%; padding: 10px; display: grid; gap: 6px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); text-align: left; }
 .mcp-list-item:hover { background: var(--surface-hover); }
 .mcp-list-item.selected { border-color: var(--border-selected); background: var(--surface-selected); color: var(--text-strong); }
-.mcp-list-name { display: flex; align-items: center; gap: 7px; font-size: var(--font-size-control); font-weight: 600; }
+.mcp-list-name { display: flex; align-items: center; gap: 7px; font-size: var(--font-size-control); font-weight: var(--font-weight-emphasis); }
 .mcp-list-name svg { color: var(--text-link); }
 .mcp-list-meta { display: flex; flex-wrap: wrap; gap: 5px 8px; color: var(--text-muted); font-size: var(--font-size-meta); }
 .mcp-enabled { color: var(--positive); }
@@ -100,7 +100,7 @@
 .mcp-connection-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .mcp-connection-list li { min-width: 0; padding: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-control); }
 .mcp-connection-info { min-width: 0; display: grid; gap: 3px; }
-.mcp-connection-info strong { overflow-wrap: anywhere; color: var(--text-strong); font-size: var(--font-size-control); font-weight: 500; }
+.mcp-connection-info strong { overflow-wrap: anywhere; color: var(--text-strong); font-size: var(--font-size-control); font-weight: var(--font-weight-emphasis); }
 .mcp-connection-info span { color: var(--text-secondary); font-size: var(--font-size-help); }
 .mcp-connection-info small { font-size: var(--font-size-meta); }
 .mcp-connection-close { width: var(--icon-button-size-compact); height: var(--icon-button-size-compact); flex: 0 0 var(--icon-button-size-compact); display: inline-grid; place-items: center; border: 1px solid var(--border); border-radius: var(--radius-xs); background: var(--surface-control); color: var(--text-secondary); }

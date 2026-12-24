@@ -60,7 +60,7 @@
   margin: 0;
   color: var(--text-strong);
   font-size: var(--font-size-page-title);
-  font-weight: 550;
+  font-weight: var(--font-weight-emphasis);
   line-height: 1.4;
 }
 
@@ -72,7 +72,7 @@
 
 .project-draft-name {
   font-family: var(--font-sans);
-  font-weight: 550;
+  font-weight: var(--font-weight-emphasis);
 }
 
 .project-draft-stage p {
@@ -133,7 +133,13 @@
 .conversation-header h1 {
   margin: 4px 0 0;
   font-size: 18px;
-  font-weight: 620;
+  font-weight: var(--font-weight-prominent);
+  -webkit-text-stroke: var(--text-stroke-prominent-soft) currentColor;
+}
+
+.conversation-title .eyebrow {
+  font-weight: var(--font-weight-prominent);
+  -webkit-text-stroke: var(--text-stroke-prominent-soft) currentColor;
 }
 
 .conversation-im-toggle {
@@ -199,7 +205,7 @@
 .conversation-im-bindings .im-endpoint-options > li { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .conversation-im-binding-description,
 .im-endpoint-option-description { min-width: 0; display: flex; flex: 1 1 280px; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.conversation-im-binding-name { color: var(--text-strong); font-size: var(--font-size-control); font-weight: 550; overflow-wrap: anywhere; }
+.conversation-im-binding-name { color: var(--text-strong); font-size: var(--font-size-control); font-weight: var(--font-weight-emphasis); overflow-wrap: anywhere; }
 .conversation-im-provider { color: var(--text-muted); }
 .conversation-im-state { color: var(--text-subtle); }
 .conversation-im-state.active { color: var(--text-link); }

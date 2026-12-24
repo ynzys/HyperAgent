@@ -83,7 +83,7 @@
 }
 .composer-delegate-mention-menu button:hover { background: var(--surface-hover); color: var(--text-strong); }
 .composer-delegate-mention-menu svg { color: var(--text-link); }
-.composer-delegate-mention-menu span { overflow: hidden; color: var(--text-strong); font-size: var(--font-size-control); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.composer-delegate-mention-menu span { overflow: hidden; color: var(--text-strong); font-size: var(--font-size-control); font-weight: var(--font-weight-emphasis); text-overflow: ellipsis; white-space: nowrap; }
 .composer-delegate-mention-menu small { color: var(--text-muted); font-size: var(--font-size-meta); }
 
 .composer-image-attachments {
@@ -247,7 +247,7 @@
 .composer-skill-option.selected { color: var(--text); background: var(--surface-hover); }
 .composer-skill-option > svg { margin-top: 1px; color: var(--text-link); }
 .composer-skill-option span { display: grid; min-width: 0; gap: 3px; }
-.composer-skill-option strong { overflow: hidden; color: var(--text-strong); font-size: var(--font-size-control); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.composer-skill-option strong { overflow: hidden; color: var(--text-strong); font-size: var(--font-size-control); font-weight: var(--font-weight-emphasis); text-overflow: ellipsis; white-space: nowrap; }
 .composer-skill-option small { overflow: hidden; color: var(--text-muted); font-size: var(--font-size-meta); line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
 .composer-skill-option em { padding-top: 1px; color: var(--text-subtle); font-size: var(--font-size-meta); font-style: normal; text-transform: capitalize; }
 .composer-mcp-option-meta { display: inline-flex; align-items: flex-start; gap: 7px; }
@@ -280,7 +280,7 @@
   overflow: hidden;
   color: var(--text-strong);
   font-size: var(--font-size-control);
-  font-weight: 600;
+  font-weight: var(--font-weight-emphasis);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -416,7 +416,7 @@
   min-width: 0;
   gap: 3px;
 }
-.composer-capability-copy strong { color: var(--text-strong); font-size: var(--font-size-control); font-weight: 600; }
+.composer-capability-copy strong { color: var(--text-strong); font-size: var(--font-size-control); font-weight: var(--font-weight-emphasis); }
 .composer-capability-copy small { color: var(--text-muted); font-size: var(--font-size-help); line-height: 1.4; }
 .composer-capability-check { margin-top: 2px; color: var(--accent); }
 .composer-capability-separator { height: 1px; margin: 2px 14px; background: var(--border-subtle); }
@@ -580,7 +580,7 @@
   text-align: left;
 }
 .model-picker-vision-menu button:hover { background: var(--surface-hover-alt); color: var(--text-strong); }
-.model-picker-vision-menu button.selected { color: var(--text-strong); font-weight: 600; }
+.model-picker-vision-menu button.selected { color: var(--text-strong); font-weight: var(--font-weight-emphasis); }
 
 .model-picker-menu {
   width: min(318px, calc(100vw - 40px));
@@ -678,7 +678,7 @@
   padding: 0 2px 7px;
   color: var(--accent);
   font-size: var(--font-size-help);
-  font-weight: 600;
+  font-weight: var(--font-weight-emphasis);
   line-height: 1.25;
 }
 
@@ -847,12 +847,12 @@
 .composer-image-uploading,
 .composer-image-error { font-size: var(--font-size-meta); }
 .composer-selection-count { font-size: var(--font-size-meta); }
-.composer-skill-option strong { font-size: var(--font-size-control); font-weight: 600; }
+.composer-skill-option strong { font-size: var(--font-size-control); font-weight: var(--font-weight-emphasis); }
 .composer-skill-option small,
 .composer-skill-option em { font-size: var(--font-size-meta); }
 .composer-skill-menu-status,
 .composer-tool-selector { font-size: var(--font-size-control); }
-.composer-capability-copy strong { font-size: var(--font-size-control); font-weight: 600; }
+.composer-capability-copy strong { font-size: var(--font-size-control); font-weight: var(--font-weight-emphasis); }
 .composer-capability-copy small,
 .composer-capability-error { font-size: var(--font-size-help); }
 .model-picker-trigger { font-size: var(--font-size-control); }

@@ -45,7 +45,7 @@
 }
 .im-channel-persistence { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--border-subtle); }
 .im-channel-persistence strong, .im-channel-persistence small { display: block; }
-.im-channel-persistence strong { color: var(--text-secondary); font-size: var(--font-size-control); font-weight: 600; }
+.im-channel-persistence strong { color: var(--text-secondary); font-size: var(--font-size-control); font-weight: var(--font-weight-emphasis); }
 .im-channel-persistence small { margin-top: 3px; color: var(--text-muted); font-size: var(--font-size-help); line-height: 1.5; }
 
 .im-trust-warning strong { display: block; margin-bottom: 3px; font-size: var(--font-size-control); }
@@ -76,7 +76,7 @@
 .im-channel-summary:focus-visible { outline: 2px solid var(--accent-muted); outline-offset: 3px; border-radius: var(--radius-sm); }
 .im-channel-editor-header { flex: 1; align-items: start; }
 .im-channel-summary .im-channel-editor-header > span:first-child { min-width: 0; }
-.im-channel-summary strong { display: block; color: var(--text-strong); font-size: var(--font-size-control); font-weight: 600; }
+.im-channel-summary strong { display: block; color: var(--text-strong); font-size: var(--font-size-control); font-weight: var(--font-weight-emphasis); }
 .im-channel-editor-header h3 { margin: 0; color: var(--text-strong); font-size: var(--font-size-section-title); font-weight: var(--font-weight-heading); }
 .im-channel-meta { margin: 3px 0 0; color: var(--text-muted); font-size: var(--font-size-meta); overflow-wrap: anywhere; }
 
@@ -117,7 +117,7 @@
 .im-channel-enable { flex: 1; }
 .im-channel-enable strong,
 .im-channel-enable small { display: block; }
-.im-channel-enable strong { color: var(--text-secondary); font-size: var(--font-size-control); font-weight: 600; }
+.im-channel-enable strong { color: var(--text-secondary); font-size: var(--font-size-control); font-weight: var(--font-weight-emphasis); }
 .im-channel-enable small { margin-top: 3px; color: var(--text-muted); font-size: var(--font-size-help); }
 .im-channel-controls > .im-channel-meta { margin: 0; text-align: right; }
 .im-channel-error { margin: 0; color: var(--danger-text-secondary); font-size: var(--font-size-help); }
@@ -132,7 +132,7 @@
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--font-size-control);
-  font-weight: 600;
+  font-weight: var(--font-weight-emphasis);
 }
 .im-channel-cancel:hover:not(:disabled) { border-color: var(--border-hover); background: var(--surface-hover); color: var(--text-strong); }
 .im-channel-cancel:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

@@ -1,9 +1,9 @@
 import { type FormEvent, type ReactNode, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { closestCenter, DndContext, DragEndEvent, DragOverlay, DragStartEvent, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { closestCenter, DndContext, type DraggableAttributes, type DraggableSyntheticListeners, DragEndEvent, DragOverlay, DragStartEvent, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, ArchiveRestore, Check, ChevronDown, ChevronRight, Clock, EllipsisVertical, FolderOpen, ListMinus, MoreHorizontal, Pencil, Pin, Plus, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, Check, Clock, Folder, FolderOpen, ListMinus, MoreHorizontal, Pencil, Pin, Plus, Trash2, X } from "lucide-react";
 import type { Conversation, ConversationState, ImBinding, Project, ProjectListState, Schedule } from "./api";
 import { ConversationRow } from "./ConversationRow";
 import { focusFirstMenuItem, handleMenuKeyDown } from "./menu-focus";
@@ -15,26 +15,28 @@ type ProjectSortableRowProps = {
   item: Project;
   selected: boolean;
   disabled: boolean;
-  children: ReactNode;
+  children: (activator: {
+    activatorRef: (node: HTMLButtonElement | null) => void;
+    activatorAttributes: DraggableAttributes;
+    activatorListeners: DraggableSyntheticListeners;
+  }) => ReactNode;
   details?: ReactNode;
 };
 
 function ProjectSortableRow({ item, selected, disabled, children, details }: ProjectSortableRowProps) {
-  const { t } = useI18n();
   const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({ id: item.id, disabled });
   const style = { transform: CSS.Transform.toString(transform), transition };
 
   return <div ref={setNodeRef} style={style} className={`project-sortable${isDragging ? " dragging" : ""}`}>
     <div className={`project-row${selected ? " selected" : ""}`}>
-      <button type="button" ref={setActivatorNodeRef} className="project-drag-handle" disabled={disabled} {...attributes} {...listeners} title={t("workspace.dragToReorder")} aria-label={t("workspace.dragProjectToReorder", { name: item.display_name })}><EllipsisVertical size={14} /></button>
-      {children}
+      {children({ activatorRef: setActivatorNodeRef, activatorAttributes: attributes, activatorListeners: listeners })}
     </div>
     {details}
   </div>;
 }
 
 function ProjectDragOverlay({ item }: { item: Project }) {
-  return <div className="project-drag-overlay"><EllipsisVertical size={14} /><strong>{item.display_name}</strong></div>;
+  return <div className="project-drag-overlay"><strong>{item.display_name}</strong></div>;
 }
 
 type ConversationSortableRowProps = {
@@ -49,13 +51,13 @@ function ConversationSortableRow({ item, disabled, children }: ConversationSorta
   const style = { transform: CSS.Transform.toString(transform), transition };
 
   return <div ref={setNodeRef} style={style} className={`chat-sortable${isDragging ? " dragging" : ""}`}>
-    <button type="button" ref={setActivatorNodeRef} className="chat-drag-handle" disabled={disabled} {...attributes} {...listeners} title={t("workspace.dragToReorder")} aria-label={t("workspace.dragChatToReorder", { name: item.title })}><EllipsisVertical size={13} /></button>
+    <button type="button" ref={setActivatorNodeRef} className="chat-drag-handle" disabled={disabled} {...attributes} {...listeners} title={t("workspace.dragToReorder")} aria-label={t("workspace.dragChatToReorder", { name: item.title })}><span className="chat-drag-dot" aria-hidden="true" /></button>
     {children}
   </div>;
 }
 
 function ConversationDragOverlay({ item }: { item: Conversation }) {
-  return <div className="conversation-drag-overlay"><EllipsisVertical size={13} /><strong>{item.title}</strong></div>;
+  return <div className="conversation-drag-overlay"><span className="chat-drag-dot" aria-hidden="true" /><strong>{item.title}</strong></div>;
 }
 
 type ProjectActionMenuProps = {
@@ -208,7 +210,10 @@ export function WorkspaceProjectList({
   const { t } = useI18n();
   const projectSortSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+      keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space", "Enter", "Tab"] },
+    }),
   );
   const conversationSortSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -250,14 +255,14 @@ export function WorkspaceProjectList({
               )}
             </DndContext> : <div className="conversation-empty">{t("workspace.noChats", { state: conversationListState === "archived" ? t("workspace.archived").toLowerCase() : t("workspace.active").toLowerCase() })}</div>}
           </div> : undefined}
-        >
+        >{({ activatorRef, activatorAttributes, activatorListeners }) => <>
           <div className="project-main">
-            <button type="button" className="project-expand" disabled={item.removed || projectActionId === item.id} onClick={() => void onExpandProject(item)} title={expandedProjectIds.has(item.id) ? t("workspace.collapseChats") : t("workspace.expandChats")} aria-label={expandedProjectIds.has(item.id) ? t("workspace.collapseChatsFor", { name: item.display_name }) : t("workspace.expandChatsFor", { name: item.display_name })}>{expandedProjectIds.has(item.id) ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>
-            <button type="button" className="project-select" disabled={item.removed || projectActionId === item.id} onClick={() => void onExpandProject(item)} title={item.canonical_path}><span>{item.display_name}</span></button>
+            <button type="button" className="project-expand" disabled={item.removed || projectActionId === item.id} onClick={() => void onExpandProject(item)} title={expandedProjectIds.has(item.id) ? t("workspace.collapseChats") : t("workspace.expandChats")} aria-label={expandedProjectIds.has(item.id) ? t("workspace.collapseChatsFor", { name: item.display_name }) : t("workspace.expandChatsFor", { name: item.display_name })}>{expandedProjectIds.has(item.id) ? <FolderOpen size={15} /> : <Folder size={15} />}</button>
+            <button type="button" ref={activatorRef} className="project-select" disabled={item.removed || projectActionId === item.id} onClick={() => void onExpandProject(item)} title={item.canonical_path} {...activatorAttributes} {...activatorListeners}><span>{item.display_name}</span></button>
             <button type="button" className="project-new-chat" disabled={item.archived || item.removed || projectActionId === item.id} onClick={() => void onStartConversationDraft(item)} title={t("workspace.newChat")} aria-label={t("workspace.newChatIn", { name: item.display_name })}><Plus size={14} /></button>
           </div>
           <ProjectActionMenu item={item} projects={projects} open={openProjectMenuId === item.id} busy={projectActionId === item.id} onMenuChange={onProjectMenuChange} onRestoreProject={onRestoreProject} onRestoreProjectToList={onRestoreProjectToList} onDeleteProject={onDeleteProject} onOpenProjectDirectory={onOpenProjectDirectory} onPinProjectToTop={onPinProjectToTop} onArchiveProject={onArchiveProject} onRemoveProject={onRemoveProject} onBeginProjectRename={onBeginProjectRename} onNewProjectSchedule={onNewProjectSchedule} />
-        </ProjectSortableRow>;
+        </>}</ProjectSortableRow>;
       })}</SortableContext> : <div className="project-empty">{projectListState === "archived" ? t("workspace.noArchivedProjects") : projectListState === "removed" ? t("workspace.noRemovedProjects") : t("workspace.openFolderToAddProject")}</div>}
     </nav>
     <DragOverlay>{activeProjectDragId ? <ProjectDragOverlay item={projects.find((item) => item.id === activeProjectDragId)!} /> : null}</DragOverlay>

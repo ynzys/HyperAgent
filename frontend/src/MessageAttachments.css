@@ -50,7 +50,7 @@
 }
 
 .message-file-attachment > svg { grid-row: span 3; color: var(--text-muted); }
-.message-file-attachment strong { overflow: hidden; color: var(--text-strong); font-size: var(--font-size-control); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.message-file-attachment strong { overflow: hidden; color: var(--text-strong); font-size: var(--font-size-control); font-weight: var(--font-weight-emphasis); text-overflow: ellipsis; white-space: nowrap; }
 .message-file-attachment span, .message-file-attachment small { color: var(--text-muted); font-size: var(--font-size-meta); }
 
 .message-image-attachments img {

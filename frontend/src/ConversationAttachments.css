@@ -14,7 +14,7 @@
 .conversation-attachment-thumbnail { object-fit: cover; }
 .conversation-attachment-thumbnail-placeholder { display: grid; place-items: center; background: var(--surface-hover); color: var(--text-secondary); }
 .conversation-attachment-summary { display: grid; gap: 6px; min-width: 0; }
-.conversation-attachment-open strong { font-size: var(--font-size-body); font-weight: 550; overflow-wrap: anywhere; }
+.conversation-attachment-open strong { font-size: var(--font-size-body); font-weight: var(--font-weight-emphasis); overflow-wrap: anywhere; }
 .conversation-attachment-open small { font-size: var(--font-size-meta); color: var(--text-secondary); overflow-wrap: anywhere; }
 .conversation-attachments-dialog .conversation-attachment-locate, .conversation-attachments-dialog footer button { min-height: var(--control-height); padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
 .conversation-attachment-locate { flex-shrink: 0; }

@@ -45,14 +45,14 @@
   overflow-wrap: anywhere;
   color: var(--text-strong);
   font-size: var(--font-size-control);
-  font-weight: 650;
+  font-weight: var(--font-weight-emphasis);
 }
 
 .component-installation-name {
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: var(--font-size-code);
-  font-weight: 500;
+  font-weight: var(--font-weight-emphasis);
 }
 
 .component-installation-status {

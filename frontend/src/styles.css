@@ -9,8 +9,12 @@
   --font-size-code: 13px;
   --font-size-page-title: 28px;
   --font-size-section-title: 16px;
-  --font-weight-heading: 550;
-  --font-weight-label: 500;
+  --font-weight-emphasis: 500;
+  --font-weight-prominent: var(--font-weight-emphasis);
+  --font-weight-heading: var(--font-weight-emphasis);
+  --font-weight-label: var(--font-weight-emphasis);
+  --text-stroke-prominent-soft: 0.08px;
+  --text-stroke-prominent: 0.18px;
   --control-height: 40px;
   --control-height-compact: 32px;
   --control-height-inline: 28px;
@@ -352,7 +356,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   display: block;
   color: var(--accent-muted);
   font-size: var(--font-size-help);
-  font-weight: 800;
+  font-weight: var(--font-weight-emphasis);
   letter-spacing: .1em;
 }
 
@@ -396,7 +400,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .project-transition-stage h2 {
   margin: 0;
   font-size: var(--font-size-body);
-  font-weight: 500;
+  font-weight: var(--font-weight-emphasis);
 }
 
 .project-transition-indicator {
@@ -416,7 +420,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   background: var(--accent);
   color: var(--accent-text);
   font-size: var(--font-size-control);
-  font-weight: 740;
+  font-weight: var(--font-weight-emphasis);
 }
 
 .primary:hover {
@@ -647,7 +651,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   border-color: var(--accent);
   background: var(--accent);
   color: var(--accent-text);
-  font-weight: 600;
+  font-weight: var(--font-weight-emphasis);
 }
 
 .model-setup-prompt .model-setup-action:hover:not(:disabled) { border-color: var(--accent-hover); background: var(--accent-hover); }
@@ -701,12 +705,12 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 
 /* Typography baseline: shared UI text uses the same readable scale. */
 .rail-head,
-.chat-navigation-head { font-size: var(--font-size-meta); font-weight: 600; letter-spacing: .04em; }
+.chat-navigation-head { font-size: var(--font-size-meta); font-weight: var(--font-weight-emphasis); letter-spacing: .04em; }
 .rail-head button,
 .rail-footer button { font-size: var(--font-size-control); }
-.project-select > span { font-size: var(--font-size-control); font-weight: 600; }
-.project-drag-overlay strong,
-.conversation-drag-overlay strong { font-size: var(--font-size-control); font-weight: 600; }
+.project-select > span { font-size: var(--font-size-control); font-weight: var(--font-weight-prominent); -webkit-text-stroke: var(--text-stroke-prominent) currentColor; }
+.project-drag-overlay strong { font-size: var(--font-size-control); font-weight: var(--font-weight-prominent); -webkit-text-stroke: var(--text-stroke-prominent) currentColor; }
+.conversation-drag-overlay strong { font-size: var(--font-size-control); font-weight: var(--font-weight-emphasis); }
 .project-menu button,
 .conversation-menu button { min-height: 32px; font-size: var(--font-size-control); }
 .project-rename input { height: 32px; font-size: var(--font-size-control); }

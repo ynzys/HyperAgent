@@ -45,6 +45,8 @@ The release records below document historical HydroAgent website packages. New H
 
 官网 `0.1.12` 已完成发布：tag `website-v0.1.12` 指向提交 `3a6f7a8debfd1659cafe901d21b179bc351629cd`，CI run [#51375975767](https://github.com/ynzys/HyperAgent/actions/runs/51375975767) 由 tag push 触发并成功，桌面发行页生成、Docker 构建与冒烟、OSS 上传、稳定网站文件发布、GitHub Release 和保留策略清理均通过。官网包 URL 为 `https://hdupdate.myseek.fun/hyperagent/website/releases/website-v0.1.12/HyperAgent-website-0.1.12.zip`，SHA-256 为 `6e8a66b4397c5adcbc902143a119b742737aef1917f86cdef2e3e7c150787ed7`，大小为 13,145,577 字节；GitHub Release、OSS `latest.json` 与从 OSS 和 GitHub 下载的 ZIP 大小及摘要一致。首页、HyperAgent OS 产品全景页、下载页、隐私政策页、样式和稳定桌面下载页均返回 HTTP 200；首页及全站顶部导航包含新版 Web 演示入口。OSS 保留 `website-v0.1.10`、`website-v0.1.11` 和 `website-v0.1.12`，`website-v0.1.9` 已清理。
 
+下一次官网发布 `0.1.13` 准备中：新增“变压器设计与企业协同”AI 项目实践案例页，展示以 HyperAgent 为核心的企业知识库、AI 管理决策与 SolidWorks 设计助手业务场景，并在首页、产品全景页、下载页和隐私政策页顶部导航加入“案例”入口。案例保持客户名称与敏感组织信息匿名。当前稳定版本仍为 `0.1.12`。
+
 ## 发布步骤
 
 1. 检查工作区、目标标签和待发布差异；官网发布只包含官网与官网发布流程所需文件。

@@ -8,6 +8,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 - 后续版本内容尚未归档。
 
+## [官网 0.1.13] - 2026-12-24（HyperAgent Website）
+
+- 新增“变压器设计与企业协同”AI 项目实践案例页，以 HyperAgent 为核心的总体架构串联企业知识库、AI 管理决策与 SolidWorks 设计助手三个场景。
+- 补充权限问答、自然语言报表、批量设计操作与二维审图展示，采用可用的项目原始界面，客户名称与敏感组织信息保持匿名。
+- 官网首页、产品全景页、下载页与隐私政策页顶部导航新增“案例”入口，静态站点 Docker 发布包同步收录案例页与新增素材。
+
 ## [Web 0.2.128] - 2026-12-24（HyperAgent Web）
 
 - Docker Web 正式支持已发布静态网站的独立只读监听，Compose 默认将宿主机 `PUBLISH_PORT`（默认 8870）映射到容器公开监听 18870，继续兼容现有域名反向代理；管理接口只保留容器回环访问，公开端口不能调用控制接口。

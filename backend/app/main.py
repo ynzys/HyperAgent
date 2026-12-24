@@ -692,14 +692,23 @@ async def _reconcile_web_quota_reservations() -> None:
                     detail = await join_thread(store.conversation_detail, conversation.id)
                 except KeyError:
                     continue
+                raw_runs = await join_thread(
+                    store.conn.execute,
+                    "SELECT id,status FROM runs WHERE conversation_id=? ORDER BY sequence DESC",
+                    (conversation.id,),
+                )
+                runs_by_id = {str(row["id"]): row for row in raw_runs}
                 for run in detail.runs:
-                    status = str(getattr(run.status, "value", run.status))
+                    runs_by_id.setdefault(run.id, run)
+                for run_id, run in runs_by_id.items():
+                    status_value = run["status"] if hasattr(run, "keys") else run.status
+                    status = str(getattr(status_value, "value", status_value))
                     if status in {"queued", "resolving", "running", "waiting_approval", "resuming"}:
-                        active_run_ids.add(run.id)
+                        active_run_ids.add(run_id)
                         active_conversation_ids.add(conversation.id)
                     input_tokens = output_tokens = 0
                     try:
-                        events = await join_thread(store.events_after, run.id, 0)
+                        events = await join_thread(store.events_after, run_id, 0)
                     except KeyError:
                         events = ()
                     for _, kind, payload in events:
@@ -719,7 +728,7 @@ async def _reconcile_web_quota_reservations() -> None:
                             event_output = max(total - event_input, 0)
                         input_tokens += event_input
                         output_tokens += event_output
-                    run_usage[run.id] = (input_tokens, output_tokens)
+                    run_usage[run_id] = (input_tokens, output_tokens)
         await join_thread(
             WEB_IDENTITY_STORE.reconcile_run_quota_reservations,
             account.id,
@@ -910,6 +919,8 @@ async def lifespan(_app: FastAPI):
             logger.exception("Independent publisher unavailable; host remains usable, publishing tools will report the error")
         await prewarm_task
         await service.resume_queued_runs()
+        if WEB_MODE:
+            await _reconcile_web_quota_reservations()
         yield
     finally:
         # Stop producers before consumers, and databases before the process lock.
@@ -1515,7 +1526,12 @@ async def send_embedded_agent_message(session_id: str, body: AgentServiceMessage
                     output_price_fen_per_million=output_price,
                 )
             except IdentityError as exc:
-                status_code = 402 if "余额不足" in str(exc) or "未结费用" in str(exc) else 429
+                if "余额不足" in str(exc) or "未结费用" in str(exc):
+                    status_code = 402
+                elif "Service concurrency limit reached" in str(exc):
+                    status_code = 409
+                else:
+                    status_code = 429
                 raise HTTPException(status_code, str(exc)) from exc
         message, run, queued = await conversation_ingress.start_desktop(
             record["conversation_id"], content, refs, source="embedded-agent",

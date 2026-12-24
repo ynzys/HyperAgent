@@ -2255,7 +2255,7 @@ def test_web_admin_message_run_obeys_configured_concurrency_limit(tmp_path):
             "/api/web/v1/conversations/chat-a/messages", headers=_csrf(client),
             json={"content": "This must be blocked"},
         )
-        assert response.status_code == 429
+        assert response.status_code == 409
         assert "concurrency" in response.json()["detail"].lower()
     finally:
         client.close()

@@ -4791,7 +4791,12 @@ def create_web_auth_router(
                         output_price_fen_per_million=output_price,
                     )
                 except IdentityError as exc:
-                    status_code = 402 if "余额不足" in str(exc) else 429
+                    if "余额不足" in str(exc) or "未结费用" in str(exc):
+                        status_code = 402
+                    elif "Service concurrency limit reached" in str(exc):
+                        status_code = 409
+                    else:
+                        status_code = 429
                     raise HTTPException(status_code, str(exc)) from exc
             try:
                 capability_refs = tuple(body.capability_refs)

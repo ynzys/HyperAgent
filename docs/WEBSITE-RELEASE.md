@@ -49,7 +49,7 @@ The release records below document historical HydroAgent website packages. New H
 
 官网 `0.1.14` 发布取消：tag `website-v0.1.14` 指向提交 `998fa27ac4fd2d336251dce98d1ed1bc3d5b976b`，CI run [#51589571476](https://github.com/ynzys/HyperAgent/actions/runs/51589571476) 由 tag push 触发；页面生成、桌面发行页生成、发布包校验、Docker 构建与冒烟等前序步骤成功，但网站包上传 OSS 时长时间无响应，发布运行被取消。未生成 GitHub Release 或更新 OSS 索引，当前稳定版本仍为 `0.1.13`。`website-v0.1.14` 标签已占用，不得复用。
 
-下一次官网发布 `0.1.15` 准备中：移除官网首页、HyperAgent OS 产品全景页、项目案例页、下载页与隐私政策页页脚中的“为真实项目而构建。”标语，并将共享页脚收敛为三列布局，保持品牌、导航与版权信息在桌面端、平板和移动端的对齐关系。同步更新样式缓存版本。
+官网 `0.1.15` 已完成发布：tag `website-v0.1.15` 指向提交 `ad809b1d5ec8e000bb5e354bd6f321cfe6605d83`，CI run [#51593282095](https://github.com/ynzys/HyperAgent/actions/runs/51593282095) 由 tag push 触发并成功，页面生成、桌面发行页生成、发布包校验、Docker 构建与冒烟、OSS 上传、稳定网站文件发布、GitHub Release 和保留策略清理均通过。官网包 URL 为 `https://hdupdate.myseek.fun/hyperagent/website/releases/website-v0.1.15/HyperAgent-website-0.1.15.zip`，SHA-256 为 `0d898a255df6b0d68bf211b2691cd2d51abde40ccaca4eb1e135ab5f0adcde98`，大小为 13,498,800 字节；GitHub Release 与 OSS 的 ZIP 下载后摘要及大小一致，两份 `latest.json` 逐字节一致且均指向 `0.1.15`。首页、HyperAgent OS 产品全景页、项目案例页、下载页和隐私政策页均返回 HTTP 200，页脚已移除“为真实项目而构建。”标语，两份样式文件均包含新的三列页脚布局。OSS 源站保留 `website-v0.1.12`、`website-v0.1.13` 和 `website-v0.1.15`，`website-v0.1.11` 已由发布工作流清理。
 
 ## 发布步骤
 

@@ -8,6 +8,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 - 后续版本内容尚未归档。
 
+## [官网 0.1.14] - 2026-12-24（HyperAgent Website）
+
+- 移除官网首页、HyperAgent OS 产品全景页、项目案例页、下载页与隐私政策页页脚中的“为真实项目而构建。”标语。
+- 将共享页脚收敛为三列布局并同步样式缓存版本，保持导航与版权信息在桌面端、平板和移动端的对齐关系。
+
 ## [官网 0.1.13] - 2026-12-24（HyperAgent Website）
 
 - 新增“变压器设计与企业协同”AI 项目实践案例页，以 HyperAgent 为核心的总体架构串联企业知识库、AI 管理决策与 SolidWorks 设计助手三个场景。

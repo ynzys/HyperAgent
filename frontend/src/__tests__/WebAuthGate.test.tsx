@@ -148,6 +148,17 @@ describe("embedded Web account settings", () => {
     await waitFor(() => expect(api.webAuth.loginMfa).toHaveBeenCalledWith("challenge-token", "123456"));
   });
 
+  it("shows demo credentials only on the login screen", async () => {
+    vi.mocked(api.webAuth.me).mockRejectedValue(new Error("not logged in"));
+    render(<WebAuthGate />);
+
+    expect(await screen.findByText("demouser")).toBeInTheDocument();
+    expect(screen.getByText("Demouser@123")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "注册" })[0]);
+    expect(screen.queryByText("demouser")).not.toBeInTheDocument();
+    expect(screen.queryByText("Demouser@123")).not.toBeInTheDocument();
+  });
+
   it("enrolls administrator MFA from the shared account settings page", async () => {
     vi.mocked(api.webAuth.beginAdminMfaEnrollment).mockResolvedValue({ secret: "JBSWY3DPEHPK3PXP", recovery_codes: ["ABC123"], otpauth_uri: "otpauth://totp/HyperAgent" });
     vi.mocked(api.webAuth.confirmAdminMfaEnrollment).mockResolvedValue({ enabled: true, message: "MFA enabled" });

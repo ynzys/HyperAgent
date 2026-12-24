@@ -847,7 +847,13 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
           {error && <p className="web-auth-notice web-auth-error-notice" role="alert">{error}</p>}
           <button className="web-auth-submit" type="submit" disabled={busy}>{busy ? "处理中…" : mode === "mfa" ? "验证并登录" : mode === "login" ? "登录" : "提交注册"}</button>
         </form>
-        {mode === "login" && <div className="web-auth-recovery-actions"><a className="settings-inline-link" href="#/forgot-password">忘记密码？</a></div>}
+        {mode === "login" && <>
+          <div className="web-auth-recovery-actions"><a className="settings-inline-link" href="#/forgot-password">忘记密码？</a></div>
+          <div className="web-auth-demo-credentials" aria-label="演示账号">
+            <span>演示用户名 <strong><code>demouser</code></strong></span>
+            <span>演示密码 <strong><code>Demouser@123</code></strong></span>
+          </div>
+        </>}
         {mode === "register" && <p className="web-auth-hint">{t("auth.registrationEmailNotice")}</p>}
       </section>
     </main>

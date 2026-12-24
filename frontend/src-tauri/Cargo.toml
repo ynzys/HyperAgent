@@ -1,6 +1,6 @@
 [package]
 name = "hyperagent"
-version = "0.2.128"
+version = "0.2.129"
 description = "A Tauri App"
 authors = ["you"]
 license = "AGPL-3.0-only"

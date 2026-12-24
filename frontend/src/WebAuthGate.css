@@ -33,6 +33,9 @@
 
 .web-auth-password-field { position: relative; display: flex; align-items: center; }
 .web-auth-recovery-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 16px; }
+.web-auth-demo-credentials { display: grid; gap: 5px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border-color, #d7dfe2); color: var(--muted-text, #63727a); font-size: 13px; line-height: 1.45; }
+.web-auth-demo-credentials strong { color: var(--text-color, #1f2a30); font-weight: var(--font-weight-emphasis, 500); }
+.web-auth-demo-credentials code { font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace); font-size: var(--font-size-code, 13px); }
 .web-account-management .web-auth-section { display: grid; gap: 16px; }
 .web-account-management .web-auth-section h2 { margin: 0; }
 .web-account-management .web-auth-section label { display: grid; gap: 8px; min-width: 0; }

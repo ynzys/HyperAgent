@@ -236,14 +236,23 @@ class RuntimeService:
         self._lifecycle_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
         self._event_subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._runtime_event_loop: asyncio.AbstractEventLoop | None = None
+        self._component_subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._component_event_loop: asyncio.AbstractEventLoop | None = None
         self._terminal_command_lock = threading.Lock()
         self._terminal_command_waiters: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
         self.canvas_actions = CanvasActionBridge()
+        self.components.set_installation_listener(self._publish_component_installation)
         self._reconcile_checkpoint_compactions()
 
     async def shutdown(self) -> None:
         self._closing = True
         self.canvas_actions.close()
+        cancel_install = getattr(self.components, "cancel_install", None)
+        if callable(cancel_install):
+            try:
+                cancel_install()
+            except Exception:
+                pass
         await asyncio.to_thread(self.browser_sessions.shutdown)
         with self._terminal_command_lock:
             terminal_waiters = tuple(self._terminal_command_waiters.values())
@@ -270,6 +279,7 @@ class RuntimeService:
             if callable(close):
                 await asyncio.to_thread(close)
         self._event_subscribers.clear()
+        self._component_subscribers.clear()
         self._locks.clear()
         self._lifecycle_locks.clear()
 
@@ -1130,6 +1140,44 @@ class RuntimeService:
 
     def unsubscribe_runtime_events(self, queue: asyncio.Queue[dict[str, Any]]) -> None:
         self._event_subscribers.discard(queue)
+
+    def subscribe_component_events(self) -> asyncio.Queue[dict[str, Any]]:
+        """Join the component installation progress stream."""
+
+        self._component_event_loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=64)
+        self._component_subscribers.add(queue)
+        return queue
+
+    def unsubscribe_component_events(self, queue: asyncio.Queue[dict[str, Any]]) -> None:
+        self._component_subscribers.discard(queue)
+
+    def _publish_component_installation(self, payload: dict[str, Any]) -> None:
+        loop = self._component_event_loop
+        if loop is None or loop.is_closed():
+            return
+        try:
+            loop.call_soon_threadsafe(self._publish_component_event, payload)
+        except RuntimeError:
+            pass
+
+    def _publish_component_event(self, payload: dict[str, Any]) -> None:
+        event = dict(payload)
+        event.setdefault("occurred_at", datetime.now(timezone.utc).isoformat())
+        for queue in list(self._component_subscribers):
+            try:
+                queue.put_nowait(event)
+            except asyncio.QueueFull:
+                # Progress is a latest-state signal; keep the newest frame and let
+                # slow clients reconcile through GET /components.
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+                try:
+                    queue.put_nowait(event)
+                except asyncio.QueueFull:
+                    pass
 
     def _publish_runtime_event(self, payload: dict[str, Any]) -> None:
         payload.setdefault("occurred_at", datetime.now(timezone.utc).isoformat())

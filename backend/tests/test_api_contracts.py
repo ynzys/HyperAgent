@@ -110,6 +110,31 @@ def test_browser_component_endpoints_require_runtime_write_token_and_share_manag
     assert calls == ["install", ("remove", "node@24.14.1")]
 
 
+def test_browser_component_endpoints_prefer_background_install_and_cancel(main_app, monkeypatch):
+    calls = []
+
+    class Manager:
+        def status(self, *, details=False):
+            return {"ready": False, "details": details}
+
+        def start_install(self):
+            calls.append("start")
+            return {"ready": False, "started": True}
+
+        def cancel_install(self):
+            calls.append("cancel")
+            return True
+
+    monkeypatch.setattr(main_app.service, "components", Manager())
+    client = TestClient.__mro__[1](main_app.app)
+    headers = {main_app.RUNTIME_WRITE_TOKEN_HEADER: main_app.RUNTIME_WRITE_TOKEN}
+
+    assert client.post("/components/install/browser", headers=headers).json() == {"ready": False, "started": True}
+    assert client.post("/components/install/cancel", headers=headers).status_code == 200
+    assert client.post("/components/install/cancel").status_code == 403
+    assert calls == ["start", "cancel"]
+
+
 def test_web_profile_allowlists_admin_project_owner_transfer_only(main_app, monkeypatch):
     monkeypatch.setattr(main_app, "WEB_MODE", True)
 

@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
-import { api, type ComponentStatus } from "./api";
+import { api, type ComponentInstallationState, type ComponentStatus } from "./api";
+import { ComponentInstallationProgress } from "./ComponentInstallationProgress";
+import { subscribeComponentInstallation } from "./component-events";
 import { ConfirmDialog } from "./DeleteDialog";
 import { useI18n } from "./i18n";
+
+const ACTIVE_INSTALL_STATES = new Set<ComponentInstallationState>(["preparing", "downloading", "verifying", "extracting", "probing"]);
 
 export function ComponentSettings() {
   const { t } = useI18n();
@@ -27,9 +31,20 @@ export function ComponentSettings() {
       } finally { loading = false; }
     }
     void refresh();
-    const timer = window.setInterval(refresh, state?.installing ? 1200 : 8000);
+    const timer = window.setInterval(refresh, state?.installing ? 1000 : 8000);
     return () => { current = false; window.clearInterval(timer); };
   }, [busy, state?.installing]);
+
+  useEffect(() => subscribeComponentInstallation((installation) => {
+    setState((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        installation,
+        installing: ACTIVE_INSTALL_STATES.has(installation.state) ? installation.component : "",
+      };
+    });
+  }), []);
 
   async function perform(action: () => Promise<ComponentStatus>) {
     setBusy(true);
@@ -40,6 +55,8 @@ export function ComponentSettings() {
   }
 
   const disabled = busy || Boolean(state?.installing);
+  const installation = state?.installation;
+  const visibleInstallation = installation && installation.state !== "done" ? installation : null;
   const daily = state?.daily ?? false;
   const browser = state?.daily_browser ?? "msedge";
   const background = state?.background ?? false;
@@ -93,6 +110,12 @@ export function ComponentSettings() {
         </div>
         <p className="web-settings-section-description">{t("components.hint")}</p>
         <p className="web-settings-section-description" style={{ overflowWrap: "anywhere" }}>{state?.root}<br />{state?.browser}</p>
+        {visibleInstallation && <ComponentInstallationProgress
+          installation={visibleInstallation}
+          busy={busy}
+          onCancel={() => void perform(api.cancelComponentInstall)}
+          onRetry={() => void perform(api.installBrowser)}
+        />}
         <footer className="settings-save-footer">
           <button type="button" className="primary" disabled={disabled || !state} onClick={() => void perform(api.installBrowser)}>
             {disabled && !removing && !savingMode ? t("components.busy") : t("components.install")} {state?.installing}

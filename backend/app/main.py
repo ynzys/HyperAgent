@@ -3311,13 +3311,56 @@ if not WEB_MODE:
             raise HTTPException(409, "Could not save browser preferences") from exc
         return service.components.status(details=True)
 
+    @app.get("/components/events")
+    async def component_events(request: Request):
+        queue = service.subscribe_component_events()
+
+        async def stream():
+            yield ": ready\n\n"
+            try:
+                snapshot = service.components.installation_snapshot() if hasattr(service.components, "installation_snapshot") else None
+                if snapshot:
+                    yield f"data: {json.dumps({'kind': 'components.installation', 'installation': snapshot})}\n\n"
+                while True:
+                    try:
+                        event = await asyncio.wait_for(queue.get(), timeout=15)
+                    except asyncio.TimeoutError:
+                        if await request.is_disconnected():
+                            break
+                        yield ": keep-alive\n\n"
+                        continue
+                    if event is None:
+                        break
+                    yield f"data: {json.dumps(event)}\n\n"
+            finally:
+                service.unsubscribe_component_events(queue)
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     @app.post("/components/install/browser")
     def install_browser_components():
         try:
+            starter = getattr(service.components, "start_install", None)
+            if callable(starter):
+                return starter()
             service.components.install()
             return service.components.status(details=True)
         except Exception as exc:
             raise HTTPException(409, f"Browser installation failed ({type(exc).__name__}). Check connectivity, disk space and browser support.") from exc
+
+    @app.post("/components/install/cancel")
+    def cancel_browser_components():
+        try:
+            cancel = getattr(service.components, "cancel_install", None)
+            if callable(cancel):
+                cancel()
+            return service.components.status(details=True)
+        except Exception as exc:
+            raise HTTPException(409, f"Browser installation cancellation failed ({type(exc).__name__}).") from exc
 
     @app.delete("/components/{component_id}")
     def remove_component(component_id: str):

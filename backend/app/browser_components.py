@@ -2,18 +2,20 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
-import time
+import logging
 import os
 import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
-import urllib.request
+import threading
+import time
+import zipfile
 from pathlib import Path
 
+from .component_download import DownloadCancelled, DownloadFailed, download_with_mirrors
 from .components import Component, ComponentLocation, ComponentManager
 
 BROWSER_CAPABILITY = 'builtin:browser'
@@ -29,21 +31,74 @@ _NODE_HASHES = {
     'linux-x64': '84d38715d449447117d05c3e71acd78daa49d5b1bfa8aacf610303920c3322be',
 }
 _CORE_HASH = base64.b64decode('lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==').hex()
+# Chrome for Testing 161.0.8219.4 (Playwright chromium revision 1260), SHA-256.
+_CHROMIUM_HASHES = {
+    ('161.0.8219.4', 'mac-x64'): '4409170ff479014c6404d35de9bb9cee90406d3b3454dfadb5a367981fc27c5b',
+    ('161.0.8219.4', 'mac-arm64'): '8a19ebf4f00a0c1a45565d5bdba8d256dcdca26c1abc467515b01e0ad95a85bf',
+    ('161.0.8219.4', 'win64'): '9d85b561e6bcf0e5997a7abc86ace7187acfa6aca82f7808e21434bd16044af9',
+    ('161.0.8219.4', 'linux64'): 'bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859',
+    ('161.0.8219.4', 'linux-arm64'): 'bf01cb7c4e50570e919d53017cd5f546c65879fe7c68ff84698ef836b2944174',
+}
+_CFT_TARGETS = {
+    'darwin-x64': ('mac-x64', 'chrome-mac-x64.zip'),
+    'darwin-arm64': ('mac-arm64', 'chrome-mac-arm64.zip'),
+    'windows-x64': ('win64', 'chrome-win64.zip'),
+    'windows-arm64': ('win64', 'chrome-win64.zip'),
+    'linux-x64': ('linux64', 'chrome-linux64.zip'),
+    'linux-arm64': ('linux-arm64', 'chrome-linux-arm64.zip'),
+}
+_NODE_MIRRORS = (
+    'https://nodejs.org/dist/v{version}/',
+    'https://cdn.npmmirror.com/binaries/node/v{version}/',
+)
+_CORE_MIRRORS = (
+    'https://registry.npmjs.org/playwright-core/-/playwright-core-{version}.tgz',
+    'https://registry.npmmirror.com/playwright-core/-/playwright-core-{version}.tgz',
+)
+_CFT_MIRRORS = (
+    'https://cdn.playwright.dev/builds/cft/{version}/{platform}/{archive}',
+    'https://cdn.npmmirror.com/binaries/chrome-for-testing/{version}/{platform}/{archive}',
+)
 NODE = f'node@{NODE_VERSION}'
 CORE = f'playwright-core@{PLAYWRIGHT_VERSION}'
 CHROMIUM = f'chromium@{PLAYWRIGHT_VERSION}'
 _NODE_EXE = 'node.exe' if os.name == 'nt' else 'node'
 HIDDEN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+logger = logging.getLogger(__name__)
 
 
-def _download(url: str, file: Path, digest: str):
-    checksum = hashlib.sha256() if len(digest) == 64 else hashlib.sha512()
-    with urllib.request.urlopen(url, timeout=60) as response, file.open('wb') as output:
-        while chunk := response.read(1024 * 256):
-            output.write(chunk)
-            checksum.update(chunk)
-    if checksum.hexdigest() != digest:
-        raise RuntimeError('Component integrity verification failed')
+def _extract_zip(archive: Path, destination: Path, cancel_event) -> None:
+    destination.mkdir(parents=True, exist_ok=True)
+    root = destination.resolve()
+    with zipfile.ZipFile(archive) as bundle:
+        for info in bundle.infolist():
+            if cancel_event is not None and cancel_event.is_set():
+                raise DownloadCancelled()
+            target = (destination / info.filename).resolve()
+            if not target.is_relative_to(root):
+                raise RuntimeError('Chrome archive contains an unsafe file')
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            mode = info.external_attr >> 16
+            if (mode & 0o170000) == 0o120000:
+                link_target = bundle.read(info).decode('utf-8')
+                resolved = (target.parent / link_target).resolve()
+                if Path(link_target).is_absolute() or not resolved.is_relative_to(root):
+                    raise RuntimeError('Chrome archive contains an unsafe symlink')
+                os.symlink(link_target, target)
+                continue
+            with bundle.open(info) as source, target.open('wb') as output:
+                while chunk := source.read(1024 * 1024):
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise DownloadCancelled()
+                    output.write(chunk)
+            if mode & 0o777:
+                try:
+                    os.chmod(target, mode & 0o777)
+                except OSError:
+                    pass
 
 
 def system_browsers():
@@ -148,27 +203,47 @@ class BrowserComponentManager(ComponentManager):
         match = re.fullmatch(r'v(\d+)\.(\d+)\.(\d+)', version)
         return version if match else None
 
+    def _download_archive(self, key: str, filename: str, mirrors, digest: str) -> Path:
+        destination = self._download_path(key, filename)
+        download_with_mirrors(
+            mirrors,
+            destination,
+            digest,
+            progress=lambda update: self._update_installation(**update),
+            cancel_event=self.cancel_event,
+        )
+        return destination
+
     def _node(self, stage: Path):
         if self.target not in _NODE_HASHES:
             raise RuntimeError('Unsupported Node platform')
         target = stage / _NODE_EXE
-        base = f'https://nodejs.org/dist/v{NODE_VERSION}/'
-        if os.name == 'nt':
-            _download(base + self.target.replace('windows-', 'win-') + '/node.exe', target, _NODE_HASHES[self.target])
+        if self.target.startswith('windows'):
+            relative = self.target.replace('windows-', 'win-') + '/node.exe'
+            filename = relative.replace('/', '-')
         else:
             name = f'node-v{NODE_VERSION}-{self.target}'
-            archive = stage.parent / 'node.tar'
-            _download(base + name + ('.tar.gz' if self.target.startswith('darwin') else '.tar.xz'), archive, _NODE_HASHES[self.target])
-            with tarfile.open(archive) as stream, target.open('wb') as out:
-                shutil.copyfileobj(stream.extractfile(name + '/bin/node'), out)
+            relative = name + ('.tar.gz' if self.target.startswith('darwin') else '.tar.xz')
+            filename = relative
+        mirrors = [base.format(version=NODE_VERSION) + relative for base in _NODE_MIRRORS]
+        archive = self._download_archive(NODE, filename, mirrors, _NODE_HASHES[self.target])
+        if self.target.startswith('windows'):
+            shutil.copyfile(archive, target)
+        else:
+            with tarfile.open(archive, 'r:*') as stream:
+                source = stream.extractfile(f'node-v{NODE_VERSION}-{self.target}/bin/node')
+                if source is None:
+                    raise RuntimeError('Node archive is incomplete')
+                with source, target.open('wb') as out:
+                    shutil.copyfileobj(source, out)
             target.chmod(0o755)
         subprocess.run([target, '--version'], check=True, timeout=15, env=self.env(), creationflags=HIDDEN, capture_output=True)
 
     def _core(self, stage: Path):
-        archive = stage.parent / 'core.tgz'
-        _download(f'https://registry.npmjs.org/playwright-core/-/playwright-core-{PLAYWRIGHT_VERSION}.tgz', archive, _CORE_HASH)
+        mirrors = [template.format(version=PLAYWRIGHT_VERSION) for template in _CORE_MIRRORS]
+        archive = self._download_archive(CORE, f'playwright-core-{PLAYWRIGHT_VERSION}.tgz', mirrors, _CORE_HASH)
         root = stage.resolve()
-        with tarfile.open(archive) as stream:
+        with tarfile.open(archive, 'r:*') as stream:
             for member in stream.getmembers():
                 destination = (stage / member.name).resolve()
                 if not destination.is_relative_to(root) or not (member.isfile() or member.isdir()):
@@ -192,14 +267,58 @@ class BrowserComponentManager(ComponentManager):
         env['PLAYWRIGHT_BROWSERS_PATH'] = str(self.path(CHROMIUM))
         return env
 
+    def _chromium_descriptor(self) -> tuple[str, str]:
+        metadata = self.core_cli.parent / 'browsers.json'
+        try:
+            document = json.loads(metadata.read_text('utf-8'))
+        except (OSError, ValueError) as error:
+            raise RuntimeError('Playwright browser metadata is unavailable') from error
+        for entry in document.get('browsers', []) if isinstance(document, dict) else []:
+            if isinstance(entry, dict) and entry.get('name') == 'chromium':
+                revision, version = entry.get('revision'), entry.get('browserVersion')
+                if isinstance(revision, (str, int)) and isinstance(version, str):
+                    return str(revision), version
+        raise RuntimeError('Playwright chromium metadata is unavailable')
+
     def _chromium(self, stage: Path):
+        target = _CFT_TARGETS.get(self.target)
+        if target is None:
+            raise RuntimeError(f'Unsupported Chrome platform: {self.target}')
+        platform_name, archive_name = target
+        revision, browser_version = self._chromium_descriptor()
+        digest = _CHROMIUM_HASHES.get((browser_version, platform_name))
+        if digest is None:
+            raise RuntimeError(f'No pinned checksum for Chrome for Testing {browser_version} ({platform_name})')
+        mirrors = [
+            template.format(version=browser_version, platform=platform_name, archive=archive_name)
+            for template in _CFT_MIRRORS
+        ]
+        archive = self._download_archive(
+            CHROMIUM,
+            f'{platform_name}-{browser_version}-{archive_name}',
+            mirrors,
+            digest,
+        )
+        if self.cancel_event.is_set():
+            raise DownloadCancelled()
+        self._update_installation(state='extracting')
+        browser_root = stage / f'chromium-{revision}'
+        _extract_zip(archive, browser_root, self.cancel_event)
+        if self.cancel_event.is_set():
+            raise DownloadCancelled()
+        self._update_installation(state='probing')
         env = dict(self.env(), PLAYWRIGHT_BROWSERS_PATH=str(stage))
-        subprocess.run([self.node, self.core_cli, 'install', 'chromium', '--no-shell'],
-                       env=env, timeout=600, check=True, creationflags=HIDDEN, capture_output=True)
         exe = subprocess.check_output([self.node, '-p', 'require(process.env.HA_CORE).chromium.executablePath()'],
                                       env=env, timeout=15, creationflags=HIDDEN, encoding='utf-8').strip()
-        self.probe(Path(exe))
-        (stage / 'executable').write_text(str(Path(exe).relative_to(stage)), 'utf-8')
+        executable = Path(exe)
+        if not executable.is_file():
+            raise RuntimeError('Chrome for Testing executable is missing after extraction')
+        self.probe(executable)
+        try:
+            relative = executable.relative_to(stage)
+        except ValueError:
+            relative = executable.resolve().relative_to(stage.resolve())
+        (stage / 'executable').write_text(str(relative), 'utf-8')
 
     def probe(self, exe: Path):
         subprocess.run([self.node, '-e', 'require(process.env.HA_CORE).chromium.launch({executablePath:process.env.HA_EXE,chromiumSandbox:true}).then(b=>b.close())'],
@@ -301,72 +420,124 @@ class BrowserComponentManager(ComponentManager):
                 marker.touch()
 
     def status(self, *, details=False, mode: str | None = None):
+        prefs = self.browser_preferences()
+        default_mode = self.default_mode
+        checked_mode = mode or default_mode
+        daily_mode = checked_mode.startswith('daily')
+        exe = self.daily_executable(prefs['daily_browser']) if daily_mode else self.browser()
+        core_ok = self._core_ready()
         with self.lock:
-            prefs = self.browser_preferences()
-            default_mode = self.default_mode
-            checked_mode = mode or default_mode
-            daily_mode = checked_mode.startswith('daily')
-            exe = self.daily_executable(prefs['daily_browser']) if daily_mode else self.browser()
-            core_ok = self._core_ready()
-            state = {'ready': bool(exe and core_ok), 'browser': exe.name if exe else None,
-                     'default_mode': default_mode, 'checked_mode': checked_mode, **prefs}
-            items = []
-            for key, spec in self.specs.items():
-                retired = key in ('playwright-core@1.62.0', 'chromium@1.62.0')
-                if retired and not self.owned(key):
-                    continue
-                item = self.describe(key)
-                if item['owned'] and not item['installed'] and not item['available']:
-                    item['issue'] = 'repair'
-                elif key == NODE and item['source'] == 'managed' and not self._managed_node_ready():
-                    item['issue'] = 'repair'
-                elif key == NODE and self._node_incompatible and not item['available']:
-                    item['issue'] = 'incompatible'
-                elif key == CORE and item['available'] and not core_ok:
-                    item['issue'] = 'repair'
-                elif key == CHROMIUM and item['installed'] and not daily_mode and (not self._managed_browser() or not core_ok or not exe):
-                    item['issue'] = 'repair'
-                if 'issue' in item:
-                    item['available'] = False
-                items.append(item)
-                if retired:
-                    item['retired'] = True
-                    continue
-                state[spec.name] = {k: item[k] for k in ('installed','version','available','source',
-                                    'resolved_version','resolved_path','issue') if k in item}
-            if details:
-                state.update(root=str(self.root), target=self.target, browser=str(exe) if exe else None,
-                             installing=self.installing, items=items)
-            return state
+            installing = self.installing
+            installation = dict(self._installation) if self._installation else None
+        state = {'ready': bool(exe and core_ok), 'browser': exe.name if exe else None,
+                 'default_mode': default_mode, 'checked_mode': checked_mode, **prefs}
+        items = []
+        for key, spec in self.specs.items():
+            retired = key in ('playwright-core@1.62.0', 'chromium@1.62.0')
+            if retired and not self.owned(key):
+                continue
+            item = self.describe(key)
+            if item['owned'] and not item['installed'] and not item['available']:
+                item['issue'] = 'repair'
+            elif key == NODE and item['source'] == 'managed' and not self._managed_node_ready():
+                item['issue'] = 'repair'
+            elif key == NODE and self._node_incompatible and not item['available']:
+                item['issue'] = 'incompatible'
+            elif key == CORE and item['available'] and not core_ok:
+                item['issue'] = 'repair'
+            elif key == CHROMIUM and item['installed'] and not daily_mode and (not self._managed_browser() or not core_ok or not exe):
+                item['issue'] = 'repair'
+            if 'issue' in item:
+                item['available'] = False
+            items.append(item)
+            if retired:
+                item['retired'] = True
+                continue
+            state[spec.name] = {k: item[k] for k in ('installed','version','available','source',
+                                'resolved_version','resolved_path','issue') if k in item}
+        if details:
+            state.update(root=str(self.root), target=self.target, browser=str(exe) if exe else None,
+                         installing=installing, installation=installation, items=items)
+        else:
+            state['installing'] = installing
+            state['installation'] = installation
+        return state
 
     def remove(self, key: str):
-        with self.lock:
-            super().remove(key)
-            self._checks.clear()
+        super().remove(key)
+        self._checks.clear()
 
     def install(self, *, mode: str | None = None):
+        target_mode = mode or self.default_mode
         with self.lock:
-            target_mode = mode or self.default_mode
             self._checks.clear()
             self._sizes.clear()
             self._skip_system_core = False
+        with self.operation():
             self.ensure(NODE)
-            if self.resolve(NODE).source == 'managed' and not self._managed_node_ready():
+            node = self.resolve(NODE)
+            if node is not None and node.source == 'managed' and not self._managed_node_ready():
                 self.ensure(NODE, repair=True)
             self.ensure(CORE)
             if not self._core_ready():
-                if self.resolve(CORE).source == 'system':
+                core = self.resolve(CORE)
+                if core is not None and core.source == 'system':
                     self._skip_system_core = True
                     self.ensure(CORE)
                 if not self._core_ready():
                     self.ensure(CORE, repair=True)
                 if not self._core_ready():
                     raise RuntimeError('Playwright Core validation failed')
-            if target_mode.startswith('daily'):
-                return self.status(mode=target_mode)
-            if not self.browser():
+            if not target_mode.startswith('daily') and not self.browser():
                 self.ensure(CHROMIUM, repair=True)
-            result = self.status(mode=target_mode)
-            if not result['ready']:
-                raise RuntimeError('Chromium launch failed. Check system libraries and sandbox support.')
-            return result
+        if target_mode.startswith('daily'):
+            return self.status(mode=target_mode)
+        result = self.status(mode=target_mode)
+        if not result['ready']:
+            raise RuntimeError('Chromium launch failed. Check system libraries and sandbox support.')
+        return result
+
+    def start_install(self, *, mode: str | None = None) -> dict:
+        with self.lock:
+            thread = self._install_thread
+            busy = (thread is not None and thread.is_alive()) or self._operation_depth > 0
+            if not busy:
+                self._installation = None
+                self._cancel_pending = False
+                thread = threading.Thread(
+                    target=self._run_install,
+                    args=(mode,),
+                    daemon=True,
+                    name='hyperagent-component-install',
+                )
+                self._install_thread = thread
+                thread.start()
+        return self.status(details=True)
+
+    def _run_install(self, mode: str | None) -> None:
+        try:
+            self.install(mode=mode)
+        except DownloadCancelled:
+            logger.info('Browser component installation cancelled')
+        except Exception as exc:
+            logger.exception('Browser component installation failed')
+            snapshot = self.installation_snapshot()
+            if not snapshot or snapshot.get('state') != 'failed':
+                self._update_installation(state='failed', error=(str(exc).strip() or type(exc).__name__)[:500])
+        finally:
+            with self.lock:
+                if self._install_thread is threading.current_thread():
+                    self._install_thread = None
+                    self._cancel_pending = False
+                    self.installing = ""
+
+    def cancel_install(self) -> bool:
+        with self.lock:
+            active = bool(self._install_thread and self._install_thread.is_alive()) or bool(self.installing) or self._operation_depth > 0
+            if not active:
+                return False
+            if self._operation_depth > 0:
+                self._cancel_event.set()
+            else:
+                self._cancel_pending = True
+            return True

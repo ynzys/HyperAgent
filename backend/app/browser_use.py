@@ -24,6 +24,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field
 
 from .browser_components import BROWSER_CAPABILITY, CHROMIUM, CORE, HIDDEN, NODE, BrowserComponentManager
+from .component_download import DownloadCancelled
 from .tooling import ToolBinding, ToolBundle
 
 if TYPE_CHECKING:
@@ -619,6 +620,8 @@ def create_browser_use_bundle(*, run_id: str, component_root: Path | None = None
                 return {'ok': False, 'components': components,
                         'error': 'Install the configured Chrome or Edge browser or select an installed one in Settings.'}
             return {'ok': True, 'components': components}
+        except DownloadCancelled:
+            return {'ok': False, 'error': 'Installation cancelled.'}
         except Exception as exc:
             return {'ok': False, 'error': f'Installation failed ({type(exc).__name__}). Retry in Settings.'}
 

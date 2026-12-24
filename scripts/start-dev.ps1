@@ -69,7 +69,13 @@ try {
         $python = if (Test-Path -LiteralPath $venvPython) { $venvPython } else { Resolve-Executable "python" }
         $backendProcess = Start-Process `
             -FilePath $python `
-            -ArgumentList @("-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "$runtimePort", "--reload") `
+            -ArgumentList @(
+                "-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "$runtimePort",
+                # Watch the app package only and bound graceful shutdown so open SSE
+                # streams cannot wedge the reloader while it holds the port.
+                "--reload", "--reload-dir", (Join-Path $root "backend\app"),
+                "--timeout-graceful-shutdown", "3"
+            ) `
             -WorkingDirectory $root `
             -RedirectStandardOutput $backendLog `
             -RedirectStandardError $backendErrorLog `

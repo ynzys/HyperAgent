@@ -5,6 +5,7 @@ import { ConversationAttachments, locateAttachmentMessage } from "./Conversation
 import type { Approval, ApprovalDecision, Detail, ImBinding, Message, MessageAttachment, Project, Run } from "./api";
 import type { ChatDensity } from "./appearance-types";
 import { ApprovalCard } from "./ApprovalCard";
+import { ComponentDownloadCard } from "./ComponentDownloadCard";
 import { Composer } from "./Composer";
 import hyperagentAppIcon from "./assets/hyperagent-app-icon.svg";
 import { IS_WEB_MODE } from "./product";
@@ -551,6 +552,7 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
           {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} onRunUsage={recordRunUsage} density={chatDensity} onOpenPath={openProcessPath} onOpenReference={onOpenReference} onPreviewAttachment={onPreviewImage} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />)}
           {timelineRun && ![...runTimelineGroups.byMessage.values()].some((runs) => runs.some((run) => run.id === timelineRun.id)) && !runTimelineGroups.orphaned.some((run) => run.id === timelineRun.id) && <RunTimeline run={timelineRun} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} onRunUsage={recordRunUsage} density={chatDensity} onOpenPath={openProcessPath} onOpenReference={onOpenReference} onPreviewAttachment={onPreviewImage} activity={isRunning ? "thinking" : undefined} />}
           {showRunActivityIndicator && <RunActivityIndicator status={currentRun?.status || detail.conversation.active_run_status} />}
+          {!IS_WEB_MODE && <ComponentDownloadCard />}
           {visiblePendingApprovals.map((approval: Approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={onDecideApproval} />)}
           </div>
         </div>

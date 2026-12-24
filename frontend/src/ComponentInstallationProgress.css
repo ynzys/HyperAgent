@@ -1,0 +1,141 @@
+.component-download-card {
+  display: grid;
+  gap: 6px;
+}
+
+.component-installation {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 10px 0;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--border-input);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--radius-lg);
+  background: var(--surface-running);
+}
+
+.component-installation.is-failed { border-left-color: var(--danger-accent); }
+
+.component-installation-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.component-installation-icon {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  padding-top: 2px;
+  color: var(--accent);
+}
+
+.component-installation.is-failed .component-installation-icon { color: var(--danger-accent); }
+
+.component-installation-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.component-installation-copy strong {
+  overflow-wrap: anywhere;
+  color: var(--text-strong);
+  font-size: var(--font-size-control);
+  font-weight: 650;
+}
+
+.component-installation-name {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code);
+  font-weight: 500;
+}
+
+.component-installation-status {
+  color: var(--text-secondary);
+  font-size: var(--font-size-help);
+  line-height: 1.4;
+}
+
+.component-installation-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-help);
+  line-height: 1.5;
+}
+
+.component-installation-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--border-control);
+}
+
+.component-installation-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 240ms ease;
+}
+
+.component-installation-bar.is-indeterminate > span {
+  width: 40%;
+  animation: runtime-startup-progress 1.2s ease-in-out infinite;
+}
+
+.component-installation-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--text-muted);
+  font-size: var(--font-size-meta);
+  line-height: 1.4;
+}
+
+.component-installation-error {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--danger-accent);
+  font-size: var(--font-size-help);
+  line-height: 1.45;
+}
+
+.component-installation-actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.component-installation-actions button {
+  min-height: var(--control-height-compact);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--font-size-control);
+  cursor: pointer;
+}
+
+.component-installation-actions button:hover:not(:disabled) { border-color: var(--accent-muted); }
+.component-installation-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.component-installation-actions button:disabled { opacity: .55; cursor: not-allowed; }
+.component-installation-actions button.primary { border-color: var(--accent-muted); color: var(--accent); }
+
+.component-installation-spin { animation: icon-spin .8s linear infinite; }
+
+@media (max-width: 700px) {
+  .component-installation-heading { flex-wrap: wrap; }
+  .component-installation-actions { width: 100%; justify-content: flex-start; }
+}

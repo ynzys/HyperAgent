@@ -277,7 +277,10 @@ else
   fi
   (
     cd "$ROOT" || exit 1
-    exec "$PYTHON" -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port ${RUNTIME_PORT} --reload
+    # Watch only the app package and bound graceful shutdown: open SSE streams
+    # otherwise make the reloader wait forever while still holding the port.
+    exec "$PYTHON" -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port ${RUNTIME_PORT} \
+      --reload --reload-dir "$ROOT/backend/app" --timeout-graceful-shutdown 3
   ) >"$BACKEND_LOG" 2>"$BACKEND_ERR" &
   BACKEND_PID=$!
   OWNS_BACKEND=1

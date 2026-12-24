@@ -584,12 +584,34 @@ export type ApplicationSettings = {
   run_completion_voice_reminder_text_en?: string;
   persist_im_bindings?: boolean;
 };
+export type ComponentInstallationState = "preparing" | "downloading" | "verifying" | "extracting" | "probing" | "done" | "failed" | "cancelled";
+export type ComponentInstallation = {
+  id: string;
+  state: ComponentInstallationState;
+  component: string;
+  name: string;
+  version: string;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  percent: number | null;
+  bytes_per_second: number | null;
+  eta_seconds: number | null;
+  mirror: string | null;
+  attempt: number | null;
+  mirrors_total: number | null;
+  error: string | null;
+  started_at: string;
+  updated_at: string;
+  finished_at: string | null;
+  can_cancel: boolean;
+};
+export type ComponentInstallationEvent = { kind: "components.installation"; installation: ComponentInstallation; occurred_at?: string };
 export type ComponentStatus = {
   default_mode?: "headed" | "headless" | "daily" | "daily_background";
   daily?: boolean;
   daily_browser?: "msedge" | "chrome";
   background?: boolean;
-  root: string; target: string; browser: string | null; ready: boolean; installing: string;
+  root: string; target: string; browser: string | null; ready: boolean; installing: string; installation?: ComponentInstallation | null;
   items: Array<{ id: string; name: string; version: string; path: string; installed: boolean; retired?: boolean; available?: boolean; issue?: "repair" | "incompatible";
     source?: "system" | "managed" | null; resolved_version?: string | null; resolved_path?: string | null; owned: boolean;
     active: number; consumers: string[]; required_by: string[]; size: number }>;
@@ -1381,23 +1403,11 @@ async function request<T>(path: string, init?: RequestInit, retried = false, alw
   if (needsWriteToken) {
     headers.set(RUNTIME_WRITE_TOKEN_HEADER, await getRuntimeWriteToken());
   }
-  const hasBrowserInstallTimeout = path === "/components/install/browser";
-  const controller = new AbortController();
-  const timeout = hasBrowserInstallTimeout ? window.setTimeout(() => controller.abort(), 900_000) : undefined;
   let response: Response;
   try {
-    const fetchInit = needsWriteToken ? { ...init, headers } : init;
-    response = await fetch(
-      `${API}${path}`,
-      hasBrowserInstallTimeout ? { ...fetchInit, signal: controller.signal } : fetchInit,
-    );
+    response = await fetch(`${API}${path}`, needsWriteToken ? { ...init, headers } : init);
   } catch (requestError) {
-    if (hasBrowserInstallTimeout && requestError instanceof DOMException && requestError.name === "AbortError") {
-      throw new Error("Browser installation request timed out. Refresh component status before retrying.");
-    }
     throw requestError;
-  } finally {
-    if (timeout !== undefined) window.clearTimeout(timeout);
   }
   if (response.status === 403 && needsWriteToken && !retried) {
     runtimeWriteToken = null;
@@ -2471,10 +2481,34 @@ export const api = {
   })),
   previewSchedule: (cron: string, timezone: string) => IS_WEB_MODE ? webCatalogRequest<{ next_runs: string[] }>(`/schedules/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`) : request<{ next_runs: string[] }>(`/schedules/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`),
   components: () => request<ComponentStatus>("/components"),
+  componentEvents: (handler: (event: ComponentInstallationEvent) => void, onStatus?: (status: RuntimeEventConnectionStatus) => void): RunEventStream => {
+    if (IS_WEB_MODE) return { close: () => undefined };
+    const stream = new EventSource(`${API}/components/events`);
+    let syncRequestedForDisconnect = false;
+    stream.onopen = () => {
+      syncRequestedForDisconnect = false;
+      onStatus?.("connected");
+    };
+    stream.onerror = () => {
+      onStatus?.(stream.readyState === EventSource.CLOSED ? "disconnected" : "reconnecting");
+      if (syncRequestedForDisconnect) return;
+      syncRequestedForDisconnect = true;
+    };
+    stream.onmessage = (message) => {
+      try {
+        const parsed = JSON.parse((message as MessageEvent).data) as ComponentInstallationEvent;
+        if (parsed && parsed.kind === "components.installation" && parsed.installation && typeof parsed.installation.id === "string") handler(parsed);
+      } catch {
+        // Ignore a frame we cannot read; the stream keeps delivering the rest.
+      }
+    };
+    return { close: () => { stream.close(); onStatus?.("disconnected"); } };
+  },
   setBrowserWindow: (visible: boolean) => request<ComponentStatus>("/components/browser/window?visible=" + visible, { method: "PUT" }),
   setBrowserPreferences: (daily: boolean, browser: "msedge" | "chrome", background: boolean) =>
     request<ComponentStatus>(`/components/browser/preferences?daily=${daily}&daily_browser=${browser}&background=${background}`, { method: "PUT" }),
   installBrowser: () => request<ComponentStatus>("/components/install/browser", { method: "POST" }),
+  cancelComponentInstall: () => request<ComponentStatus>("/components/install/cancel", { method: "POST" }),
   removeComponent: (id: string) => request<ComponentStatus>("/components/" + encodeURIComponent(id), { method: "DELETE" }),
   webSettings: () => IS_WEB_MODE ? webCatalogRequest<WebSettings>("/admin/settings/web") : request<WebSettings>("/web-settings"),
   tavilyApiKey: () => IS_WEB_MODE ? webCatalogRequest<{ api_key: string }>("/admin/settings/web/tavily-api-key", { cache: "no-store" }) : request<{ api_key: string }>("/web-settings/tavily-api-key", undefined, false, true),

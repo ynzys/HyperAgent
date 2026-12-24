@@ -146,10 +146,10 @@ body.preview-tab-actions-popup-document { min-width: 0; min-height: 0; overflow:
 .resource-explorer { width: clamp(190px, var(--resource-explorer-width, 190px), 66.6667%); min-width: 190px; min-height: 0; flex: 0 0 clamp(190px, var(--resource-explorer-width, 190px), 66.6667%); display: flex; flex-direction: column; overflow: hidden; background: var(--surface-rail); }
 .resource-explorer header { min-height: 36px; justify-content: space-between; padding: 0 7px 0 9px; border-bottom: 1px solid var(--border-subtle); }
 .resource-explorer header strong { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); font-size: var(--font-size-meta); font-weight: var(--font-weight-emphasis); letter-spacing: .04em; text-transform: uppercase; }
-.resource-explorer nav { min-height: 0; flex: 1; overflow-x: hidden; overflow-y: scroll; overscroll-behavior: contain; padding: 5px 0; scrollbar-color: var(--scroll-thumb) var(--scroll-track); scrollbar-gutter: stable; }
-.resource-explorer nav::-webkit-scrollbar { width: 10px; }
+.resource-explorer nav { min-height: 0; flex: 1; overflow-x: hidden; overflow-y: scroll; overscroll-behavior: contain; padding: 5px 0; scrollbar-color: var(--scroll-thumb) var(--scroll-track); scrollbar-width: thin; scrollbar-gutter: stable; }
+.resource-explorer nav::-webkit-scrollbar { width: var(--scrollbar-size); }
 .resource-explorer nav::-webkit-scrollbar-track { background: var(--scroll-track); }
-.resource-explorer nav::-webkit-scrollbar-thumb { border: 2px solid var(--scroll-track); background: var(--scroll-thumb); }
+.resource-explorer nav::-webkit-scrollbar-thumb { border: 1px solid var(--scroll-track); background: var(--scroll-thumb); }
 .resource-explorer-empty { padding: 12px; color: var(--text-muted); font-size: var(--font-size-help); line-height: 1.5; }
 .resource-tree-row { width: 100%; min-height: 30px; display: flex; align-items: center; gap: 6px; overflow: hidden; border: 0; background: transparent; color: var(--text-secondary); font-size: var(--font-size-control); text-align: left; }
 .resource-tree-row span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -195,11 +195,19 @@ body.preview-tab-actions-popup-document { min-width: 0; min-height: 0; overflow:
 .resource-document { width: 100%; min-width: 0; min-height: 0; height: 100%; flex: 1 1 0; display: flex; flex-direction: column; overflow: hidden; }
 .resource-encoding-note { flex: 0 0 auto; margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--border-subtle); color: var(--text-muted); font-size: var(--font-size-help); line-height: 1.5; }
 .resource-text,
-.resource-editor { width: 100%; min-width: 0; min-height: 0; height: 100%; flex: 1 1 0; margin: 0; padding: 14px; overflow: auto; overscroll-behavior: contain; scrollbar-color: var(--scroll-thumb) var(--scroll-track); scrollbar-gutter: stable; border: 0; background: var(--surface); color: var(--text-secondary); white-space: pre-wrap; }
+.resource-editor { width: 100%; min-width: 0; min-height: 0; height: 100%; flex: 1 1 0; margin: 0; padding: 14px; overflow: auto; overscroll-behavior: contain; scrollbar-color: var(--scroll-thumb) var(--scroll-track); scrollbar-width: thin; scrollbar-gutter: stable; border: 0; background: var(--surface); color: var(--text-secondary); white-space: pre-wrap; }
+.resource-text::-webkit-scrollbar,
+.resource-editor::-webkit-scrollbar,
+.resource-markdown::-webkit-scrollbar,
+.resource-media::-webkit-scrollbar { width: var(--scrollbar-size); }
+.resource-text::-webkit-scrollbar-thumb,
+.resource-editor::-webkit-scrollbar-thumb,
+.resource-markdown::-webkit-scrollbar-thumb,
+.resource-media::-webkit-scrollbar-thumb { border: 1px solid var(--scroll-track); background: var(--scroll-thumb); }
 .resource-text { font: var(--font-size-body)/1.7 var(--font-sans); }
 .resource-text code { font: inherit; }
 .resource-editor { resize: none; outline: none; font: var(--font-size-code)/1.6 var(--font-mono); }
-.resource-markdown { width: 100%; min-width: 0; min-height: 0; height: 100%; flex: 1 1 0; padding: 18px; overflow: auto; overscroll-behavior: contain; scrollbar-color: var(--scroll-thumb) var(--scroll-track); scrollbar-gutter: stable; color: var(--text-secondary); font-size: var(--font-size-body); line-height: 1.7; }
+.resource-markdown { width: 100%; min-width: 0; min-height: 0; height: 100%; flex: 1 1 0; padding: 18px; overflow: auto; overscroll-behavior: contain; scrollbar-color: var(--scroll-thumb) var(--scroll-track); scrollbar-width: thin; scrollbar-gutter: stable; color: var(--text-secondary); font-size: var(--font-size-body); line-height: 1.7; }
 .resource-markdown > :first-child { margin-top: 0; }
 .resource-markdown h1, .resource-markdown h2, .resource-markdown h3 { color: var(--text-strong); line-height: 1.25; }
 .resource-markdown code { padding: 1px 4px; border-radius: var(--radius-xs); background: var(--surface-hover); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
@@ -207,7 +215,7 @@ body.preview-tab-actions-popup-document { min-width: 0; min-height: 0; overflow:
 .resource-markdown table { border-collapse: collapse; }
 .resource-markdown th, .resource-markdown td { padding: 5px 7px; border: 1px solid var(--border-subtle); }
 .resource-html, .resource-pdf { width: 100%; min-width: 0; min-height: 0; height: 100%; flex: 1 1 0; border: 0; background: #fff; }
-.resource-media { min-width: 0; min-height: 0; height: 100%; flex: 1 1 0; display: grid; place-items: center; padding: 12px; overflow: auto; overscroll-behavior: contain; scrollbar-color: var(--scroll-thumb) var(--scroll-track); scrollbar-gutter: stable; background: var(--canvas); }
+.resource-media { min-width: 0; min-height: 0; height: 100%; flex: 1 1 0; display: grid; place-items: center; padding: 12px; overflow: auto; overscroll-behavior: contain; scrollbar-color: var(--scroll-thumb) var(--scroll-track); scrollbar-width: thin; scrollbar-gutter: stable; background: var(--canvas); }
 .resource-media img, .resource-media video { max-width: 100%; max-height: 100%; object-fit: contain; }
 .resource-media audio { width: min(100%, 320px); }
 .resource-image-viewer {

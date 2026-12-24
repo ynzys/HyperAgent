@@ -15,6 +15,7 @@
   --font-weight-label: var(--font-weight-emphasis);
   --text-stroke-prominent-soft: 0.08px;
   --text-stroke-prominent: 0.18px;
+  --scrollbar-size: 6px;
   --control-height: 40px;
   --control-height-compact: 32px;
   --control-height-inline: 28px;
@@ -342,13 +343,13 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 }
 
 .preview-resizer {
-  right: var(--preview-width);
+  right: calc(var(--preview-width) - 8px);
   cursor: ew-resize;
 }
 
 .preview-resizer::before {
-  right: 0;
-  left: auto;
+  right: auto;
+  left: 0;
   margin: 0;
 }
 
@@ -496,12 +497,15 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .conversation-list,
 .project-list {
   scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+  scrollbar-width: thin;
 }
 
 .tree::-webkit-scrollbar,
 .conversation-list::-webkit-scrollbar,
 .project-list::-webkit-scrollbar,
-.transcript::-webkit-scrollbar { width: 10px; }
+.transcript::-webkit-scrollbar { width: var(--scrollbar-size); }
+
+.transcript { scrollbar-width: thin; }
 
 .tree::-webkit-scrollbar-track,
 .conversation-list::-webkit-scrollbar-track,
@@ -512,12 +516,12 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .tree::-webkit-scrollbar-thumb,
 .conversation-list::-webkit-scrollbar-thumb,
 .project-list::-webkit-scrollbar-thumb {
-  border: 2px solid var(--scroll-track);
+  border: 1px solid var(--scroll-track);
   background: var(--scroll-thumb);
 }
 
 .transcript::-webkit-scrollbar-thumb {
-  border: 2px solid var(--canvas);
+  border: 1px solid var(--canvas);
   background: var(--scroll-thumb);
 }
 

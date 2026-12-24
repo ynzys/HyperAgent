@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="680" viewBox="0 0 1120 680" role="img" aria-labelledby="title desc">
+  <title id="title">企业知识问答工作区示意</title><desc id="desc">重新绘制的通用知识问答界面，包含问题、回答和来源引用。</desc>
+  <rect x="1" y="1" width="1118" height="678" rx="10" fill="#f4f7f8" stroke="#cdd9de"/>
+  <path d="M11 1h1098a10 10 0 0 1 10 10v45H1V11A10 10 0 0 1 11 1" fill="#143c58"/>
+  <rect x="24" y="17" width="25" height="25" rx="5" fill="#2e9fb0"/><path d="M30 30h13m-6-7v14" stroke="#fff" stroke-width="2"/>
+  <text x="61" y="34" fill="#f3fafb" font-family="Arial,sans-serif" font-size="15" font-weight="700">知识问答工作区</text>
+  <text x="932" y="34" fill="#b9d0d8" font-family="Arial,sans-serif" font-size="11">权限范围 · 已确认</text>
+  <rect x="1" y="56" width="222" height="623" fill="#eaf0f2"/>
+  <text x="22" y="91" fill="#607580" font-family="Arial,sans-serif" font-size="11" font-weight="700">知识主题</text>
+  <g font-family="Arial,sans-serif" font-size="12"><rect x="14" y="108" width="194" height="37" rx="5" fill="#dbe9ed"/><circle cx="31" cy="126" r="5" fill="#2e9fb0"/><text x="45" y="130" fill="#224354" font-weight="700">设计规范</text><circle cx="31" cy="168" r="5" fill="#9aacb2"/><text x="45" y="172" fill="#5d737c">技术资料</text><circle cx="31" cy="210" r="5" fill="#9aacb2"/><text x="45" y="214" fill="#5d737c">工作流程</text><circle cx="31" cy="252" r="5" fill="#9aacb2"/><text x="45" y="256" fill="#5d737c">常见问题</text></g>
+  <path d="M14 281h194" stroke="#d0dce0"/>
+  <text x="22" y="309" fill="#607580" font-family="Arial,sans-serif" font-size="11" font-weight="700">最近的查询</text>
+  <g fill="#71848b" font-family="Arial,sans-serif" font-size="11"><text x="23" y="339">设计变更需要哪些记录？</text><text x="23" y="371">尺寸检验流程如何执行？</text><text x="23" y="403">查找相关技术规范</text></g>
+  <text x="255" y="92" fill="#213d4b" font-family="Arial,sans-serif" font-size="17" font-weight="700">专业知识问答</text><text x="255" y="115" fill="#758991" font-family="Arial,sans-serif" font-size="11">回答附带来源引用，可逐条打开核对</text>
+  <rect x="675" y="141" width="409" height="51" rx="7" fill="#e4eef1"/><text x="694" y="172" fill="#294856" font-family="Arial,sans-serif" font-size="13">设计变更评审时，通常需要准备哪些资料？</text>
+  <circle cx="275" cy="222" r="12" fill="#2e9fb0"/><text x="271" y="226" fill="#fff" font-family="Arial,sans-serif" font-size="10" font-weight="700">H</text>
+  <text x="299" y="226" fill="#294856" font-family="Arial,sans-serif" font-size="12" font-weight="700">HyperAgent 知识助手</text>
+  <rect x="255" y="245" width="829" height="256" rx="7" fill="#fff" stroke="#dce5e8"/>
+  <text x="278" y="279" fill="#354f5b" font-family="Arial,sans-serif" font-size="13">设计变更评审可先核对变更说明、影响范围和相关验证记录。具体要求应以</text><text x="278" y="302" fill="#354f5b" font-family="Arial,sans-serif" font-size="13">适用的业务规范为准，涉及产品状态或性能变化时还需补充相应检查。</text>
+  <rect x="278" y="328" width="733" height="1" fill="#e9eef0"/>
+  <text x="278" y="355" fill="#53707b" font-family="Arial,sans-serif" font-size="11" font-weight="700">引用来源</text>
+  <rect x="278" y="371" width="778" height="48" rx="5" fill="#f3f7f8"/><rect x="292" y="383" width="28" height="25" rx="4" fill="#deedf0"/><text x="298" y="400" fill="#2b7481" font-family="Arial,sans-serif" font-size="9" font-weight="700">DOC</text><text x="335" y="391" fill="#344f5a" font-family="Arial,sans-serif" font-size="11" font-weight="700">设计评审工作指引</text><text x="335" y="407" fill="#87989e" font-family="Arial,sans-serif" font-size="9">相关条款 · 查看引用片段</text><text x="1008" y="400" fill="#168b9c" font-family="Arial,sans-serif" font-size="10">打开 ↗</text>
+  <rect x="278" y="430" width="778" height="48" rx="5" fill="#f3f7f8"/><rect x="292" y="442" width="28" height="25" rx="4" fill="#deedf0"/><text x="298" y="459" fill="#2b7481" font-family="Arial,sans-serif" font-size="9" font-weight="700">DOC</text><text x="335" y="450" fill="#344f5a" font-family="Arial,sans-serif" font-size="11" font-weight="700">变更记录与验证要求</text><text x="335" y="466" fill="#87989e" font-family="Arial,sans-serif" font-size="9">相关条款 · 查看引用片段</text><text x="1008" y="459" fill="#168b9c" font-family="Arial,sans-serif" font-size="10">打开 ↗</text>
+  <rect x="255" y="524" width="829" height="64" rx="7" fill="#fff" stroke="#d7e2e5"/><text x="278" y="562" fill="#91a0a5" font-family="Arial,sans-serif" font-size="12">继续提问或补充业务背景…</text><circle cx="1049" cy="556" r="17" fill="#168b9c"/><path d="m1044 556 5-6 5 6m-5-6v13" fill="none" stroke="#fff" stroke-width="2"/>
+  <text x="255" y="625" fill="#7c8d93" font-family="Arial,sans-serif" font-size="10">回答由授权知识范围内的资料检索生成 · 内容请结合原始规范复核</text>
+</svg>

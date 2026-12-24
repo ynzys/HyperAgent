@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10191f">
+  <meta name="description" content="变压器设计与企业协同 AI 项目实践：以 HyperAgent 为核心，连接企业知识库、管理决策与 SolidWorks 设计助手。">
+  <title>变压器设计与企业协同 AI 项目实践 — HyperAgent</title>
+  <link rel="icon" href="assets/hyperagent-app-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css?v=0.1.16-architecture">
+</head>
+<body class="case-page">
+  <header class="site-header global-header">
+    <a class="brand" href="index.html" aria-label="HyperAgent 首页">
+      <img src="assets/hyperagent-app-icon.svg" alt="" width="34" height="34">
+      <span>HyperAgent <em>OS</em></span>
+    </a>
+    <nav class="nav-links" aria-label="主导航">
+      <a href="hyperagent-os.html">产品全景</a>
+      <a class="nav-case nav-current" href="case-study.html" aria-current="page">案例</a>
+      <a href="download.html">下载</a>
+      <a class="nav-demo" href="https://ha.myseek.fun" target="_blank" rel="noopener noreferrer">Web 演示 <span aria-hidden="true">↗</span></a>
+      <a class="nav-github" href="https://github.com/ynzys/HyperAgent" target="_blank" rel="noopener noreferrer">GitHub 源码 <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="case-hero" aria-labelledby="case-title">
+      <div class="case-hero-grid" aria-hidden="true"></div>
+      <div class="case-hero-inner">
+        <div class="case-hero-copy">
+          <p class="eyebrow"><span class="eyebrow-dot"></span> HYPERAGENT CASE STUDY</p>
+          <p class="case-client">制造业 AI 应用案例</p>
+          <h1 id="case-title">变压器设计<br>与企业协同</h1>
+          <p class="case-hero-lede">以 HyperAgent 为核心工作平台，连接企业知识、管理数据与 SolidWorks 设计工具，让 AI 进入真实业务流程。</p>
+          <a class="case-hero-link" href="#architecture">查看项目架构 <span aria-hidden="true">↓</span></a>
+        </div>
+        <figure class="case-hero-image">
+          <img src="assets/cases/design-assistant-swal.webp" alt="SolidWorks 中的 Transformer Assistant 设计助手界面，展示自然语言任务与零部件操作" width="1268" height="741" fetchpriority="high">
+          <figcaption>SolidWorks 设计助手 · 从自然语言任务到软件内操作</figcaption>
+        </figure>
+      </div>
+      <div class="case-hero-foot"><span>企业知识库</span><i></i><span>AI 管理决策</span><i></i><span>智能设计助手</span></div>
+    </section>
+
+    <section class="case-context case-section" aria-labelledby="context-title">
+      <div class="case-section-heading">
+        <p class="eyebrow eyebrow-dark">01 / PROJECT CONTEXT</p>
+        <h2 id="context-title">让知识、数据与设计协同起来。</h2>
+      </div>
+      <p class="case-context-copy">变压器设计依赖长期积累的专业知识，也需要在管理数据与设计工具之间高效协作。项目围绕知识沉淀、管理分析和设计提效，建设统一的 AI 工作入口。</p>
+      <div class="case-goals">
+        <div><span>01</span><b>知识沉淀</b><p>规章制度与专业资料按权限组织，让业务人员能查到依据。</p></div>
+        <div><span>02</span><b>管理分析</b><p>连接 ERP 与设计管理数据，用自然语言完成统计和报表生成。</p></div>
+        <div><span>03</span><b>设计提效</b><p>让设计人员在 SolidWorks 中调用 AI，辅助处理重复操作与零部件生成。</p></div>
+      </div>
+    </section>
+
+    <section class="case-architecture" id="architecture" aria-labelledby="architecture-title">
+      <div class="case-architecture-inner">
+        <div class="case-architecture-copy">
+          <p class="eyebrow">02 / PLATFORM ARCHITECTURE</p>
+          <h2 id="architecture-title">HyperAgent 连接业务场景与企业能力。</h2>
+          <p>HyperAgent 承接人员与 Agent 的协作入口，通过 MCP 工具和软件接口连接知识库、管理数据与 SolidWorks。模型推理面向私有算力部署，访问链路配合中转服务和防火墙进行隔离。</p>
+          <div class="architecture-flow" aria-label="业务人员通过 HyperAgent 访问知识库、管理数据和 SolidWorks，并连接私有算力">
+            <div class="architecture-flow-user"><span>业务人员</span><small>设计 · 管理 · 专家</small></div>
+            <div class="architecture-flow-platform"><strong>HyperAgent</strong><span>项目工作区 · Agent 编排 · 权限与过程可见</span><small>MCP 工具集 · COM / API 接口</small></div>
+            <div class="architecture-flow-services"><span>企业知识库</span><span>管理数据</span><span>SolidWorks</span></div>
+            <div class="architecture-flow-compute"><span>私有算力与安全隔离</span></div>
+          </div>
+        </div>
+        <div class="case-architecture-visual" role="img" aria-label="HyperAgent 连接企业知识、管理数据与设计软件，并运行在私有算力环境中">
+          <div class="architecture-visual-head"><span>AGENT WORKSPACE</span><span>LOCAL COMPUTE / CONTROLLED ACCESS</span></div>
+          <div class="architecture-visual-user"><span class="architecture-visual-icon">⌘</span><div><b>Agent 任务工作区</b><small>项目上下文 · 可检查执行</small></div></div>
+          <div class="architecture-visual-platform"><div><b>HyperAgent</b><span>统一的 Agent 工作平台</span></div><div class="architecture-visual-modules"><span>模型编排</span><span>Skills</span><span>MCP 工具</span></div></div>
+          <div class="architecture-visual-connectors" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="architecture-visual-services"><div><span>01</span><b>企业知识</b><small>检索 · 引用</small></div><div><span>02</span><b>管理数据</b><small>查询 · 分析</small></div><div><span>03</span><b>设计工具</b><small>API · 操作</small></div></div>
+          <div class="architecture-visual-security"><span>私有算力</span><i></i><span>访问控制</span><i></i><span>安全隔离</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="case-scenario case-scenario-knowledge case-section" aria-labelledby="knowledge-title">
+      <div class="case-scenario-copy">
+        <p class="eyebrow eyebrow-dark">03 / ENTERPRISE KNOWLEDGE</p>
+        <p class="case-chapter">场景一</p>
+        <h2 id="knowledge-title">企业知识库<br>让回答有据可查。</h2>
+        <p>HyperAgent 作为统一问答入口，结合用户权限识别和业务域路由，调用多通道检索能力。回答逐条提供引用，检索与生成过程留痕，便于核对和持续改进。</p>
+        <ol class="case-process-list">
+          <li><b>识别权限</b><span>确定用户可访问的知识范围</span></li>
+          <li><b>理解问题</b><span>结合上下文补全问题并判断类型</span></li>
+          <li><b>检索与引用</b><span>并行检索内容、参数、图谱和表格</span></li>
+          <li><b>记录过程</b><span>保留问答链路以供核查</span></li>
+        </ol>
+        <div class="case-proof"><strong>权限可控</strong><span>按组织与业务范围管理知识</span><i></i><strong>答案可溯源</strong><span>检索引用支持核查</span></div>
+      </div>
+      <div class="case-scenario-media">
+        <figure class="case-screen case-screen-primary">
+          <img src="assets/cases/knowledge-workspace.svg" alt="重新绘制的知识问答界面示意，展示权限范围、答案引用和检索来源" width="1120" height="680">
+          <figcaption>知识问答与逐条引用</figcaption>
+        </figure>
+        <figure class="case-screen case-screen-secondary">
+          <img src="assets/cases/knowledge-sources.svg" alt="重新绘制的知识源管理示意，展示通用文档和分类状态" width="1120" height="680">
+          <figcaption>文档和组织权限管理</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="case-scenario case-scenario-management case-section" aria-labelledby="management-title">
+      <div class="case-scenario-copy">
+        <p class="eyebrow eyebrow-dark">04 / AI MANAGEMENT DECISION</p>
+        <p class="case-chapter">场景二</p>
+        <h2 id="management-title">AI 管理决策<br>从业务数据到可用报表。</h2>
+        <p>HyperAgent 通过 MCP 服务连接 ERP 与设计处管理数据，以本体知识规范任务、工时等业务口径。管理人员用自然语言提问，Agent 调用数据服务完成统计并生成报表。</p>
+        <div class="case-callout"><span>提问</span><b>今天新增的设计任务有哪些？</b><small>HyperAgent 调用管理数据服务并返回统计结果</small></div>
+        <ul class="case-benefit-list">
+          <li>统一 ERP 与设计管理数据来源</li>
+          <li>以本体定义规范业务语义</li>
+          <li>自然语言查询并生成可检查的报表</li>
+        </ul>
+      </div>
+      <div class="case-management-media">
+        <figure class="case-screen case-screen-wide">
+          <img src="assets/cases/management-report.svg" alt="重新绘制的业务分析报表示意，使用虚构的通用任务分类和趋势数据" width="1120" height="680">
+          <figcaption>自然语言查询后生成的任务统计结果</figcaption>
+        </figure>
+        <figure class="case-screen case-screen-dashboard">
+          <img src="assets/cases/management-dashboard.svg" alt="重新绘制的管理看板示意，使用通用状态图表和匿名数据" width="1120" height="680">
+          <figcaption>综合管理平台数据看板</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="case-scenario case-scenario-design case-section" aria-labelledby="design-title">
+      <div class="case-scenario-copy">
+        <p class="eyebrow eyebrow-dark">05 / SOLIDWORKS DESIGN ASSISTANT</p>
+        <p class="case-chapter">场景三</p>
+        <h2 id="design-title">SolidWorks 设计助手<br>让 Agent 参与<br>设计操作。</h2>
+        <p>设计助手嵌入 SolidWorks，通过软件 API 封装可调用工具，再由 HyperAgent 协调模型理解需求与工具执行。设计人员可以用自然语言批量修改零部件，也可以基于本体知识快速生成常用零部件。设计能力进一步延伸至二维审图，辅助发现重复标注和尺寸差异。</p>
+        <div class="case-toolchain" aria-label="HyperAgent 设计工作流">
+          <span>自然语言任务</span><i>→</i><span>HyperAgent Agent</span><i>→</i><span>COM / MCP 工具</span><i>→</i><span>SolidWorks</span>
+        </div>
+        <ul class="case-benefit-list">
+          <li>批量处理重复的零部件修改任务</li>
+          <li>调用本体知识辅助常用零部件生成</li>
+          <li>在二维图纸中识别重复标注与尺寸差异</li>
+        </ul>
+      </div>
+      <div class="case-design-gallery">
+        <figure class="case-screen case-design-main">
+          <img src="assets/cases/design-batch-edit.webp" alt="SolidWorks 设计助手按自然语言指令批量处理零部件特征的操作截图" width="2469" height="1583">
+          <figcaption>自然语言驱动的零部件批量修改</figcaption>
+        </figure>
+        <figure class="case-screen">
+          <img src="assets/cases/design-drawing-review.webp" alt="AI 辅助二维审图界面截图，展示重复标注和尺寸差异提示及问题导出选项" width="2519" height="1534">
+          <figcaption>AI 辅助二维审图 · 标注检查与问题定位</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="case-summary" aria-labelledby="summary-title">
+      <div class="case-summary-inner">
+        <div class="case-summary-heading">
+          <p class="eyebrow">06 / OUTCOMES & NEXT STEPS</p>
+          <h2 id="summary-title">把企业经验，<br>变成可持续使用的 AI 能力。</h2>
+        </div>
+        <div class="case-summary-content">
+          <p>HyperAgent 把知识问答、管理分析与设计工具放进同一套 Agent 工作方式。业务人员可以用自然语言发起任务，由平台连接相应的数据和工具，并查看执行过程与交付结果。</p>
+          <div class="case-roadmap">
+            <div><span>继续深化</span><b>故障分析知识库</b><p>汇集问题闭环与设计问题历史，支持故障定位和设计审核。</p></div>
+            <div><span>深化设计能力</span><b>二维审图与方案验证</b><p>在标注检查探索的基础上，结合视觉模型与规则校验覆盖更多审图环节。</p></div>
+            <div><span>拓展业务范围</span><b>更多管理数据接入</b><p>以设计处数据为基础，逐步连接企业其他业务数据。</p></div>
+          </div>
+          <a class="case-contact-link" href="index.html#contact">了解 HyperAgent <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="os-footer"><a class="os-brand footer-brand" href="index.html"><img src="assets/hyperagent-app-icon.svg" alt="" width="27" height="27"><span>HyperAgent <em>OS</em></span></a><span>为真实项目而构建。</span><div><a href="case-study.html" aria-current="page">案例</a><a href="download.html">下载</a><a href="https://github.com/ynzys/HyperAgent" target="_blank" rel="noopener noreferrer">GitHub 源码</a><a href="privacy.html">隐私政策</a></div><small>© 2026 HyperAgent</small></footer>
+</body>
+</html>

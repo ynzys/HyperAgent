@@ -499,6 +499,7 @@ button { font: inherit; }
 .site-header .nav-links .nav-demo:hover { border-color: var(--os-cyan); color: var(--os-cyan); background: rgba(45,196,200,.14); transform: translateY(-1px); }
 .site-header .nav-links .nav-github { display: inline-flex; align-items: center; gap: 7px; }
 .site-header .nav-links .nav-github span { color: var(--os-cyan); font-size: 15px; }
+.site-header .nav-links .nav-case { color: inherit; }
 @media (max-width: 1050px) {
   .site-header { padding: 0 4vw; }
   .site-header .nav-links { gap: 22px; margin-left: 25px; }
@@ -510,6 +511,7 @@ button { font: inherit; }
   .site-header .nav-links { display: none; }
   .site-header.global-header .nav-links { display: flex; gap: 8px; margin-left: auto; }
   .site-header.global-header .nav-links a:not(.nav-github):not(.nav-demo) { display: none; }
+  .site-header.global-header .nav-links a.nav-case:not(.nav-demo) { min-height: 34px; display: inline-flex; align-items: center; padding: 0 9px; border: 1px solid rgba(255,255,255,.26); border-radius: 5px; }
   .site-header .nav-links .nav-demo { min-height: 34px; gap: 7px; padding: 0 9px; }
   .site-header .nav-links .nav-github { min-height: 34px; gap: 8px; padding: 0 9px; border: 1px solid rgba(255,255,255,.26); border-radius: 5px; }
   .site-header .nav-links .nav-demo:hover,

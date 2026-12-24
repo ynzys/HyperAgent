@@ -64,6 +64,21 @@ def test_windows_chromium_reuses_win64_archive_and_hash(target: str) -> None:
     assert _NODE_HASHES[target]
 
 
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("darwin-x64", ("mac-x64", "chrome-mac-x64.zip")),
+        ("darwin-arm64", ("mac-arm64", "chrome-mac-arm64.zip")),
+    ],
+)
+def test_macos_chromium_targets_have_archive_and_hash(target: str, expected: tuple[str, str]) -> None:
+    platform_name, archive = _CFT_TARGETS[target]
+    assert (platform_name, archive) == expected
+    digest = _CHROMIUM_HASHES.get(("161.0.8219.4", platform_name))
+    assert digest is not None and len(digest) == 64
+    assert _NODE_HASHES[target]
+
+
 def test_macos_daily_browser_names_select_chrome_and_edge(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

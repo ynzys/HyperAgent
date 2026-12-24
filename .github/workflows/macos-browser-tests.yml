@@ -6,10 +6,13 @@ on:
     paths:
       - "backend/app/browser_use.py"
       - "backend/app/browser_components.py"
+      - "backend/app/component_download.py"
       - "backend/app/components.py"
       - "backend/tests/test_browser_use.py"
       - "backend/tests/test_browser_macos.py"
       - "backend/tests/test_browser_macos_integration.py"
+      - "backend/tests/test_component_download.py"
+      - "backend/tests/test_components_progress.py"
       - "frontend/package.json"
       - "frontend/package-lock.json"
       - ".github/workflows/macos-browser-tests.yml"
@@ -19,10 +22,13 @@ on:
     paths:
       - "backend/app/browser_use.py"
       - "backend/app/browser_components.py"
+      - "backend/app/component_download.py"
       - "backend/app/components.py"
       - "backend/tests/test_browser_use.py"
       - "backend/tests/test_browser_macos.py"
       - "backend/tests/test_browser_macos_integration.py"
+      - "backend/tests/test_component_download.py"
+      - "backend/tests/test_components_progress.py"
       - "frontend/package.json"
       - "frontend/package-lock.json"
       - ".github/workflows/macos-browser-tests.yml"
@@ -73,6 +79,8 @@ jobs:
           backend/.venv/bin/python -m pytest
           backend/tests/test_browser_use.py
           backend/tests/test_browser_macos.py
+          backend/tests/test_component_download.py
+          backend/tests/test_components_progress.py
           -q -rs
 
       - name: Download managed components and smoke test headless Chromium

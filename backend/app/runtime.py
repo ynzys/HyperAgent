@@ -2125,17 +2125,34 @@ def _non_interrupting_configs(tool_names: set[str]) -> dict[str, dict[str, Any]]
     }
 
 
-def _browser_interrupts(tools: ToolBundle, *, base_chat: bool = False) -> dict[str, bool]:
-    """Base chat keeps controlled approvals. Full access waives only ordinary interactions."""
-    interactions = {"browser_click", "browser_fill", "browser_press"}
-    return {
-        binding.name: True for binding in tools.bindings
+def _browser_press_should_interrupt(request: Any) -> bool:
+    """Activation keys can submit or trigger work; navigation keys stay automatic."""
+    tool_call = getattr(request, "tool_call", None)
+    args = tool_call.get("args") if isinstance(tool_call, dict) else None
+    return isinstance(args, dict) and args.get("key") == "Enter"
+
+
+def _browser_interrupts(tools: ToolBundle) -> dict[str, Any]:
+    """Browser approvals required in Controlled access.
+
+    Full access does not merge these interrupts, so browser actions follow the same
+    policy boundary as other built-in tools. Press is argument-sensitive: only
+    Enter can activate or submit the focused control.
+    """
+    names = {
+        binding.name for binding in tools.bindings
         if binding.source == "builtin" and binding.requires_approval and binding.name.startswith("browser_")
-        and (base_chat or binding.name not in interactions)
     }
+    interrupts: dict[str, Any] = {name: True for name in names if name != "browser_press"}
+    if "browser_press" in names:
+        interrupts["browser_press"] = {
+            "allowed_decisions": ["approve"],
+            "when": _browser_press_should_interrupt,
+        }
+    return interrupts
 
 
-def _external_tool_interrupts(policy: PermissionPolicy, tools: ToolBundle) -> dict[str, bool]:
+def _external_tool_interrupts(policy: PermissionPolicy, tools: ToolBundle) -> dict[str, Any]:
     """Require approval for selected external tools outside Full access."""
 
     is_full_access = (
@@ -2152,8 +2169,10 @@ def _external_tool_interrupts(policy: PermissionPolicy, tools: ToolBundle) -> di
         )
     )
     if is_full_access:
-        return _browser_interrupts(tools)
-    return {name: True for name in tools.approval_tool_names}
+        return {}
+    interrupts: dict[str, Any] = {name: True for name in tools.approval_tool_names}
+    interrupts.update(_browser_interrupts(tools))
+    return interrupts
 
 
 def _terminal_command_interrupts(policy: PermissionPolicy, tools: ToolBundle) -> dict[str, Any]:
@@ -2184,7 +2203,7 @@ def _effective_tool_approval_names(
 ) -> frozenset[str]:
     """Return tools that will actually interrupt for approval in this Run."""
     if full_access_resume:
-        return frozenset(_browser_interrupts(tools))
+        return frozenset()
     approval_names = {
         *native_approval_names,
         *_external_tool_interrupts(policy, tools),
@@ -2194,7 +2213,7 @@ def _effective_tool_approval_names(
     return frozenset(approval_names)
 
 
-def _mcp_tool_interrupts(policy: PermissionPolicy, tools: list[Any]) -> dict[str, bool]:
+def _mcp_tool_interrupts(policy: PermissionPolicy, tools: list[Any]) -> dict[str, Any]:
     """Compatibility wrapper for the existing MCP-only helper contract."""
 
     return _external_tool_interrupts(
@@ -5553,8 +5572,8 @@ class DeepAgentsAdapter:
                                         *tool_bundle.tool_sources.keys(),
                                         *agent_tool_bundle.tool_sources.keys(),
                                     })
-                                if base_chat or full_access_resume:
-                                    interrupts.update(_browser_interrupts(tool_bundle, base_chat=base_chat))
+                                if base_chat and not full_access_resume:
+                                    interrupts.update(_browser_interrupts(tool_bundle))
                                 if delegate_agent:
                                     delegated_agent_configs: list[dict[str, Any]] = []
                                     subagents = []
@@ -5745,11 +5764,11 @@ class DeepAgentsAdapter:
                                             child_interrupts = _non_interrupting_configs(
                                                 set(delegated_native_tool_names) | set(child_native_names)
                                             )
-                                        if base_chat or full_access_resume:
-                                            browser_checks = _browser_interrupts(agent_tool_bundle, base_chat=base_chat)
+                                        if base_chat and not full_access_resume:
+                                            browser_checks = _browser_interrupts(agent_tool_bundle)
                                             for tool in child_tools:
                                                 if getattr(tool, "name", None) in browser_checks:
-                                                    child_interrupts[tool.name] = True
+                                                    child_interrupts[tool.name] = browser_checks[tool.name]
                                         agent_middleware: list[Any] = [
                                             _tool_argument_repair_policy(AgentMiddleware),
                                             _portable_history_policy(

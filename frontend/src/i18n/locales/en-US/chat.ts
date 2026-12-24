@@ -360,7 +360,7 @@ export const chat = {
   "components.required": "Remove first",
   "components.optional": "Optional",
   "components.checking": "Refresh",
-  "chat.networkModeBrowserDescription": "Isolated browser. Page content goes to the model. Local screenshots need no approval. Installing components, switching browser modes and sending screenshots to the model require approval. Avoid sensitive data.",
+  "chat.networkModeBrowserDescription": "Isolated browser. Page content goes to the model. Local screenshots need no approval. Installing components, switching browser modes and sending screenshots to the model follow the access policy: Controlled access requires approval, while Full access runs them directly. Avoid sensitive data.",
   "chat.networkModeOff": "Off",
   "chat.queue": "Queue: {count} {noun}",
   "chat.queueMessage": "message",

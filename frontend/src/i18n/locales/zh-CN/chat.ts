@@ -360,7 +360,7 @@ export const chat = {
   "components.required": "请先卸载",
   "components.optional": "可选",
   "components.checking": "刷新",
-  "chat.networkModeBrowserDescription": "在隔离浏览器中操作，网页内容会提供给模型。本地截图无需审批，安装组件、切换浏览器模式和向模型发送截图需审批。请勿输入敏感信息。",
+  "chat.networkModeBrowserDescription": "在隔离浏览器中操作，网页内容会提供给模型。本地截图无需审批；安装组件、切换浏览器模式和向模型发送截图遵循访问策略：受控访问需审批，完全访问自动放行。请勿输入敏感信息。",
   "chat.networkModeOff": "关闭",
   "chat.queue": "队列：{count} {noun}",
   "chat.queueMessage": "条消息",

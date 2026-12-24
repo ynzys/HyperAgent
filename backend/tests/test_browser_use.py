@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -356,18 +357,26 @@ def test_browser_bundle_is_explicit_and_setup_requires_approval(tmp_path: Path) 
 
 
 @pytest.mark.parametrize("vision", [False, True])
-def test_browser_approvals_are_not_removed_by_full_access(tmp_path: Path, vision: bool) -> None:
+def test_browser_approvals_follow_controlled_and_full_access_policy(tmp_path: Path, vision: bool) -> None:
     from app.runtime import _browser_interrupts, _effective_tool_approval_names, _external_tool_interrupts
     from app.models import PermissionPolicy
 
     bundle = create_browser_use_bundle(run_id="test", component_root=tmp_path, vision=vision)
-    mandatory = {"browser_setup", "browser_set_mode"}
+    controlled = {"browser_setup", "browser_set_mode", "browser_click", "browser_fill", "browser_press"}
     if vision:
-        mandatory.add("browser_send_screenshot")
-    controlled = mandatory | {"browser_click", "browser_fill", "browser_press"}
-    assert set(_browser_interrupts(bundle, base_chat=True)) == controlled
-    assert set(_external_tool_interrupts(PermissionPolicy(), bundle)) == controlled
-    assert set(_browser_interrupts(bundle)) == mandatory
+        controlled.add("browser_send_screenshot")
+    base_chat = _browser_interrupts(bundle)
+    external = _external_tool_interrupts(PermissionPolicy(), bundle)
+    assert set(base_chat) == controlled
+    assert set(external) == controlled
+    press = base_chat["browser_press"]
+    assert press["allowed_decisions"] == ["approve"]
+    assert press["when"](SimpleNamespace(tool_call={"args": {"key": "Enter"}})) is True
+    assert press["when"](SimpleNamespace(tool_call={"args": {"key": "Tab"}})) is False
+    assert external["browser_press"]["when"] is press["when"]
+    assert _effective_tool_approval_names(
+        PermissionPolicy(), bundle, frozenset(), full_access_resume=False,
+    ) == frozenset(controlled)
     for permissions in (
         {"execution_backend": "local_shell", "execute": "allow"},
         {"execution_backend": "filesystem", "execute": "deny", "task": "allow", "run_agent_script": "allow"},
@@ -375,9 +384,9 @@ def test_browser_approvals_are_not_removed_by_full_access(tmp_path: Path, vision
         policy = PermissionPolicy.model_validate({
             "filesystem_read": "allow", "filesystem_write": "allow", **permissions,
         })
-        assert set(_external_tool_interrupts(policy, bundle)) == mandatory
+        assert _external_tool_interrupts(policy, bundle) == {}
         for resume in (False, True):
-            assert _effective_tool_approval_names(policy, bundle, frozenset(), full_access_resume=resume) == mandatory
+            assert _effective_tool_approval_names(policy, bundle, frozenset(), full_access_resume=resume) == frozenset()
     assert "explicit confirmation" in " ".join(bundle.system_prompt_instructions)
     bundle.close()
 

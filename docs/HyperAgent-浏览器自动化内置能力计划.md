@@ -1,6 +1,6 @@
 # HyperAgent 浏览器自动化与外置运行组件设计
 
-Windows 桌面版已通过有界面和无头模式冒烟测试。macOS 和 Linux 仍待验证。
+Windows 桌面版已通过有界面和无头模式冒烟测试。macOS Intel 与 Apple Silicon 已加入托管组件下载、进度和安装测试；真实桌面流程与 Linux 仍待验证。
 
 ## 1. 目标与产品边界
 
@@ -8,11 +8,11 @@ HyperAgent 注册受控内置能力 `builtin:browser`。首版提供结构化 Pl
 
 现有只读 Web Access 继续承担搜索与读取公开网页。Browser Use 默认使用独立的临时环境，也可以连接用户授权的日常浏览器，为需要真实网页交互的桌面任务补充导航、无障碍 DOM 查看、点击和填写。
 
-应用自身和工具协议随 HyperAgent 分发。首次使用并批准后，先探测可兼容的本机 Node.js、Edge 或 Chrome，优先直接复用；缺少兼容 Node.js 时才安装托管版本。优先复用版本完全匹配的全局 Playwright Core，其余缺失组件按需安装到 HyperAgent 组件目录。Node.js 不导入 sidecar Python 环境，隔离包体积、运行时依赖和更新节奏。
+应用自身和工具协议随 HyperAgent 分发。首次缺少运行组件时，按当前运行的访问策略完成安装授权后，先探测可兼容的本机 Node.js、Edge 或 Chrome，优先直接复用；缺少兼容 Node.js 时才安装托管版本。优先复用版本完全匹配的全局 Playwright Core，其余缺失组件按需安装到 HyperAgent 组件目录。Node.js 不导入 sidecar Python 环境，隔离包体积、运行时依赖和更新节奏。
 
 ## 2. 通用组件管理
 
-当前基础模块为 `backend/app/components.py`，Browser Use 安装方案在 `backend/app/browser_components.py`。组件以名称、版本和目标平台组成唯一 ID，显式登记安装入口、依赖和使用方。管理器可复用相同版本的组件，并保留冲突版本。
+当前基础模块为 `backend/app/components.py`，通用断点续传与多下载源逻辑在 `backend/app/component_download.py`，Browser Use 安装方案在 `backend/app/browser_components.py`。组件以名称、版本和目标平台组成唯一 ID，显式登记安装入口、依赖和使用方。管理器可复用相同版本的组件，并保留冲突版本。
 
 默认根目录是 `<Runtime 用户数据目录>/components/`。现有开发版、安装版数据目录及 `HYPERAGENT_DATA_DIR` 继续沿用，不引入第二套散落位置。以后可以通过受控设置支持自定义根目录。
 
@@ -21,11 +21,14 @@ HyperAgent 注册受控内置能力 `builtin:browser`。首版提供结构化 Pl
 - 按需下载，应用首次安装和应用包中均不携带 Node、Playwright 或 Chromium。
 - 对可复用的系统组件声明检测器。检测到兼容版本时直接使用，并在状态中显示来源、实际版本和路径；系统组件不由 HyperAgent 卸载。
 - 检测不到兼容 Node.js 时，使用固定版本托管回退；当前复用 Node.js 22、24、26，其他版本使用托管版。
-- 校验官方下载摘要或 registry 锁文件中的包完整性。
+- 每个依赖配置主下载源和 npmmirror 镜像。多源下载前先用小范围读取探测速度并排序；传输中断或过慢时切换到下一个源，已下载的 `.part` 文件通过 HTTP Range 续传。未完成文件保存在组件根目录的 `.downloads/`，成功安装后清理。
+- 校验官方下载摘要、registry 完整性摘要或 Chrome for Testing 的固定平台 SHA-256。校验失败的文件不会进入组件目录，而是删除后尝试其他下载源。
 - 先在同目录临时区域完成解包和可执行性检查，再原子移入目标版本目录。失败保留已安装版本。
 - 安装前递归检查依赖。即使 Playwright Core 已安装，系统 Node 消失时也要补齐。隔离模式检查版本和浏览器启动。日常模式检查版本和所选浏览器路径，连接时再检查扩展，不为日常模式下载 Chromium。
 - 版本检测缓存 30 秒，浏览器试启动缓存 5 分钟，目录大小缓存 60 秒。安装并检查会重新验证，卸载使缓存失效。
-- 安装过程通过 Browser Use 工具触发，也可以从统一组件管理页触发。
+- 安装过程通过 Browser Use 工具触发，也可以从统一组件管理页触发。桌面入口在后台线程执行安装并立即返回当前状态，通过 `/components/events` 持续发布进度；重复点击复用正在运行的安装。
+- 安装进度包含 `preparing`、`downloading`、`verifying`、`extracting`、`probing`，并以 `done`、`failed` 或 `cancelled` 结束。状态记录组件、已下载字节、总字节、百分比、实时速度、剩余时间、当前下载源、源尝试序号和可读错误。
+- 设置页和聊天区共用同一份安装状态。下载中的任务可以取消，失败或取消后可以重试；取消和网络失败保留可续传的 `.part` 文件，重新安装会先校验已有部分，再从断点继续。
 - 管理页只卸载 HyperAgent 创建且具有组件归属标记的文件。系统 Edge、Chrome 与其他无归属目录不列入卸载范围。
 - 有活动 Run 或仍被其他已安装组件需要时禁止卸载。
 - 卸载仅通过组件管理页提供。工具可协助安装，不能直接移除组件。
@@ -36,11 +39,10 @@ HyperAgent 注册受控内置能力 `builtin:browser`。首版提供结构化 Pl
 builtin:browser
 ├── 本机兼容 Node.js（优先）或托管 node@24.14.1（回退）
 ├── playwright-core@1.66.1
-└── Chromium（仅当系统 Edge/Chrome 不可用时）
-    └── chromium@1.66.1
+└── Chrome for Testing 161.0.8219.4（逻辑组件 chromium@1.66.1，仅当系统 Edge/Chrome 不可用时）
 ```
 
-浏览器工具单独锁定 Playwright Core 1.66.1 和 npm 完整性摘要。升级后如缺少新版本，请在运行组件中点击「安装并检查」。原托管的 1.62.0 版本可手动卸载。
+浏览器工具单独锁定 Node.js 24.14.1、Playwright Core 1.66.1、Chrome for Testing 161.0.8219.4 及其平台摘要。下载器从主源和镜像中选择可用来源，但无论来源为何都使用同一份固定摘要校验。Windows ARM64 当前复用 `win64` 的 Chrome for Testing 归档。升级后如缺少新版本，请在运行组件中点击「安装并检查」。原托管的 1.62.0 版本可手动卸载。
 
 ## 3. Browser Use 工具合同
 
@@ -89,13 +91,14 @@ builtin:browser
 - 没有工程目录或保存失败时，只有浏览器内存中的最近截图可用。升级前未登记的截图可用 `understand` 单独处理。删除会话时清理登记记录，工程内的文件保留。
 - 发送前说明所选截图、目标模型和 DOM 不足的原因。编号可复用。发送截图遵循运行访问策略：受控访问每次发送需审批，完全访问直接发送，不再增加独立审批。发送的图片只属于本次执行，限目标模型下一次请求使用。切换模型、取消、暂停或结束时丢弃未消费的发送授权。调用失败不自动重发。
 - 管理目录展示所有工具。模型不支持图像输入时不注册发送工具。安装组件、切换会话浏览器模式、点击、填写、按 `Enter` 和向模型发送截图统一遵循访问策略：受控访问和无权限策略的基础聊天需审批，完全访问自动执行。普通焦点、滚动和关闭浮层按键在受控访问下也不审批。本地截图在两种权限下均无需审批。
-- 遮罩无法识别所有敏感信息。普通输入框中的内容、未识别的敏感字段和页面正文都可能出现在截图中。批准前应说明目标提供方和页面内容，禁止主动发送凭证、验证码及付款信息。
+- 遮罩无法识别所有敏感信息。普通输入框中的内容、未识别的敏感字段和页面正文都可能出现在截图中。受控访问下批准发送前应说明目标提供方和页面内容；无论哪种访问策略都禁止主动发送凭证、验证码及付款信息。
 
 ## 5. 当前代码入口
 
 | 层 | 路径 |
 | --- | --- |
 | 通用版本组件管理 | `backend/app/components.py` |
+| 多下载源、断点续传与摘要校验 | `backend/app/component_download.py` |
 | Node / Playwright / 浏览器平台方案 | `backend/app/browser_components.py` |
 | Browser Use Worker 与工具 bundle | `backend/app/browser_use.py` |
 | 截图登记与会话查询 | `backend/app/store.py` |
@@ -103,27 +106,33 @@ builtin:browser
 | 工具审批与单次视觉消息 | `backend/app/runtime.py` |
 | 桌面本地组件 API | `backend/app/main.py` |
 | 桌面设置内的组件管理 | `frontend/src/ComponentSettings.tsx` |
+| 组件进度订阅与共享状态 | `frontend/src/component-events.ts`、`frontend/src/useComponentInstallation.ts` |
+| 设置页和聊天区进度展示 | `frontend/src/ComponentInstallationProgress.tsx`、`frontend/src/ComponentDownloadCard.tsx` |
 
 桌面组件管理接口仅供本机使用。所有写操作都需要 Runtime 写入令牌。
 
 | 接口 | 用途 |
 | --- | --- |
-| `GET /components` | 查询依赖和默认模式 `default_mode` |
+| `GET /components` | 查询依赖、默认模式 `default_mode` 和最近一次 `installation` 进度快照 |
+| `GET /components/events` | 订阅组件安装进度的 SSE 事件流；连接后先发送当前快照，并以 keep-alive 维持连接 |
 | `PUT /components/browser/window?visible=true` | 保存新浏览器的默认显示方式。传 `false` 启用无头模式，不重启已有浏览器 |
 | `PUT /components/browser/preferences?daily=true&daily_browser=msedge&background=false` | 保存默认环境、日常浏览器和后台偏好。支持 `msedge` 和 `chrome` |
-| `POST /components/install/browser` | 按需安装浏览器依赖 |
+| `POST /components/install/browser` | 启动或复用后台安装任务并立即返回当前组件状态 |
+| `POST /components/install/cancel` | 请求取消当前下载；响应返回更新后的组件状态 |
 | `DELETE /components/{component_id}` | 卸载指定托管组件 |
 
 ## 6. 桌面版冒烟测试
 
 在普通工程会话的网络工具菜单选择「浏览器操作」。定时会话不提供此入口。可在「设置 → 运行组件」检查依赖来源。验证截图发送时选用支持图片输入的模型。以下步骤在同一会话分轮进行。
 
+在全新开发数据目录先验证组件安装：在「设置 → 运行组件」点击「安装并检查」，确认设置页显示当前组件、已下载字节、百分比、速度、剩余时间、下载源和阶段变化；下载中点击取消，确认任务进入已取消状态，再点击重试并确认已有部分被续传。由聊天中的 `browser_setup` 触发安装时，聊天区应出现同一任务的进度卡片，可取消或重试；设置页与聊天区显示相同状态。
+
 1. **打开与复用**。要求「打开 https://example.com/ ，读取标题和正文，不截图，不关闭浏览器。」下一轮要求「直接检查当前页面，不重新打开网址。」两次标题应为 `Example Domain`，第二轮应能直接调用 `browser_inspect`。
 2. **仅本地截图**。要求「截取当前视口，只保存到本地，返回 saved_path 和 capture_id，不发送给模型。」检查工程下的 `output/playwright/browser-use/<run-id>/` 和返回值 `sent: false`。没有工程根目录时可只返回内存引用。
-3. **审批与恢复**。要求「用上一轮截图判断页面配色，先说明发送对象并申请发送。」批准后核对工具记录和回答。重新截图再申请一次，这次拒绝并检查下一轮普通聊天。展开与收起过程时，最终回答应一致。模型描述本身不能证明图片已发送，单次投递与取消隔离由自动化测试覆盖。
+3. **审批与恢复**。在受控访问下要求「用上一轮截图判断页面配色，先说明发送对象并申请发送。」批准后核对工具记录和回答。重新截图再申请一次，这次拒绝并检查下一轮普通聊天。展开与收起过程时，最终回答应一致。模型描述本身不能证明图片已发送，单次投递与取消隔离由自动化测试覆盖。
 4. **多标签页**。选择有明确新窗口链接的公开测试页，先用 `browser_tabs` 记录原页 ID 和数量。点击链接后再次列出标签页，按新增 ID 调用 `browser_switch_tab` 读取标题，调用 `browser_close_tab` 关闭新增页，再切回原 ID，核对标题和数量恢复。当前没有主动新建标签页的工具，连续调用 `browser_open` 会替换当前页面。
 
-5. **模式切换**。要求「仅本会话切换到无头模式」，先拒绝审批并检查原窗口，再次请求并批准，确认原窗口关闭。要求切回有界面模式并批准，确认出现空白窗口，其他会话和设置页默认值保持不变。
+5. **模式切换**。在受控访问下要求「仅本会话切换到无头模式」，先拒绝审批并检查原窗口，再次请求并批准，确认原窗口关闭。要求切回有界面模式并批准，确认出现空白窗口，其他会话和设置页默认值保持不变。
 6. **手动关闭与重开**。关闭隔离浏览器的最后一个窗口，等待会话释放。再次要求打开公开页面，确认浏览器按设置页的默认模式启动。
 7. **关闭后选图**。对两个不同页面各截一张图，记下编号并关闭浏览器。要求「列出本会话的历史截图，先不要发送。」再要求「只发送第一张截图给视觉模型分析配色，不重新打开浏览器。」核对审批中的编号和工具结果 `source: file`。受控访问下再次要求发送同一张时应重新审批；完全访问应直接发送。
 8. **日常浏览器**。安装扩展后，要求「仅本会话连接日常浏览器，列出我授权的标签页」。拒绝一次后确认原会话保留，再批准并选择测试页。下一轮在同一对话要求读取测试页标题，确认未再次弹出授权提示。切换到后台操作，确认重新授权。要求断开连接，检查原页面仍在、设置默认值未变。此流程仍待真实扩展授权验证。
@@ -138,13 +147,14 @@ backend/.venv/Scripts/python.exe -m pytest backend/tests/test_browser_use.py::te
 
 Windows 桌面开发版已通过用户冒烟测试。使用本机 Edge 另行验证了从有界面切到无头再切回的过程，可见窗口数依次为 1、0、1。自动化测试覆盖默认设置持久化、写入令牌校验、受控访问与完全访问的浏览器审批矩阵、仅 `Enter` 按键审批、会话隔离及启动失败时保留原会话。
 
-macOS 已补充两层自动化入口。`backend/tests/test_browser_macos.py` 覆盖 Intel 与 Apple Silicon 的目标路径、系统 Chrome/Edge 文件名、macOS 浏览器候选路径和 Node 归档解压。`.github/workflows/macos-browser-tests.yml` 在 `macos-15-intel` 与 `macos-15` 上运行现有浏览器测试，并通过 `backend/tests/test_browser_macos_integration.py` 下载托管 Node、Playwright Core 和 Chromium，启动无头隔离浏览器访问公开页面并保存截图。真实 Chrome/Edge 扩展授权仍需在 macOS 桌面环境完成人工冒烟。
+macOS 已补充自动化测试入口。`backend/tests/test_browser_macos.py` 覆盖 Intel 与 Apple Silicon 的目标路径、系统 Chrome/Edge 文件名、macOS 浏览器候选路径、Node 归档解压，以及 `darwin-x64` / `darwin-arm64` 对应的 Chrome for Testing 归档和固定摘要。`backend/tests/test_component_download.py` 覆盖下载源探测与排序、断点续传、下载停滞和低速切换、摘要失败换源以及取消；`backend/tests/test_components_progress.py` 覆盖阶段快照、事件发布、取消和失败状态。`.github/workflows/macos-browser-tests.yml` 在 `macos-15-intel` 与 `macos-15` 上运行这些测试，并通过 `backend/tests/test_browser_macos_integration.py` 下载托管 Node、Playwright Core 和 Chrome for Testing，启动无头隔离浏览器访问公开页面并保存截图。真实 Chrome/Edge 扩展授权仍需在 macOS 桌面环境完成人工冒烟。
 
 旧版隔离环境验证记录。已验证 Node 24.14.1 与1.62.0 版本的 Playwright Core 可安装，SHA 校验和 Node 启动检查成功。使用本机 Edge 打开公开 HTTPS 页面、读取页面内容并捕获不回显截图的本地引用均成功。没有因 Edge 可用而安装 Chromium。
 
 还需要以下验证：
 
-- macOS Intel / Apple Silicon 和 Linux 的系统浏览器发现、依赖库、沙箱及 Chromium 安装。
+- macOS Intel / Apple Silicon 桌面环境中的安装取消、断点续传、失败重试及真实 Chrome/Edge 扩展授权。
+- Linux 的系统浏览器发现、依赖库、沙箱及托管组件安装。
 - 真实视觉模型的截图接收、审批取消及完整桌面流程。现有审批恢复测试使用本地模拟模型。
-- 全新环境下的组件下载、安装和浏览器回退流程。
+- Linux 和 Windows ARM64 的全新环境下组件下载、安装和浏览器回退流程。
 - 发布流程中附带新模块，并保留当前版本兼容性与 Node 更新策略。

@@ -68,8 +68,9 @@ The release entries below record the source HydroAgent history. They are not Hyp
 - iOS `ios-v0.2.99` 指向 `465b3c892cd188f39c7982555fb4c9233512447f`。签名 IPA、包内配置检查、GitHub Release 和 TestFlight 上传均通过。[iOS CI](https://github.com/ynzys/HydroAgent/actions/runs/46276396078)
 - iOS App `0.2.98` 在 Swift 插件协议校验失败，未生成 IPA 或上传 TestFlight。修复使用新版本 `0.2.99`。[CI 记录](https://github.com/ynzys/HydroAgent/actions/runs/46276122012)
 - iOS App 使用平台专属标签 `ios-vX.Y.Z`；版本号遵循 Android/iOS 共用的移动端版本序列。正式发布记录见 GitHub Release，IPA 同时上传至 TestFlight。
-- 当前稳定官网版本：`0.1.13`；下一次官网发布：`0.1.14`（准备中）
-- 官网 `0.1.14` 将移除首页、产品全景页、项目案例页、下载页与隐私政策页页脚中的“为真实项目而构建。”标语，并将共享页脚收敛为三列布局，同步更新样式缓存版本。
+- 当前稳定官网版本：`0.1.13`；`website-v0.1.14` 发布取消且标签已占用；下一次官网发布：`0.1.15`（准备中）
+- 官网 `0.1.14` 指向发布提交 `998fa27ac4fd2d336251dce98d1ed1bc3d5b976b`。CI run [#51589571476](https://github.com/ynzys/HyperAgent/actions/runs/51589571476) 由 `website-v0.1.14` tag push 触发的运行在 OSS 上传步骤长时间无响应后被取消；页面生成、桌面发行页生成、包校验、Docker 构建与冒烟等前序步骤已成功，未生成 GitHub Release 或更新 OSS 索引。该标签不得复用。
+- 官网 `0.1.15` 将移除首页、产品全景页、项目案例页、下载页与隐私政策页页脚中的“为真实项目而构建。”标语，并将共享页脚收敛为三列布局，同步更新样式缓存版本。
 - 官网 `0.1.13` 指向发布提交 `cca43dc3ea9631493376178501f60a04bcd62361`。CI run [#51586844265](https://github.com/ynzys/HyperAgent/actions/runs/51586844265) 由 `website-v0.1.13` tag push 触发并成功；桌面发行页生成、Docker 构建与冒烟、GitHub Release、OSS 网站包、稳定文件与保留策略均已核验。网站包 SHA-256 为 `1e50afc41dbaa224ce9ac5af8aae14807c03e47a2022c3b57831d878591a199a`，大小为 `13498884` bytes；GitHub Release 资产摘要、OSS `latest.json` 与从 OSS 下载的 ZIP 大小和摘要一致，ZIP 包含案例页及全部七个案例素材。官网首页、案例页、样式、产品全景页、桌面下载页、隐私政策和七个案例素材均返回 HTTP 200；公开案例页未包含客户名称并包含最新架构连接线样式。OSS 保留 `website-v0.1.11`、`website-v0.1.12` 和 `website-v0.1.13`。[GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/website-v0.1.13) · [官网首页](https://hdupdate.myseek.fun/hyperagent/website/index.html) · [项目案例](https://hdupdate.myseek.fun/hyperagent/website/case-study.html)
 - 官网 `0.1.12` 指向发布提交 `3a6f7a8debfd1659cafe901d21b179bc351629cd`。CI run [#51375975767](https://github.com/ynzys/HyperAgent/actions/runs/51375975767) 由 `website-v0.1.12` tag push 触发并成功；桌面发行页生成、Docker 冒烟、GitHub Release、OSS 网站包、稳定文件和保留策略均已核验。网站包 SHA-256 为 `6e8a66b4397c5adcbc902143a119b742737aef1917f86cdef2e3e7c150787ed7`，大小为 `13145577` bytes；OSS 保留 `website-v0.1.10`、`website-v0.1.11` 和 `website-v0.1.12`。[GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/website-v0.1.12) · [官网首页](https://hdupdate.myseek.fun/hyperagent/website/index.html) · [产品全景](https://hdupdate.myseek.fun/hyperagent/website/hyperagent-os.html)
 - 官网 `0.1.11` 指向发布提交 `9351f3dd0803da2dd176d097d8b7f2eec044f06c`。CI run [#51364471651](https://github.com/ynzys/HyperAgent/actions/runs/51364471651) 由 `website-v0.1.11` tag push 触发并成功；桌面发行页生成、Docker 冒烟、GitHub Release、OSS 网站包、稳定文件和保留策略均已核验。网站包 SHA-256 为 `3f9ec7cdd403dd983f62350de938d5cd17d1c3a929089a89dfd5d7dda1876baa`，大小为 `13145183` bytes；首页、产品全景页、下载页、隐私政策页及演示媒体已公开发布。[GitHub Release](https://github.com/ynzys/HyperAgent/releases/tag/website-v0.1.11) · [官网首页](https://hdupdate.myseek.fun/hyperagent/website/index.html) · [产品全景](https://hdupdate.myseek.fun/hyperagent/website/hyperagent-os.html)
@@ -134,7 +135,7 @@ The release entries below record the source HydroAgent history. They are not Hyp
 - 官网 `0.1.11`：新增 HyperAgent OS 产品全景页，统一新版首页、下载页和导航，恢复 GitHub 源码入口并整合交互演示与媒体资源；发布流程自动生成桌面下载子页并刷新稳定站点。当前官网包约 12.5 MiB，主要来自随包发布的演示视频与音频。
 - 官网 `0.1.12`：恢复首页 Web 版演示入口，并在首页、产品全景页、下载页和隐私政策页顶部导航统一加入 Web 演示入口；同步刷新官网样式缓存标记。
 - 官网 `0.1.13`：新增变压器设计与企业协同 AI 项目实践案例页，说明 HyperAgent 作为核心工作平台如何连接企业知识库、管理数据与 SolidWorks 设计助手，并在全站顶部导航增加案例入口。
-- 官网 `0.1.14`：移除全站页脚中的“为真实项目而构建。”标语，将共享页脚收敛为三列布局并同步更新样式缓存版本。
+- 官网 `0.1.15`：移除全站页脚中的“为真实项目而构建。”标语，将共享页脚收敛为三列布局并同步更新样式缓存版本。
 - 桌面/Web `0.2.82`：新增 Qwen 实时语音输入及移动端支持；完善推理等级和 Anthropic thinking 摘要；六个内置推理模板改为可持久化定义并允许编辑；修复聊天草稿预览路径插入，并修复普通用户模型授权对配置档主模型的识别。
 - 桌面/Web `0.2.81`：新增 Agent、Skill 与 MCP 配置助手，强化资源包校验、整包更新与同名冲突处理，并支持受项目边界约束的本地包导入。
 - 桌面/Web `0.2.80`：新会话标题在创建时本地化并持久化；新增 Agent 资源管理与来源校验；改进运行取消、工作区布局和预览宽度，并统一界面图标与主题样式。

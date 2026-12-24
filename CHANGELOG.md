@@ -8,7 +8,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 - 后续版本内容尚未归档。
 
-## [官网 0.1.14] - 2026-12-24（HyperAgent Website）
+## [官网 0.1.14] - 2026-12-24（HyperAgent Website，发布取消）
+
+- 页面生成、桌面发行页生成、发布包校验、Docker 构建与冒烟等前序步骤通过；网站包上传 OSS 时长时间无响应，运行被取消，未生成 GitHub Release 或更新 OSS 索引。标签已占用，不得复用，由 `0.1.15` 重新发布。
+
+## [官网 0.1.15] - 2026-12-24（HyperAgent Website）
 
 - 移除官网首页、HyperAgent OS 产品全景页、项目案例页、下载页与隐私政策页页脚中的“为真实项目而构建。”标语。
 - 将共享页脚收敛为三列布局并同步样式缓存版本，保持导航与版权信息在桌面端、平板和移动端的对齐关系。

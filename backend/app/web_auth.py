@@ -2138,7 +2138,7 @@ def create_web_auth_router(
         if runtime_service is None or not hasattr(runtime_service, "attachments"):
             raise HTTPException(503, "Attachment service is unavailable")
         try:
-            await asyncio.to_thread(runtime_service.attachments.delete_draft, attachment_id, conversation_id)
+            await asyncio.to_thread(runtime_service.attachments.delete_attachment, attachment_id, conversation_id)
         except KeyError as exc:
             raise HTTPException(404, "Attachment not found") from exc
         return {"ok": True}

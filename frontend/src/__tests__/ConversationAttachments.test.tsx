@@ -8,7 +8,7 @@ import { I18nProvider } from "../i18n";
 
 const attachment: MessageAttachment = { id: "a1", original_name: "photo.png", media_type: "image/png", byte_size: 1024, width: 10, height: 10, created_at: "2026-11-08T01:00:00Z" };
 const detail = { conversation: { id: "c1" }, messages: [{ id: "m1", attachments: [attachment] }], runs: [], approvals: [], artifacts: [] } as unknown as Detail;
-afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); });
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); Reflect.deleteProperty(window, "confirm"); localStorage.clear(); });
 
 describe("conversation attachments", () => {
   it("loads iOS thumbnails and previews through native binary requests", async () => {
@@ -76,6 +76,23 @@ describe("conversation attachments", () => {
     expect(locate).toHaveBeenCalledWith("m1");
     fireEvent.click(screen.getByRole("button", { name: "返回附件列表" }));
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  });
+
+  it("deletes a sent attachment from the conversation list", async () => {
+    const remove = vi.spyOn(api, "deleteAttachment").mockResolvedValue({ ok: true });
+    const onDeleted = vi.fn();
+    render(<I18nProvider><ConversationAttachments detail={detail} onClose={vi.fn()} onLocate={vi.fn()} onDeleted={onDeleted} /></I18nProvider>);
+
+    fireEvent.click(screen.getByRole("button", { name: "删除附件 photo.png" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("photo.png");
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /^删除$/ }));
+
+    await waitFor(() => {
+      expect(remove).toHaveBeenCalledWith("c1", attachment.id);
+      expect(onDeleted).toHaveBeenCalledWith(attachment.id);
+      expect(screen.getByRole("status")).toHaveTextContent("暂无附件");
+    });
   });
 
   it("shows empty state and clears selection on a conversation key change", () => {

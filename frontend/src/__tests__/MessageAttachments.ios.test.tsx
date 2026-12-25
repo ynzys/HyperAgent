@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MessageAttachments } from "../MessageAttachments";
 import { I18nProvider } from "../i18n";
@@ -21,6 +21,8 @@ afterEach(() => {
   localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(window, "confirm");
 });
 
 describe("message media attachments", () => {
@@ -61,6 +63,30 @@ describe("message media attachments", () => {
     render(<I18nProvider><MessageAttachments attachments={[video]} /></I18nProvider>);
     expect(await screen.findByRole("alert")).toHaveTextContent(video.original_name);
     expect(document.querySelector("video")).toBeNull();
+  });
+
+  it("deletes a sent attachment from the conversation after confirmation", async () => {
+    const remove = vi.spyOn(api, "deleteAttachment").mockResolvedValue({ ok: true });
+    render(<I18nProvider><MessageAttachments attachments={[video]} conversationId="conversation-1" /></I18nProvider>);
+
+    fireEvent.click(screen.getByRole("button", { name: "删除附件 mmexport1771256679458.mp4" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("mmexport1771256679458.mp4");
+    expect(remove).not.toHaveBeenCalled();
+    await act(async () => screen.getByRole("button", { name: /^删除$/ }).click());
+
+    expect(remove).toHaveBeenCalledWith("conversation-1", video.id);
+    expect(document.querySelector("video")).toBeNull();
+  });
+
+  it("keeps a sent attachment visible when its deletion fails", async () => {
+    vi.spyOn(api, "deleteAttachment").mockRejectedValue(new Error("network"));
+    render(<I18nProvider><MessageAttachments attachments={[video]} conversationId="conversation-1" /></I18nProvider>);
+
+    fireEvent.click(screen.getByRole("button", { name: "删除附件 mmexport1771256679458.mp4" }));
+    await act(async () => screen.getByRole("button", { name: /^删除$/ }).click());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("删除附件失败");
+    expect(document.querySelector("video")).toBeInTheDocument();
   });
 });
 

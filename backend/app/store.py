@@ -4880,6 +4880,18 @@ class Store:
             conn.execute("DELETE FROM message_attachments WHERE id = ?", (attachment_id,))
         return self._stored_attachment(row)
 
+    def delete_attachment(self, attachment_id: str, conversation_id: str) -> StoredAttachment:
+        with self.transaction() as conn:
+            row = conn.execute(
+                """SELECT * FROM message_attachments
+                     WHERE id = ? AND conversation_id = ?""",
+                (attachment_id, conversation_id),
+            ).fetchone()
+            if not row:
+                raise KeyError("Conversation attachment not found")
+            conn.execute("DELETE FROM message_attachments WHERE id = ?", (attachment_id,))
+        return self._stored_attachment(row)
+
     def expired_draft_attachments(self, cutoff: datetime) -> list[StoredAttachment]:
         rows = self.conn.execute(
             """SELECT * FROM message_attachments

@@ -21,11 +21,12 @@ type Props = {
   formatTime: (value: string) => string;
   decidingApprovalId: string | null;
   onDecideApproval: (id: string, decision: ApprovalDecision, fullAccessForRun?: boolean) => void;
+  onAttachmentDeleted?: (attachmentId: string) => void;
   onOpenExport: (projectId: string, path: string, name: string) => void;
 };
 
 /** Mobile layout; event parsing and approval controls stay shared with Web. */
-export function MobileChatTranscript({ detail, modelLabel, sending, formatTime, decidingApprovalId, onDecideApproval, onOpenExport }: Props) {
+export function MobileChatTranscript({ detail, modelLabel, sending, formatTime, decidingApprovalId, onDecideApproval, onAttachmentDeleted, onOpenExport }: Props) {
   const { t } = useI18n();
   const [preview, setPreview] = useState<{ conversationId: string; attachment: MessageAttachment } | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
@@ -122,7 +123,7 @@ export function MobileChatTranscript({ detail, modelLabel, sending, formatTime, 
         {message.role === "assistant" && <span className="mobile-assistant-label">{runs.find((run) => run.id === message.run_id)?.capability_summary?.model_id || modelLabel}</span>}
         <div className="mobile-message-body">
           {displayedContent && <ChatMarkdown content={displayedContent} streaming={message.state === "streaming"} referenceLabel={(value) => value} imageLabel={(value) => value} copyLabel={t("chat.copyCode")} copiedLabel={t("chat.copiedCode")} />}
-          <MessageAttachments attachments={message.attachments || []} onOpen={(attachment) => setPreview({ conversationId: detail.conversation.id, attachment })} />
+          <MessageAttachments attachments={message.attachments || []} conversationId={detail.conversation.id} onDeleted={onAttachmentDeleted} onOpen={(attachment) => setPreview({ conversationId: detail.conversation.id, attachment })} />
         </div>
         <div className="mobile-message-meta"><time>{formatTime(message.role === "assistant" ? message.completed_at || message.created_at : message.created_at)}</time>
           {message.role === "assistant" && content && <>

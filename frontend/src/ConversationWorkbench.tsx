@@ -76,6 +76,7 @@ type ConversationWorkbenchProps = {
   onQueueChanged: (conversationId: string) => Promise<void>;
   onPreviewImage: (attachment: MessageAttachment) => void;
   onOpenReference: OpenChatReference;
+  onAttachmentDeleted?: (attachmentId: string) => void;
   onDecideApproval: (approvalId: string, decision: ApprovalDecision, fullAccessForRun?: boolean) => void;
   onToggleSidebar: () => void;
   onTogglePreview: () => void;
@@ -88,7 +89,7 @@ type ConversationWorkbenchProps = {
 
 type RunNavigationItem = { messageId: string; sequence: number; prompt: string };
 
-export function ConversationWorkbench({ project, detail, draftMode = false, imBindings, imConfigured, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onOpenProject, onImBindingsChanged, onQueueChanged, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized, onAttachmentsOpenChange, attachmentChoices, onChooseAttachment, onDismissAttachmentChoices }: ConversationWorkbenchProps) {
+export function ConversationWorkbench({ project, detail, draftMode = false, imBindings, imConfigured, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onOpenProject, onImBindingsChanged, onQueueChanged, onPreviewImage, onAttachmentDeleted, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized, onAttachmentsOpenChange, attachmentChoices, onChooseAttachment, onDismissAttachmentChoices }: ConversationWorkbenchProps) {
   const { t } = useI18n();
   const draftPrompt = project ? t("chat.projectDraftPrompt", { project: project.display_name }) : "";
   const draftProjectStart = project ? draftPrompt.indexOf(project.display_name) : -1;
@@ -538,12 +539,12 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
               if (turnsByMessage.owned.has(message.id)) return null;
               const turns = turnsByMessage.map.get(message.id) || [];
               return <Fragment key={message.id}>
-                <MessageView message={message} projectId={project?.id} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} {...editHandlersFor(message.id)} />
+                <MessageView message={message} projectId={project?.id} conversationId={detail.conversation.id} onPreviewImage={onPreviewImage} onAttachmentDeleted={onAttachmentDeleted} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} {...editHandlersFor(message.id)} />
                 {turns.map(({ run, answers }) => {
                   const visibleAnswers = answers;
                   return <Fragment key={run.id}>
                   <RunTimeline run={run} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} onRunUsage={recordRunUsage} density={chatDensity} onOpenPath={openProcessPath} onOpenReference={onOpenReference} onPreviewAttachment={onPreviewImage} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />
-                  {visibleAnswers.map((answer, index) => <MessageView key={answer.id} message={answer} projectId={project?.id} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} hideAssistantBody={visibleTimelineReplyRunIds.has(run.id)} runUsage={index === visibleAnswers.length - 1 ? runUsageById.get(run.id) || run.latest_usage : undefined} />)}
+                  {visibleAnswers.map((answer, index) => <MessageView key={answer.id} message={answer} projectId={project?.id} conversationId={detail.conversation.id} onPreviewImage={onPreviewImage} onAttachmentDeleted={onAttachmentDeleted} onOpenReference={onOpenReference} hideAssistantBody={visibleTimelineReplyRunIds.has(run.id)} runUsage={index === visibleAnswers.length - 1 ? runUsageById.get(run.id) || run.latest_usage : undefined} />)}
                   </Fragment>;
                 })}
               </Fragment>;
@@ -577,7 +578,7 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
         </div>,
         document.querySelector("main.shell[data-theme]") || document.body,
       )}
-      {attachmentsOpen && <ConversationAttachments key={detail.conversation.id} detail={detail} attachmentIds={attachmentChoices} onChoose={attachmentChoices ? onChooseAttachment : undefined} onClose={() => {
+      {attachmentsOpen && <ConversationAttachments key={detail.conversation.id} detail={detail} attachmentIds={attachmentChoices} onChoose={attachmentChoices ? onChooseAttachment : undefined} onDeleted={onAttachmentDeleted} onClose={() => {
         onDismissAttachmentChoices?.();
         setAttachmentsConversationId(null);
       }} onLocate={(messageId) => {

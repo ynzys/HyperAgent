@@ -158,7 +158,7 @@ function imSourceLabel(source: NonNullable<Message["source"]>, t: ReturnType<typ
  * Memoized alongside its markdown body: a conversation re-render (streaming delta, theme
  * switch, state flip) must only redo the rows whose data actually changed.
  */
-export const MessageView = memo(function MessageView({ message, projectId, onPreviewImage, onOpenReference, runUsage, editable = false, editing = false, hideAssistantBody = false, onStartEdit, onCancelEdit, onSubmitEdit }: { message: Message; projectId?: string | null; onPreviewImage?: (attachment: MessageAttachment) => void; onOpenReference?: OpenChatReference; runUsage?: RunUsageSummary | null; editable?: boolean; editing?: boolean; hideAssistantBody?: boolean; onStartEdit?: () => void; onCancelEdit?: () => void; onSubmitEdit?: (content: string) => Promise<void> }) {
+export const MessageView = memo(function MessageView({ message, projectId, conversationId, onPreviewImage, onAttachmentDeleted, onOpenReference, runUsage, editable = false, editing = false, hideAssistantBody = false, onStartEdit, onCancelEdit, onSubmitEdit }: { message: Message; projectId?: string | null; conversationId?: string; onPreviewImage?: (attachment: MessageAttachment) => void; onAttachmentDeleted?: (attachmentId: string) => void; onOpenReference?: OpenChatReference; runUsage?: RunUsageSummary | null; editable?: boolean; editing?: boolean; hideAssistantBody?: boolean; onStartEdit?: () => void; onCancelEdit?: () => void; onSubmitEdit?: (content: string) => Promise<void> }) {
   const { t, formatDateTime } = useI18n();
   // Stable label callbacks: the markdown body is memoized, so unstable props would force
   // every message in the conversation to re-parse on each unrelated render.
@@ -272,7 +272,7 @@ export const MessageView = memo(function MessageView({ message, projectId, onPre
               ? <AssistantMessageMarkdown content={renderedContent} streaming={message.state === "streaming"} onOpenReference={onOpenReference} />
               : <ChatLinkedText content={renderedContent} onOpenReference={onOpenReference} referenceLabel={referenceLabel} />
             : message.state === "streaming" && !hideAssistantBody ? <span className="typing">{t("chat.thinking")}</span> : null}
-        <MessageAttachments attachments={message.attachments || []} onOpen={onPreviewImage} />
+        <MessageAttachments attachments={message.attachments || []} onOpen={onPreviewImage} conversationId={conversationId} onDeleted={onAttachmentDeleted} />
       </div>
       {timestamp && <div className="message-meta">
         <time className="message-timestamp" dateTime={timestamp}>{formatDateTime(timestamp, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</time>

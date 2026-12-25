@@ -1851,6 +1851,12 @@ async function uploadImageAttachment(conversationId: string, file: File): Promis
   })(body);
 }
 
+async function deleteConversationAttachment(conversationId: string, attachmentId: string): Promise<{ ok: boolean }> {
+  return IS_WEB_MODE
+    ? webCatalogRequest<{ ok: boolean }>(`/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(attachmentId)}`, { method: "DELETE" })
+    : request<{ ok: boolean }>(`/conversations/${conversationId}/attachments/${attachmentId}`, { method: "DELETE" });
+}
+
 async function uploadFileAttachment(conversationId: string, file: File): Promise<MessageAttachment> {
   const form = new FormData();
   form.append("file", file, file.name || "attachment");
@@ -2332,9 +2338,8 @@ export const api = {
   uploadImageAttachment,
   uploadFileAttachment,
   transcribeVoiceInput,
-  deleteImageAttachment: (conversationId: string, attachmentId: string) => IS_WEB_MODE
-    ? webCatalogRequest<{ ok: boolean }>(`/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(attachmentId)}`, { method: "DELETE" })
-    : request<{ ok: boolean }>(`/conversations/${conversationId}/attachments/${attachmentId}`, { method: "DELETE" }),
+  deleteAttachment: deleteConversationAttachment,
+  deleteImageAttachment: deleteConversationAttachment,
   snapshotProjectImageAttachment,
   renameConversation: async (id: string, title: string) => IS_WEB_MODE
     ? webConversationAsDesktopConversation(await webCatalogRequest<WebConversationSummary>(`/conversations/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ title }) }))

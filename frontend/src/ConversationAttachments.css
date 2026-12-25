@@ -18,6 +18,9 @@
 .conversation-attachment-open small { font-size: var(--font-size-meta); color: var(--text-secondary); overflow-wrap: anywhere; }
 .conversation-attachments-dialog .conversation-attachment-locate, .conversation-attachments-dialog footer button { min-height: var(--control-height); padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
 .conversation-attachment-locate { flex-shrink: 0; }
+.conversation-attachments-dialog .conversation-attachment-delete { flex: 0 0 auto; min-height: var(--control-height); display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 0 10px; border: 1px solid var(--danger-border); border-radius: var(--radius-md); background: var(--surface); color: var(--danger-text-secondary); }
+.conversation-attachments-dialog .conversation-attachment-delete:hover:not(:disabled) { border-color: var(--danger-accent); background: var(--danger-surface); color: var(--danger-text); }
+.conversation-attachment-delete-error { margin: 8px 0 0; color: var(--danger-text-secondary); font-size: var(--font-size-help); }
 .attachment-preview-stage { display: grid; grid-template-columns: 32px minmax(0, 1fr) 32px; align-items: center; gap: 8px; min-height: 0; padding-block: 16px; }
 .conversation-attachment-preview { min-width: 0; min-height: 0; max-height: 60dvh; overflow: auto; }
 .conversation-attachment-preview > img, .conversation-attachment-preview > video { display: block; max-width: 100%; max-height: 60dvh; margin-inline: auto; object-fit: contain; }
@@ -35,4 +38,5 @@
   .conversation-attachment-row { flex-wrap: wrap; gap: 4px; }
   .conversation-attachment-open { flex-basis: 100%; }
   .conversation-attachment-locate { margin-inline-start: 84px; }
+  .conversation-attachments-dialog footer .conversation-attachment-delete { flex: 1 1 100%; }
 }

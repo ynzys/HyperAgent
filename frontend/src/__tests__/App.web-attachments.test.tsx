@@ -42,7 +42,7 @@ it("lets the user choose between same-named attachments referenced in a reply", 
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Enter workspace" }));
   fireEvent.click(await screen.findByText("Web chat"));
-  fireEvent.click(await screen.findByRole("button", { name: /clip\.mp4/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open clip.mp4" }));
 
   const dialog = await screen.findByRole("dialog");
   const choices = within(dialog).getAllByRole("button", { name: "Preview clip.mp4" });

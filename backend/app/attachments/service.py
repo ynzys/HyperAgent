@@ -175,6 +175,17 @@ class AttachmentService:
         for key in extraction_keys:
             self.extraction_storage.delete(key)
 
+    def delete_attachment(self, attachment_id: str, conversation_id: str) -> StoredAttachment:
+        extraction_keys = [
+            key for key in self.store.attachment_extraction_storage_keys_for_conversation(conversation_id)
+            if key.startswith(f"{attachment_id}/")
+        ]
+        stored = self.store.delete_attachment(attachment_id, conversation_id)
+        self.storage.delete(stored.storage_key)
+        for key in extraction_keys:
+            self.extraction_storage.delete(key)
+        return stored
+
     def read(self, storage_key: str) -> bytes:
         return self.storage.read(storage_key)
 

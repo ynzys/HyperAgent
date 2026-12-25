@@ -5428,7 +5428,7 @@ async def transcribe_voice_input(conversation_id: str, file: UploadFile = File(.
 @app.delete("/conversations/{conversation_id}/attachments/{attachment_id}")
 async def delete_image_attachment(conversation_id: str, attachment_id: str):
     try:
-        await asyncio.to_thread(service.attachments.delete_draft, attachment_id, conversation_id)
+        await asyncio.to_thread(service.attachments.delete_attachment, attachment_id, conversation_id)
     except KeyError as exc:
         raise HTTPException(404, api_error("attachment_not_found", str(exc))) from exc
     return {"ok": True}

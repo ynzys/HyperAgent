@@ -2054,6 +2054,13 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     {!shellLayout.sidebarCollapsed && <div className="pane-resizer sidebar-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizeSidebar")} tabIndex={0} onPointerDown={beginPaneResize("sidebar")} onKeyDown={handlePaneResizeKey("sidebar")} />}
     <ConversationWorkbench
       onAttachmentsOpenChange={setAttachmentsOpen}
+      onAttachmentDeleted={(attachmentId) => dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current ? {
+        ...current,
+        messages: current.messages.map((message) => ({
+          ...message,
+          attachments: message.attachments?.filter((attachment) => attachment.id !== attachmentId) || [],
+        })),
+      } : current })}
       attachmentChoices={attachmentChoices?.conversationId === workbenchDetail?.conversation.id ? attachmentChoices?.ids : undefined}
       onChooseAttachment={(attachment) => window.open(attachmentOpenUrl(attachment), "_blank", "noopener,noreferrer")}
       onDismissAttachmentChoices={() => setAttachmentChoices(null)}

@@ -629,6 +629,22 @@ def test_image_attachment_upload_blob_and_delete_are_scoped_to_a_chat(main_app, 
     assert client.delete(f"/conversations/{conversation.id}/attachments/{descriptor['id']}").json() == {"ok": True}
     assert client.get(f"/attachments/{descriptor['id']}/blob").status_code == 404
 
+    sent = client.post(
+        f"/conversations/{conversation.id}/attachments/images",
+        files={"file": ("sent.png", _png_bytes(), "image/png")},
+    )
+    assert sent.status_code == 200
+    sent_id = sent.json()["id"]
+    main_app.store.begin_run(
+        conversation.id,
+        "Use the image",
+        {"mode": "test"},
+        attachment_ids=(sent_id,),
+    )
+    assert client.get(f"/attachments/{sent_id}/blob").status_code == 200
+    assert client.delete(f"/conversations/{conversation.id}/attachments/{sent_id}").json() == {"ok": True}
+    assert client.get(f"/attachments/{sent_id}/blob").status_code == 404
+
 
 def test_image_attachment_upload_rejects_non_image_content(main_app, tmp_path):
     workspace = tmp_path / "image-workspace"

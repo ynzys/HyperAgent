@@ -9,7 +9,13 @@
   justify-content: flex-end;
 }
 
-.message-image-attachments button {
+.message-attachment-card {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+}
+
+.message-image-attachments .message-attachment-open {
   width: 132px;
   height: 88px;
   display: block;
@@ -21,11 +27,11 @@
   cursor: zoom-in;
 }
 
-.message-image-attachments button:disabled {
+.message-image-attachments .message-attachment-open:disabled {
   cursor: default;
 }
 
-.message-image-attachments button:not(:disabled):hover {
+.message-image-attachments .message-attachment-open:not(:disabled):hover {
   border-color: var(--border-hover);
   background: var(--surface-hover);
 }
@@ -35,7 +41,7 @@
   outline-offset: 2px;
 }
 
-.message-image-attachments .message-file-attachment {
+.message-image-attachments .message-attachment-open.message-file-attachment {
   width: min(260px, 100%);
   height: auto;
   min-height: 96px;
@@ -47,6 +53,41 @@
   padding: 10px 12px;
   cursor: pointer;
   text-align: left;
+}
+
+.message-image-attachments .message-attachment-delete {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  right: 4px;
+  width: var(--control-height-compact);
+  height: var(--control-height-compact);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--danger-accent);
+  font: inherit;
+  font-size: var(--font-size-control);
+  cursor: pointer;
+}
+
+.message-image-attachments .message-attachment-delete:hover:not(:disabled) {
+  border-color: var(--danger-accent);
+  background: var(--danger-surface);
+}
+
+.message-image-attachments .message-attachment-delete:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.message-attachment-delete-error {
+  align-self: center;
+  color: var(--danger-text-secondary);
+  font-size: var(--font-size-help);
 }
 
 .message-file-attachment > svg { grid-row: span 3; color: var(--text-muted); }

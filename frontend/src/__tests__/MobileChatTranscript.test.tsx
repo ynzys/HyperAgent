@@ -41,7 +41,7 @@ describe("mobile execution feedback", () => {
     const { container, rerender } = render(<I18nProvider><MobileChatTranscript {...props} detail={imageDetail} /></I18nProvider>);
     expect(screen.getByRole("img", { name: "photo.png" })).toBeInTheDocument();
     expect(container.textContent).not.toContain(ATTACHMENT_MARKER_PREFIX);
-    fireEvent.click(screen.getByRole("button", { name: /photo.png/ }));
+    fireEvent.click(screen.getByRole("button", { name: "预览photo.png" }));
     expect(screen.getByRole("dialog", { name: "photo.png" })).toBeInTheDocument();
     expect(screen.getByText("2.0 KB")).toBeInTheDocument();
     rerender(<I18nProvider><MobileChatTranscript {...props} detail={{ ...imageDetail, conversation: { ...detail.conversation, id: "other" } }} /></I18nProvider>);
@@ -53,7 +53,7 @@ describe("mobile execution feedback", () => {
     const fetch = vi.fn().mockResolvedValue(new Response("<b>Plain text</b>"));
     vi.stubGlobal("fetch", fetch);
     render(<I18nProvider><MobileChatTranscript {...props} detail={{ ...detail, runs: [], messages: [{ ...detail.messages[1], content: "", state: "complete", attachments: [attachment] }] }} /></I18nProvider>);
-    fireEvent.click(screen.getByRole("button", { name: /notes.txt/ }));
+    fireEvent.click(screen.getByRole("button", { name: "用系统应用打开 notes.txt" }));
     expect(await screen.findByText("<b>Plain text</b>")).toBeInTheDocument();
     expect(document.querySelector(".mobile-attachment-preview b")).toBeNull();
     expect(fetch).toHaveBeenCalledWith(api.attachmentBlobUrl("notes"), expect.objectContaining({ credentials: "include", signal: expect.any(AbortSignal) }));
@@ -72,7 +72,7 @@ describe("mobile execution feedback", () => {
     }] }} /></I18nProvider>);
 
     expect(await screen.findByRole("img", { name: "photo.png" })).toHaveAttribute("src", "blob:transcript");
-    await waitFor(() => expect(screen.getByRole("button", { name: /missing.png/ })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "附件数据不再可用：missing.png" })).toBeDisabled());
     expect(fetchBlob.mock.calls).toEqual([[api.attachmentBlobUrl("photo")], [api.attachmentBlobUrl("missing")]]);
     unmount();
     expect(revoke).toHaveBeenCalledWith("blob:transcript");
@@ -86,7 +86,7 @@ describe("mobile execution feedback", () => {
       { ...base, id: "video", original_name: "clip.mp4", media_type: "video/mp4" },
     ] }] }} /></I18nProvider>);
     fireEvent.error(screen.getByRole("img", { name: "missing.png" }));
-    expect(screen.getByRole("button", { name: /missing.png/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "附件数据不再可用：missing.png" })).toBeDisabled();
     expect(document.querySelector("audio")).toHaveAttribute("controls");
     expect(document.querySelector("video")).toHaveAttribute("controls");
     expect(document.querySelector("video")).not.toHaveAttribute("autoplay");
@@ -96,11 +96,11 @@ describe("mobile execution feedback", () => {
     const attachment = { id: "notes", original_name: "notes.txt", kind: "file" as const, media_type: "text/plain", byte_size: 12, width: null, height: null, created_at: "now" };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 404 })));
     const { unmount } = render(<I18nProvider><MobileChatTranscript {...props} detail={{ ...detail, runs: [], messages: [{ ...detail.messages[0], attachments: [attachment] }] }} /></I18nProvider>);
-    fireEvent.click(screen.getByRole("button", { name: /notes.txt/ }));
+    fireEvent.click(screen.getByRole("button", { name: "用系统应用打开 notes.txt" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("notes.txt");
     unmount();
     render(<I18nProvider><MobileChatTranscript {...props} detail={{ ...detail, runs: [], messages: [{ ...detail.messages[0], attachments: [{ ...attachment, original_name: "report.docx", media_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }] }] }} /></I18nProvider>);
-    fireEvent.click(screen.getByRole("button", { name: /report.docx/ }));
+    fireEvent.click(screen.getByRole("button", { name: "用系统应用打开 report.docx" }));
     expect(screen.getByText(/此格式暂不支持应用内预览/)).toBeInTheDocument();
   });
 

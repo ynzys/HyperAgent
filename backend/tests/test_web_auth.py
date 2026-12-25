@@ -1663,6 +1663,12 @@ def test_web_attachments_are_scoped_to_the_owned_conversation(tmp_path, monkeypa
         assert uploaded_image.status_code == 200, uploaded_image.text
         image_id = uploaded_image.json()["id"]
         assert uploaded_image.json()["kind"] == "image"
+        runtime.begin_run(
+            conversation.id,
+            "Use the uploaded image",
+            {"mode": "test"},
+            attachment_ids=(image_id,),
+        )
         image_blob = client.get(f"/api/web/v1/attachments/{image_id}/blob")
         assert image_blob.status_code == 200
         assert image_blob.headers["content-type"] == "image/png"

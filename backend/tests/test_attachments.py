@@ -266,6 +266,33 @@ def test_attachment_summary_is_explicitly_a_preview(tmp_path: Path, monkeypatch)
     assert "summary" not in result
 
 
+def test_delete_attachment_tool_requires_approval_and_removes_sent_attachment(tmp_path: Path, monkeypatch):
+    store, _project, conversation, attachments = attachment_context(tmp_path)
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
+    draft = attachments.create_image_draft(conversation.id, "diagram.png", png_bytes())
+    message, _run = store.begin_run(
+        conversation.id,
+        "Explain the diagram",
+        {"mode": "test"},
+        attachment_ids=(draft.id,),
+    )
+    bundle = create_attachment_tool_bundle(
+        attachment_service=attachments,
+        attachments=store.attachments_for_conversation(conversation.id),
+    )
+    tool = next(item for item in bundle.tools if item.name == "delete_attachment")
+
+    assert "delete_attachment" in bundle.approval_tool_names
+    assert message.attachments[0].id == draft.id
+    result = tool.invoke({"attachment_id": draft.id})
+
+    assert result == {"ok": True, "attachment_id": draft.id, "name": "diagram.png"}
+    with pytest.raises(KeyError):
+        store.attachment(draft.id)
+    assert not attachments.storage.path_for(draft.storage_key).exists()
+    assert not store.attachments_for_conversation(conversation.id)
+
+
 def test_project_file_tool_uses_existing_extractor_without_creating_attachment(tmp_path: Path):
     store, project, conversation, attachments = attachment_context(tmp_path)
     source = Path(project.canonical_path) / "notes.txt"

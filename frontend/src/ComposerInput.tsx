@@ -1,8 +1,11 @@
-import type { ClipboardEvent, KeyboardEvent, RefObject } from "react";
+import { type ClipboardEvent, type KeyboardEvent, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { Bot, FileAudio, FileText, FileVideo, Image as ImageIcon, X } from "lucide-react";
 import { api, type MessageAttachment } from "./api";
 import { useI18n } from "./i18n";
 import { withRealtimeSpeechPreview } from "./realtime-speech-preview";
+
+export const delegateMentionStart = /(?:^|[\s\p{Script=Han}，。！？、；：（「『【([{,:;!?])@/u;
+const delegateMentionAtCursor = new RegExp(delegateMentionStart.source + "([a-z0-9-]*)$", "iu");
 
 type ComposerInputProps = {
   draft: string;
@@ -14,8 +17,7 @@ type ComposerInputProps = {
   onDraftChange: (value: string) => void;
   onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
   onHistoryNavigate?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
-  delegateMentionCandidates: string[];
-  onCompleteDelegateMention: (agentName: string) => void;
+  delegatedAgents: string[];
   pendingImageAttachments: MessageAttachment[];
   pendingDraftFiles: File[];
   attachmentUploadCount: number;
@@ -24,13 +26,87 @@ type ComposerInputProps = {
   onRemoveDraftFile: (file: File) => void;
 };
 
-export function ComposerInput({ draft, realtimePreview, realtimeActive, archived, runActive, textareaRef, onDraftChange, onPaste, onHistoryNavigate, delegateMentionCandidates, onCompleteDelegateMention, pendingImageAttachments, pendingDraftFiles, attachmentUploadCount, attachmentError, onRemoveImage, onRemoveDraftFile }: ComposerInputProps) {
+export function ComposerInput({ draft, realtimePreview, realtimeActive, archived, runActive, textareaRef, onDraftChange, onPaste, onHistoryNavigate, delegatedAgents, pendingImageAttachments, pendingDraftFiles, attachmentUploadCount, attachmentError, onRemoveImage, onRemoveDraftFile }: ComposerInputProps) {
   const { t } = useI18n();
+  const [caret, setCaret] = useState<number | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+  const [composing, setComposing] = useState(false);
+  const completedMention = useRef<{ draft: string; caret: number } | null>(null);
   const visibleDraft = withRealtimeSpeechPreview(draft, realtimePreview);
+  const mention = !dismissed && !composing && !archived && !realtimeActive && delegatedAgents.length && caret !== null
+    ? delegateMentionAtCursor.exec(draft.slice(0, caret))
+    : null;
+  const delegateMentionCandidates = mention
+    ? delegatedAgents.filter((name) => name.toLowerCase().startsWith(mention[1].toLowerCase()))
+    : [];
+
+  function trackSelection(textarea: HTMLTextAreaElement) {
+    const nextCaret = textarea.selectionStart === textarea.selectionEnd ? textarea.selectionStart : null;
+    if (nextCaret !== caret) setDismissed(false);
+    setCaret(nextCaret);
+  }
+
+  function completeDelegateMention(agentName: string) {
+    if (!mention || caret === null) return;
+    const start = caret - mention[1].length - 1;
+    const afterCaret = draft.slice(caret);
+    const trailingName = /^[a-z0-9-]*/i.exec(afterCaret)?.[0] ?? "";
+    const nameAtCaret = mention[1] + trailingName;
+    const suffix = mention[1] && agentName.toLowerCase().startsWith(nameAtCaret.toLowerCase())
+      ? afterCaret.slice(trailingName.length)
+      : afterCaret;
+    const replacement = "@" + agentName + (/^\s/.test(suffix) ? "" : " ");
+    const nextDraft = draft.slice(0, start) + replacement + suffix;
+    completedMention.current = { draft: nextDraft, caret: start + replacement.length };
+    setCaret(completedMention.current.caret);
+    setDismissed(true);
+    onDraftChange(nextDraft);
+  }
+
+  useLayoutEffect(() => {
+    const completion = completedMention.current;
+    if (!completion || completion.draft !== draft) return;
+    completedMention.current = null;
+    const textarea = textareaRef.current;
+    textarea?.focus();
+    textarea?.setSelectionRange(completion.caret, completion.caret);
+  });
+
   return <>
-    <textarea ref={textareaRef} value={visibleDraft} onChange={(event) => onDraftChange(event.target.value)} onPaste={onPaste} placeholder={archived ? t("chat.restoreToContinue") : runActive ? t("chat.queueReply") : t("chat.askProjectVoice")} title={t("chat.realtimeVoiceShortcutHint")} disabled={archived} readOnly={realtimeActive} rows={1} onKeyDown={(event) => { if (event.key === "Escape" && delegateMentionCandidates.length > 0) { event.preventDefault(); onDraftChange(draft.replace(/(?:^|\s)@[a-z0-9-]*$/i, (match) => match.startsWith(" ") ? " " : "")); return; } if (onHistoryNavigate?.(event)) return; if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+    <textarea
+      ref={textareaRef}
+      value={visibleDraft}
+      onChange={(event) => {
+        trackSelection(event.currentTarget);
+        setDismissed(false);
+        onDraftChange(event.currentTarget.value);
+      }}
+      onFocus={(event) => trackSelection(event.currentTarget)}
+      onSelect={(event) => trackSelection(event.currentTarget)}
+      onCompositionStart={() => setComposing(true)}
+      onCompositionEnd={(event) => { setComposing(false); trackSelection(event.currentTarget); }}
+      onPaste={onPaste}
+      placeholder={archived ? t("chat.restoreToContinue") : runActive ? t("chat.queueReply") : t("chat.askProjectVoice")}
+      title={t("chat.realtimeVoiceShortcutHint")}
+      disabled={archived}
+      readOnly={realtimeActive}
+      rows={1}
+      onKeyDown={(event) => {
+        if (composing || event.nativeEvent.isComposing) return;
+        if (event.key === "Escape" && delegateMentionCandidates.length > 0) {
+          event.preventDefault();
+          setDismissed(true);
+          return;
+        }
+        if (onHistoryNavigate?.(event)) return;
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          event.currentTarget.form?.requestSubmit();
+        }
+      }}
+    />
     {delegateMentionCandidates.length > 0 && <div className="composer-delegate-mention-menu" role="listbox" aria-label={t("chat.explicitDelegate")}>
-      {delegateMentionCandidates.map((agentName) => <button type="button" key={agentName} role="option" aria-selected={false} onMouseDown={(event) => event.preventDefault()} onClick={() => onCompleteDelegateMention(agentName)}>
+      {delegateMentionCandidates.map((agentName) => <button type="button" key={agentName} role="option" aria-selected={false} onMouseDown={(event) => event.preventDefault()} onClick={() => completeDelegateMention(agentName)}>
         <Bot size={16} aria-hidden="true" />
         <span>@{agentName}</span>
         <small>{t("chat.explicitDelegate")}</small>

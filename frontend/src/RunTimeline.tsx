@@ -175,11 +175,17 @@ export function runEventTimelineLabel(event: RunEvent, translate: Translate = de
       const output = typeof payload.output_tokens === "number" ? payload.output_tokens : null;
       const total = typeof payload.total_tokens === "number" ? payload.total_tokens : null;
       if (input === null && output === null && total === null) return translate("chat.usageRecorded");
-      return translate("chat.usageLine", {
+      const values = {
         input: input === null ? "-" : input.toLocaleString(),
         output: output === null ? "-" : output.toLocaleString(),
         total: total === null ? "-" : total.toLocaleString(),
-      });
+      };
+      const agent = payload.agent_role === "child"
+        ? translate("chat.usageChildAgent")
+        : payload.agent_role === "parent" ? translate("chat.usageMainAgent") : null;
+      return agent
+        ? translate("chat.usageLineByAgent", { ...values, agent })
+        : translate("chat.usageLine", values);
     }
     case "tool.started": {
       const tool = eventToolLabel(payload);

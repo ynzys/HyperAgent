@@ -1109,6 +1109,27 @@ describe("runEventTimelineLabel", () => {  it("formats approval and error events
     })).toBe("Assistant reply");
   });
 
+  it("identifies whether model usage belongs to the main or child agent", () => {
+    expect(runEventTimelineLabel({
+      kind: "model_usage",
+      sequence: 1,
+      payload: { agent_role: "child", input_tokens: 4429, output_tokens: 427, total_tokens: 4856 },
+    })).toBe("Child agent usage: 4,429 in · 427 out · 4,856 total");
+    expect(runEventTimelineLabel({
+      kind: "model_usage",
+      sequence: 2,
+      payload: { agent_role: "parent", input_tokens: 5000, output_tokens: 500, total_tokens: 5500 },
+    })).toBe("Main agent usage: 5,000 in · 500 out · 5,500 total");
+  });
+
+  it("keeps the usage label for older events without agent metadata", () => {
+    expect(runEventTimelineLabel({
+      kind: "model_usage",
+      sequence: 3,
+      payload: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+    })).toBe("Usage: 10 in · 5 out · 15 total");
+  });
+
   it("stays memoized so a conversation update does not redo every process row", () => {
     expect((RunTimeline as unknown as { $$typeof: symbol }).$$typeof).toBe(Symbol.for("react.memo"));
   });

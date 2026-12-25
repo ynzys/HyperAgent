@@ -1732,12 +1732,27 @@ describe("Composer agent selection", () => {
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "@html-slide-d" } });
     fireEvent.click(await screen.findByRole("option", { name: /@html-slide-designer/i }));
     expect(screen.getByRole("textbox")).toHaveValue("@html-slide-designer ");
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "@html-slide-designer Make a polished deck" } });
+    const textbox = screen.getByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(textbox, { target: { value: "mail@html-slide-d" } });
+    expect(screen.queryByRole("listbox", { name: "Explicit delegation" })).not.toBeInTheDocument();
+
+    const draft = "请让@html-slide-d 帮我优化排版";
+    const caret = "请让@html-slide-d".length;
+    fireEvent.change(textbox, { target: { value: draft, selectionStart: caret, selectionEnd: caret } });
+    expect(screen.getByRole("option", { name: /@html-slide-designer/i })).toBeInTheDocument();
+    fireEvent.keyDown(textbox, { key: "Escape" });
+    expect(textbox).toHaveValue(draft);
+    expect(screen.queryByRole("option", { name: /@html-slide-designer/i })).not.toBeInTheDocument();
+
+    fireEvent.change(textbox, { target: { value: "请让@html-slide- 帮我优化排版", selectionStart: caret - 1, selectionEnd: caret - 1 } });
+    fireEvent.click(screen.getByRole("option", { name: /@html-slide-designer/i }));
+    expect(textbox).toHaveValue("请让@html-slide-designer 帮我优化排版");
+    expect(textbox.selectionStart).toBe("请让@html-slide-designer".length);
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
     expect(onSend).toHaveBeenNthCalledWith(
       2,
-      "@html-slide-designer Make a polished deck",
+      "请让@html-slide-designer 帮我优化排版",
       ["agent:html-slide-simple", "agent:html-slide-designer"],
       [],
       "delegate",

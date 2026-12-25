@@ -4,7 +4,7 @@ import { api, type AgentMode, type MessageAttachment, type ModelCapability, type
 import { ComposerActions } from "./ComposerActions";
 import type { ModelDirectorySnapshot } from "./ModelPicker";
 import { ComposerCapabilities } from "./ComposerCapabilities";
-import { ComposerInput } from "./ComposerInput";
+import { ComposerInput, delegateMentionStart } from "./ComposerInput";
 import { RealtimeVoiceButton } from "./RealtimeVoiceButton";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { useRealtimeVoiceInput } from "./useRealtimeVoiceInput";
@@ -87,7 +87,7 @@ function attachmentLimit(file: File) {
 
 function explicitDelegateFor(content: string, selectedAgents: string[], agentMode: AgentMode) {
   if (agentMode !== "delegate") return undefined;
-  return selectedAgents.find((name) => new RegExp(`(?:^|\\s)@${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|\\s|[.,!?，。！？])`, "i").test(content));
+  return selectedAgents.find((name) => new RegExp(`${delegateMentionStart.source}${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|\\s|[.,!?，。！？])`, "iu").test(content));
 }
 
 function fileNames(files: File[]) {
@@ -149,8 +149,6 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
   const draft = activeSessionState.draft;
   const selectedAgents = activeSessionState.selectedAgents?.length ? activeSessionState.selectedAgents : (activeSessionState.selectedAgent ? [activeSessionState.selectedAgent] : []);
   const agentMode = activeSessionState.agentMode || "direct";
-  const delegateMention = agentMode === "delegate" ? /(?:^|\s)@([a-z0-9-]*)$/i.exec(draft) : null;
-  const delegateMentionCandidates = delegateMention ? selectedAgents.filter((name) => name.toLowerCase().startsWith(delegateMention[1].toLowerCase())) : [];
   const pendingImageAttachments = activeSessionState.pendingImageAttachments || [];
   const pendingDraftFiles = activeSessionState.pendingDraftFiles || [];
   if (!draftVoiceSessionIdRef.current) draftVoiceSessionIdRef.current = globalThis.crypto?.randomUUID?.() || `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -454,10 +452,6 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
     if (!files.length) return;
     event.preventDefault(); void addImageFiles(files);
   }
-  function completeDelegateMention(agentName: string) {
-    updateDraft((current) => current.replace(/(?:^|\s)@[a-z0-9-]*$/i, (match) => `${match.startsWith(" ") ? " " : ""}@${agentName} `));
-    requestAnimationFrame(() => textareaRef.current?.focus());
-  }
 
   return <form className="composer" onSubmit={submit}>
     <div className="composer-status-row"><div className="composer-status-primary"><div className="queue-status-group"><div className="queue-status" role="status">{t("chat.queue", { count: queueCount, noun: queueCount === 1 ? t("chat.queueMessage") : t("chat.queueMessages") })}{waitingRunCount > 0 && <> · {t("chat.queuedRunsCount", { count: waitingRunCount })}</>}{pendingInterjectionCount > 0 && <> · {t("chat.pendingInterjectionsCount", { count: pendingInterjectionCount })}</>}{claimedInterjectionCount > 0 && <> · {t("chat.claimedInterjectionsCount", { count: claimedInterjectionCount })}</>}</div>{conversationId && <button
@@ -480,7 +474,7 @@ export function Composer({ conversationId, project, queueCount: initialQueueCoun
       onChanged={onQueueChanged}
     />}
     <div className="composer-input-wrap">
-      <ComposerInput draft={draft} realtimePreview={realtimeVoice.interim} realtimeActive={realtimeVoice.phase !== "idle"} archived={archived} runActive={runActive} textareaRef={textareaRef} onDraftChange={handleDraftChange} onPaste={pasteImages} onHistoryNavigate={navigateMessageHistory} delegateMentionCandidates={delegateMentionCandidates} onCompleteDelegateMention={completeDelegateMention} pendingImageAttachments={pendingImageAttachments} pendingDraftFiles={pendingDraftFiles} attachmentUploadCount={attachmentUploadCount} attachmentError={attachmentError} onRemoveImage={(attachment) => void removeImageAttachment(attachment)} onRemoveDraftFile={removeDraftFile} />
+      <ComposerInput draft={draft} realtimePreview={realtimeVoice.interim} realtimeActive={realtimeVoice.phase !== "idle"} archived={archived} runActive={runActive} textareaRef={textareaRef} onDraftChange={handleDraftChange} onPaste={pasteImages} onHistoryNavigate={navigateMessageHistory} delegatedAgents={agentMode === "delegate" ? selectedAgents : []} pendingImageAttachments={pendingImageAttachments} pendingDraftFiles={pendingDraftFiles} attachmentUploadCount={attachmentUploadCount} attachmentError={attachmentError} onRemoveImage={(attachment) => void removeImageAttachment(attachment)} onRemoveDraftFile={removeDraftFile} />
       {realtimeVoice.phase !== "idle" && <div className={`realtime-voice-status ${realtimeVoice.phase === "recording" ? "recording" : ""}`} role="status" aria-live="polite">
         {realtimeVoice.phase === "recording" ? <Mic size={15} aria-hidden="true" /> : <LoaderCircle size={15} className="icon-spin" aria-hidden="true" />}
         <span>{realtimeVoice.phase === "requesting-microphone" ? t("chat.realtimeVoiceMicrophone") : realtimeVoice.phase === "starting" ? t("chat.realtimeVoiceStarting") : realtimeVoice.phase === "stopping" ? t("chat.realtimeVoiceFinishing") : t("chat.realtimeVoiceListening")}</span>

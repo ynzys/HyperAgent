@@ -337,7 +337,11 @@ Chromium/headless shell、GPU 加速、系统编码器和架构支持需要通�
 
 工具链包括 VideoPlan 校验、HyperFrames 工程检查、关键帧预览和 MP4 渲染。工具只接受当前项目中的相对素材路径，预览 build ID 与用户确认的渲染 build ID 绑定。VideoPlan v1 首轮支持文字、字幕、简单几何形状、静态图片以及配音、音乐、音效音轨。素材类型白名单、转场编辑和高级混音仍需扩展。
 
-Windows 冷安装已通过本机 `ComponentManager` 完成 Node 24.14.1、HyperFrames 0.10.36、GSAP 3.15.0 和锁定版 FFprobe npm 组件安装。Node 与完整渲染组件占用分别约 91 MiB 与 201.5 MB，包含 HyperFrames 的 npm 依赖及平台 FFprobe。Windows 渲染默认使用浏览器软件渲染和 delivery 质量。需要本机有可用的受支持浏览器。
+Windows 冷安装已通过本机 `ComponentManager` 完成 Node 24.14.1、HyperFrames 0.10.36、GSAP 3.15.0 和锁定版 FFprobe npm 组件安装。Node 与完整渲染组件占用分别约 91 MiB 与 201.5 MB，包含 HyperFrames 的 npm 依赖及平台 FFprobe。Windows 渲染默认使用浏览器软件渲染和 delivery 质量。
+
+代码视频与浏览器工具共享浏览器选择逻辑。优先使用系统 Edge 或 Chrome，其次复用托管 Chromium。两者均不可用时，调用浏览器组件管理器按无头模式安装和检查 Chromium，保留用户日常浏览器偏好。
+
+渲染器安装分为下载 npm、安装锁定依赖和验证渲染环境三步。npm 安装包通过官方源和 npmmirror 测速选择并校验摘要。依赖安装优先使用选中的源，失败时可切换另一源，沿用同一份锁文件和完整性校验。下载百分比只对应 npm 安装包，后续步骤显示阶段状态。失败或取消后可重新执行代码视频任务。
 
 ### 13.2 Windows 开发环境复验（2026-12-25）
 
@@ -347,7 +351,32 @@ Windows 冷安装已通过本机 `ComponentManager` 完成 Node 24.14.1、HyperF
 - 相关后端 269 项、前端 178 项测试通过，前端构建通过。Edge 浏览器独立挂载设置面板，模拟语音列表和配置接口，检查 1280px 和 390px 宽度下的浅色与深色主题、悬停、键盘焦点和禁用态。控件字号 14px，标准高度 40px，圆角 8px，未出现横向溢出。
 - 组件取消和损坏后触发修复已做自动化测试。预览仅返回本次截图，避免将原始图片或历史截图当作预览。Web 模式不开放本地音频 API，带 billing store 的服务不注册代码视频工具。
 
-### 13.3 尚未验收或实现的范围
+### 13.3 计划驱动的制作流程
+
+内置 `code-video-creator` 在 Direct 和委派模式使用同一组 6 个私有工具。委派时主 Agent 和兄弟 Agent 不获得这些工具。工具调用示例随该 Agent 的 `skills/code-video/SKILL.md` 打包。
+
+| 阶段 | 工具与输入 | 结果及限制 |
+| --- | --- | --- |
+| 策划 | `manage_code_video_plan(create)` | 模型设计文案、受众、视觉、动作和逐镜时长，程序保存草稿。只做策划时到此结束，不请求语音服务，不安装渲染组件。 |
+| 配音 | `make_code_video_audio(speech)` | 按计划编号、版本和分镜 ID 读取旁白。可改用项目内的现有录音。 |
+| 校准 | `manage_code_video_plan(sync_audio)` | 测量录音，默认前后留白 0.3、0.5 秒。按整帧编排分镜，字幕跟随该镜语音。无声片也需校准。严格时长不足时返回最短时长和逐镜语音长度。 |
+| 配乐 | `make_code_video_audio(music)` | 仅本地配乐执行。风格和速度来自已保存设置，按照校准后时长向上取整秒合成，实际播放至片尾。文件配乐须覆盖全片。 |
+| 校验和准备 | `validate_code_video_plan` → `prepare_code_video` | 都引用 plan_id 和 revision。检查完整时间轴和素材，校验通过后才允许准备工程，返回 build_id。直接提交 VideoPlan v1 仅作结构诊断。 |
+| 审片和交付 | `preview_code_video` → `render_code_video` | 工具核对当前 build_id、版本、工程文件摘要和预览状态。渲染后通过 FFprobe 检查视频时长及所需音视频流。 |
+
+每个项目在 `generated/code-video/projects/<plan_id>/` 保存同源的 `plan.md`、`plan.json` 和版本快照。使用 read/status 续做，update 提交完整策划，history 列出版本，restore 将历史策划恢复为新草稿。每次改稿、配音、校准或配乐使用返回的新 revision，旧构建失效。更新文案会清除该镜复用的旧录音。校验、准备、预览和渲染推进状态，不改变内容版本。
+
+Agent 负责获得联网发送文案的许可和对具体预览版本的确认。宿主按权限模式处理音频和渲染工具审批。工具成功生成预览只证明截图存在，不代表用户已同意渲染。
+
+Windows 开发环境使用真实 RuntimeService 工具装配、本地测试音和本地合成配乐，在两种模式分别完成单镜和双镜渲染。双镜样片 1280×720、30 fps，音视频轨均为 4.4 秒。单镜抽帧检查了语音前、中、后的字幕显隐。自动化测试直接使用随附 Skill 的 JSON 示例，模拟语音服务验证逐镜文案和实测排时。
+
+#### 工具输入与返回校验
+
+六个工具向模型声明字段类型、枚举、必填项和嵌套结构，拒绝额外字段。运行时按动作检查参数组合，按操作校验成功返回和关联 ID。音频服务的结果在写入计划前检查，校验失败时保留原版本。音频文件时长用 duration_seconds 表示，计划时长用 plan_duration_seconds 表示。
+
+失败统一返回 ok=false、code、error、hint 和 next_actions。错误码为 invalid_input、operation_failed、invalid_output 或 cancelled。next_actions 提供后续操作建议，不授予执行许可。结构校验无法判断脚本质量或画面与旁白是否语义一致，仍需按预览流程复核。
+
+### 13.4 尚未验收或实现的范围
 
 - 桌面安装包冷启动、组件真实中断与修复、长任务进度和取消、macOS 两种架构的完整验证。
 - 主聊天、侧栏、Skills、MCP 和预览区的整应用浏览器回归，以及不同模型实际接收关键帧和审批后交付的端到端验收。四帧抽样没有覆盖逐场景取帧需求。

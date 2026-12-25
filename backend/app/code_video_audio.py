@@ -221,31 +221,69 @@ def register_code_video_audio_routes(app: FastAPI, *, store) -> None:
         return FileResponse(candidate, media_type=media_type)
 
 
+class TimelineMusic(MusicRequest):
+    duration_seconds: int = Field(ge=1, le=600)
+
+
 def private_audio_bundle(store, project, cancel_event):
-    from langchain_core.tools import StructuredTool
+    from pydantic import ValidationError
+    from .code_video_contracts import MusicFile, SpeechFile, invalid_output, video_tool
+    from .code_video_projects import Brief, Plans
+    from .code_video_plan import AudioTrack, VideoPlan
     from .tooling import ToolBundle
 
-    async def make_code_video_audio(kind: str, text: str = "", duration_seconds: int | None = None) -> dict:
-        """Generate speech (Edge TTS, sends text online) or music (local). Use saved defaults. Return a project path."""
+    plans = Plans(Path(project.canonical_path))
+
+    async def make_code_video_audio_async(kind: str, plan_id: str, revision: int, scene_id: str = "") -> dict:
         if cancel_event.is_set():
             return {"ok": False, "error": "Cancelled"}
         try:
+            state = plans.load(plan_id, revision)
+            brief = Brief.model_validate(state['brief'])
             defaults = audio_defaults(store)
-            if kind == "speech" and text.strip():
-                job = generate_speech(store, SpeechRequest(project_id=project.id, text=text,
-                                                          voice=defaults.voice, rate=defaults.rate))
-            elif kind == "music":
-                job = generate_music(store, MusicRequest(
-                    project_id=project.id, style=defaults.style, tempo=defaults.tempo,
-                    duration_seconds=duration_seconds if duration_seconds is not None else defaults.duration_seconds,
-                ))
+            if kind == 'speech':
+                shot = next((s for s in brief.scenes if s.id == scene_id), None)
+                if not shot or not shot.narration.strip():
+                    raise ValueError('Choose a scene_id with planned narration')
+                result = await generate_speech(store, SpeechRequest(project_id=project.id, text=shot.narration,
+                                                                   voice=defaults.voice, rate=defaults.rate))
+                try:
+                    result = SpeechFile.model_validate(result).model_dump()
+                    AudioTrack(path=result['path'], kind='speech')
+                except ValidationError as exc:
+                    return invalid_output(exc)
+                shot.speech_path = result['path']
+                fields = dict(brief=brief.model_dump())
+                status = 'draft'
+            elif kind == 'music' and brief.music == 'local' and state.get('video') and not scene_id:
+                video = VideoPlan.model_validate(state['video'])
+                result = await generate_music(store, TimelineMusic(project_id=project.id, style=defaults.style,
+                                              tempo=defaults.tempo, duration_seconds=math.ceil(video.duration)))
+                try:
+                    result = MusicFile.model_validate(result).model_dump()
+                except ValidationError as exc:
+                    return invalid_output(exc)
+                video.audio = [t for t in video.audio if t.kind != 'music']
+                video.audio.append(AudioTrack(path=result['path'], duration=video.duration, volume=brief.music_volume))
+                fields = dict(video=video.model_dump())
+                status = 'synced'
             else:
-                return {"ok": False, "error": "Choose music or supply narration text for speech"}
-            return await job
+                raise ValueError('Choose speech with scene_id, or local music after sync_audio')
+            if cancel_event.is_set():
+                return {'ok': False, 'error': 'Cancelled'}
+            summary = plans.save(state, status, advance=True, **fields)
+            return summary | result | {'plan_duration_seconds': summary['duration_seconds']}
         except HTTPException as exc:
             return {"ok": False, "error": exc.detail}
-        except (ValueError, OSError):
-            return {"ok": False, "error": "Check the audio settings, text and duration (5-120 seconds)"}
+        except (ValueError, OSError, KeyError) as exc:
+            return {"ok": False, "error": str(exc)[:800]}
 
-    return ToolBundle.from_tools([StructuredTool.from_function(coroutine=make_code_video_audio)],
-                                 source="builtin", requires_approval=True)
+    def make_code_video_audio(kind: str, plan_id: str, revision: int, scene_id: str = "") -> dict:
+        """Bind audio to a saved plan and return a new revision. speech sends one scene's narration
+        online to Microsoft Edge TTS with permission. music synthesizes local BGM after sync_audio.
+        """
+        return asyncio.run(make_code_video_audio_async(kind, plan_id, revision, scene_id))
+
+    return ToolBundle.from_tools([
+        video_tool(make_code_video_audio, make_code_video_audio_async),
+    ], source="builtin", requires_approval=True)

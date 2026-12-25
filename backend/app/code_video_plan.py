@@ -83,7 +83,7 @@ class VideoPlan(PlanModel):
     canvas: Canvas
     duration: float = Field(gt=0, le=600)
     scenes: list[Scene] = Field(min_length=1, max_length=120)
-    audio: list[AudioTrack] = Field(default_factory=list, max_length=32)
+    audio: list[AudioTrack] = Field(default_factory=list, max_length=121)
 
     @model_validator(mode="after")
     def check_timeline(self):
@@ -103,4 +103,8 @@ class VideoPlan(PlanModel):
                 raise ValueError("Audio tracks must fit inside the video timeline")
             if track.scene_id is not None and track.scene_id.casefold() not in ids:
                 raise ValueError(f"Unknown audio scene ID: {track.scene_id}")
+            if track.scene_id:
+                scene = next(s for s in self.scenes if s.id.casefold() == track.scene_id.casefold())
+                if track.start < scene.start or track.duration is None or track.start + track.duration > scene.start + scene.duration + 1e-6:
+                    raise ValueError(f"Audio must fit scene {scene.id}")
         return self

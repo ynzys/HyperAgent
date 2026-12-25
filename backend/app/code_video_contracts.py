@@ -1,0 +1,270 @@
+"""Input and result contracts for the six private code-video tools."""
+from functools import wraps
+from typing import Annotated, Literal
+
+from langchain_core.tools import StructuredTool
+from pydantic import Field, RootModel, ValidationError, model_validator
+from pydantic.json_schema import GenerateJsonSchema
+
+from .code_video_plan import Canvas, PlanModel, VideoPlan
+from .code_video_projects import Brief
+
+Identifier = Annotated[str, Field(pattern=r'^[0-9a-f]{32}$')]
+Revision = Annotated[int, Field(ge=1)]
+PathText = Annotated[str, Field(min_length=1)]
+Seconds = Annotated[float, Field(gt=0)]
+Action = Literal['create', 'read', 'status', 'history', 'update', 'restore', 'sync_audio']
+Next = Literal['correct_input', 'check_status', 'review_plan', 'confirm_speech',
+               'sync_audio', 'make_music', 'validate_code_video_plan', 'prepare_code_video',
+               'preview_code_video', 'confirm_preview', 'deliver']
+
+
+class PlanInput(PlanModel):
+    action: Action = Field(description='create a draft, inspect it, replace it, restore a revision or sync measured audio')
+    plan_id: Identifier | None = Field(None, description='Required except for create. Use the saved plan ID.')
+    revision: Revision | None = Field(None, description='Current version required for update, restore and sync_audio. Optional on reads.')
+    plan: Brief | None = Field(None, description='Complete creative brief, required only for create and update.')
+    restore_revision: Revision | None = Field(None, description='Only for restore. Select a revision from history.')
+
+    @model_validator(mode='after')
+    def check_arguments(self):
+        required = {'action'}
+        if self.action != 'create':
+            required.add('plan_id')
+        if self.action in ('create', 'update'):
+            required.add('plan')
+        if self.action in ('update', 'restore', 'sync_audio'):
+            required.add('revision')
+        if self.action == 'restore':
+            required.add('restore_revision')
+        allowed = required | ({'revision'} if self.action in ('read', 'status', 'history') else set())
+        if self.model_fields_set - allowed or any(getattr(self, k) is None for k in required | self.model_fields_set):
+            raise ValueError(f'{self.action} requires {sorted(required)}. Allowed fields: {sorted(allowed)}')
+        return self
+
+
+class VersionInput(PlanModel):
+    plan_id: Identifier = Field(description='Saved plan ID returned by manage_code_video_plan')
+    revision: Revision = Field(description='Latest integer revision, including audio changes')
+
+
+class AudioInput(VersionInput):
+    kind: Literal['speech', 'music'] = Field(description='speech sends planned narration online. music runs locally after sync_audio.')
+    scene_id: str | None = Field(None, pattern=r'^[a-zA-Z][a-zA-Z0-9_-]{0,63}$',
+                                 description='Required for speech only. Use the exact planned scene ID.')
+
+    @model_validator(mode='after')
+    def check_scene(self):
+        if self.kind == 'speech' and not self.scene_id:
+            raise ValueError('speech requires scene_id')
+        if self.kind == 'music' and 'scene_id' in self.model_fields_set:
+            raise ValueError('Omit scene_id for music')
+        return self
+
+
+class ValidateInput(PlanModel):
+    plan_id: Identifier | None = Field(None, description='Saved synced plan ID. Supply together with revision.')
+    revision: Revision | None = Field(None, description='Current version of this plan')
+    plan: VideoPlan | None = Field(None, description='Standalone v1 diagnostic only. Omit when validating a saved plan.')
+
+    @model_validator(mode='after')
+    def check_mode(self):
+        if self.model_fields_set == {'plan'} and self.plan is not None:
+            return self
+        if self.model_fields_set == {'plan_id', 'revision'} and self.plan_id and self.revision:
+            return self
+        raise ValueError('Supply plan_id and revision together, or only plan for a diagnostic check')
+
+
+class BuildInput(PlanModel):
+    build_id: Identifier = Field(description='Exact current build ID returned by prepare_code_video')
+
+
+class Failure(PlanModel):
+    ok: Literal[False]
+    code: Literal['invalid_input', 'invalid_output', 'cancelled', 'operation_failed']
+    error: str = Field(min_length=1, max_length=800)
+    hint: str
+    next_actions: list[Next]
+
+
+class Success(PlanModel):
+    ok: Literal[True]
+    next_actions: list[Next]
+
+
+class Summary(Success, VersionInput):
+    status: Literal['draft', 'synced', 'validated', 'prepared', 'previewed', 'rendered']
+    document: PathText
+    data: PathText
+    scene_count: int = Field(ge=1, le=120)
+    duration_seconds: Seconds
+    build_id: Identifier | None
+    mp4_path: PathText | None
+    preview_paths: list[PathText]
+
+
+class ReadResult(Summary):
+    plan: Brief
+    video: VideoPlan | None
+
+
+class HistoryResult(Summary):
+    revisions: list[Revision] = Field(min_length=1)
+
+
+class AudioFile(PlanModel):
+    ok: Literal[True]
+    path: PathText
+    bytes: int = Field(gt=0)
+    duration_seconds: Seconds
+
+
+class SpeechFile(AudioFile):
+    provider: Literal['edge-tts']
+    network_required: Literal[True]
+    voice: str = Field(min_length=1)
+
+
+class MusicFile(AudioFile):
+    provider: Literal['local-synth']
+    network_required: Literal[False]
+    style: Literal['calm', 'warm', 'bright']
+
+
+class SpeechResult(Summary, SpeechFile):
+    plan_duration_seconds: Seconds
+    status: Literal['draft']
+
+
+class MusicResult(Summary, MusicFile):
+    plan_duration_seconds: Seconds
+    status: Literal['synced']
+
+
+class Diagnostic(Success):
+    duration: Seconds
+    scenes: int = Field(ge=1, le=120)
+    tracks: int = Field(ge=0, le=121)
+
+
+class Validated(Summary, Diagnostic):
+    status: Literal['validated']
+
+
+class Prepared(Success, VersionInput):
+    build_id: Identifier
+    status: Literal['ready']
+    duration: Seconds
+    title: str
+    canvas: Canvas
+    check: str
+    project_path: PathText
+    plan_path: PathText
+
+
+class Preview(Success, BuildInput):
+    preview_paths: list[PathText] = Field(min_length=1)
+    diagnostics: str
+
+
+class Rendered(Success, BuildInput):
+    project_path: PathText
+    mp4_path: PathText
+    duration_seconds: Seconds
+    bytes: int = Field(gt=0)
+    diagnostics: str
+
+
+# Keep the actual output schema discoverable via Runnable.get_output_schema().
+CONTRACTS = {
+    'manage_code_video_plan': (PlanInput, Summary | ReadResult | HistoryResult),
+    'make_code_video_audio': (AudioInput, SpeechResult | MusicResult),
+    'validate_code_video_plan': (ValidateInput, Validated | Diagnostic),
+    'prepare_code_video': (VersionInput, Prepared),
+    'preview_code_video': (BuildInput, Preview),
+    'render_code_video': (BuildInput, Rendered),
+}
+OUTPUTS = {name: RootModel[result | Failure] for name, (_, result) in CONTRACTS.items()}
+
+
+def validation_message(exc):
+    return '; '.join('.'.join(map(str, e['loc'])) + ' ' + e['msg']
+                     for e in exc.errors(include_input=False)[:4]).strip()[:800]
+
+
+def input_failure(exc):
+    return Failure(ok=False, code='invalid_input', error=validation_message(exc), next_actions=['correct_input'],
+                   hint='Correct the listed fields using the tool schema. No operation was started.').model_dump()
+
+
+def invalid_output(exc):
+    return Failure(ok=False, code='invalid_output', error=validation_message(exc), next_actions=['check_status'],
+                   hint='Do not claim success or automatically repeat. Check saved state.')
+
+
+def checked_result(name, args, value):
+    if isinstance(value, Failure):
+        return value.model_dump()
+    if isinstance(value, dict) and value.get('ok') is False and isinstance(value.get('error'), str):
+        message = value['error'][:800] or 'Unknown operation error'
+        if message == 'Cancelled':
+            return Failure(ok=False, code='cancelled', error=message, hint='Stop until asked to resume.', next_actions=[]).model_dump()
+        saved = bool(args.get('plan_id') or args.get('build_id'))
+        return Failure(ok=False, code='operation_failed', error=message,
+                       hint='Read current plan status and resolve the error before retrying.' if saved else 'Correct the plan and retry.',
+                       next_actions=['check_status' if saved else 'correct_input']).model_dump()
+    result = CONTRACTS[name][1]
+    if name == 'manage_code_video_plan':
+        result = {'read': ReadResult, 'history': HistoryResult}.get(args.get('action'), Summary)
+    elif name == 'make_code_video_audio':
+        result = SpeechResult if args['kind'] == 'speech' else MusicResult
+    elif name == 'validate_code_video_plan':
+        result = Validated if args.get('plan_id') else Diagnostic
+    try:
+        payload = result.model_validate(value)
+        for key in ('plan_id', 'build_id'):
+            if args.get(key) and getattr(payload, key, None) != args[key]:
+                return Failure(ok=False, code='invalid_output', error=f'Unexpected {key}', next_actions=['check_status'],
+                               hint='Verify the plan and build before continuing.').model_dump()
+        return payload.model_dump(mode='json')
+    except ValidationError as exc:
+        return invalid_output(exc).model_dump()
+
+
+class ModelSchema(GenerateJsonSchema):
+    def tagged_union_schema(self, schema):
+        # LangChain inlines $refs and drops $defs but leaves stale discriminator mappings.
+        result = super().tagged_union_schema(schema)
+        result.pop('discriminator', None)
+        return result
+
+
+class VideoTool(StructuredTool):
+    @property
+    def tool_call_schema(self):
+        # No injected arguments. Keep extra=forbid on the model-facing schema.
+        return self.args_schema.model_json_schema(schema_generator=ModelSchema)
+
+    def _parse_input(self, tool_input, tool_call_id):
+        # All six tools require an object, even single-field build requests.
+        if isinstance(tool_input, str):
+            self.args_schema.model_validate(tool_input)
+        return super()._parse_input(tool_input, tool_call_id)
+
+    def get_output_schema(self, config=None):
+        return OUTPUTS[self.name]
+
+
+def video_tool(func, coroutine=None):
+    name = func.__name__
+
+    @wraps(func)
+    def checked(**kwargs):
+        return checked_result(name, kwargs, func(**kwargs))
+
+    async def checked_async(**kwargs):
+        return checked_result(name, kwargs, await coroutine(**kwargs))
+
+    return VideoTool.from_function(func=checked, coroutine=checked_async if coroutine else None,
+                                   args_schema=CONTRACTS[name][0], handle_validation_error=input_failure)

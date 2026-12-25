@@ -47,9 +47,17 @@ export function ComponentInstallationProgress({ installation, onCancel, onRetry,
   const failed = state === "failed";
   const cancelled = state === "cancelled";
   const done = state === "done";
+  const renderer = installation.name === "code-video-renderer";
+  const title = renderer ? t("components.rendererTitle") : t("components.downloadTitle");
   const name = installation.name ? `${installation.name}${installation.version ? ` ${installation.version}` : ""}` : installation.component;
-  const percent = installation.percent === null || installation.percent === undefined ? null : Math.max(0, Math.min(100, installation.percent));
-  const status = state === "preparing" ? t("components.downloadPreparing")
+  const percent = installation.percent == null || (renderer && active && installation.percent >= 99.5)
+    ? null : Math.max(0, Math.min(100, installation.percent));
+  const status = renderer && state === "downloading" ? t("components.rendererBootstrap")
+    : renderer && state === "extracting" ? t("components.rendererDependencies")
+    : renderer && state === "probing" ? t("components.rendererProbe")
+    : renderer && failed ? t("components.rendererFailed")
+    : renderer && cancelled ? t("components.rendererCancelled")
+    : state === "preparing" ? t("components.downloadPreparing")
     : state === "downloading" ? t("components.downloadDownloading", { name: name || t("components.title") })
     : state === "verifying" ? t("components.downloadVerifying")
     : state === "extracting" ? t("components.downloadExtracting")
@@ -76,7 +84,7 @@ export function ComponentInstallationProgress({ installation, onCancel, onRetry,
 
   return <section
     className={`component-installation${failed ? " is-failed" : ""}${compact ? " is-compact" : ""}`}
-    aria-label={t("components.downloadTitle")}
+    aria-label={title}
     role={failed ? "alert" : "status"}
     aria-live="polite"
   >
@@ -85,14 +93,14 @@ export function ComponentInstallationProgress({ installation, onCancel, onRetry,
         {failed || cancelled ? <AlertTriangle size={16} /> : done ? <CheckCircle2 size={16} /> : <LoaderCircle size={16} className="component-installation-spin" />}
       </span>
       <div className="component-installation-copy">
-        <strong>{t("components.downloadTitle")}{name ? <span className="component-installation-name"> · {name}</span> : null}</strong>
+        <strong>{title}{name ? <span className="component-installation-name"> · {name}</span> : null}</strong>
         <span className="component-installation-status">{status}</span>
       </div>
       <div className="component-installation-actions">
         {active && installation.can_cancel && onCancel && <button type="button" onClick={onCancel} disabled={busy}>
           <X size={14} aria-hidden="true" />{t("components.cancel")}
         </button>}
-        {(failed || cancelled) && onRetry && <button type="button" className="primary" onClick={onRetry} disabled={busy}>
+        {(failed || cancelled) && !renderer && onRetry && <button type="button" className="primary" onClick={onRetry} disabled={busy}>
           <Download size={14} aria-hidden="true" />{t("components.retry")}
         </button>}
         {(failed || cancelled) && onDismiss && <button type="button" onClick={onDismiss} disabled={busy}>{t("components.dismiss")}</button>}
@@ -101,12 +109,12 @@ export function ComponentInstallationProgress({ installation, onCancel, onRetry,
     {showBar && <div
       className={`component-installation-bar${percent === null ? " is-indeterminate" : ""}`}
       role="progressbar"
-      aria-label={t("components.downloadTitle")}
+      aria-label={title}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent === null ? undefined : Math.round(percent)}
     ><span style={percent === null ? undefined : { width: `${percent}%` }} /></div>}
-    {hint && <p className="component-installation-hint">{hint}</p>}
+    {hint && <p className="component-installation-hint">{renderer ? t("components.rendererHint") : hint}</p>}
     {showMeta && <div className="component-installation-meta">
       {active && installation.downloaded_bytes > 0 && <span>
         {formatComponentBytes(installation.downloaded_bytes)}

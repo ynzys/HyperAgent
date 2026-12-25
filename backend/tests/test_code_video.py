@@ -49,30 +49,44 @@ def test_private_video_tools(tmp_path, mode, enabled):
         run.permission_policy, None, threading.Event(), (),
     ))
     request = service.adapter.request
-    name = "prepare_code_video"
+    private_names = {
+        "manage_code_video_plan", "make_code_video_audio", "validate_code_video_plan", "prepare_code_video",
+        "preview_code_video", "render_code_video",
+    }
     if mode == "delegate":
-        assert name not in request.builtin_tool_bundle.tool_sources
+        assert private_names.isdisjoint(request.builtin_tool_bundle.tool_sources)
         assert request.agent_builtin_tool_bundle is not None
         sibling, owner = request.agent_profiles
         bundle = request.agent_builtin_tool_bundle
         def names(profile):
-            return [tool.name for tool in _tools_for_delegated_profile(
+            return {tool.name: tool for tool in _tools_for_delegated_profile(
                 profile, agent_tool_bundle=bundle, agent_mcp_tools=[],
-            )]
-        assert name not in names(sibling)
-        assert name not in names({"name": "legacy"})
-        assert name not in names(dict(owner, source="external"))
-        assert (name in names(owner)) == enabled
-        assert "generate_video" not in names(owner)
+            )}
+        assert private_names.isdisjoint(names(sibling))
+        assert private_names.isdisjoint(names({"name": "legacy"}))
+        assert private_names.isdisjoint(names(dict(owner, source="external")))
+        tools = names(owner)
+        assert "generate_video" not in tools
     else:
         owner = request.agent_profile
         bundle = request.builtin_tool_bundle
-    assert (name in bundle.tool_sources) == enabled
+        tools = {tool.name: tool for tool in bundle.tools}
+    expected = private_names if enabled else set()
+    assert private_names.intersection(bundle.tool_sources) == expected
+    assert private_names.intersection(tools) == expected
     assert owner["bundled_skill_resources"][0]["name"] == "code-video"
     if enabled:
-        plan = dict(version=1, title="Demo", canvas=dict(width=1280, height=720), duration=2,
-                    scenes=[dict(id="intro", start=0, duration=2, elements=[dict(type="text", text="Demo")])])
-        assert VideoPlan.model_validate(plan).duration == 2
+        assert all(callable(tools[name].func) for name in private_names)
+        manage = tools['manage_code_video_plan'].invoke
+        plan = dict(title='Demo', audience='test', style='minimal', music='local', target_seconds=2,
+                    canvas=dict(width=1280, height=720), scenes=[dict(id='intro', purpose='intro', estimate=2,
+                    elements=[dict(type='text', text='Demo')])])
+        draft = manage(dict(action='create', plan=plan))
+        pid = draft['plan_id']
+        synced = manage(dict(action='sync_audio', plan_id=pid, revision=draft['revision']))
+        audio = tools['make_code_video_audio'].invoke(dict(kind='music', plan_id=pid, revision=synced['revision']))
+        assert (workspace / audio['path']).is_file()
+        assert tools['validate_code_video_plan'].invoke(dict(plan_id=pid, revision=audio['revision']))['duration'] == 2
     store.close()
 
 
@@ -135,6 +149,62 @@ def test_private_validation_without_install_and_render_approval(tmp_path):
     assert not tools["validate_code_video_plan"].invoke({"plan": plan})["ok"]
 
 
+@pytest.mark.parametrize("available", ["system", "managed", "missing"])
+def test_video_browser_fallback(tmp_path, monkeypatch, available):
+    from app import browser_components as browsers, code_video, code_video_components as components
+
+    manager = browsers.BrowserComponentManager(tmp_path)
+    components.register_video_components(manager)
+    system = tmp_path / "edge"
+    system.touch()
+    managed = tmp_path / "chromium"
+    managed.touch()
+    monkeypatch.setattr(browsers, "system_browsers", lambda: [system] if available == "system" else [])
+    monkeypatch.setattr(manager, "_core_ready", lambda: False)
+    installs = []
+    monkeypatch.setattr(manager, "_managed_browser", lambda: managed if available != "missing" or installs else None)
+    monkeypatch.setattr(manager, "install", lambda mode: installs.append(mode))
+    monkeypatch.setattr(manager, "ensure", lambda key: None)
+    monkeypatch.setattr(code_video, "run_command", lambda *args: str(tmp_path / "ffprobe"))
+    (tmp_path / "ffprobe").touch()
+    components.ensure_video_runtime(manager)
+    env = code_video._runtime_environment(manager)
+    assert env["HYPERFRAMES_BROWSER_PATH"] == str(system if available == "system" else managed)
+    assert installs == (["headless"] if available == "missing" else [])
+
+
+def test_renderer_registry_fallback_and_progress(tmp_path, monkeypatch):
+    from app import code_video_components as components
+    from app.browser_components import BrowserComponentManager
+    from app.component_download import DownloadCancelled
+
+    manager = BrowserComponentManager(tmp_path)
+    components.register_video_components(manager)
+    manager._start_progress(components.RUNTIME)
+    manager._update_installation(mirror=components.REGISTRIES[1] + "/npm/-/npm.tgz")
+    events = []
+    manager.set_installation_listener(lambda event: events.append(event["installation"]))
+    commands = []
+
+    def run(args, *_):
+        commands.append(args)
+        if len(commands) == 1:
+            raise RuntimeError("offline")
+
+    monkeypatch.setattr(components, "run_command", run)
+    monkeypatch.setattr(components, "probe", lambda *_: None)
+    components._install_dependencies(manager, tmp_path, "npm", tmp_path / "cache")
+    assert [e["mirror"] for e in events] == [*reversed(components.REGISTRIES), None]
+    assert [e["state"] for e in events] == ["extracting", "extracting", "probing"]
+    assert all(e["percent"] is None and e["can_cancel"] for e in events)
+    for args, event in zip(commands, events):
+        assert "--registry=" + event["mirror"] in args and "--ignore-scripts" in args
+    manager.cancel_event.set()
+    with pytest.raises(DownloadCancelled):
+        components._install_dependencies(manager, tmp_path, "npm", tmp_path / "cache")
+    assert len(commands) == 2
+
+
 def test_renderer_repair_and_cancel(tmp_path, monkeypatch):
     from app import code_video_components as components
     from app.browser_components import BrowserComponentManager
@@ -143,6 +213,7 @@ def test_renderer_repair_and_cancel(tmp_path, monkeypatch):
     manager = BrowserComponentManager(tmp_path)
     components.register_video_components(manager)
     calls = []
+    monkeypatch.setattr(manager, "browser", lambda: tmp_path / "browser")
     monkeypatch.setattr(manager, "installed", lambda key: True)
     monkeypatch.setattr(manager, "ensure", lambda key, repair=False: calls.append((key, repair)))
     components.ensure_video_runtime(manager)
@@ -175,6 +246,15 @@ def test_preview_never_reports_source_image_as_snapshot(tmp_path, monkeypatch):
     build.mkdir(parents=True)
     (build / "build.json").write_text('{"build_id":"' + build_id + '","status":"ready"}')
     (build / "source.png").touch()
+    from app.code_video_projects import Plans
+    plans = Plans(tmp_path)
+    draft = plans.manage('create', '', None, dict(title='demo', audience='test', style='simple', target_seconds=2,
+                         canvas=dict(width=1280, height=720), scenes=[dict(id='intro', purpose='intro', estimate=2,
+                         elements=[dict(type='text', text='Demo')])]), None)
+    pid = draft['plan_id']
+    (build / 'build.json').write_text('{' + f'"build_id":"{build_id}","status":"ready","plan_id":"{pid}","revision":1' + '}')
+    monkeypatch.setattr(code_video, '_build_files', lambda *_: {})
+    plans.save(plans.load(pid), 'prepared', build_id=build_id, files={})
     monkeypatch.setattr(code_video, "ensure_video_runtime", lambda *_: tmp_path)
     monkeypatch.setattr(code_video, "_runtime_environment", lambda *_: {})
     monkeypatch.setattr(code_video, "run_command", lambda *_: "")

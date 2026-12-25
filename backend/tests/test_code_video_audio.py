@@ -62,8 +62,16 @@ def test_saved_defaults_drive_private_agent_audio(tmp_path):
     tool = next(t for t in bundle.tools if t.name == "make_code_video_audio")
     assert tool.name in bundle.approval_tool_names
     assert "project_id" not in tool.args
-    result = asyncio.run(tool.ainvoke({"kind": "music"}))
+    manage = next(t for t in bundle.tools if t.name == 'manage_code_video_plan').invoke
+    draft = manage(dict(action='create', plan=dict(title='Demo', audience='users', style='simple',
+                   target_seconds=5, music='local', canvas=dict(width=640, height=360),
+                   scenes=[dict(id='intro', purpose='intro', estimate=5, elements=[dict(type='text', text='Hi')])])))
+    pid = draft['plan_id']
+    synced = manage(dict(action='sync_audio', plan_id=pid, revision=1))
+    result = asyncio.run(tool.ainvoke(dict(kind='music', plan_id=pid, revision=synced['revision'])))
     assert result["style"] == "bright" and result["duration_seconds"] == 5
+    sync_result = tool.invoke(dict(kind='music', plan_id=pid, revision=result['revision']))
+    assert sync_result["style"] == "bright" and sync_result["duration_seconds"] == 5
     assert (workspace / result["path"]).is_file()
     assert client.post("/code-video/audio/preview", json={"project_id": project.id, "duration_seconds": 5}).is_success
     assert not list(workspace.rglob("preview-*.wav"))

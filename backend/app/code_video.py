@@ -8,12 +8,11 @@ import threading
 import uuid
 from pathlib import Path
 
-from langchain_core.tools import StructuredTool
-
 from .attachments.audio_video_validation import media_duration_milliseconds
-from .browser_components import system_browsers
 from .code_video_components import ENTRY, RUNTIME, ensure_video_runtime, run_command
 from .code_video_plan import ImageElement, ShapeElement, TextElement, VideoPlan
+from .code_video_projects import Brief, Plans, digest
+from .code_video_contracts import video_tool
 from .tooling import ToolBundle
 
 CODE_VIDEO_CAPABILITY = "builtin:code-video"
@@ -33,11 +32,12 @@ def _write_plan_html(plan: VideoPlan, root: Path, project_root: Path) -> None:
         node = scene.id
         pieces = []
         timeline = []
+        speech = next((t for t in plan.audio if t.kind == 'speech' and t.scene_id == scene.id), None)
         for j, element in enumerate(scene.elements):
             element_id = f"{scene.id}-element-{j+1}"
             if isinstance(element, TextElement):
                 text = html.escape(element.text, quote=False)
-                markup = f'<div id="{element_id}" class="copy clip">{text}</div>'
+                markup = f'<div id="{element_id}" class="copy">{text}</div>'
                 selector = f"#{element_id}"
             elif isinstance(element, ImageElement):
                 source = (project_root / element.path).resolve()
@@ -59,19 +59,27 @@ def _write_plan_html(plan: VideoPlan, root: Path, project_root: Path) -> None:
                 )
                 markup = f'<div id="{element_id}" class="visual clip" style="{shape_style}" aria-hidden="true"></div>'
                 selector = f"#{element_id}"
+            offset = round(speech.start - scene.start, 9) if speech else 0
+            caption = element.type == 'caption' and speech is not None
+            start = offset if caption else 0
+            length = speech.duration if caption else scene.duration
             pieces.append(
-                f'<div id="{scene.id}-item-{j+1}" class="item clip" data-start="0" data-duration="{scene.duration}" data-track-index="{j}">{markup}</div>'
+                f'<div id="{scene.id}-item-{j+1}" class="item clip" data-start="{start}" data-duration="{length}" data-track-index="{j}">{markup}</div>'
             )
             if element.animation == "fade-up":
                 timeline.append(
                     f'  tl.fromTo("{selector}", '
-                    f'{{opacity:0.7,y:28}}, {{opacity:1,y:0,duration:0.55,ease:"power2.out"}}, 0);'
+                    f'{{opacity:0.7,y:28}}, {{opacity:1,y:0,duration:{min(0.55, length-offset+start)},ease:"power2.out"}}, {offset});'
                 )
             elif element.animation == "fade":
                 timeline.append(
                     f'  tl.fromTo("{selector}", '
-                    f'{{opacity:0.7}}, {{opacity:1,duration:0.45}}, 0);'
+                    f'{{opacity:0.7}}, {{opacity:1,duration:{min(0.45, length-offset+start)}}}, {offset});'
                 )
+            if caption:
+                timeline.append(f'  tl.set("{selector}", {{visibility:"hidden"}}, 0);')
+                timeline.append(f'  tl.set("{selector}", {{visibility:"visible"}}, {start});')
+                timeline.append(f'  tl.set("{selector}", {{visibility:"hidden"}}, {start+length});')
         composition = f"""<!doctype html><html><head><meta charset="utf-8">
 <style>*{{box-sizing:border-box}}html,body{{margin:0;width:{width}px;height:{height}px;overflow:hidden}}
 #{node}{{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;
@@ -100,6 +108,8 @@ window.__timelines=window.__timelines||{{}};window.__timelines["{scene.id}"]=tl;
             raise ValueError(f"Audio path does not exist inside the current project: {track.path}")
         duration = media_duration_milliseconds(source) / 1000
         playback = track.duration if track.duration is not None else min(duration, plan.duration - track.start)
+        if track.kind == 'speech' and abs(duration - playback) > 1e-6:
+            raise ValueError('Speech duration changed. Run sync_audio again')
         if playback > duration + 0.05 or playback <= 0:
             raise ValueError(f"Audio duration is invalid for {track.path}")
         filename = f"audio-{index}{source.suffix.lower()}"
@@ -123,6 +133,13 @@ window.__timelines=window.__timelines||{{}};window.__timelines.main=tl;tl.seek(0
     shutil.copyfile(Path(__file__).with_name("agents") / "code-video-creator" / "package.json", root / "package.json")
 
 
+def _build_files(build):
+    files = [build / name for name in ('index.html', 'gsap.min.js', 'package.json', 'plan.json')]
+    for folder in ('compositions', 'assets'):
+        files.extend(p for p in (build / folder).rglob('*') if p.is_file())
+    return {p.relative_to(build).as_posix(): digest(p) for p in files}
+
+
 def _assert_build(root: Path, build_id: str) -> Path:
     if not _BUILD_ID.fullmatch(build_id):
         raise ValueError("Use the exact build ID returned by prepare_code_video")
@@ -143,18 +160,43 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
     if cancel_event is None:
         cancel_event = threading.Event()
 
-    def validate_code_video_plan(plan: dict) -> dict:
-        """Check VideoPlan v1 timing and structure without installing components or rendering."""
+    plans = Plans(project_root)
+
+    def manage_code_video_plan(action: str, plan_id: str = '', revision: int | None = None,
+                               plan: Brief | None = None, restore_revision: int | None = None) -> dict:
+        """Create a brief before production. Actions: create(plan), read/status/history(plan_id),
+        update(full plan), restore(restore_revision), sync_audio(measure and schedule).
+        Mutations after creation need plan_id and current revision. See bundled code-video skill.
+        """
         try:
+            return plans.manage(action, plan_id, revision, plan, restore_revision)
+        except (ValueError, OSError, KeyError) as exc:
+            return {'ok': False, 'error': str(exc)[:800]}
+
+    def validate_code_video_plan(plan_id: str = '', revision: int | None = None, plan: VideoPlan | None = None) -> dict:
+        """Validate synced plan_id and revision including assets before preparation. Raw v1 checks are diagnostic only."""
+        try:
+            if plan_id:
+                state = plans.load(plan_id, revision)
+                if revision is None or 'video' not in state:
+                    raise ValueError('Run sync_audio and supply the current revision')
+                video, assets = plans.validated_video(state)
+                return plans.save(state, 'validated', assets=assets, build_id=None, mp4_path=None) | {
+                    'duration': video.duration, 'scenes': len(video.scenes), 'tracks': len(video.audio)}
             video = VideoPlan.model_validate(plan)
-            return {"ok": True, "duration": video.duration, "scenes": len(video.scenes), "tracks": len(video.audio)}
-        except ValueError as exc:
+            return {"ok": True, "next_actions": [], "duration": video.duration, "scenes": len(video.scenes), "tracks": len(video.audio)}
+        except (ValueError, OSError, KeyError) as exc:
             return {"ok": False, "error": str(exc)[:800]}
 
-    def prepare_code_video(plan: dict) -> dict:
-        """Validate VideoPlan v1, install the managed renderer on demand, create an editable project, and run HyperFrames checks."""
+    def prepare_code_video(plan_id: str, revision: int) -> dict:
+        """Prepare an editable HyperFrames build only for a validated revision. Installs components on demand."""
         try:
-            video = VideoPlan.model_validate(plan)
+            current = plans.load(plan_id, revision)
+            if current['status'] != 'validated':
+                raise ValueError('Run validate_code_video_plan first')
+            video, assets = plans.validated_video(current)
+            if assets != current['assets']:
+                raise ValueError('Assets changed. Revalidate the plan')
             if project_root != Path(project.canonical_path).resolve():
                 raise RuntimeError("Project changed")
             root = ensure_video_runtime(runtime_manager, cancel_event)
@@ -171,27 +213,43 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
             env = _runtime_environment(runtime_manager)
             result = run_command([runtime_manager.node, root / ENTRY, "check", "--no-cache", str(build)],
                                  build, cancel_event, 240, env)
-            state = {"build_id": build_id, "status": "ready", "duration": video.duration,
+            state = {"plan_id": plan_id, "revision": revision, "build_id": build_id, "status": "ready", "duration": video.duration,
                      "title": video.title, "canvas": video.canvas.model_dump(), "check": result[-2000:]}
             (build / "build.json").write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-            return {"ok": True, **state, "plan_path": (build / "plan.json").relative_to(project_root).as_posix()}
+            plans.save(current, "prepared", build_id=build_id, files=_build_files(build), preview_paths=[])
+            return {"ok": True, **state, "next_actions": ["preview_code_video"], "project_path": build.relative_to(project_root).as_posix(),
+                    "plan_path": (build / "plan.json").relative_to(project_root).as_posix()}
         except Exception as exc:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:800]}
+
+    def current_build(build, build_id, allowed):
+        meta = json.loads((build / 'build.json').read_text('utf-8'))
+        current = plans.load(meta['plan_id'], meta['revision'])
+        if current.get('build_id') != build_id or current['status'] not in allowed:
+            raise ValueError('Use the current build and run preview_code_video before rendering')
+        if _build_files(build) != current['files']:
+            raise ValueError('Build changed. Revalidate, prepare and preview again')
+        return current
 
     def preview_code_video(build_id: str) -> dict:
         """Capture HyperFrames review frames from a checked build."""
         try:
             build = _assert_build(project_root, build_id)
+            current = current_build(build, build_id, ('prepared', 'previewed'))
             root = ensure_video_runtime(runtime_manager, cancel_event)
             env = _runtime_environment(runtime_manager)
             snapshots = build / ".hyperframes" / "artifacts" / "snapshots"
             previous = set(snapshots.glob("**/*.png"))
             result = run_command([runtime_manager.node, root / ENTRY, "snapshot", "--frames=4",
                                   "--timeout=60000", str(build)], build, cancel_event, 180, env)
-            candidates = sorted(set(snapshots.glob("**/*.png")) - previous)
+            candidates = sorted(p for p in set(snapshots.glob("**/*.png")) - previous
+                                if p.is_file() and p.stat().st_size and p.resolve().is_relative_to(build))
             if not candidates:
                 raise RuntimeError("HyperFrames reported success but produced no preview frames")
-            return {"ok": True, "build_id": build_id, "preview_paths": [p.relative_to(project_root).as_posix() for p in candidates],
+            current_build(build, build_id, ('prepared', 'previewed'))
+            plans.save(current, 'previewed', preview_paths=[p.relative_to(project_root).as_posix() for p in candidates])
+            return {"ok": True, "build_id": build_id, "next_actions": ["confirm_preview"],
+                    "preview_paths": [p.relative_to(project_root).as_posix() for p in candidates],
                     "diagnostics": result[-1200:]}
         except Exception as exc:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:800]}
@@ -200,6 +258,7 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
         """Render an approved build to MP4. Approval applies to this exact build ID."""
         try:
             build = _assert_build(project_root, build_id)
+            current = current_build(build, build_id, ('previewed',))
             root = ensure_video_runtime(runtime_manager, cancel_event)
             output_dir = (project_root / "generated" / "code-video" / "renders").resolve()
             if not output_dir.is_relative_to(project_root):
@@ -213,21 +272,32 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
                                  build, cancel_event, 900, env)
             if not output.is_file() or output.stat().st_size == 0:
                 raise RuntimeError("Renderer exited without creating an MP4")
-            duration = media_duration_milliseconds(output) / 1000
-            expected = json.loads((build / "build.json").read_text("utf-8"))["duration"]
-            if abs(duration - expected) > 1.0:
+            probe = run_command([env['HYPERFRAMES_FFPROBE_PATH'], '-v', 'error', '-show_entries',
+                                 'stream=codec_type,duration', '-of', 'json', str(output)], build, cancel_event, 30, env)
+            streams = json.loads(probe)['streams']
+            video_stream = next((s for s in streams if s['codec_type'] == 'video'), None)
+            if not video_stream or (current['video']['audio'] and not any(s['codec_type'] == 'audio' for s in streams)):
+                raise RuntimeError('Missing expected video or audio stream')
+            duration = float(video_stream['duration'])
+            expected = current['video']['duration']
+            if abs(duration - expected) > 0.5 / current['video']['canvas']['fps']:
                 output.unlink(missing_ok=True)
                 raise RuntimeError(f"Rendered duration {duration:.2f}s differs from plan {expected:.2f}s")
-            return {"ok": True, "build_id": build_id, "mp4_path": output.relative_to(project_root).as_posix(),
+            current_build(build, build_id, ('previewed',))
+            plans.save(current, 'rendered', mp4_path=output.relative_to(project_root).as_posix())
+            return {"ok": True, "build_id": build_id, "next_actions": ["deliver"],
+                    "project_path": build.relative_to(project_root).as_posix(),
+                    "mp4_path": output.relative_to(project_root).as_posix(),
                     "duration_seconds": round(duration, 3), "bytes": output.stat().st_size, "diagnostics": result[-1200:]}
         except Exception as exc:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:800]}
 
     tools = [
-        StructuredTool.from_function(validate_code_video_plan),
-        StructuredTool.from_function(prepare_code_video),
-        StructuredTool.from_function(preview_code_video),
-        StructuredTool.from_function(render_code_video),
+        video_tool(manage_code_video_plan),
+        video_tool(validate_code_video_plan),
+        video_tool(prepare_code_video),
+        video_tool(preview_code_video),
+        video_tool(render_code_video),
     ]
     from .code_video_audio import private_audio_bundle
     return ToolBundle.combine(
@@ -258,10 +328,9 @@ def _runtime_environment(manager) -> dict:
     if not Path(ffprobe).is_file():
         raise RuntimeError("The managed FFprobe executable is missing")
     env["HYPERFRAMES_FFPROBE_PATH"] = ffprobe
-    browsers = system_browsers()
-    browser = next((path for path in browsers if path.is_file()), None)
+    browser = manager.browser()
     if browser is None:
-        raise RuntimeError("Install a supported browser before using the code-video renderer")
+        raise RuntimeError("No usable system browser or managed Chromium found for video rendering")
     env["HYPERFRAMES_BROWSER_PATH"] = str(browser)
     env["PATH"] = str(manager.node.parent) + os.pathsep + env.get("PATH", "")
     return env

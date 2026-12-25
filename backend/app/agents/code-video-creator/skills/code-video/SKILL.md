@@ -1,22 +1,44 @@
 ---
 name: code-video
-description: Plan editable code-driven motion graphics and review scene timing and deliverables.
+description: 用内置代码视频工具策划分镜、生成配音配乐、校准时间轴、预览和交付可编辑的 HyperFrames 视频。适用于代码动画与讲解片，不适用于模型文生视频或图生视频。
 ---
 
-Use one visual idea per scene. Write in the user's language. Choose a canvas for the delivery channel and reserve margins for captions. Use measured narration lengths and leave breathing room. Keep assets project-relative.
+## 设计分镜
 
-Start with VideoPlan v1. Use seconds and stable unique scene IDs. Example:
+先想清楚观众看完要理解什么、做什么。每镜一个重点，按自然停顿拆旁白，屏显文字只留关键词。给阅读和转场留出时间，让各镜估时合计接近目标。严格卡点选 strict，可随语音延长选 flexible。style 记录创意方向，真正上屏的是 elements。短句配淡入，图片留足边距，避免长字幕挤压主体。
+
+用 manage_code_video_plan 保存完整方案。示例中的旁白在策划阶段只写稿。
 
 ```json
-{"version":1,"title":"First look","canvas":{"width":1280,"height":720,"fps":30},"duration":3,"scenes":[{"id":"intro","start":0,"duration":3,"elements":[{"type":"text","text":"First look","animation":"fade-up"}]}],"audio":[]}
+{
+  "action": "create",
+  "plan": {
+    "title": "出门前检查两件事",
+    "audience": "第一次骑车通勤的人",
+    "style": "深底白字，短句逐镜淡入",
+    "canvas": {"width": 1280, "height": 720, "fps": 30},
+    "target_seconds": 10, "timing": "strict", "music": "local", "music_volume": 0.15,
+    "scenes": [
+      {"id": "brakes", "purpose": "先确认能停下", "estimate": 5,
+       "narration": "捏住两边刹车，轻推车身。",
+       "elements": [{"type": "text", "text": "检查刹车", "animation": "fade-up"},
+                    {"type": "caption", "text": "捏住刹车，轻推车身"}]},
+      {"id": "lights", "purpose": "确认能被看见", "estimate": 5,
+       "narration": "再打开前灯和尾灯，确认都亮了。",
+       "elements": [{"type": "text", "text": "检查前后灯", "animation": "fade"}]}
+    ]
+  }
+}
 ```
 
-Use make_code_video_audio when narration or music is requested. For kind "speech", explain that the narration text will go to Microsoft Edge TTS and get permission before sending it. For "music", use the local synth with an optional duration_seconds of 5–120. Both use the saved code video defaults. Read the resulting path and measured duration before timing scenes.
+## 制作与审片
 
-Audio files generated in Settings use project paths such as
-`generated/code-video/audio/<filename>.mp3`. Add them to the plan with a
-project-relative `path`, `kind` (`speech` or `music`), `start`,
-`volume`, and optional `scene_id`. The renderer measures the media and
-limits playback to the remaining video duration.
+- 记下 plan_id 和最新 revision，同一计划串行操作。每步检查 ok 和 next_actions。confirm_speech 与 confirm_preview 提醒核对用户许可，不能自动批准。
+- 已有录音填 speech_path。获准联网后，仅对缺录音的旁白逐镜调用 make_code_video_audio，使用 speech 和对应 scene_id。无旁白时可用纯画面和字幕。
+- 用 sync_audio 实测排时。字幕随该镜语音起止，动画从语音起点开始。严格时长不足时，根据报错精简长句并重配该镜，保留必要停顿。不要截断语音或擅自放宽目标。
+- local 配乐在校准后调用 make_code_video_audio 的 music。音频返回的 duration_seconds 是文件长度，plan_duration_seconds 是计划时长。文件配乐须覆盖全片。
+- validate_code_video_plan 通过后用 prepare_code_video 创建工程。对同一 build_id 调用 preview_code_video，展示截图并检查可读性、裁切和结尾。静帧无法验证听感。审片通过后用 render_code_video 交付。
 
-Check readability, clipping, transitions, audio alignment and the last frame before delivery. Identify every review by build ID. Changes require a new preview and approval. Keep the editable source with the final video.
+## 续做与改稿
+
+用 status 查进度，read 取完整 plan。update 提交改后的完整方案，保留未改镜头的录音。history 查版本，restore 恢复为新草稿。改稿后重新校准、配乐和审片。失败时读 error 和 hint，修正后再继续。invalid_output 时先核实落盘状态，避免重复执行。

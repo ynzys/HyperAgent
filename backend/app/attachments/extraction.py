@@ -4,6 +4,7 @@ import csv
 import html
 import io
 import json
+import re
 import time
 from dataclasses import dataclass
 from html.parser import HTMLParser

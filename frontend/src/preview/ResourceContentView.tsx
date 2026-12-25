@@ -353,6 +353,38 @@ function ImageContentView({ src, alt, fit, zoom, unavailableTitle, unavailableDe
   }} onError={() => setFailedSource(src)} /></div></div><div className="resource-image-zoom-badge" aria-label={t("preview.imageZoom")}>{Math.round(effectiveZoom * 100)}%</div></div>;
 }
 
+function AudioContentView({ src, title }: { src: string; title: string }) {
+  const { t } = useI18n();
+  const [startedAt] = useState(() => performance.now());
+  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+
+  function handleStage(stage: "metadata" | "canplay" | "error", audio: HTMLAudioElement) {
+    console.debug("[HyperAgent] audio preview", {
+      stage,
+      title,
+      elapsed_ms: Math.round(performance.now() - startedAt),
+      ready_state: audio.readyState,
+      network_state: audio.networkState,
+      error_code: audio.error?.code ?? null,
+    });
+    setState(stage === "error" ? "error" : "ready");
+  }
+
+  return <div className="resource-media resource-audio">
+    <audio
+      controls
+      preload="metadata"
+      src={src}
+      aria-label={title}
+      onLoadedMetadata={(event) => handleStage("metadata", event.currentTarget)}
+      onCanPlay={(event) => handleStage("canplay", event.currentTarget)}
+      onError={(event) => handleStage("error", event.currentTarget)}
+    >{t("preview.audioUnavailable")}</audio>
+    {state === "loading" && <div className="resource-audio-status" role="status">{t("preview.audioLoading")}</div>}
+    {state === "error" && <div className="resource-audio-status error" role="alert"><FileWarning size={16} />{t("preview.audioLoadFailed")}</div>}
+  </div>;
+}
+
 function VideoContentView({ src, title, t }: VideoContentViewProps) {
   const startedAt = useRef<number | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
@@ -409,7 +441,7 @@ export function ResourceContentView({ projectId, tab, blobUrl: suppliedBlobUrl, 
     const isMessageAttachment = Boolean(tab.previewUrl);
     return <ImageContentView src={blobUrl} alt={tab.name} fit={imageFit} zoom={imageZoom} unavailableTitle={isMessageAttachment ? t("preview.attachmentUnavailable") : t("preview.imageUnavailable")} unavailableDetail={isMessageAttachment ? t("preview.originalAttachmentMissing") : t("preview.imageCouldNotLoad")} onZoomRequest={onImageZoom} />;
   }
-  if (kind === "audio") return <div className="resource-media"><audio controls src={blobUrl}>{t("preview.audioUnavailable")}</audio></div>;
+  if (kind === "audio") return <AudioContentView key={blobUrl} src={blobUrl} title={tab.name} />;
   if (kind === "video") return <VideoContentView src={blobUrl} title={tab.name} t={(key) => t(key)} />;
   if (kind === "pdf") return <iframe className="resource-pdf" title={tab.name} src={blobUrl} />;
   if (kind === "office" || kind === "unknown") return <div className="resource-empty"><FileWarning size={24} /><strong>{kind === "office" ? t("preview.officeExternal") : t("preview.fileTypeUnavailable")}</strong><span>{kind === "office" ? t("preview.officeHint") : t("preview.fileTypeHint")}</span>{showExternalAction && <button type="button" onClick={onOpenExternal}><ExternalLink size={15} /> {t("preview.openExternally")}</button>}</div>;

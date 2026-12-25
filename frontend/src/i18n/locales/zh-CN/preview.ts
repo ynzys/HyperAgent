@@ -31,6 +31,8 @@ export const preview = {
   "preview.originalAttachmentMissing": "原始图片文件已不在本地附件存储中。",
   "preview.imageUnavailable": "图片预览不可用",
   "preview.imageCouldNotLoad": "图片文件无法加载。",
+  "preview.audioLoading": "正在加载音频…",
+  "preview.audioLoadFailed": "无法播放音频，请检查文件是否可访问，或尝试其他音频格式。",
   "preview.audioUnavailable": "音频预览不可用。",
   "preview.videoUnavailable": "视频预览不可用。",
   "preview.videoLoading": "正在加载视频元数据...",

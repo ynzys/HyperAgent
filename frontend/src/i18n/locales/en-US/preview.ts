@@ -31,6 +31,8 @@ export const preview = {
   "preview.originalAttachmentMissing": "The original image file is no longer in local attachment storage.",
   "preview.imageUnavailable": "Image preview unavailable",
   "preview.imageCouldNotLoad": "The image file could not be loaded.",
+  "preview.audioLoading": "Loading audio…",
+  "preview.audioLoadFailed": "Unable to play audio. Check that the file is accessible or try another audio format.",
   "preview.audioUnavailable": "Audio preview is unavailable.",
   "preview.videoUnavailable": "Video preview is unavailable.",
   "preview.videoLoading": "Loading video metadata...",

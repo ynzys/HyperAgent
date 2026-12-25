@@ -33,6 +33,8 @@ export const preview = {
   "preview.imageCouldNotLoad": "图片文件无法加载。",
   "preview.audioUnavailable": "音频预览不可用。",
   "preview.videoUnavailable": "视频预览不可用。",
+  "preview.videoLoading": "正在加载视频元数据...",
+  "preview.videoDecodeUnavailable": "视频无法播放，可能是不支持的编码或解码器不可用。",
   "preview.officeExternal": "在外部打开此 Office 文档",
   "preview.fileTypeUnavailable": "此文件类型不支持预览",
   "preview.officeHint": "Office 编辑和高保真渲染请使用本地桌面应用。",

@@ -30,6 +30,8 @@ from .attachments.models import RunAttachments
 from .attachments.tools import ATTACHMENT_CAPABILITY, create_attachment_tool_bundle
 from .image_generation import IMAGE_GENERATION_CAPABILITY, create_image_generation_tool_bundle
 from .video_generation import VIDEO_GENERATION_CAPABILITY, create_video_generation_tool_bundle
+from .code_video import CODE_VIDEO_CAPABILITY, create_code_video_bundle, owns_code_video
+from .code_video_components import register_video_components
 from .podcast_generation import PODCAST_GENERATION_CAPABILITY, create_podcast_generation_tool_bundle
 from .attachments.vision import attachment_marker
 from .agents import AgentManager, AgentModelSelection, AgentProfile
@@ -170,6 +172,7 @@ class RuntimeService:
         if WEB_ACCESS_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(WEB_ACCESS_CAPABILITY, create_web_access_bundle)
         self.components = BrowserComponentManager(self.store.path.parent / "components")
+        register_video_components(self.components)
         self.browser_sessions = BrowserSessions(self.components, store=self.store)
         if billing_store is None and BROWSER_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(
@@ -206,6 +209,11 @@ class RuntimeService:
             self.builtin_tool_catalog.register(
                 IMAGE_GENERATION_CAPABILITY,
                 lambda **kwargs: create_image_generation_tool_bundle(store=self.store, **kwargs),
+            )
+        if billing_store is None and CODE_VIDEO_CAPABILITY not in self.builtin_tool_catalog.capabilities:
+            self.builtin_tool_catalog.register(
+                CODE_VIDEO_CAPABILITY,
+                lambda **kwargs: create_code_video_bundle(runtime_manager=self.components, audio_store=self.store, **kwargs),
             )
         if VIDEO_GENERATION_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(
@@ -300,6 +308,8 @@ class RuntimeService:
                 mcp_refs.append(ref)
                 continue
             if ref.startswith("builtin:"):
+                if ref == CODE_VIDEO_CAPABILITY:
+                    raise ValueError("Select agent:code-video-creator to use this private capability")
                 if ref not in self.builtin_tool_catalog.capabilities:
                     raise ValueError(f"Unknown built-in capability '{ref}'")
                 builtin_refs.append(ref)
@@ -352,6 +362,8 @@ class RuntimeService:
             (optional_missing if optional else missing).append(ref)
             return False
 
+        if CODE_VIDEO_CAPABILITY in profile.builtin_capability_refs and not owns_code_video(profile.model_dump()):
+            raise ValueError("Only the built-in code-video-creator can declare builtin:code-video")
         resolved_builtin = [
             ref
             for ref in profile.builtin_capability_refs
@@ -2151,13 +2163,17 @@ class RuntimeService:
                 ] if isinstance(local_tool_snapshot, dict) else []
                 builtin_capability_refs = tuple(
                     ref for ref in (run.capability_snapshot.get("builtin", {}).get("refs", []) if isinstance(run.capability_snapshot.get("builtin"), dict) else [])
-                    if isinstance(ref, str)
+                    if isinstance(ref, str) and ref != CODE_VIDEO_CAPABILITY
                 )
                 agent_builtin_capability_refs: tuple[str, ...] = ()
                 if isinstance(agent_snapshot, dict) and agent_profile_snapshot is not None:
                     agent_builtin_capability_refs = tuple(
                         ref for ref in agent_snapshot.get("resolved_builtin_refs", [])
                         if isinstance(ref, str)
+                        and (ref != CODE_VIDEO_CAPABILITY or any(
+                            owns_code_video(item) and ref in item.get("resolved_builtin_refs", [])
+                            for item in (agent_profile_snapshots if agent_mode == "delegate" else (agent_profile_snapshot,))
+                        ))
                     )
                 inherits_parent = (
                     not isinstance(agent_profile_snapshot, dict)

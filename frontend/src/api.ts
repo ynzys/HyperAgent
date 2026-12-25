@@ -20,6 +20,9 @@ if (PREVIEW_API.hostname === "127.0.0.1") PREVIEW_API.hostname = "localhost";
 
 export type WebManagedProject = { id: string; display_name: string; archived: boolean; removed: boolean; owner_account_id: string };
 export type Project = { id: string; canonical_path: string; display_name: string; trust_state: string; archived: boolean; removed: boolean };
+export type CodeVideoDefaults = { voice: string; rate: number; style: "calm" | "warm" | "bright"; duration_seconds: number; tempo: number };
+export type CodeVideoAudioVoice = { name: string; locale: string; gender: string };
+export type CodeVideoAudioResult = { ok: true; provider: string; network_required: boolean; path: string; duration_seconds: number; bytes: number; voice?: string; style?: string };
 export type SkillScope = "global" | "project";
 export type SkillSource = "external" | "local" | "git";
 export type SkillStatus = "ready" | "invalid";
@@ -1420,6 +1423,19 @@ async function request<T>(path: string, init?: RequestInit, retried = false, alw
   return result;
 }
 
+async function requestBlob(path: string, init: RequestInit, retried = false): Promise<Blob> {
+  if (IS_WEB_MODE) throw new Error("Desktop Runtime APIs are unavailable in Web mode");
+  const headers = new Headers(init.headers);
+  headers.set(RUNTIME_WRITE_TOKEN_HEADER, await getRuntimeWriteToken());
+  const response = await fetch(`${API}${path}`, { ...init, headers });
+  if (response.status === 403 && !retried) {
+    runtimeWriteToken = null;
+    return requestBlob(path, init, true);
+  }
+  if (!response.ok) throw await runtimeError(response);
+  return response.blob();
+}
+
 export type WebAccount = {
   id: string;
   login: string;
@@ -2110,6 +2126,19 @@ export const api = {
   videoGenerationApiKey: (id: string) => IS_WEB_MODE
     ? webCatalogRequest<{ api_key: string }>(`/admin/settings/video-generation/${encodeURIComponent(id)}/api-key`, { cache: "no-store" })
     : request<{ api_key: string }>(`/video-generation-settings/${encodeURIComponent(id)}/api-key`, undefined, false, true),
+  codeVideoDefaults: () => request<CodeVideoDefaults>("/code-video/audio/defaults"),
+  saveCodeVideoDefaults: (input: CodeVideoDefaults) => request<CodeVideoDefaults>("/code-video/audio/defaults", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+  }),
+  codeVideoVoices: () => request<{ provider: string; network_required: boolean; voices: CodeVideoAudioVoice[] }>("/code-video/audio/voices"),
+  codeVideoSpeech: (input: { project_id: string; text: string; voice: string; rate: number }) =>
+    request<CodeVideoAudioResult>("/code-video/audio/speech", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  codeVideoMusic: (input: { project_id: string; style: "calm" | "warm" | "bright"; duration_seconds: number; tempo: number }) =>
+    request<CodeVideoAudioResult>("/code-video/audio/music", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  codeVideoMusicPreview: (input: { project_id: string; style: "calm" | "warm" | "bright"; duration_seconds: number; tempo: number }) =>
+    requestBlob("/code-video/audio/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  codeVideoAudioFile: (projectId: string, path: string) =>
+    requestBlob(`/code-video/audio/file?project_id=${encodeURIComponent(projectId)}&path=${encodeURIComponent(path)}`, {}),
   podcastGenerationSettings: () => IS_WEB_MODE
     ? webCatalogRequest<PodcastGenerationSettings[]>("/admin/settings/podcast-generation")
     : request<PodcastGenerationSettings[]>("/podcast-generation-settings"),

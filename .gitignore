@@ -4,6 +4,7 @@ backend/hyperagent_runtime.egg-info/
 backend/hydroagent_runtime.egg-info/
 backend/hyperagent_runtime.egg-info/
 backend/**/__pycache__/
+deploy/**/__pycache__/
 packages/**/__pycache__/
 packages/**/*.egg-info/
 scripts/__pycache__/
@@ -24,11 +25,31 @@ frontend/tsconfig.tsbuildinfo
 /test-tmp-final/
 /test-tmp-responses/
 output/
+.hyperframes/
+.thumbnails/
 .playwright-cli/
 /deepagents/
 /deepagentsjs/
 .gitnexus
 /.pnpm-store/
+
+# Local promotion drafts, generated media, and conversation/tool artifacts.
+/conversation_history/
+/deliverables/
+/generated/
+/large_tool_results/
+
+# HyperFrames production workspaces contain source projects as well as renders.
+# Keep source files trackable while excluding caches, dependency installs, and exports.
+/videos/**/.hyperframes/
+/videos/**/.thumbnails/
+/videos/**/node_modules/
+/videos/**/deps/
+/videos/**/renders/
+/videos/**/*.mp4
+/videos/**/*.wav
+/videos/**/*.mp3
+/videos/**/*.pyc
 
 # Ad-hoc test-run logs redirected into the repository root; never committed.
 /_pytest_*.txt

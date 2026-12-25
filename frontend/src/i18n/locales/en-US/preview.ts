@@ -33,6 +33,8 @@ export const preview = {
   "preview.imageCouldNotLoad": "The image file could not be loaded.",
   "preview.audioUnavailable": "Audio preview is unavailable.",
   "preview.videoUnavailable": "Video preview is unavailable.",
+  "preview.videoLoading": "Loading video metadata...",
+  "preview.videoDecodeUnavailable": "The video could not be played. Its codec may be unsupported or unavailable in this environment.",
   "preview.officeExternal": "Open this Office document externally",
   "preview.fileTypeUnavailable": "Preview unavailable for this file type",
   "preview.officeHint": "Office editing and high-fidelity rendering use your local desktop application.",

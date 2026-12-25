@@ -302,7 +302,14 @@ class ComponentManager:
                             raise RuntimeError("Cannot replace busy or unowned directory")
                         dest.rename(backup)
                     try:
-                        stage.rename(dest)
+                        for attempt in range(6):
+                            try:
+                                stage.rename(dest)
+                                break
+                            except PermissionError:
+                                if attempt == 5:
+                                    raise
+                                time.sleep(0.1 * (attempt + 1))
                     except OSError:
                         if backup.exists():
                             backup.rename(dest)

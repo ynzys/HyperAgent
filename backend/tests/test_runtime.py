@@ -697,6 +697,7 @@ def test_delegate_mode_compiles_multiple_specialists_without_tool_leakage(tmp_pa
     parent_tool = SimpleNamespace(name="parent_tool")
     first_tool = SimpleNamespace(name="web_search")
     second_tool = SimpleNamespace(name="web_research")
+    code_video_tool = SimpleNamespace(name="prepare_code_video")
     script_root = tmp_path / "html-slide-simple"
     script_directory = script_root / "scripts"
     script_directory.mkdir(parents=True)
@@ -722,6 +723,15 @@ def test_delegate_mode_compiles_multiple_specialists_without_tool_leakage(tmp_pa
         "instructions": "Create a designed HTML slideshow.",
         "resolved_builtin_refs": ["builtin:web-research"],
     }
+    code_video_profile = {
+        "name": "code-video-creator",
+        "version": "0.1.0",
+        "scope": "distribution",
+        "source": "builtin",
+        "description": "Creates editable videos from code.",
+        "instructions": "Create a code-rendered video.",
+        "resolved_builtin_refs": ["builtin:code-video"],
+    }
     request = RunRequest(
         run_id="delegate-multi-agent",
         thread_id="delegate-multi-agent-thread",
@@ -742,10 +752,11 @@ def test_delegate_mode_compiles_multiple_specialists_without_tool_leakage(tmp_pa
             bindings=(
                 ToolBinding(tool=first_tool, source="builtin", requires_approval=True, capability_ref="builtin:web-access"),
                 ToolBinding(tool=second_tool, source="builtin", requires_approval=True, capability_ref="builtin:web-research"),
+                ToolBinding(tool=code_video_tool, source="builtin", requires_approval=True, capability_ref="builtin:code-video"),
             )
         ),
         agent_profile=first_profile,
-        agent_profiles=(first_profile, second_profile),
+        agent_profiles=(first_profile, second_profile, code_video_profile),
         agent_mode="delegate",
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
@@ -778,16 +789,21 @@ def test_delegate_mode_compiles_multiple_specialists_without_tool_leakage(tmp_pa
         for event in events
         if event.kind == "runtime" and event.payload.get("phase") == "agent_loaded"
     ]
-    assert loaded == ["html-slide-simple", "html-slide-designer"]
-    assert len(created_agents) == 3
-    first, second, parent = created_agents
+    assert loaded == ["html-slide-simple", "html-slide-designer", "code-video-creator"]
+    assert len(created_agents) == 4
+    first, second, code_video, parent = created_agents
     assert [tool.name for tool in first["tools"]] == ["web_search", "run_agent_script"]
     assert [tool.name for tool in second["tools"]] == ["web_research"]
+    assert [tool.name for tool in code_video["tools"]] == ["prepare_code_video"]
     assert first["subagents"] == []
     assert second["subagents"] == []
+    assert code_video["subagents"] == []
     assert "Create a simple HTML slideshow." in first["system_prompt"]
     assert "Create a designed HTML slideshow." in second["system_prompt"]
-    assert [item["name"] for item in parent["subagents"]] == ["html-slide-simple", "html-slide-designer"]
+    assert "Create a code-rendered video." in code_video["system_prompt"]
+    assert [item["name"] for item in parent["subagents"]] == [
+        "html-slide-simple", "html-slide-designer", "code-video-creator",
+    ]
     assert all(item["runnable"] is not None for item in parent["subagents"])
     assert [tool.name for tool in parent["tools"]] == ["parent_tool", "list_available_tools"]
 

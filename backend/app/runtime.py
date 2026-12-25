@@ -66,6 +66,7 @@ from .skills import SkillSources, _tree_fingerprint
 from .mcp import McpManager
 from .mcp_adapter import McpRunToolSet
 from .tooling import BUILTIN_TOOL_SOURCE, ToolBundle
+from .code_video import CODE_VIDEO_CAPABILITY, owns_code_video
 from .project_scripts import build_project_script_tool
 from .attachments.models import RunAttachments, StoredAttachment
 from .attachments.vision import (
@@ -1765,6 +1766,10 @@ def _tools_for_delegated_profile(
         return ref in allowed_mcp
 
     for binding in agent_tool_bundle.bindings:
+        if binding.capability_ref == CODE_VIDEO_CAPABILITY and (
+            not owns_code_video(profile) or CODE_VIDEO_CAPABILITY not in (allowed_builtin or ())
+        ):
+            continue
         if binding.name == "run_agent_script":
             continue
         is_mcp = binding.source == "mcp" or _mcp_ref_from_tool_name(binding.name) is not None

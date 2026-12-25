@@ -44,6 +44,8 @@ from .env_store import LocalEnvStore
 from .image_generation_settings import register_local_image_generation_routes
 from .video_generation_settings import register_local_video_generation_routes
 from .podcast_generation_settings import register_local_podcast_generation_routes
+from .code_video_audio import register_code_video_audio_routes
+from .code_video import CODE_VIDEO_CAPABILITY
 from .product import (
     LOGGER_NAME,
     PRODUCT,
@@ -950,6 +952,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title=f"{PRODUCT_NAME} Runtime", lifespan=lifespan)
 
 if not WEB_MODE:
+    register_code_video_audio_routes(app, store=store)
     register_local_image_generation_routes(
         app,
         store=store,
@@ -3218,6 +3221,8 @@ def _builtin_tool_catalog(project) -> list[dict[str, Any]]:
     }
     result = []
     for capability in service.builtin_tool_catalog.capabilities:
+        if capability == CODE_VIDEO_CAPABILITY:
+            continue
         bundle = None
         try:
             bundle = service.builtin_tool_catalog.resolve((capability,), **common_options)

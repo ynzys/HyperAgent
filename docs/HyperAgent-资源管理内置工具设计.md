@@ -12,6 +12,7 @@ Skill、MCP、Agent 和独立本地 Tool 的查询、管理工具仅在 Run 显�
 - 独立本地 Tool 工具：由单独的 `builtin:tool-management` 授权，只供 Desktop Runtime 使用。发行内置 Agent 中只有 Capability Builder 声明该能力。用户自定义 Agent 也可按需声明，但不应仅为使用 `tools.bundled` 而申请该能力。
 - Agent 自带 Tool：Agent manifest 的 `tools.bundled` 引用 Agent 包内工具目录。通过 `install_agent` / `update_agent` 随 Agent 包整体安装、替换和删除，不进入独立 Tool 目录，也不需要 `builtin:tool-management`。`tools.external` 引用的是已独立安装、已信任且已启用的 Tool 包，不会随 Agent 安装。
 - 当前 Run 工具清单：`list_available_tools` 是项目 Run 自动提供的只读诊断工具，返回本次 Run 实际装配的工具名称、来源、描述和有效审批状态。它不是资源管理能力，也不等同于 `list_builtin_capabilities`。后者只回答 Agent manifest 可以声明哪些 builtin capability，不表示这些能力已在当前 Run 加载。
+- 会话附件工具还提供 `copy_attachment_to_workspace`。用户明确要求保存或复制附件时，它把当前会话附件复制到当前项目工作区，默认使用附件原始文件名写入项目根，也可指定项目相对目录或文件名；已有文件不会覆盖。该工具仅在当前 Run 有工作区写权限时装配，受控访问下需要 Approval。
 - MCP 工具：`list_mcp_servers`、`read_mcp_server`、`register_mcp_server`、`delete_mcp_server`。注册按所选范围内的 server ID 新建；同 ID 默认拒绝，只有显式设置 `replace_existing=true` 才覆盖。工具不接收环境变量或 Header 凭证；保存时强制 `enabled=false`、`trusted=false`。用户在 MCP 设置中补充凭证、测试连接、选择信任并启用。
 - ZIP 包通过当前会话附件传入；管理 ZIP 的大小上限为 20 MiB。Web 的 Agent/Skill 目录来源必须解析到当前项目内部，Web 普通用户只能操作自己的项目资源；桌面端可用当前项目相对目录或本机目录，并管理全局或项目范围。包内名称决定 Skill/Agent 目标名称，MCP 以 server ID 决定目标。
 - 查询类工具无需 Approval；写入类工具沿用当前 PermissionPolicy 的外部工具 Approval 行为。

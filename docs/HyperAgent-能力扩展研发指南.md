@@ -347,7 +347,7 @@ LangGraph checkpoint (持久化事实)
 状态：已实现，作为 M3 后的运行时安全性补强。
 
 - `ModelCapability` 增加 additive 的 `vision_input` 标识，按 Profile + Model ID 持久化；设置页与输入框都由用户在三态中声明：`支持` / `不支持` / `未知`（`unknown` 表示尚未判断，与「不支持」不同）。该值会进入 Run capability snapshot，因此已创建的 Run 按创建时能力执行。
-- 图片是消息的一等附件，而不是项目资源：输入框支持文件选择、截图粘贴和复制图片；预览区对 PNG/JPEG/WebP 提供 `Recognize image`。附件二进制仅放在 `~/.hydroagent/runtime/message-attachments/`，数据库只保存元数据和消息引用，不会写回用户项目目录。
+- 图片是消息的一等附件，而不是项目资源：输入框支持文件选择、截图粘贴和复制图片；预览区对 PNG/JPEG/WebP 提供 `Recognize image`。附件二进制仅放在 `~/.hydroagent/runtime/message-attachments/`，数据库只保存元数据和消息引用。附件不会自动进入项目工作区，用户可在会话附件管理界面显式复制到所属项目。
 - 上传仅接受 PNG、JPEG、WebP，限制为 20 MiB 和 20 MP；普通文档/音频限制为 100 MiB，视频限制为 500 MiB，单条消息附件合计限制为 500 MiB。服务端重编码图片并去除 EXIF。消息创建时在同一 SQLite 事务中认领草稿附件，失败不产生半绑定消息；未发送草稿 24 小时后自动清理，删除会话或项目也会同时删除附件二进制。
 - Run 和 checkpoint 仅保存轻量的附件标记。模型调用边界的 Middleware 临时读取并注入标准图片块，避免 Base64 进入持久化历史、上下文估算或项目工作区。
 - 视觉输入按三态执行，但只有 `支持` 会内联发送图片；`不支持` 与 `未知` 都只发送文字化说明（图片交给已加载的 MCP 视觉工具），不发起图片请求。

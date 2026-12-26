@@ -101,7 +101,7 @@ class Summary(Success, VersionInput):
     duration_seconds: Seconds
     build_id: Identifier | None
     mp4_path: PathText | None
-    preview_paths: list[PathText]
+    preview_url: str | None = None
 
 
 class ReadResult(Summary):
@@ -164,8 +164,9 @@ class Prepared(Success, VersionInput):
 
 
 class Preview(Success, BuildInput):
-    preview_paths: list[PathText] = Field(min_length=1)
-    diagnostics: str
+    preview_url: str = Field(pattern=r'^http://localhost:\d+/#project/[0-9a-f]{32}$',
+                             description='HyperFrames Studio link for user playback and review')
+    instructions: str
 
 
 class Rendered(Success, BuildInput):
@@ -174,6 +175,7 @@ class Rendered(Success, BuildInput):
     duration_seconds: Seconds
     bytes: int = Field(gt=0)
     diagnostics: str
+    preview_closed: bool
 
 
 # Keep the actual output schema discoverable via Runnable.get_output_schema().

@@ -111,21 +111,42 @@ def test_render_requires_same_previewed_revision(workflow, tmp_path, monkeypatch
     monkeypatch.setattr(code_video, '_ensure_gsap_link', lambda _, build: (build/'gsap.min.js').touch())
 
     def run(args, build, *_):
-        assert args[2] in ('check', 'snapshot')
-        if args[2] == 'snapshot':
-            folder = build / '.hyperframes/artifacts/snapshots'
-            folder.mkdir(parents=True)
-            (folder / 'preview.png').write_bytes(b'png')
+        if args[0] == 'ffprobe':
+            expected = json.loads((build / 'build.json').read_text('utf-8'))['duration']
+            return json.dumps({'streams': [{'codec_type': 'video', 'duration': str(expected)}]})
+        assert args[2] in ('check', 'preview', 'render')
+        if args[2] == 'render':
+            output = next(value.split('=', 1)[1] for value in args
+                          if isinstance(value, str) and value.startswith('--output='))
+            Path(output).write_bytes(b'test mp4')
+        if args[2] == 'preview' and '--stop' not in args:
+            assert '--background' in args
+            assert '--no-open' in args
+            port = next(arg.split('=', 1)[1] for arg in args
+                        if isinstance(arg, str) and arg.startswith('--port='))
+            return f'Studio http://localhost:{port}/#project/{build.name}'
         return ''
 
     monkeypatch.setattr(code_video, 'run_command', run)
+    monkeypatch.setattr(code_video, '_runtime_environment',
+                        lambda *_: {'HYPERFRAMES_FFPROBE_PATH': 'ffprobe'})
+    class Response:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *_): return False
+    monkeypatch.setattr(code_video, 'urlopen', lambda *_args, **_kwargs: Response())
     ref['revision'] = manage(dict(action='sync_audio', **ref))['revision']
     assert not tools['prepare_code_video'](ref)['ok']
     assert tools['validate_code_video_plan'](ref)['ok']
     build = tools['prepare_code_video'](ref)
     bid = dict(build_id=build['build_id'])
     assert 'preview_code_video' in tools['render_code_video'](bid)['error']
-    assert tools['preview_code_video'](bid)['ok']
+    preview = tools['preview_code_video'](bid)
+    assert preview['ok']
+    assert preview['preview_url'].endswith(f'#project/{bid["build_id"]}')
+    rendered = tools['render_code_video'](bid)
+    assert rendered['ok'] and rendered['preview_closed']
+    assert manage(dict(action='status', plan_id=pid, revision=ref['revision']))['preview_url'] is None
     index = tmp_path / build['project_path'] / 'index.html'
     source = index.read_bytes()
     index.write_text('changed')

@@ -37,7 +37,7 @@ description: 用内置代码视频工具策划分镜、生成配音配乐、校�
 - 已有录音填 speech_path。获准联网后，仅对缺录音的旁白逐镜调用 make_code_video_audio，使用 speech 和对应 scene_id。无旁白时可用纯画面和字幕。
 - 用 sync_audio 实测排时。字幕随该镜语音起止，动画从语音起点开始。严格时长不足时，根据报错精简长句并重配该镜，保留必要停顿。不要截断语音或擅自放宽目标。
 - local 配乐在校准后调用 make_code_video_audio 的 music。音频返回的 duration_seconds 是文件长度，plan_duration_seconds 是计划时长。文件配乐须覆盖全片。
-- validate_code_video_plan 通过后用 prepare_code_video 创建工程。对同一 build_id 调用 preview_code_video，展示截图并检查可读性、裁切和结尾。静帧无法验证听感。审片通过后用 render_code_video 交付。
+- validate_code_video_plan 通过后用 prepare_code_video 创建工程。对同一 build_id 调用 preview_code_video，向用户提供返回的 preview_url。用户在 HyperFrames Studio 播放画面、试听音频并检查时间轴。明确确认该 build_id 后才调用 render_code_video 交付。
 
 ## 续做与改稿
 

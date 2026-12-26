@@ -237,7 +237,7 @@ def test_renderer_repair_and_cancel(tmp_path, monkeypatch):
         assert not manager.cancel_event.is_set()
 
 
-def test_preview_never_reports_source_image_as_snapshot(tmp_path, monkeypatch):
+def test_preview_starts_hyperframes_studio_for_user_review(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from app import code_video
 
@@ -245,7 +245,6 @@ def test_preview_never_reports_source_image_as_snapshot(tmp_path, monkeypatch):
     build = tmp_path / "generated" / "code-video" / "builds" / build_id
     build.mkdir(parents=True)
     (build / "build.json").write_text('{"build_id":"' + build_id + '","status":"ready"}')
-    (build / "source.png").touch()
     from app.code_video_projects import Plans
     plans = Plans(tmp_path)
     draft = plans.manage('create', '', None, dict(title='demo', audience='test', style='simple', target_seconds=2,
@@ -257,8 +256,28 @@ def test_preview_never_reports_source_image_as_snapshot(tmp_path, monkeypatch):
     plans.save(plans.load(pid), 'prepared', build_id=build_id, files={})
     monkeypatch.setattr(code_video, "ensure_video_runtime", lambda *_: tmp_path)
     monkeypatch.setattr(code_video, "_runtime_environment", lambda *_: {})
-    monkeypatch.setattr(code_video, "run_command", lambda *_: "")
+    def run(args, *_):
+        assert args[2] == 'preview'
+        assert '--background' in args and '--no-open' in args
+        port = next(value.split('=', 1)[1] for value in args
+                    if isinstance(value, str) and value.startswith('--port='))
+        return f'Studio http://localhost:{port}/#project/{build_id}'
+
+    class Response:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *_): return False
+
+    monkeypatch.setattr(code_video, "run_command", run)
+    monkeypatch.setattr(code_video, "urlopen", lambda *_args, **_kwargs: Response())
     bundle = code_video.create_code_video_bundle(project=SimpleNamespace(canonical_path=tmp_path),
                                                  runtime_manager=SimpleNamespace(node="node"))
+    plans.save(plans.load(pid), 'previewed', preview_paths=['old-frame.png'])
+    blocked = next(t for t in bundle.tools if t.name == "render_code_video").invoke({"build_id": build_id})
+    assert not blocked['ok'] and 'HyperFrames Studio' in blocked['error']
+    plans.save(plans.load(pid), 'prepared', preview_url=None)
     result = next(t for t in bundle.tools if t.name == "preview_code_video").invoke({"build_id": build_id})
-    assert not result["ok"] and "no preview frames" in result["error"]
+    assert result["ok"]
+    assert result["preview_url"].endswith(f'#project/{build_id}')
+    assert plans.manage('status', pid, 1, None, None)['preview_url'] == result['preview_url']
+    assert not (build / '.hyperframes' / 'artifacts' / 'snapshots').exists()

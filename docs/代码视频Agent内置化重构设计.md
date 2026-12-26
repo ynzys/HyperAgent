@@ -349,7 +349,7 @@ Windows 冷安装已通过本机 `ComponentManager` 完成 Node 24.14.1、HyperF
 - 从测试进程 PATH 去掉全局 Node、npm 和 FFprobe，使用已安装的托管 Node 和渲染组件，将 Edge TTS 配音和程序化音乐一起放入 VideoPlan。输出 1280×720、25 fps、75 帧 MP4，视频和混合音轨各 3 秒，已抽帧核对画面。此项复用了已下载组件，干净系统的安装包验收仍需单独执行。
 - 设置中的“代码视频制作”支持直接生成、播放和保存项目音频，音乐可先试听。默认音色、语速、配乐风格、时长和速度通过显式保存写入本机应用数据目录的 code-video-audio.json，不保存正文。子 Agent 使用需审批的 make_code_video_audio 工具读取同一份参数。Edge TTS 需要联网，音乐使用本地合成，二者均无需 LLM。Windows 曾实测语音列表和 MP3 生成。edge-tts 和 tabulate 的 wheel 分别约 51 KiB 和 39 KiB，复用已有 aiohttp。
 - 相关后端 269 项、前端 178 项测试通过，前端构建通过。Edge 浏览器独立挂载设置面板，模拟语音列表和配置接口，检查 1280px 和 390px 宽度下的浅色与深色主题、悬停、键盘焦点和禁用态。控件字号 14px，标准高度 40px，圆角 8px，未出现横向溢出。
-- 组件取消和损坏后触发修复已做自动化测试。预览仅返回本次截图，避免将原始图片或历史截图当作预览。Web 模式不开放本地音频 API，带 billing store 的服务不注册代码视频工具。
+- 组件取消和损坏后触发修复已做自动化测试。动态审片启动 HyperFrames Studio，并通过 build_id 关联当前工程。Web 模式不开放本地音频 API，带 billing store 的服务不注册代码视频工具。
 
 ### 13.3 计划驱动的制作流程
 
@@ -366,7 +366,7 @@ Windows 冷安装已通过本机 `ComponentManager` 完成 Node 24.14.1、HyperF
 
 每个项目在 `generated/code-video/projects/<plan_id>/` 保存同源的 `plan.md`、`plan.json` 和版本快照。使用 read/status 续做，update 提交完整策划，history 列出版本，restore 将历史策划恢复为新草稿。每次改稿、配音、校准或配乐使用返回的新 revision，旧构建失效。更新文案会清除该镜复用的旧录音。校验、准备、预览和渲染推进状态，不改变内容版本。
 
-Agent 负责获得联网发送文案的许可和对具体预览版本的确认。宿主按权限模式处理音频和渲染工具审批。工具成功生成预览只证明截图存在，不代表用户已同意渲染。
+Agent 负责获得联网发送文案的许可和对具体预览版本的确认。宿主按权限模式处理音频和渲染工具审批。工具成功启动 Studio 不代表用户已审片或同意渲染。
 
 Windows 开发环境使用真实 RuntimeService 工具装配、本地测试音和本地合成配乐，在两种模式分别完成单镜和双镜渲染。双镜样片 1280×720、30 fps，音视频轨均为 4.4 秒。单镜抽帧检查了语音前、中、后的字幕显隐。自动化测试直接使用随附 Skill 的 JSON 示例，模拟语音服务验证逐镜文案和实测排时。
 
@@ -376,9 +376,11 @@ Windows 开发环境使用真实 RuntimeService 工具装配、本地测试音�
 
 失败统一返回 ok=false、code、error、hint 和 next_actions。错误码为 invalid_input、operation_failed、invalid_output 或 cancelled。next_actions 提供后续操作建议，不授予执行许可。结构校验无法判断脚本质量或画面与旁白是否语义一致，仍需按预览流程复核。
 
+动态审片使用锁定运行组件启动 HyperFrames Studio，preview_code_video 返回带有当前 build_id 的 preview_url。Studio 支持播放、音频试听和时间轴检查；用户通过聊天预览栏打开链接完成审片。渲染仍要求该构建已经进入 previewed 状态，并由 Agent 获取用户针对该 build_id 的明确确认。MP4 渲染完成后，工具尝试停止 Studio 服务并清除已关闭的链接状态。
+
 ### 13.4 尚未验收或实现的范围
 
 - 桌面安装包冷启动、组件真实中断与修复、长任务进度和取消、macOS 两种架构的完整验证。
-- 主聊天、侧栏、Skills、MCP 和预览区的整应用浏览器回归，以及不同模型实际接收关键帧和审批后交付的端到端验收。四帧抽样没有覆盖逐场景取帧需求。
+- 主聊天、侧栏、Skills、MCP 和预览区的整应用浏览器回归，以及真实模型会话中的链接展示、用户审片确认和交付验收。
 - 在线音乐 Provider 和凭证管理、生成前的语音试听、完整音频取消和并发控制。当前固定使用 Edge TTS 和本地合成两种来源。
 - 多模板或自定义场景、场景转场、长视频和高分辨率交付质量仍需扩展验证。旧工程及外置 MCP 保留原状。

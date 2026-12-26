@@ -6,7 +6,7 @@ import pytest
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from app.code_video import create_code_video_bundle
-from app.code_video_contracts import CONTRACTS, checked_result, video_tool
+from app.code_video_contracts import CONTRACTS, Preview, Rendered, checked_result, video_tool
 from app.code_video_projects import Plans
 
 
@@ -47,6 +47,8 @@ def test_exported_contracts(tools):
     elements = scenes['items']['properties']['elements']
     assert len(elements['items']['oneOf']) == 3
     assert schemas['prepare_code_video']['revision']['minimum'] == 1
+    assert 'preview_url' in Preview.model_fields
+    assert 'preview_closed' in Rendered.model_fields
 
 
 @pytest.mark.parametrize('name, args', [
@@ -116,8 +118,10 @@ def test_bad_outputs_never_report_success(tools, monkeypatch):
     assert audio.invoke(request)['code'] == 'invalid_output'
     assert asyncio.run(audio.ainvoke(request))['code'] == 'invalid_output'
     bad_id = checked_result('preview_code_video', dict(build_id=PID),
-                            dict(ok=True, build_id='b'*32, preview_paths=['frame.png'],
-                                 diagnostics='', next_actions=['confirm_preview']))
+                            dict(ok=True, build_id='b'*32,
+                                 preview_url=f'http://localhost:3002/#project/{"b"*32}',
+                                 instructions='Review this build in Studio.',
+                                 next_actions=['confirm_preview']))
     assert bad_id['code'] == 'invalid_output'
 
 

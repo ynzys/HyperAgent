@@ -214,7 +214,7 @@ class Plans:
                     document=(folder/'plan.md').as_posix(), data=(folder/'plan.json').as_posix(),
                     scene_count=len(scenes), duration_seconds=state.get('video', {}).get('duration', sum(s['estimate'] for s in scenes)),
                     build_id=state.get('build_id'), mp4_path=state.get('mp4_path'),
-                    preview_paths=state.get('preview_paths', []) if state.get('build_id') else [])
+                    preview_url=state.get('preview_url'))
 
     def manage(self, action, plan_id, revision, plan, restore_revision):
         if action == 'create':

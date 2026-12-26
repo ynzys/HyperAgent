@@ -3,10 +3,15 @@ import html
 import json
 import os
 import re
+import socket
 import shutil
 import threading
+import time
 import uuid
 from pathlib import Path
+from urllib.error import URLError
+from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 from .attachments.audio_video_validation import media_duration_milliseconds
 from .code_video_components import ENTRY, RUNTIME, ensure_video_runtime, run_command
@@ -152,6 +157,49 @@ def _assert_build(root: Path, build_id: str) -> Path:
     return build
 
 
+def _studio_preview_url(runtime_manager, root, build, cancel_event, env, existing_url=None):
+    def is_live(url):
+        parsed = urlsplit(url or '')
+        if parsed.scheme != 'http' or parsed.hostname not in ('localhost', '127.0.0.1'):
+            return False
+        if parsed.path != '/' or parsed.fragment != f'project/{build.name}' or not parsed.port:
+            return False
+        try:
+            with urlopen(url, timeout=1) as response:
+                return response.status == 200
+        except (OSError, URLError, ValueError):
+            return False
+
+    if is_live(existing_url):
+        return existing_url
+
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        port = listener.getsockname()[1]
+    output = run_command(
+        [runtime_manager.node, root / ENTRY, 'preview', '--background', '--no-open',
+         f'--port={port}', str(build)],
+        build, cancel_event, 180, env,
+    )
+    match = re.search(r'(?m)^\s*Studio\s+(http://localhost:\d+/#project/[0-9a-f]{32})\s*$', output)
+    url = match.group(1) if match else f'http://localhost:{port}/#project/{build.name}'
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if cancel_event and cancel_event.is_set():
+            raise RuntimeError('Preview startup was cancelled')
+        if is_live(url):
+            return url
+        time.sleep(0.2)
+    raise RuntimeError('HyperFrames Studio did not become available')
+
+
+def _stop_studio_preview(runtime_manager, root, build, cancel_event, env):
+    return run_command(
+        [runtime_manager.node, root / ENTRY, 'preview', '--stop', str(build)],
+        build, cancel_event, 30, env,
+    )
+
+
 def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager=None, audio_store=None, **kwargs) -> ToolBundle:
     if project is None or runtime_manager is None:
         return ToolBundle.from_tools([], source="builtin", requires_approval=False)
@@ -216,7 +264,7 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
             state = {"plan_id": plan_id, "revision": revision, "build_id": build_id, "status": "ready", "duration": video.duration,
                      "title": video.title, "canvas": video.canvas.model_dump(), "check": result[-2000:]}
             (build / "build.json").write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-            plans.save(current, "prepared", build_id=build_id, files=_build_files(build), preview_paths=[])
+            plans.save(current, "prepared", build_id=build_id, files=_build_files(build), preview_url=None)
             return {"ok": True, **state, "next_actions": ["preview_code_video"], "project_path": build.relative_to(project_root).as_posix(),
                     "plan_path": (build / "plan.json").relative_to(project_root).as_posix()}
         except Exception as exc:
@@ -225,32 +273,28 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
     def current_build(build, build_id, allowed):
         meta = json.loads((build / 'build.json').read_text('utf-8'))
         current = plans.load(meta['plan_id'], meta['revision'])
-        if current.get('build_id') != build_id or current['status'] not in allowed:
+        if current.get('build_id') != build_id:
             raise ValueError('Use the current build and run preview_code_video before rendering')
         if _build_files(build) != current['files']:
             raise ValueError('Build changed. Revalidate, prepare and preview again')
+        if current['status'] not in allowed:
+            raise ValueError('Use the current build and run preview_code_video before rendering')
         return current
 
     def preview_code_video(build_id: str) -> dict:
-        """Capture HyperFrames review frames from a checked build."""
+        """Start HyperFrames Studio for interactive playback and review."""
         try:
             build = _assert_build(project_root, build_id)
             current = current_build(build, build_id, ('prepared', 'previewed'))
             root = ensure_video_runtime(runtime_manager, cancel_event)
             env = _runtime_environment(runtime_manager)
-            snapshots = build / ".hyperframes" / "artifacts" / "snapshots"
-            previous = set(snapshots.glob("**/*.png"))
-            result = run_command([runtime_manager.node, root / ENTRY, "snapshot", "--frames=4",
-                                  "--timeout=60000", str(build)], build, cancel_event, 180, env)
-            candidates = sorted(p for p in set(snapshots.glob("**/*.png")) - previous
-                                if p.is_file() and p.stat().st_size and p.resolve().is_relative_to(build))
-            if not candidates:
-                raise RuntimeError("HyperFrames reported success but produced no preview frames")
+            preview_url = _studio_preview_url(runtime_manager, root, build, cancel_event, env,
+                                              current.get('preview_url'))
             current_build(build, build_id, ('prepared', 'previewed'))
-            plans.save(current, 'previewed', preview_paths=[p.relative_to(project_root).as_posix() for p in candidates])
+            plans.save(current, 'previewed', preview_url=preview_url)
             return {"ok": True, "build_id": build_id, "next_actions": ["confirm_preview"],
-                    "preview_paths": [p.relative_to(project_root).as_posix() for p in candidates],
-                    "diagnostics": result[-1200:]}
+                    "preview_url": preview_url,
+                    "instructions": "Open the HyperFrames Studio link to play and review the current build before approving render."}
         except Exception as exc:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:800]}
 
@@ -259,6 +303,8 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
         try:
             build = _assert_build(project_root, build_id)
             current = current_build(build, build_id, ('previewed',))
+            if not current.get('preview_url'):
+                raise ValueError('Open the current HyperFrames Studio preview before rendering')
             root = ensure_video_runtime(runtime_manager, cancel_event)
             output_dir = (project_root / "generated" / "code-video" / "renders").resolve()
             if not output_dir.is_relative_to(project_root):
@@ -284,11 +330,20 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
                 output.unlink(missing_ok=True)
                 raise RuntimeError(f"Rendered duration {duration:.2f}s differs from plan {expected:.2f}s")
             current_build(build, build_id, ('previewed',))
-            plans.save(current, 'rendered', mp4_path=output.relative_to(project_root).as_posix())
+            preview_closed = False
+            if current.get('preview_url'):
+                try:
+                    _stop_studio_preview(runtime_manager, root, build, cancel_event, env)
+                    preview_closed = True
+                except Exception:
+                    preview_closed = False
+            plans.save(current, 'rendered', mp4_path=output.relative_to(project_root).as_posix(),
+                       preview_url=None if preview_closed else current.get('preview_url'))
             return {"ok": True, "build_id": build_id, "next_actions": ["deliver"],
                     "project_path": build.relative_to(project_root).as_posix(),
                     "mp4_path": output.relative_to(project_root).as_posix(),
-                    "duration_seconds": round(duration, 3), "bytes": output.stat().st_size, "diagnostics": result[-1200:]}
+                    "duration_seconds": round(duration, 3), "bytes": output.stat().st_size, "diagnostics": result[-1200:],
+                    "preview_closed": preview_closed}
         except Exception as exc:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:800]}
 

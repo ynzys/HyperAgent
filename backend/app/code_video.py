@@ -20,7 +20,7 @@ from .code_video_builds import (
 from .code_video_contracts import Failure, SceneUpdate, video_tool
 from .code_video_checks import check_failure, collect_check
 from .code_video_previews import PreviewUnavailable, previews
-from .code_video_history import delete_video_project, stop_project_preview
+from .code_video_history import delete_video_project, list_video_projects, stop_project_preview
 from .tooling import ToolBundle
 
 CODE_VIDEO_CAPABILITY = "builtin:code-video"
@@ -482,6 +482,37 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
             if staged_output is not None:
                 cleanup(staged_output)
 
+    def list_code_video_projects(running_only: bool = False) -> dict:
+        """List video projects in this workspace, newest update first. Leaves the active plan unchanged.
+        Use title, folder and updated_at (UTC) to identify a requested video. Ask if ambiguous.
+        Use plan_id and revision for management. running indicates a live Studio preview."""
+        try:
+            check_cancelled(cancel_event)
+            projects = list_video_projects(plans, cancel=cancel_event)
+            if running_only:
+                projects = [item for item in projects if item.running]
+            listed_revisions = {item.plan_id: item.revision for item in projects}
+            if binding:
+                binding.remember_listing(listed_revisions)
+            active = binding.plan_id if binding else None
+            return dict(ok=True, projects=projects, next_actions=[],
+                        active_plan_id=active if active in listed_revisions else None)
+        except Exception as exc:
+            return management_failure(exc)
+
+    def management_plans(plan_id, revision=None):
+        if not binding or binding.plan_id == plan_id:
+            return plans
+        listed = binding.listed_revision(plan_id)
+        if listed is None:
+            raise ProjectMismatch('This video is missing from the latest list in this conversation.',
+                                  active=bool(binding.plan_id))
+        if revision is not None and revision != listed:
+            raise ProjectMismatch('Requested revision differs from the last listed revision.',
+                                  active=bool(binding.plan_id))
+        # Use the same workspace for this operation only. Never rebind the editing tools.
+        return Plans(project_root)
+
     def management_failure(exc):
         if isinstance(exc, PreviewUnavailable):
             return Failure(ok=False, code='preview_unavailable', error=str(exc)[:800],
@@ -491,25 +522,28 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
             return _failure(exc)
         if isinstance(exc, ProjectMismatch):
             return Failure(ok=False, code='project_mismatch', error=str(exc)[:800],
-                           hint='Ask the user to identify the target video by plan ID.', next_actions=['ask_user'])
+                           hint='Refresh the project list. Verify the original ID and revision. Never substitute another video.',
+                           next_actions=['list_code_video_projects'])
         return Failure(ok=False, code='operation_failed', error=f'{type(exc).__name__}: {exc}'[:800],
                        hint='Report the failure. Verify the project and its current state before retrying.',
                        next_actions=['check_status'])
 
     def stop_code_video_preview(plan_id: str) -> dict:
-        """On user request, stop the active video's managed HyperFrames Studio previews. Keep all files.
-        Use the plan_id from status. An already stopped preview also succeeds."""
+        """On user request, stop one video's managed HyperFrames Studio previews. Keep all files.
+        Use plan_id from status for the active video or list_code_video_projects for history. Safe to repeat."""
         try:
-            stop_project_preview(plans, plan_id, cancel=cancel_event)
+            stop_project_preview(management_plans(plan_id), plan_id, cancel=cancel_event)
             return dict(ok=True, plan_id=plan_id, preview_closed=True, deleted=False, next_actions=[])
         except Exception as exc:
             return management_failure(exc)
 
     def delete_code_video_project(plan_id: str, revision: int) -> dict:
         """Only when explicitly requested, permanently delete one video including plans, audio, builds and renders.
-        Use the exact plan_id and revision from status. Automatically stops Studio first. Never use to rebuild."""
+        Use plan_id and revision from status or this chat's last list_code_video_projects. Ask if ambiguous.
+        Automatically stops Studio first. Never use to rebuild."""
         try:
-            delete_video_project(plans, plan_id, revision=revision, cancel=cancel_event)
+            target = management_plans(plan_id, revision)
+            delete_video_project(target, plan_id, revision=revision, cancel=cancel_event)
             return dict(ok=True, plan_id=plan_id, revision=revision, preview_closed=True, deleted=True,
                         next_actions=[])
         except Exception as exc:
@@ -520,6 +554,7 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
         video_tool(validate_code_video_plan),
         video_tool(prepare_code_video),
         video_tool(preview_code_video),
+        video_tool(list_code_video_projects),
         video_tool(stop_code_video_preview),
     ]
     approval_tools = [video_tool(render_code_video), video_tool(delete_code_video_project)]

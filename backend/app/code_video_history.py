@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 
+from .code_video_contracts import ProjectEntry
 from .code_video_previews import PreviewUnavailable, previews
 from .code_video_builds import check_cancelled
 from .code_video_projects import Plans, ProjectMismatch, _LOCK
@@ -67,32 +68,45 @@ def delete_video_project(plans: Plans, plan_id: str, *, revision: int | None = N
             plans.binding.clear_if_selected(plan_id)
 
 
+def list_video_projects(plans: Plans, *, cancel=None) -> list[ProjectEntry]:
+    """Read project metadata without selecting a plan or loading production assets."""
+    items = {}
+    for directory in plans.project_dirs():
+        if cancel is not None:
+            check_cancelled(cancel)
+        try:
+            path = directory / 'plan' / 'plan.json'
+            if path.resolve() != path:
+                continue
+            state = json.loads(path.read_text('utf-8'))
+            pid = state['plan_id']
+            if not re.fullmatch('[0-9a-f]{32}', pid) or not (
+                    directory.name == pid or directory.name.endswith('-' + pid[:8])):
+                continue
+            if pid in items:
+                # A copied project with the same ID cannot be targeted unambiguously.
+                items[pid] = None
+                continue
+            title = state['brief']['title']
+            if not isinstance(title, str) or not title.strip():
+                continue
+            items[pid] = ProjectEntry(
+                plan_id=pid, revision=state['revision'], status=state['status'], title=title,
+                folder=directory.name, running=previews.running((plans.root, pid)),
+                updated_at=datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
+            )
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            continue
+    return sorted((item for item in items.values() if item is not None),
+                  key=lambda item: (item.updated_at, item.plan_id), reverse=True)
+
+
 def register_video_history(app: FastAPI, store):
     route = "/code-video/projects/{project_id}"
 
     @app.get(route)
     def history(project_id: str):
-        plans = _projects(store, project_id)
-        items = []
-        for directory in plans.project_dirs():
-            try:
-                path = directory / 'plan' / 'plan.json'
-                if path.resolve() != path:
-                    continue
-                state = json.loads(path.read_text('utf-8'))
-                pid = state['plan_id']
-                if not re.fullmatch('[0-9a-f]{32}', pid) or not (
-                        directory.name == pid or directory.name.endswith('-' + pid[:8])):
-                    continue
-                title = state['brief']['title']
-                if not isinstance(title, str) or not title.strip():
-                    continue
-                items.append(dict(plan_id=pid, title=title, folder=directory.name,
-                                  updated_at=datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
-                                  running=previews.running((plans.root, pid))))
-            except (OSError, ValueError, TypeError, KeyError, AttributeError):
-                continue
-        return sorted(items, key=lambda item: item['updated_at'], reverse=True)
+        return list_video_projects(_projects(store, project_id))
 
     @app.post(route + "/{plan_id}/stop")
     def stop_video(project_id: str, plan_id: str):

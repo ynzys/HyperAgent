@@ -22,7 +22,7 @@ def tools(tmp_path):
 
 
 def test_exported_contracts(tools):
-    assert len(tools) == 8 and tools.keys() == CONTRACTS.keys()
+    assert len(tools) == 9 and tools.keys() == CONTRACTS.keys()
     schemas = {}
     for name, tool in tools.items():
         schema = convert_to_openai_tool(tool)['function']['parameters']
@@ -31,7 +31,7 @@ def test_exported_contracts(tools):
         schemas[name] = schema['properties']
         output = tool.get_output_schema()
         assert 'anyOf' in output.model_json_schema()
-        failure = tool.invoke({})
+        failure = tool.invoke({'path': '..'} if name == 'list_code_video_projects' else {})
         assert failure['code'] == 'invalid_input'
         assert output.model_validate(failure).model_dump() == failure
         assert checked_result(name, {'kind': 'speech'}, {'ok': True})['code'] == 'invalid_output'
@@ -72,6 +72,7 @@ def test_exported_contracts(tools):
     ('prepare_code_video', dict(plan_id=PID, revision=0)),
     ('preview_code_video', dict(build_id='../escape')),
     ('render_code_video', dict(build_id=PID, approved=True)),
+    ('list_code_video_projects', dict(project_id='other')),
     ('stop_code_video_preview', dict(plan_id='../audio')),
     ('stop_code_video_preview', dict(plan_id=PID, pid=123)),
     ('delete_code_video_project', dict(plan_id=PID)),

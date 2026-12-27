@@ -214,3 +214,93 @@ def test_delete_cancelled_during_stop_keeps_project(video, monkeypatch):
     monkeypatch.setattr(code_video.previews, '_sessions', {key: studio})
     result = tools['delete_code_video_project'].invoke(dict(plan_id=draft['plan_id'], revision=draft['revision']))
     assert result['code'] == 'cancelled' and (video.root / draft['data']).is_file()
+
+
+def test_list_and_manage_same_title_history_without_switching_edit_target(video, monkeypatch):
+    tools = video.start('1', '查看工程列表')
+    listing = tools['list_code_video_projects'].invoke
+    assert listing({}) == dict(ok=True, projects=[], active_plan_id=None, next_actions=[])
+    assert not list(video.root.iterdir())
+    manage = tools['manage_code_video_plan'].invoke
+    first, second = [manage(dict(action='create', plan=video.plan)) for _ in range(2)]
+    pid = first['plan_id']
+    key = (video.root.resolve(), pid)
+    studio = SimpleNamespace(stop=lambda: True, process=SimpleNamespace(poll=lambda: None))
+    monkeypatch.setattr(code_video.previews, '_sessions', {key: studio})
+    result = listing({})
+    assert result['active_plan_id'] == second['plan_id']
+    projects = result['projects']
+    assert len(projects) == 2 and projects[0]['updated_at'] >= projects[1]['updated_at']
+    assert {p['title'] for p in projects} == {video.plan['title']}
+    assert len({p['folder'] for p in projects}) == 2
+    old = next(p for p in projects if p['plan_id'] == pid)
+    assert old['running'] and old['status'] == 'draft' and old['revision'] == 1
+    assert listing(dict(running_only=True))['projects'] == [old]
+    assert manage(dict(action='read', plan_id=pid))['code'] == 'project_mismatch'
+    ref = dict(plan_id=pid, revision=old['revision'])
+    other = video.start('2', '查看其他工程', 'unbound')
+    assert other['delete_code_video_project'].invoke(ref)['code'] == 'project_mismatch'
+    assert tools['stop_code_video_preview'].invoke(dict(plan_id=pid))['ok']
+    assert not any(p['running'] for p in listing({})['projects'])
+    assert tools['delete_code_video_project'].invoke(ref)['deleted']
+    assert not (video.root / first['data']).exists()
+    assert [p['plan_id'] for p in listing({})['projects']] == [second['plan_id']]
+    assert video.start('3', '继续')['manage_code_video_plan'].invoke(dict(action='status'))['plan_id'] == second['plan_id']
+
+
+def test_list_skips_invalid_metadata_and_delete_rechecks_disk_revision(video):
+    create = video.start('1', '制作视频')['manage_code_video_plan'].invoke
+    draft = create(dict(action='create', plan=video.plan))
+    path = video.root / draft['data']
+    bad = path.parents[2] / 'bad-11223344' / 'plan'
+    bad.mkdir(parents=True)
+    (bad / 'plan.json').write_text('{', encoding='utf-8')
+    tools = video.start('2', '列出视频工程', 'other')
+    listing = tools['list_code_video_projects'].invoke
+    result = listing({})
+    assert result['active_plan_id'] is None and len(result['projects']) == 1
+    ref = dict(plan_id=draft['plan_id'], revision=draft['revision'])
+    assert create(dict(action='update', plan=video.plan, **ref))['revision'] == 2
+    delete = tools['delete_code_video_project'].invoke
+    assert not delete(ref)['ok'] and path.is_file()
+    assert not delete(dict(ref, revision=2))['ok'] and path.is_file()
+    assert listing({})['projects'][0]['revision'] == 2
+    assert delete(dict(ref, revision=2))['deleted'] and not path.exists()
+
+
+def test_history_management_across_runs_keeps_active_video_and_isolates_chats(video, monkeypatch):
+    create = video.start('1', '制作两个视频')['manage_code_video_plan'].invoke
+    old, active = [create(dict(action='create', plan=video.plan)) for _ in range(2)]
+    pid = old['plan_id']
+    ref = dict(plan_id=pid, revision=old['revision'])
+    key = (video.root.resolve(), pid)
+    studio = SimpleNamespace(stop=lambda: True, process=SimpleNamespace(poll=lambda: None))
+    monkeypatch.setattr(code_video.previews, '_sessions', {key: studio})
+    listing = video.start('5', '列出工程')['list_code_video_projects'].invoke({})
+    assert listing['active_plan_id'] == active['plan_id']
+    assert any(p['plan_id'] == pid and p['running'] for p in listing['projects'])
+    unrelated = video.start('other', '删除', 'other-chat')
+    assert unrelated['delete_code_video_project'].invoke(ref)['code'] == 'project_mismatch'
+    stopped = video.start('6', '停止这个预览')['stop_code_video_preview'].invoke(dict(plan_id=pid))
+    assert stopped['ok'] and key not in code_video.previews._sessions
+    assert (video.root / old['data']).exists()
+    video.start('7', '再查一次')['list_code_video_projects'].invoke({})
+    deleted = video.start('8', '删除。')['delete_code_video_project'].invoke(ref)
+    assert deleted['ok'] and not (video.root / old['data']).exists()
+    assert video.start('9', '继续制作')['manage_code_video_plan'].invoke(dict(action='status'))['plan_id'] == active['plan_id']
+
+
+def test_unbound_history_delete_across_runs_rejects_a_changed_revision(video):
+    create = video.start('1', '制作视频')['manage_code_video_plan'].invoke
+    draft = create(dict(action='create', plan=video.plan))
+    ref = dict(plan_id=draft['plan_id'], revision=draft['revision'])
+    listing = video.start('2', '列出视频工程', 'manager')['list_code_video_projects'].invoke({})
+    assert listing['active_plan_id'] is None
+    assert create(dict(action='update', plan=video.plan, **ref))['revision'] == 2
+    delete = video.start('3', '删除。', 'manager')['delete_code_video_project'].invoke
+    assert not delete(ref)['ok']
+    assert not delete(dict(ref, revision=2))['ok']
+    assert (video.root / draft['data']).is_file()
+    video.start('4', '重新查看', 'manager')['list_code_video_projects'].invoke({})
+    delete = video.start('5', '删除新版', 'manager')['delete_code_video_project'].invoke
+    assert delete(dict(ref, revision=2))['deleted']

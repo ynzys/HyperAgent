@@ -52,6 +52,7 @@ def test_private_video_tools(tmp_path, mode, enabled):
     private_names = {
         "manage_code_video_plan", "make_code_video_audio", "validate_code_video_plan", "prepare_code_video",
         "preview_code_video", "render_code_video", "stop_code_video_preview", "delete_code_video_project",
+        "list_code_video_projects",
     }
     if mode == "delegate":
         assert private_names.isdisjoint(request.builtin_tool_bundle.tool_sources)
@@ -80,7 +81,7 @@ def test_private_video_tools(tmp_path, mode, enabled):
     }
     if enabled:
         assert "delete_code_video_project" in bundle.approval_tool_names
-        assert "stop_code_video_preview" not in bundle.approval_tool_names
+        assert {"list_code_video_projects", "stop_code_video_preview"}.isdisjoint(bundle.approval_tool_names)
         assert all(callable(tools[name].func) for name in private_names)
         manage = tools['manage_code_video_plan'].invoke
         plan = dict(title='Demo', audience='test', style='minimal', music='local', target_seconds=2,

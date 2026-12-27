@@ -67,6 +67,26 @@ class VideoBinding:
             if len(requested) == 1:
                 self.plan_id = requested[0].lower()
 
+    def remember_listing(self, revisions: dict[str, int]) -> None:
+        # A fresh tool bundle is built for each Run. Keep the last list separate
+        # from the editing selection, including in chats without an active video.
+        path = self.path.with_suffix('.listing.json')
+        with _LOCK:
+            if revisions:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write(path, json.dumps(revisions))
+            else:
+                path.unlink(missing_ok=True)
+
+    def listed_revision(self, plan_id: str) -> int | None:
+        path = self.path.with_suffix('.listing.json')
+        try:
+            saved = json.loads(path.read_text('utf-8'))
+        except (OSError, ValueError):
+            return None
+        revision = saved.get(plan_id) if isinstance(saved, dict) else None
+        return revision if type(revision) is int and revision > 0 else None
+
     def check_voice(self, brief):
         if not self.gender or not any(s.narration.strip() for s in brief.scenes):
             return

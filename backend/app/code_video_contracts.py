@@ -13,8 +13,9 @@ Identifier = Annotated[str, Field(pattern=r'^[0-9a-f]{32}$')]
 Revision = Annotated[int, Field(ge=1)]
 PathText = Annotated[str, Field(min_length=1)]
 Seconds = Annotated[float, Field(gt=0)]
+ProjectStatus = Literal['draft', 'synced', 'validated', 'prepared', 'previewed', 'rendered']
 Action = Literal['create', 'read', 'status', 'history', 'update', 'restore', 'sync_audio']
-Next = Literal['correct_input', 'check_status', 'review_plan', 'confirm_speech',
+Next = Literal['correct_input', 'check_status', 'list_code_video_projects', 'review_plan', 'confirm_speech',
                'sync_audio', 'make_music', 'validate_code_video_plan', 'prepare_code_video',
                'preview_code_video', 'confirm_preview', 'deliver', 'edit_scenes', 'refresh',
                'fix_plan', 'fix_source', 'inspect_check', 'review_warnings', 'generate_missing_speech',
@@ -112,8 +113,12 @@ class BuildInput(PlanModel):
     build_id: Identifier = Field(description='Exact current build ID returned by prepare_code_video')
 
 
+class ProjectListInput(PlanModel):
+    running_only: bool = Field(False, description='Only show video projects with a running Studio preview')
+
+
 class StopPreviewInput(PlanModel):
-    plan_id: Identifier = Field(description='Exact video plan ID returned by status, never a path or process ID')
+    plan_id: Identifier = Field(description='Exact plan ID from status or list_code_video_projects, never a path or process ID')
 
 
 class CheckIssue(PlanModel):
@@ -161,8 +166,21 @@ class Success(PlanModel):
     next_actions: list[Next]
 
 
+class ProjectEntry(VersionInput):
+    title: PathText
+    folder: PathText
+    status: ProjectStatus
+    running: bool
+    updated_at: PathText
+
+
+class ProjectList(Success):
+    projects: list[ProjectEntry]
+    active_plan_id: Identifier | None
+
+
 class Summary(Success, VersionInput):
-    status: Literal['draft', 'synced', 'validated', 'prepared', 'previewed', 'rendered']
+    status: ProjectStatus
     document: PathText = Field(description='Project-relative plan.md inside this video project directory')
     data: PathText = Field(description='Project-relative plan.json inside this video project directory')
     scene_count: int = Field(ge=1, le=120)
@@ -271,6 +289,7 @@ class Rendered(Success, BuildInput):
 
 # Keep the actual output schema discoverable via Runnable.get_output_schema().
 CONTRACTS = {
+    'list_code_video_projects': (ProjectListInput, ProjectList),
     'manage_code_video_plan': (PlanInput, Summary | ReadResult | HistoryResult),
     'make_code_video_audio': (AudioInput, SpeechResult | MusicResult | BatchSpeechResult | SpeechFailure),
     'validate_code_video_plan': (ValidateInput, Validated | Diagnostic),

@@ -12,7 +12,7 @@ from .attachments.audio_video_validation import media_duration_milliseconds
 from .code_video_components import ENTRY, RUNTIME, ensure_video_runtime, run_command
 from .component_download import DownloadCancelled
 from .code_video_plan import CardElement, ImageElement, ProgressElement, TextElement, VideoPlan
-from .code_video_projects import Brief, Plans, atomic_write
+from .code_video_projects import Brief, Plans, ProjectMismatch, VideoBinding, atomic_write
 from .code_video_builds import (
     BuildChanged, CheckFailed, check_cancelled, cleanup, copy_inputs, snapshot, unpublished_build,
     apply_scene_updates, validate_scene_updates,
@@ -20,6 +20,7 @@ from .code_video_builds import (
 from .code_video_contracts import Failure, SceneUpdate, video_tool
 from .code_video_checks import check_failure, collect_check
 from .code_video_previews import PreviewUnavailable, previews
+from .code_video_history import delete_video_project, stop_project_preview
 from .tooling import ToolBundle
 
 CODE_VIDEO_CAPABILITY = "builtin:code-video"
@@ -182,6 +183,10 @@ def _scene_edited(scene_id, original, files):
 
 
 def _failure(exc):
+    if isinstance(exc, ProjectMismatch):
+        return Failure(ok=False, code='project_mismatch', error=str(exc),
+                       hint='Use create for new work. Resume with status or ask for a plan ID. Do not scan directories.',
+                       next_actions=['create_plan', 'ask_user'] if not exc.active else ['check_status'])
     if isinstance(exc, DownloadCancelled):
         return Failure(ok=False, code='cancelled', error='Cancelled', hint='Stop until asked to resume.', next_actions=[])
     if isinstance(exc, BuildChanged):
@@ -232,18 +237,24 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
     if cancel_event is None:
         cancel_event = threading.Event()
 
-    plans = Plans(project_root)
+    from .code_video_audio import audio_defaults, private_audio_bundle
+    run_id = kwargs.get('run_id')
+    binding = VideoBinding(audio_store, run_id, project.id) if run_id and audio_store is not None else None
+    plans = Plans(project_root, binding=binding, defaults=(lambda: audio_defaults(audio_store)) if audio_store else None)
 
     def manage_code_video_plan(action: str, plan_id: str = '', revision: int | None = None,
                                plan: Brief | None = None, restore_revision: int | None = None) -> dict:
         """Plan every shot before production. Use card for grouped text, progress for a moving bar.
         Declare unsupported effects in custom_motion for implementation before the first preview.
-        Actions: create(plan), read/status/history(plan_id),
+        New video: create(plan) immediately, never search old projects. Resume: status() returns active plan.
+        Choose plan.narration_voice once. After permission use speech scope=all. Actions: read/status/history(plan_id),
         update(full plan), restore(restore_revision), sync_audio(measure and schedule).
         Mutations after creation need plan_id and current revision. See bundled code-video skill.
         """
         try:
             return plans.manage(action, plan_id, revision, plan, restore_revision)
+        except ProjectMismatch as exc:
+            return _failure(exc)
         except (ValueError, OSError, KeyError) as exc:
             return {'ok': False, 'error': str(exc)[:800]}
 
@@ -471,18 +482,51 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
             if staged_output is not None:
                 cleanup(staged_output)
 
+    def management_failure(exc):
+        if isinstance(exc, PreviewUnavailable):
+            return Failure(ok=False, code='preview_unavailable', error=str(exc)[:800],
+                           hint='Could not stop HyperFrames. No files were deleted. Report the failure.',
+                           next_actions=[])
+        if isinstance(exc, DownloadCancelled):
+            return _failure(exc)
+        if isinstance(exc, ProjectMismatch):
+            return Failure(ok=False, code='project_mismatch', error=str(exc)[:800],
+                           hint='Ask the user to identify the target video by plan ID.', next_actions=['ask_user'])
+        return Failure(ok=False, code='operation_failed', error=f'{type(exc).__name__}: {exc}'[:800],
+                       hint='Report the failure. Verify the project and its current state before retrying.',
+                       next_actions=['check_status'])
+
+    def stop_code_video_preview(plan_id: str) -> dict:
+        """On user request, stop the active video's managed HyperFrames Studio previews. Keep all files.
+        Use the plan_id from status. An already stopped preview also succeeds."""
+        try:
+            stop_project_preview(plans, plan_id, cancel=cancel_event)
+            return dict(ok=True, plan_id=plan_id, preview_closed=True, deleted=False, next_actions=[])
+        except Exception as exc:
+            return management_failure(exc)
+
+    def delete_code_video_project(plan_id: str, revision: int) -> dict:
+        """Only when explicitly requested, permanently delete one video including plans, audio, builds and renders.
+        Use the exact plan_id and revision from status. Automatically stops Studio first. Never use to rebuild."""
+        try:
+            delete_video_project(plans, plan_id, revision=revision, cancel=cancel_event)
+            return dict(ok=True, plan_id=plan_id, revision=revision, preview_closed=True, deleted=True,
+                        next_actions=[])
+        except Exception as exc:
+            return management_failure(exc)
+
     tools = [
         video_tool(manage_code_video_plan),
         video_tool(validate_code_video_plan),
         video_tool(prepare_code_video),
         video_tool(preview_code_video),
-        video_tool(render_code_video),
+        video_tool(stop_code_video_preview),
     ]
-    from .code_video_audio import private_audio_bundle
+    approval_tools = [video_tool(render_code_video), video_tool(delete_code_video_project)]
     return ToolBundle.combine(
-        *([private_audio_bundle(audio_store, project, cancel_event)] if audio_store is not None else []),
-        ToolBundle.from_tools(tools[:-1], source="builtin", requires_approval=False),
-        ToolBundle.from_tools(tools[-1:], source="builtin", requires_approval=True),
+        *([private_audio_bundle(audio_store, project, cancel_event, plans)] if audio_store is not None else []),
+        ToolBundle.from_tools(tools, source="builtin", requires_approval=False),
+        ToolBundle.from_tools(approval_tools, source="builtin", requires_approval=True),
     )
 
 

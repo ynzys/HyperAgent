@@ -3,6 +3,14 @@ name: code-video
 description: 用内置代码视频工具策划分镜、生成配音配乐、校准时间轴、预览和交付可编辑的 HyperFrames 视频。适用于代码动画与讲解片，不适用于模型文生视频或图生视频。
 ---
 
+## 停止预览与删除工程
+
+仅在用户明确要求时执行。用 manage_code_video_plan(action="status") 核对当前会话的 plan_id 和 revision。目标不明或同名难以区分时，请用户指定工程编号，禁止按名称或目录猜测。
+
+- 停止预览服务用 stop_code_video_preview(plan_id)，保留整个工程。需要重新打开时再用 preview_code_video 发布。
+- 删除整个工程用 delete_code_video_project(plan_id, revision)，一次调用会先停服，再永久删除该工程内的计划、音频、构建和成片。无需另外停服。仅关闭预览、重做或改稿时都不得删除工程。
+- 操作失败时说明原因，禁止自动换目标、重试删除、用原生文件工具或命令绕过。完成管理请求后结束，不进入制作流程。
+
 ## 设计分镜
 
 提取交付阶段、时长、分镜、声音和必须出现的动作。逐镜写清观众看到什么、什么时间发生变化、结束时如何验收。每镜一个重点，按自然停顿拆旁白，留出阅读和转场时间。严格卡点用 strict，可随语音延长用 flexible。不要把计划另抄成多轮任务清单。
@@ -22,6 +30,7 @@ description: 用内置代码视频工具策划分镜、生成配音配乐、校�
     "style": "深底白字，短句逐镜淡入",
     "canvas": {"width": 1280, "height": 720, "fps": 30},
     "target_seconds": 10, "timing": "strict", "music": "local", "music_volume": 0.15,
+    "narration_voice": "default",
     "scenes": [
       {"id": "brakes", "purpose": "先确认能停下", "estimate": 5,
        "narration": "捏住两边刹车，轻推车身。",
@@ -39,10 +48,12 @@ description: 用内置代码视频工具策划分镜、生成配音配乐、校�
 
 ## 制作与审片
 
-- 新视频由 create 在 generated/code-video 下建立“标题-短编号”目录。改标题、改稿、恢复版本都沿用原工程。以工具返回的路径为准，公共 audio 只用于独立音频，不向公共 builds 或 renders 写文件。
+- 新视频直接 create，在 generated/code-video 下建立“标题-短编号”目录。不要先 ls、glob 或读取同名工程。续做用 {"action":"status"}，用户指定其他计划编号时带上 plan_id。遇到 project_mismatch 时新建用 create，续做核对当前绑定或请用户提供计划编号。
 - 工程目录按 `plan/`、`audio/`、`builds/<build_id>/`、`renders/` 分开。工具返回的 `document`、`data`、音频 `path`、`project_path` 和 `mp4_path` 都是当前 HyperAgent 项目的相对路径，直接使用工具返回值。
 - 记下 plan_id 和最新 revision，同一计划串行操作。每步检查 ok 和 next_actions。confirm_speech 与 confirm_preview 提醒核对用户许可，不能自动批准。
-- 已有录音填 speech_path。获准联网后，仅对缺录音的旁白逐镜调用 make_code_video_audio，使用 speech 和对应 scene_id。无旁白时可用纯画面和字幕。
+- 已有录音填 speech_path。生成旁白用全片 narration_voice。普通话男声选 male_steady（沉稳）或 male_bright（明亮），女声选 female_gentle（柔和）或 female_bright（明亮）。美式英语在对应预设后加 _en，如 male_steady_en。未指定用 default，沿用设置页选择的音色。计划固定音色和后台语速，改音色用 update，保留用户提供的录音。
+- 用户已许可将旁白发送给 Microsoft Edge TTS 时直接执行 generate_missing_speech。调用 make_code_video_audio，传 kind="speech"、scope="all"、plan_id 和最新 revision，自动跳过已有录音。仅重录单镜时用 scene_id 代替 scope。pending_speech 为空就 sync_audio。
+- 部分失败使用返回的新 revision。仅 retryable=true 时补缺一次，仍失败即说明原因。voice_unavailable 只从 available_presets 中选择满足要求的预设，没有合适音色就请用户选择。禁止搜索配置文件、查询网页或自行安装语音工具。
 - 用 sync_audio 实测排时。字幕随该镜语音起止，动画从语音起点开始。严格时长不足时，根据报错精简长句并重配该镜，保留必要停顿。不要截断语音或擅自放宽目标。
 - 本地配乐选 music="local"。按需在计划中指定 music_style（calm、warm、bright）、music_tempo（48–100 BPM）及 music_volume，省略风格和速度则用设置页默认值。sync_audio 后用 make_code_video_audio(kind="music") 一次生成全曲，按实测时长淡入淡出、随分镜变化、旁白期间自动降低音量。禁止自行写配乐脚本或运行命令。超出能力时说明限制，可使用用户提供且覆盖全片的 music="file" 音频。
 - validate_code_video_plan 传 plan_id 和 revision。通过后 prepare_code_video 将校准的分镜和音轨编译为 index.html、compositions/<id>.html、本地素材和 GSAP 时间轴。直接传给验证工具的 v1 JSON 只做诊断。勿手改计划文件。

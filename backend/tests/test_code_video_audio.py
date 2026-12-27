@@ -124,3 +124,50 @@ def test_fractional_music_through_private_tools(tmp_path):
     assert result['style'] == 'warm'
     assert result['duration_seconds'] == result['plan_duration_seconds'] == 2.125
     assert tools['validate_code_video_plan'](dict(plan_id=pid, revision=result['revision']))['ok']
+
+
+def test_settings_preview_needs_no_project_and_keeps_samples_in_memory(tmp_path, monkeypatch):
+    from app import code_video_audio, code_video
+    store = SimpleNamespace(path=tmp_path / 'state.sqlite3')
+    app = FastAPI()
+    register_code_video_audio_routes(app, store=store)
+    client = TestClient(app)
+    calls = []
+
+    class Speaker:
+        def __init__(self, text, voice, rate):
+            calls.append((text, voice, rate))
+
+        async def stream(self):
+            yield {'type': 'audio', 'data': b'mp3'}
+            yield {'type': 'WordBoundary'}
+            yield {'type': 'audio', 'data': b'sample'}
+
+    monkeypatch.setattr(code_video_audio.edge_tts, 'Communicate', Speaker)
+    url = '/code-video/audio/'
+    catalogue = client.get(url + 'voices').json()
+    voices = catalogue['voices']
+    assert not catalogue['network_required']
+    assert len({v['name'] for v in voices}) == 8
+    assert len({(v['locale'], v['preset']) for v in voices}) == 8
+    for voice in voices:
+        preview = client.post(url + 'speech/preview', json=dict(voice=voice['name'], rate=10))
+        assert preview.content == b'mp3sample' and preview.headers['cache-control'] == 'no-store'
+        assert calls[-1][0].isascii() == (voice['locale'] == 'en-US')
+        assert calls[-1][1:] == (voice['name'], '+10%')
+    assert client.post(url + 'speech/preview', json=dict(voice='unknown')).status_code == 422
+    assert client.post(url + 'speech/preview', json=dict(voice=voices[0]['name'], text='custom')).status_code == 422
+    assert client.post(url + 'preview', json=dict(style='bright', tempo=72)).content.startswith(b'RIFF')
+    assert not list(tmp_path.iterdir())
+    assert client.put(url + 'defaults', json=dict(voice='unknown')).status_code == 422
+    selected = 'en-US-EmmaNeural'
+    assert client.put(url + 'defaults', json=dict(voice=selected, rate=8)).is_success
+    assert client.get(url + 'defaults').json()['voice'] == selected
+    bundle = code_video.create_code_video_bundle(project=SimpleNamespace(canonical_path=tmp_path, id='test'),
+                                                 runtime_manager=object(), audio_store=store)
+    manage = next(t for t in bundle.tools if t.name == 'manage_code_video_plan')
+    plan = dict(title='Demo', audience='test', style='simple', target_seconds=5, canvas=dict(width=640, height=360),
+                scenes=[dict(id='one', purpose='test', narration='Hello', estimate=5, elements=[dict(type='text', text='Hi')])])
+    assert manage.invoke(dict(action='create', plan=plan))['resolved_voice'] == selected
+    plan['narration_voice'] = 'male_steady_en'
+    assert manage.invoke(dict(action='create', plan=plan))['resolved_voice'] == 'en-US-AndrewNeural'

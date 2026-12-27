@@ -22,7 +22,7 @@ def tools(tmp_path):
 
 
 def test_exported_contracts(tools):
-    assert len(tools) == 6 and tools.keys() == CONTRACTS.keys()
+    assert len(tools) == 8 and tools.keys() == CONTRACTS.keys()
     schemas = {}
     for name, tool in tools.items():
         schema = convert_to_openai_tool(tool)['function']['parameters']
@@ -72,6 +72,11 @@ def test_exported_contracts(tools):
     ('prepare_code_video', dict(plan_id=PID, revision=0)),
     ('preview_code_video', dict(build_id='../escape')),
     ('render_code_video', dict(build_id=PID, approved=True)),
+    ('stop_code_video_preview', dict(plan_id='../audio')),
+    ('stop_code_video_preview', dict(plan_id=PID, pid=123)),
+    ('delete_code_video_project', dict(plan_id=PID)),
+    ('delete_code_video_project', dict(plan_id=PID, revision=True)),
+    ('delete_code_video_project', dict(**REF, path='generated/code-video')),
 ])
 def test_invalid_calls_do_not_start_work(tools, tmp_path, name, args):
     tool = tools[name]

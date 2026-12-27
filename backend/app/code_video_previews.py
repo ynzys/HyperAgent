@@ -145,6 +145,7 @@ def launch(node, runtime, build, cancel, env):
 class CodeVideoPreviewManager:
     def __init__(self):
         self._sessions = {}
+        self._retiring = {}
         self._guard = threading.Lock()
         self._locks = [threading.Lock() for _ in range(32)]
 
@@ -165,6 +166,8 @@ class CodeVideoPreviewManager:
         # Replace the old session only after the caller commits the plan.
         with self._lock(key):
             check_cancelled(cancel)
+            if not build.is_dir():
+                raise PreviewUnavailable('Video project no longer exists')
             old = self._sessions.get(key)
             if old and old.build == build and old.reachable():
                 old.last_active = time.monotonic()
@@ -175,12 +178,13 @@ class CodeVideoPreviewManager:
                 check_cancelled(cancel)
                 yield new.url
             except BaseException:
-                new.stop()
+                if not new.stop():
+                    self._retiring.setdefault(key, []).append(new)
                 raise
             with self._guard:
                 self._sessions[key] = new
-            if old:
-                old.stop()
+            if old and not old.stop():
+                self._retiring.setdefault(key, []).append(old)
             threading.Thread(target=self._watch, args=(key, new), daemon=True, name='studio-idle').start()
 
     def _watch(self, key, studio):
@@ -218,11 +222,36 @@ class CodeVideoPreviewManager:
                 return True
             return self._remove(key, studio)
 
+    def running(self, key):
+        with self._guard:
+            current = self._sessions.get(key)
+            previous = list(self._retiring.get(key, ()))
+        return any(item and item.process.poll() is None for item in [current, *previous])
+
+    @contextmanager
+    def stopped(self, key):
+        # Serialize with publish through the end of removal, including an older build's preview.
+        with self._lock(key):
+            old = self._retiring.get(key, [])
+            while old:
+                if not old[-1].stop():
+                    raise PreviewUnavailable('Previous HyperFrames session is still running')
+                old.pop()
+            self._retiring.pop(key, None)
+            current = self._sessions.get(key)
+            if current and not self._remove(key, current):
+                raise PreviewUnavailable('HyperFrames is still running')
+            yield
+
     def shutdown(self):
         with self._guard:
-            keys = list(self._sessions)
+            keys = set(self._sessions) | set(self._retiring)
         for key in keys:
-            self.close(key)
+            try:
+                with self.stopped(key):
+                    pass
+            except PreviewUnavailable:
+                logger.warning('Studio is still running for %s', key)
 
 
 previews = CodeVideoPreviewManager()

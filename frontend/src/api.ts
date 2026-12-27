@@ -20,9 +20,11 @@ if (PREVIEW_API.hostname === "127.0.0.1") PREVIEW_API.hostname = "localhost";
 
 export type WebManagedProject = { id: string; display_name: string; archived: boolean; removed: boolean; owner_account_id: string };
 export type Project = { id: string; canonical_path: string; display_name: string; trust_state: string; archived: boolean; removed: boolean };
+export type CodeVideoProject = { plan_id: string; title: string; folder: string; updated_at: string; running: boolean };
 export type CodeVideoDefaults = { voice: string; rate: number; style: "calm" | "warm" | "bright"; duration_seconds: number; tempo: number };
-export type CodeVideoAudioVoice = { name: string; locale: string; gender: string };
-export type CodeVideoAudioResult = { ok: true; provider: string; network_required: boolean; path: string; duration_seconds: number; bytes: number; voice?: string; style?: string };
+export type CodeVideoAudioVoice = {
+  name: string; locale: "zh-CN" | "en-US"; preset: "male_steady" | "male_bright" | "female_gentle" | "female_bright";
+};
 export type SkillScope = "global" | "project";
 export type SkillSource = "external" | "local" | "git";
 export type SkillStatus = "ready" | "invalid";
@@ -2131,19 +2133,21 @@ export const api = {
   videoGenerationApiKey: (id: string) => IS_WEB_MODE
     ? webCatalogRequest<{ api_key: string }>(`/admin/settings/video-generation/${encodeURIComponent(id)}/api-key`, { cache: "no-store" })
     : request<{ api_key: string }>(`/video-generation-settings/${encodeURIComponent(id)}/api-key`, undefined, false, true),
+  codeVideoProjects: (projectId: string) =>
+    request<CodeVideoProject[]>(`/code-video/projects/${encodeURIComponent(projectId)}`),
+  stopCodeVideoPreview: (projectId: string, planId: string) =>
+    request<{ ok: true }>(`/code-video/projects/${encodeURIComponent(projectId)}/${encodeURIComponent(planId)}/stop`, { method: "POST" }),
+  deleteCodeVideoProject: (projectId: string, planId: string) =>
+    request<{ ok: true }>(`/code-video/projects/${encodeURIComponent(projectId)}/${encodeURIComponent(planId)}`, { method: "DELETE" }),
   codeVideoDefaults: () => request<CodeVideoDefaults>("/code-video/audio/defaults"),
   saveCodeVideoDefaults: (input: CodeVideoDefaults) => request<CodeVideoDefaults>("/code-video/audio/defaults", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
   }),
   codeVideoVoices: () => request<{ provider: string; network_required: boolean; voices: CodeVideoAudioVoice[] }>("/code-video/audio/voices"),
-  codeVideoSpeech: (input: { project_id: string; text: string; voice: string; rate: number }) =>
-    request<CodeVideoAudioResult>("/code-video/audio/speech", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
-  codeVideoMusic: (input: { project_id: string; style: "calm" | "warm" | "bright"; duration_seconds: number; tempo: number }) =>
-    request<CodeVideoAudioResult>("/code-video/audio/music", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
-  codeVideoMusicPreview: (input: { project_id: string; style: "calm" | "warm" | "bright"; duration_seconds: number; tempo: number }) =>
+  codeVideoSpeechPreview: (input: Pick<CodeVideoDefaults, "voice" | "rate">) =>
+    requestBlob("/code-video/audio/speech/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  codeVideoMusicPreview: (input: Pick<CodeVideoDefaults, "style" | "tempo">) =>
     requestBlob("/code-video/audio/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
-  codeVideoAudioFile: (projectId: string, path: string) =>
-    requestBlob(`/code-video/audio/file?project_id=${encodeURIComponent(projectId)}&path=${encodeURIComponent(path)}`, {}),
   podcastGenerationSettings: () => IS_WEB_MODE
     ? webCatalogRequest<PodcastGenerationSettings[]>("/admin/settings/podcast-generation")
     : request<PodcastGenerationSettings[]>("/podcast-generation-settings"),

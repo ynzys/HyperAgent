@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import array
+import io
 import math
 import sys
+import threading
 import uuid
 import wave
 from pathlib import Path
@@ -20,7 +22,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .attachments.audio_video_validation import media_duration_milliseconds
-from .code_video_projects import Plans
+from .code_video_projects import VOICE_PRESETS, ProjectMismatch
 
 
 class SpeechRequest(BaseModel):
@@ -53,7 +55,7 @@ def _smooth(x: float) -> float:
     return x * x * (3 - 2 * x)
 
 
-def write_ambient_music(path: Path, duration_seconds: float, style: str, tempo: int,
+def write_ambient_music(path: Path | io.BytesIO, duration_seconds: float, style: str, tempo: int,
                         *, scene_starts=(), speech_spans=()) -> None:
     """Continuous local score with a sample-accurate ending and a softer bed under speech."""
     # All supported frame rates divide 24 kHz, including 24 and 60 fps.
@@ -94,7 +96,7 @@ def write_ambient_music(path: Path, duration_seconds: float, style: str, tempo: 
         return intro * outro * (1 - .48 * voice)
 
     change = scene = 0
-    with wave.open(str(path), 'wb') as audio:
+    with wave.open(str(path) if isinstance(path, Path) else path, 'wb') as audio:
         audio.setparams((1, 2, rate, 0, 'NONE', 'NONE'))
         # Interpolate envelope control points every 5 ms (more often for tiny shots).
         block = max(1, min(rate // 200, count // 80))
@@ -156,9 +158,36 @@ def _audio_output_dir(root: Path, output_dir: Path | None, fallback: Path) -> Pa
     return output
 
 
+class VoicePreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    voice: str
+    rate: int = Field(default=0, ge=-50, le=50)
+
+
+class MusicPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    style: str = Field(default="calm", pattern="^(calm|warm|bright)$")
+    tempo: int = Field(default=64, ge=48, le=100)
+    duration_seconds: int = Field(default=8, ge=5, le=120)
+    project_id: str | None = None  # Older desktop clients include this. Never access their project.
+
+
+async def voice_sample(body: VoicePreview) -> bytes:
+    text = ("Every journey begins with a single step. Let's explore the world together."
+            if body.voice.startswith('en-US-') else "每一段旅程，都从脚下开始。让我们一起，探索这个世界。")
+    speaker = edge_tts.Communicate(text, body.voice, rate=f"{body.rate:+d}%")
+    audio = bytearray()
+    async for chunk in speaker.stream():
+        if chunk["type"] == "audio":
+            audio.extend(chunk["data"])
+    if not audio:
+        raise RuntimeError("Empty speech sample")
+    return bytes(audio)
+
+
 class AudioDefaults(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    voice: str = Field(default="zh-CN-XiaoxiaoNeural", min_length=1, max_length=128)
+    voice: str = Field(default=VOICE_PRESETS["male_steady"], min_length=1, max_length=128)
     rate: int = Field(default=0, ge=-50, le=50)
     style: str = Field(default="calm", pattern="^(calm|warm|bright)$")
     duration_seconds: int = Field(default=30, ge=5, le=120)
@@ -167,13 +196,17 @@ class AudioDefaults(BaseModel):
 
 def audio_defaults(store) -> AudioDefaults:
     path = store.path.with_name("code-video-audio.json")
-    return AudioDefaults.model_validate_json(path.read_bytes()) if path.exists() else AudioDefaults()
+    defaults = AudioDefaults.model_validate_json(path.read_bytes()) if path.exists() else AudioDefaults()
+    if defaults.voice not in VOICE_PRESETS.values():
+        defaults.voice = AudioDefaults().voice
+    return defaults
 
 
-async def generate_speech(store, body: SpeechRequest, output_dir: Path | None = None):
+async def generate_speech(store, body: SpeechRequest, output_dir: Path | None = None, *, voices=None):
     root, output = _project_audio_dir(store, body.project_id, output_dir)
     try:
-        voices = await system_tts_voices()
+        if voices is None:
+            voices = await system_tts_voices()
         if body.voice not in {item["name"] for item in voices}:
             raise HTTPException(400, "Select a voice returned by /code-video/audio/voices")
         path = output / f"{uuid.uuid4().hex}-speech.mp3"
@@ -222,12 +255,25 @@ async def generate_music(store, body: MusicRequest, output_dir: Path | None = No
 
 
 def register_code_video_audio_routes(app: FastAPI, *, store) -> None:
+    from .code_video_history import register_video_history
+    register_video_history(app, store)
+
     @app.get("/code-video/audio/voices")
     async def code_video_audio_voices():
+        return {"provider": "edge-tts", "network_required": False, "voices": [
+            {"name": name, "locale": name[:5], "preset": key.removesuffix("_en"),
+             "gender": key.partition("_")[0].title()} for key, name in VOICE_PRESETS.items()
+        ]}
+
+    @app.post("/code-video/audio/speech/preview")
+    async def preview_voice(body: VoicePreview):
+        if body.voice not in VOICE_PRESETS.values():
+            raise HTTPException(422, "Choose a supported voice preset")
         try:
-            return {"provider": "edge-tts", "network_required": True, "voices": await system_tts_voices()}
+            audio = await asyncio.wait_for(voice_sample(body), timeout=30)
         except Exception as exc:
-            raise HTTPException(503, f"Could not list Edge TTS voices: {type(exc).__name__}") from exc
+            raise HTTPException(502, "Voice preview unavailable") from exc
+        return Response(audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
     @app.get("/code-video/audio/defaults")
     async def get_audio_defaults():
@@ -235,6 +281,8 @@ def register_code_video_audio_routes(app: FastAPI, *, store) -> None:
 
     @app.put("/code-video/audio/defaults")
     async def save_audio_defaults(body: AudioDefaults):
+        if body.voice not in VOICE_PRESETS.values():
+            raise HTTPException(422, "Choose a supported voice preset")
         path = store.path.with_name("code-video-audio.json")
         temporary = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
         try:
@@ -253,16 +301,13 @@ def register_code_video_audio_routes(app: FastAPI, *, store) -> None:
         return await generate_music(store, body)
 
     @app.post("/code-video/audio/preview")
-    async def code_video_preview_audio(body: MusicRequest):
-        _, output = _project_audio_dir(store, body.project_id)
-        path = output / f"preview-{uuid.uuid4().hex}.wav"
+    async def code_video_preview_audio(body: MusicPreview):
+        output = io.BytesIO()
         try:
-            await asyncio.to_thread(write_ambient_music, path, min(body.duration_seconds, 8), body.style, body.tempo)
-            return Response(path.read_bytes(), media_type="audio/wav")
+            await asyncio.to_thread(write_ambient_music, output, min(body.duration_seconds, 8), body.style, body.tempo)
+            return Response(output.getvalue(), media_type="audio/wav", headers={"Cache-Control": "no-store"})
         except (OSError, RuntimeError, ValueError) as exc:
             raise HTTPException(500, f"Music preview failed: {type(exc).__name__}") from exc
-        finally:
-            path.unlink(missing_ok=True)
 
     @app.get("/code-video/audio/file")
     async def code_video_audio_file(project_id: str, path: str = Query(min_length=1, max_length=500)):
@@ -280,38 +325,99 @@ class TimelineMusic(MusicRequest):
     speech_spans: tuple[tuple[float, float], ...] = ()
 
 
-def private_audio_bundle(store, project, cancel_event):
+def private_audio_bundle(store, project, cancel_event, plans):
     from pydantic import ValidationError
-    from .code_video_contracts import MusicFile, SpeechFile, invalid_output, video_tool
-    from .code_video_projects import Brief, Plans
+    from .code_video_contracts import MusicFile, SpeechFailure, SpeechFile, invalid_output, video_tool
+    from .code_video_projects import Brief
     from .code_video_plan import AudioTrack, VideoPlan
     from .tooling import ToolBundle
 
-    plans = Plans(Path(project.canonical_path))
+    speech_lock = threading.Lock()
 
-    async def make_code_video_audio_async(kind: str, plan_id: str, revision: int, scene_id: str = "") -> dict:
+    async def record(state, brief, scene_id, output_dir, batch):
+        settings = state.get('speech_settings') or plans.speech_settings(brief)
+        shots = [s for s in brief.scenes if s.narration.strip() and
+                 (not s.speech_path if batch else s.id == scene_id)]
+        if not shots and not batch:
+            raise ValueError('Choose a scene_id with planned narration')
+        summary = plans.summary(state, verify_files=False)
+        generated = []
+        if not shots:
+            return summary | dict(generated_scenes=generated)
+
+        def failure(message, *, unavailable=False, alternatives=None, retryable=False):
+            if unavailable:
+                hint = 'Select a matching plan.narration_voice from available_presets or ask the user. Never search files or the web.'
+                actions = ['select_voice'] if alternatives else ['ask_user']
+            else:
+                hint = 'Use the returned revision. Retry missing speech once only for a transient failure. Do not search for settings.'
+                actions = ['retry_missing_speech'] if retryable else ['ask_user']
+            return SpeechFailure(ok=False, code='voice_unavailable' if unavailable else 'speech_failed',
+                                 plan_id=summary['plan_id'], revision=summary['revision'],
+                                 pending_speech=summary['pending_speech'], completed_speech=summary['completed_speech'],
+                                 available_presets=alternatives or [], retryable=retryable,
+                                 next_actions=actions, hint=hint, error=message[:800])
+
+        if plans.binding and plans.binding.gender and not brief.narration_voice.startswith(plans.binding.gender + '_'):
+            return failure('Update plan.narration_voice to match the requested voice before recording.',
+                           unavailable=True, alternatives=[k for k in VOICE_PRESETS if k.startswith(plans.binding.gender + '_')])
+        options = {}
+        if batch or brief.narration_voice != 'default':
+            try:
+                voices = await system_tts_voices()
+            except Exception as exc:
+                return failure(f'Voice list unavailable: {type(exc).__name__}', retryable=True)
+            options['voices'] = voices
+            available = {v['name']: v.get('gender', '').lower() for v in voices}
+            gender = brief.narration_voice.partition('_')[0] if brief.narration_voice != 'default' else ''
+            chosen = settings['voice']
+            if chosen not in available or (gender and available[chosen] != gender):
+                alternatives = [k for k, v in VOICE_PRESETS.items() if k.startswith(gender) and v[:5] == chosen[:5]
+                                and available.get(v) == k.partition('_')[0]]
+                return failure(f'Voice unavailable: {chosen}', unavailable=True, alternatives=alternatives)
+
+        for shot in shots:
+            if cancel_event.is_set():
+                return {'ok': False, 'error': 'Cancelled'}
+            state = plans.load(summary['plan_id'], summary['revision'])
+            request = SpeechRequest(project_id=project.id, text=shot.narration, **settings)
+            try:
+                result = await generate_speech(store, request, output_dir, **options)
+                result = SpeechFile.model_validate(result).model_dump()
+                AudioTrack(path=result['path'], kind='speech')
+            except HTTPException as exc:
+                return failure(f'{shot.id}: {exc.detail}', unavailable=exc.status_code == 400,
+                               retryable=exc.status_code >= 500)
+            except ValidationError as exc:
+                return invalid_output(exc)
+            if result['voice'] != settings['voice']:
+                return failure(f'{shot.id}: provider returned a different voice')
+            shot.speech_path = result['path']
+            paths = set(state.get('generated_speech', [])) | {shot.speech_path}
+            # Checkpoint each successful clip so a later failure or cancellation can resume.
+            summary = plans.save(state, 'draft', advance=True, brief=brief.model_dump(), speech_settings=settings,
+                                 generated_speech=[s.speech_path for s in brief.scenes if s.speech_path in paths])
+            generated.append(shot.id)
+        if batch:
+            return summary | dict(generated_scenes=generated)
+        return summary | result | {'plan_duration_seconds': summary['duration_seconds']}
+
+    async def make_code_video_audio_async(kind: str, plan_id: str, revision: int, scene_id: str = "", scope=None) -> dict:
         if cancel_event.is_set():
             return {"ok": False, "error": "Cancelled"}
         try:
             state = plans.load(plan_id, revision)
             brief = Brief.model_validate(state['brief'])
-            defaults = audio_defaults(store)
             output_dir = plans.audio_folder(plan_id)
             if kind == 'speech':
-                shot = next((s for s in brief.scenes if s.id == scene_id), None)
-                if not shot or not shot.narration.strip():
-                    raise ValueError('Choose a scene_id with planned narration')
-                result = await generate_speech(store, SpeechRequest(project_id=project.id, text=shot.narration,
-                                                                   voice=defaults.voice, rate=defaults.rate), output_dir)
+                if not speech_lock.acquire(blocking=False):
+                    raise ValueError('Speech generation is already running. Wait for the current result.')
                 try:
-                    result = SpeechFile.model_validate(result).model_dump()
-                    AudioTrack(path=result['path'], kind='speech')
-                except ValidationError as exc:
-                    return invalid_output(exc)
-                shot.speech_path = result['path']
-                fields = dict(brief=brief.model_dump())
-                status = 'draft'
+                    return await record(state, brief, scene_id, output_dir, scope == 'all')
+                finally:
+                    speech_lock.release()
             elif kind == 'music' and brief.music == 'local' and state.get('video') and not scene_id:
+                defaults = audio_defaults(store)
                 video = VideoPlan.model_validate(state['video'])
                 score = TimelineMusic(
                     project_id=project.id, style=brief.music_style or defaults.style,
@@ -334,17 +440,21 @@ def private_audio_bundle(store, project, cancel_event):
                 return {'ok': False, 'error': 'Cancelled'}
             summary = plans.save(state, status, advance=True, **fields)
             return summary | result | {'plan_duration_seconds': summary['duration_seconds']}
+        except ProjectMismatch as exc:
+            from .code_video import _failure
+            return _failure(exc)
         except HTTPException as exc:
             return {"ok": False, "error": exc.detail}
         except (ValueError, OSError, KeyError) as exc:
             return {"ok": False, "error": str(exc)[:800]}
 
-    def make_code_video_audio(kind: str, plan_id: str, revision: int, scene_id: str = "") -> dict:
-        """Bind audio to a saved plan and return a new revision. speech sends one scene's narration
-        online to Microsoft Edge TTS with permission. music generates a complete local score after sync_audio.
+    def make_code_video_audio(kind: str, plan_id: str, revision: int, scene_id: str = "", scope=None) -> dict:
+        """With permission, use speech scope=all once for all missing narrations via Microsoft Edge TTS.
+        Use scene_id only to re-record a single shot. Voice is fixed by plan.narration_voice.
+        Use the returned revision, including after partial failure. music generates a complete local score after sync_audio.
         Follows scene timing, fades both ends and ducks under speech. No scripts or shell required.
         """
-        return asyncio.run(make_code_video_audio_async(kind, plan_id, revision, scene_id))
+        return asyncio.run(make_code_video_audio_async(kind, plan_id, revision, scene_id, scope))
 
     return ToolBundle.from_tools([
         video_tool(make_code_video_audio, make_code_video_audio_async),

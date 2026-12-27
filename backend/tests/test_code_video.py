@@ -51,7 +51,7 @@ def test_private_video_tools(tmp_path, mode, enabled):
     request = service.adapter.request
     private_names = {
         "manage_code_video_plan", "make_code_video_audio", "validate_code_video_plan", "prepare_code_video",
-        "preview_code_video", "render_code_video",
+        "preview_code_video", "render_code_video", "stop_code_video_preview", "delete_code_video_project",
     }
     if mode == "delegate":
         assert private_names.isdisjoint(request.builtin_tool_bundle.tool_sources)
@@ -79,6 +79,8 @@ def test_private_video_tools(tmp_path, mode, enabled):
         'ls', 'read_file', 'glob', 'grep', 'write_file', 'edit_file', 'delete', 'execute', 'write_todos',
     }
     if enabled:
+        assert "delete_code_video_project" in bundle.approval_tool_names
+        assert "stop_code_video_preview" not in bundle.approval_tool_names
         assert all(callable(tools[name].func) for name in private_names)
         manage = tools['manage_code_video_plan'].invoke
         plan = dict(title='Demo', audience='test', style='minimal', music='local', target_seconds=2,
@@ -141,7 +143,7 @@ def test_private_validation_without_install_and_render_approval(tmp_path):
 
     bundle = create_code_video_bundle(project=SimpleNamespace(canonical_path=tmp_path), runtime_manager=object())
     tools = {tool.name: tool for tool in bundle.tools}
-    assert bundle.approval_tool_names == {"render_code_video"}
+    assert bundle.approval_tool_names == {"render_code_video", "delete_code_video_project"}
     assert tools["validate_code_video_plan"].invoke({"plan": {}})["ok"] is False
     assert tools["render_code_video"].invoke({"build_id": "../outside"})["ok"] is False
     plan = dict(version=1, title="Demo", canvas=dict(width=1280, height=720, fps=25), duration=2,

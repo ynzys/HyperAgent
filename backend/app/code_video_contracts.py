@@ -1,4 +1,4 @@
-"""Input and result contracts for the six private code-video tools."""
+"""Input and result contracts for the private code-video tools."""
 from functools import wraps
 from typing import Annotated, Literal
 
@@ -7,7 +7,7 @@ from pydantic import Field, RootModel, ValidationError, model_validator
 from pydantic.json_schema import GenerateJsonSchema
 
 from .code_video_plan import Canvas, PlanModel, VideoPlan
-from .code_video_projects import Brief
+from .code_video_projects import Brief, VoicePreset
 
 Identifier = Annotated[str, Field(pattern=r'^[0-9a-f]{32}$')]
 Revision = Annotated[int, Field(ge=1)]
@@ -17,12 +17,13 @@ Action = Literal['create', 'read', 'status', 'history', 'update', 'restore', 'sy
 Next = Literal['correct_input', 'check_status', 'review_plan', 'confirm_speech',
                'sync_audio', 'make_music', 'validate_code_video_plan', 'prepare_code_video',
                'preview_code_video', 'confirm_preview', 'deliver', 'edit_scenes', 'refresh',
-               'fix_plan', 'fix_source', 'inspect_check', 'review_warnings']
+               'fix_plan', 'fix_source', 'inspect_check', 'review_warnings', 'generate_missing_speech',
+               'select_voice', 'create_plan', 'retry_missing_speech', 'ask_user']
 
 
 class PlanInput(PlanModel):
     action: Action = Field(description='create a draft, inspect it, replace it, restore a revision or sync measured audio')
-    plan_id: Identifier | None = Field(None, description='Required except for create. Use the saved plan ID.')
+    plan_id: Identifier | None = Field(None, description='Omit on create. Omit on status to resume the active video. Otherwise required.')
     revision: Revision | None = Field(None, description='Current version required for update, restore and sync_audio. Optional on reads.')
     plan: Brief | None = Field(None, description='Complete creative brief, required only for create and update.')
     restore_revision: Revision | None = Field(None, description='Only for restore. Select a revision from history.')
@@ -30,7 +31,7 @@ class PlanInput(PlanModel):
     @model_validator(mode='after')
     def check_arguments(self):
         required = {'action'}
-        if self.action != 'create':
+        if self.action != 'create' and (self.action != 'status' or 'plan_id' in self.model_fields_set):
             required.add('plan_id')
         if self.action in ('create', 'update'):
             required.add('plan')
@@ -79,15 +80,17 @@ class PrepareInput(VersionInput):
 
 class AudioInput(VersionInput):
     kind: Literal['speech', 'music'] = Field(description='speech sends planned narration online. music runs locally after sync_audio.')
+    scope: Literal['all'] | None = Field(None, description='Use all for speech to synthesize only missing narrations in one call.')
     scene_id: str | None = Field(None, pattern=r'^[a-zA-Z][a-zA-Z0-9_-]{0,63}$',
-                                 description='Required for speech only. Use the exact planned scene ID.')
+                                 description='Only for a single re-recording. Omit when using scope=all.')
 
     @model_validator(mode='after')
     def check_scene(self):
-        if self.kind == 'speech' and not self.scene_id:
-            raise ValueError('speech requires scene_id')
-        if self.kind == 'music' and 'scene_id' in self.model_fields_set:
-            raise ValueError('Omit scene_id for music')
+        provided = self.model_fields_set & {'scope', 'scene_id'}
+        if self.kind == 'speech' and (len(provided) != 1 or not (self.scene_id or self.scope)):
+            raise ValueError('Use scope=all for missing speech, or scene_id for one re-recording')
+        if self.kind == 'music' and provided:
+            raise ValueError('Omit scene_id and scope for music')
         return self
 
 
@@ -107,6 +110,10 @@ class ValidateInput(PlanModel):
 
 class BuildInput(PlanModel):
     build_id: Identifier = Field(description='Exact current build ID returned by prepare_code_video')
+
+
+class StopPreviewInput(PlanModel):
+    plan_id: Identifier = Field(description='Exact video plan ID returned by status, never a path or process ID')
 
 
 class CheckIssue(PlanModel):
@@ -134,11 +141,19 @@ class CheckReport(PlanModel):
 class Failure(PlanModel):
     ok: Literal[False]
     code: Literal['invalid_input', 'invalid_output', 'cancelled', 'operation_failed', 'build_changed',
-                  'build_busy', 'check_failed', 'preview_unavailable', 'custom_motion_pending']
+                  'build_busy', 'check_failed', 'preview_unavailable', 'custom_motion_pending',
+                  'project_mismatch', 'voice_unavailable', 'speech_failed']
     error: str = Field(min_length=1, max_length=800)
     hint: str
     next_actions: list[Next]
     diagnostics: CheckReport | None = None
+
+
+class SpeechFailure(Failure, VersionInput):
+    available_presets: list[VoicePreset] = Field(default_factory=list)
+    pending_speech: list[str]
+    completed_speech: int = Field(ge=0)
+    retryable: bool = False
 
 
 class Success(PlanModel):
@@ -158,6 +173,10 @@ class Summary(Success, VersionInput):
     pending_scenes: list[str] = Field(default_factory=list)
     project_path: PathText | None = None
     needs_refresh: bool = False
+    narration_voice: VoicePreset
+    resolved_voice: str | None
+    completed_speech: int = Field(ge=0, le=120)
+    pending_speech: list[str]
 
 
 class ReadResult(Summary):
@@ -191,6 +210,10 @@ class MusicFile(AudioFile):
 class SpeechResult(Summary, SpeechFile):
     plan_duration_seconds: Seconds
     status: Literal['draft']
+
+
+class BatchSpeechResult(Summary):
+    generated_scenes: list[str]
 
 
 class MusicResult(Summary, MusicFile):
@@ -227,6 +250,16 @@ class Preview(Success, BuildInput):
     instructions: str
 
 
+class PreviewStopped(Success, StopPreviewInput):
+    preview_closed: Literal[True]
+    deleted: Literal[False]
+
+
+class ProjectDeleted(Success, VersionInput):
+    preview_closed: Literal[True]
+    deleted: Literal[True]
+
+
 class Rendered(Success, BuildInput):
     project_path: PathText
     mp4_path: PathText
@@ -239,11 +272,13 @@ class Rendered(Success, BuildInput):
 # Keep the actual output schema discoverable via Runnable.get_output_schema().
 CONTRACTS = {
     'manage_code_video_plan': (PlanInput, Summary | ReadResult | HistoryResult),
-    'make_code_video_audio': (AudioInput, SpeechResult | MusicResult),
+    'make_code_video_audio': (AudioInput, SpeechResult | MusicResult | BatchSpeechResult | SpeechFailure),
     'validate_code_video_plan': (ValidateInput, Validated | Diagnostic),
     'prepare_code_video': (PrepareInput, Prepared),
     'preview_code_video': (BuildInput, Preview),
     'render_code_video': (BuildInput, Rendered),
+    'stop_code_video_preview': (StopPreviewInput, PreviewStopped),
+    'delete_code_video_project': (VersionInput, ProjectDeleted),
 }
 OUTPUTS = {name: RootModel[result | Failure] for name, (_, result) in CONTRACTS.items()}
 
@@ -278,12 +313,13 @@ def checked_result(name, args, value):
     if name == 'manage_code_video_plan':
         result = {'read': ReadResult, 'history': HistoryResult}.get(args.get('action'), Summary)
     elif name == 'make_code_video_audio':
-        result = SpeechResult if args['kind'] == 'speech' else MusicResult
+        result = BatchSpeechResult if args.get('scope') == 'all' else SpeechResult if args['kind'] == 'speech' else MusicResult
     elif name == 'validate_code_video_plan':
         result = Validated if args.get('plan_id') else Diagnostic
     try:
         payload = result.model_validate(value)
-        for key in ('plan_id', 'build_id'):
+        keys = ('plan_id', 'revision') if name == 'delete_code_video_project' else ('plan_id', 'build_id')
+        for key in keys:
             if args.get(key) and getattr(payload, key, None) != args[key]:
                 return Failure(ok=False, code='invalid_output', error=f'Unexpected {key}', next_actions=['check_status'],
                                hint='Verify the plan and build before continuing.').model_dump()
@@ -307,7 +343,7 @@ class VideoTool(StructuredTool):
         return self.args_schema.model_json_schema(schema_generator=ModelSchema)
 
     def _parse_input(self, tool_input, tool_call_id):
-        # All six tools require an object, even single-field build requests.
+        # All video tools require an object, even single-field build requests.
         if isinstance(tool_input, str):
             self.args_schema.model_validate(tool_input)
         return super()._parse_input(tool_input, tool_call_id)

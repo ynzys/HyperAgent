@@ -1,6 +1,7 @@
 """Versioned project briefs and measured, frame-based timelines."""
 import hashlib
 import json
+import logging
 import math
 import re
 import threading
@@ -14,6 +15,90 @@ from .attachments.audio_video_validation import media_duration_milliseconds
 from .code_video_plan import AudioTrack, Canvas, ImageElement, PlanModel, ProgressElement, Scene, VideoPlan, VisualElement
 
 _LOCK = threading.RLock()
+VoicePreset = Literal['default', 'male_steady', 'male_bright', 'female_gentle', 'female_bright',
+                      'male_steady_en', 'male_bright_en', 'female_gentle_en', 'female_bright_en']
+VOICE_PRESETS = {
+    'male_steady': 'zh-CN-YunjianNeural',
+    'male_bright': 'zh-CN-YunxiNeural',
+    'female_gentle': 'zh-CN-XiaoxiaoNeural',
+    'female_bright': 'zh-CN-XiaoyiNeural',
+    'male_steady_en': 'en-US-AndrewNeural',
+    'male_bright_en': 'en-US-GuyNeural',
+    'female_gentle_en': 'en-US-EmmaNeural',
+    'female_bright_en': 'en-US-JennyNeural',
+}
+
+
+class ProjectMismatch(ValueError):
+    """The requested video is not the one selected for this conversation."""
+
+    def __init__(self, message, *, active):
+        super().__init__(message)
+        self.active = active
+
+
+class VideoBinding:
+    """Keep the active plan outside the model's working directory, across Runs."""
+
+    def __init__(self, store, run_id, project_id):
+        run = store.run(run_id)
+        message = store.message(run.trigger_message_id).content
+        # Guard explicit voice instructions even if the model drops the preset.
+        # Leave mixed, negated and ambiguous requests to the plan.
+        genders = set(re.findall(r'(男|女)声', message))
+        self.gender = None
+        self.english_voice = bool(re.search(r'(?:英语|英文|美式英语)(?:的)?(?:配音|旁白|[男女]声)', message))
+        if len(genders) == 1 and not re.search(r'(?:不要|不用|禁止|避免|非|取消)[^，。；\n]{0,12}[男女]声', message):
+            if re.search(r'(?:普通话|中文|英文|英语|配音|旁白|使用|改用|换成|选用|沉稳|明亮|柔和)(?:的)?[男女]声', message):
+                self.gender = 'male' if '男' in genders else 'female'
+        key = uuid.uuid5(uuid.NAMESPACE_URL, f'{project_id}/{run.conversation_id}').hex
+        self.path = store.path.parent / 'code-video-bindings' / f'{key}.json'
+        self.run_id = run_id
+        saved = json.loads(self.path.read_text('utf-8')) if self.path.is_file() else {}
+        self.plan_id = saved.get('plan_id')
+        if saved.get('run_id') == run_id:
+            return
+        # Only the triggering user message can select another existing project.
+        new_project = re.search(r'新建(?:一个)?(?:独立)?(?:代码)?(?:视频|动画)(?:工程|项目)?|新建独立工程|new (?:independent )?(?:video )?project', message, re.I)
+        if new_project and not re.search(r'(?:不|别|不要|无需)新建', message):
+            self.plan_id = None
+        else:
+            requested = re.findall(r'(?:plan_id|计划(?:编号)?|工程编号|^)\s*[：:=\x60"]*\s*([0-9a-f]{32})(?![0-9a-f])', message, re.I)
+            if len(requested) == 1:
+                self.plan_id = requested[0].lower()
+
+    def check_voice(self, brief):
+        if not self.gender or not any(s.narration.strip() for s in brief.scenes):
+            return
+        if brief.narration_voice == 'default':
+            preset = 'male_steady' if self.gender == 'male' else 'female_gentle'
+            brief.narration_voice = preset + '_en' if self.english_voice else preset
+        elif not brief.narration_voice.startswith(self.gender + '_'):
+            options = [key for key in VOICE_PRESETS if key.startswith(self.gender + '_')]
+            raise ValueError(f'Choose plan.narration_voice from {options} to match the requested voice.')
+
+    def select(self, plan_id):
+        with _LOCK:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(self.path, json.dumps(dict(plan_id=plan_id, run_id=self.run_id)))
+            self.plan_id = plan_id
+
+    def clear_if_selected(self, plan_id):
+        with _LOCK:
+            if self.plan_id == plan_id:
+                self.plan_id = None
+            try:
+                if self.path.is_file() and json.loads(self.path.read_text('utf-8')).get('plan_id') == plan_id:
+                    self.path.unlink(missing_ok=True)
+            except (OSError, ValueError, AttributeError):
+                # Deletion has already succeeded. A stale binding cannot load a missing plan.
+                logging.getLogger(__name__).warning('Could not clear video binding', exc_info=True)
+
+    def require(self, plan_id):
+        if not self.plan_id:
+            raise ProjectMismatch('No active video. Create a new plan, or ask for the existing plan_id to resume.', active=False)
+        if plan_id != self.plan_id:
+            raise ProjectMismatch('Wrong video. Use status without plan_id for the active video. Use create for a new video.', active=True)
 
 
 def _normalize_stage(state):
@@ -65,6 +150,9 @@ class Brief(PlanModel):
     music_tempo: int | None = Field(None, ge=48, le=100, description='Local score BPM. Omit to use settings.')
     music_path: str | None = Field(None, description='Project-relative MP3/WAV required only for file music')
     music_volume: float = Field(default=0.18, ge=0, le=1)
+    narration_voice: VoicePreset = Field('default', description=(
+        'One voice for all generated speech. Choose male_steady or male_bright for Mandarin male, '
+        'female_gentle or female_bright for Mandarin female. Append _en for US English. Default uses saved settings. Never pass a voice ID.'))
     scenes: list[Shot] = Field(min_length=1, max_length=120)
 
     @model_validator(mode='after')
@@ -153,6 +241,8 @@ def document(state):
              f'配乐 · {b.music} · 音量 {b.music_volume:g} · {b.music_path or ""}']
     if b.music == 'local':
         lines.append(f"本地配乐 · {b.music_style or '默认风格'} · {b.music_tempo or '默认速度'} BPM · 按校准时长淡入淡出")
+    if voice := state.get('speech_settings'):
+        lines.append(f"旁白音色 · {b.narration_voice} · {voice['voice']} · 语速 {voice['rate']:+d}%")
     audio = {}
     if video:
         lines.append(f"校准时长 · {video['duration']:.3f} 秒")
@@ -193,9 +283,18 @@ def atomic_write(path, content):
 
 
 class Plans:
-    def __init__(self, root):
+    def __init__(self, root, *, binding=None, defaults=None):
         self.root = root.resolve()
         self.base = self.root / 'generated' / 'code-video'
+        self.binding = binding
+        self.defaults = defaults
+
+    def speech_settings(self, brief):
+        if not any(s.narration.strip() for s in brief.scenes):
+            return None
+        from .code_video_audio import AudioDefaults
+        defaults = self.defaults() if self.defaults else AudioDefaults()
+        return dict(voice=VOICE_PRESETS.get(brief.narration_voice, defaults.voice), rate=defaults.rate)
 
     def _new_folder(self, plan_id, title):
         # Keep names portable, bounded and independent of subsequent title edits.
@@ -255,13 +354,15 @@ class Plans:
         return folder
 
     def load(self, plan_id, revision=None):
+        if self.binding:
+            self.binding.require(plan_id)
         path = self.folder(plan_id) / 'plan.json'
         state = json.loads(asset(self.root, path).read_text('utf-8'))
         if state['plan_id'] != plan_id or (revision is not None and state['revision'] != revision):
             raise ValueError('Stale revision. Read the latest plan before continuing')
         snapshot = path.with_name(f"revision-{state['revision']}.json")
         original = json.loads(asset(self.root, snapshot).read_text('utf-8'))
-        if any(state.get(k) != original.get(k) for k in ('plan_id', 'revision', 'brief', 'video')):
+        if any(state.get(k) != original.get(k) for k in ('plan_id', 'revision', 'brief', 'video', 'speech_settings', 'generated_speech')):
             raise ValueError('Plan changed outside the workflow. Use update with a saved brief')
         return _normalize_stage(state)
 
@@ -277,7 +378,7 @@ class Plans:
                 folder = project / 'plan'
                 folder.mkdir()
             if advance:
-                state = {k: state[k] for k in ('plan_id', 'revision', 'brief')}
+                state = {k: state[k] for k in ('plan_id', 'revision', 'brief', 'speech_settings', 'generated_speech') if k in state}
                 state['revision'] += 1
             updated = _normalize_stage(dict(state, status=status, **fields))
             data = json.dumps(updated, ensure_ascii=False, indent=2)
@@ -308,9 +409,9 @@ class Plans:
         folder = self.folder(state['plan_id']).relative_to(self.root)
         scenes = state['brief']['scenes']
         status = state['status']
+        pending = [s['id'] for s in scenes if s['narration'].strip() and not s['speech_path']]
         if status == 'draft':
-            pending = any(s['narration'].strip() and not s['speech_path'] for s in scenes)
-            actions = ['review_plan', 'confirm_speech' if pending else 'sync_audio']
+            actions = ['confirm_speech', 'generate_missing_speech'] if pending else ['sync_audio']
         elif status == 'synced':
             needs_music = state['brief']['music'] == 'local' and not any(
                 t['kind'] == 'music' for t in state['video']['audio'])
@@ -342,6 +443,9 @@ class Plans:
             elif status == 'prepared' and state.get('warning_review') == 'open':
                 actions = ['review_warnings']
         return dict(ok=True, next_actions=actions, plan_id=state['plan_id'], revision=state['revision'], status=state['status'],
+                    narration_voice=state['brief'].get('narration_voice', 'default'),
+                    resolved_voice=(state.get('speech_settings') or {}).get('voice'),
+                    pending_speech=pending, completed_speech=sum(bool(s['speech_path']) for s in scenes),
                     document=(folder/'plan.md').as_posix(), data=(folder/'plan.json').as_posix(),
                     scene_count=len(scenes), duration_seconds=state.get('video', {}).get('duration', sum(s['estimate'] for s in scenes)),
                     build_id=state.get('build_id'), mp4_path=state.get('mp4_path'),
@@ -350,9 +454,19 @@ class Plans:
     def manage(self, action, plan_id, revision, plan, restore_revision):
         if action == 'create':
             brief = Brief.model_validate(plan)
-            return self.save(dict(plan_id=uuid.uuid4().hex, revision=0, brief=brief.model_dump()), 'draft', advance=True)
+            if self.binding:
+                self.binding.check_voice(brief)
+            result = self.save(dict(plan_id=uuid.uuid4().hex, revision=0, brief=brief.model_dump()),
+                               'draft', advance=True, speech_settings=self.speech_settings(brief))
+            if self.binding:
+                self.binding.select(result['plan_id'])
+            return result
+        if action == 'status' and not plan_id and self.binding:
+            plan_id = self.binding.plan_id
         state = self.load(plan_id, revision)
         if action in ('read', 'status'):
+            if self.binding and action == 'status':
+                self.binding.select(plan_id)
             return self.summary(state) | (dict(plan=state['brief'], video=state.get('video')) if action == 'read' else {})
         if action == 'history':
             return self.summary(state) | dict(revisions=list(range(1, state['revision']+1)))
@@ -363,15 +477,31 @@ class Plans:
                 if not restore_revision or not 1 <= restore_revision <= revision:
                     raise ValueError('Select a revision from history')
                 path = self.folder(plan_id) / f'revision-{restore_revision}.json'
-                plan = json.loads(asset(self.root, path).read_text('utf-8'))['brief']
+                restored = json.loads(asset(self.root, path).read_text('utf-8'))
+                plan = restored['brief']
             brief = Brief.model_validate(plan)
-            if action == 'update':
-                old = {s['id']: s for s in state['brief']['scenes']}
+            if action == 'restore':
+                settings = restored.get('speech_settings') or self.speech_settings(brief)
+                generated = restored.get('generated_speech', [])
+            else:
+                previous = state['brief']
+                if 'narration_voice' not in brief.model_fields_set:
+                    brief.narration_voice = previous.get('narration_voice', 'default')
+                if self.binding:
+                    self.binding.check_voice(brief)
+                changed = previous.get('narration_voice', 'default') != brief.narration_voice
+                settings = (None if changed else state.get('speech_settings')) or self.speech_settings(brief)
+                generated = set(state.get('generated_speech', []))
+                old = {s['id']: s for s in previous['scenes']}
                 for shot in brief.scenes:
                     prior = old.get(shot.id)
-                    if prior and prior['narration'] != shot.narration and prior['speech_path'] == shot.speech_path:
+                    if shot.speech_path in generated and (changed or not prior or prior['speech_path'] != shot.speech_path):
                         shot.speech_path = None
-            return self.save(state, 'draft', advance=True, brief=brief.model_dump())
+                    elif prior and prior['narration'] != shot.narration and prior['speech_path'] == shot.speech_path:
+                        shot.speech_path = None
+                generated = [s.speech_path for s in brief.scenes if s.speech_path in generated]
+            return self.save(state, 'draft', advance=True, brief=brief.model_dump(),
+                             speech_settings=settings, generated_speech=generated)
         if action == 'sync_audio':
             video = compile_timeline(self.root, Brief.model_validate(state['brief']))
             return self.save(state, 'synced', advance=True, video=video.model_dump())

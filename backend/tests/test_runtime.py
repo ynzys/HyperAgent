@@ -3527,7 +3527,7 @@ def test_native_delete_removes_symlink_without_deleting_target(tmp_path: Path):
     assert outside_target.read_text(encoding="utf-8") == "preserve"
 
 
-def test_local_shell_backend_write_creates_only_new_files(tmp_path: Path):
+def test_local_shell_backend_write_creates_and_replaces_files(tmp_path: Path):
     from deepagents.backends import LocalShellBackend
 
     policy = permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
@@ -3537,10 +3537,20 @@ def test_local_shell_backend_write_creates_only_new_files(tmp_path: Path):
     assert created.error is None
     assert (tmp_path / "nested" / "new.txt").read_text(encoding="utf-8") == "new contents"
 
-    existing = backend.write("/nested/new.txt", "replacement")
-    assert "already exists" in (existing.error or "")
-    assert "edit_file" in (existing.error or "")
-    assert (tmp_path / "nested" / "new.txt").read_text(encoding="utf-8") == "new contents"
+    existing = backend.write("/nested/new.txt", "新版\n")
+    assert existing.error is None
+    assert (tmp_path / "nested" / "new.txt").read_bytes() == "新版\n".encode("utf-8")
+
+
+def test_local_shell_backend_write_denied_preserves_existing_file(tmp_path: Path):
+    from deepagents.backends import LocalShellBackend
+
+    target = tmp_path / "existing.txt"
+    target.write_text("original", encoding="utf-8")
+    policy = PermissionPolicy(execution_backend="local_shell", filesystem_write=PermissionDecision.DENY)
+    backend = runtime._local_shell_backend_for_policy(LocalShellBackend, policy, root_dir=tmp_path)
+    assert backend.write("/existing.txt", "replacement").error
+    assert target.read_text(encoding="utf-8") == "original"
 
 
 def test_general_purpose_override_restores_todo_middleware(monkeypatch):

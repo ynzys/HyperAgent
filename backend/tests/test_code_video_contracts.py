@@ -45,7 +45,9 @@ def test_exported_contracts(tools):
     assert scenes['maxItems'] == 120
     assert scenes['items']['additionalProperties'] is False
     elements = scenes['items']['properties']['elements']
-    assert len(elements['items']['oneOf']) == 3
+    types = [option['properties']['type'] for option in elements['items']['oneOf']]
+    assert {'card', 'progress', 'image', 'shape'} <= {item.get('const') for item in types}
+    assert 'custom_motion' in scenes['items']['properties']
     assert schemas['prepare_code_video']['revision']['minimum'] == 1
     assert 'preview_url' in Preview.model_fields
     assert 'preview_closed' in Rendered.model_fields

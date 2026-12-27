@@ -3,21 +3,23 @@ import html
 import json
 import os
 import re
-import socket
 import shutil
 import threading
-import time
 import uuid
 from pathlib import Path
-from urllib.error import URLError
-from urllib.parse import urlsplit
-from urllib.request import urlopen
 
 from .attachments.audio_video_validation import media_duration_milliseconds
 from .code_video_components import ENTRY, RUNTIME, ensure_video_runtime, run_command
-from .code_video_plan import ImageElement, ShapeElement, TextElement, VideoPlan
-from .code_video_projects import Brief, Plans, digest
-from .code_video_contracts import video_tool
+from .component_download import DownloadCancelled
+from .code_video_plan import CardElement, ImageElement, ProgressElement, TextElement, VideoPlan
+from .code_video_projects import Brief, Plans, atomic_write
+from .code_video_builds import (
+    BuildChanged, CheckFailed, check_cancelled, cleanup, copy_inputs, snapshot, unpublished_build,
+    apply_scene_updates, validate_scene_updates,
+)
+from .code_video_contracts import Failure, SceneUpdate, video_tool
+from .code_video_checks import check_failure, collect_check
+from .code_video_previews import PreviewUnavailable, previews
 from .tooling import ToolBundle
 
 CODE_VIDEO_CAPABILITY = "builtin:code-video"
@@ -33,16 +35,28 @@ def _write_plan_html(plan: VideoPlan, root: Path, project_root: Path) -> None:
     compositions = root / "compositions"
     compositions.mkdir(parents=True, exist_ok=True)
     scenes = []
+    main_timeline = []
     for index, scene in enumerate(plan.scenes):
+        next_scene = plan.scenes[index + 1] if index + 1 < len(plan.scenes) else None
+        outgoing_overlap = (
+            min(next_scene.transition_duration, next_scene.duration)
+            if next_scene is not None and next_scene.transition == 'fade' else 0
+        )
         node = scene.id
         pieces = []
         timeline = []
         speech = next((t for t in plan.audio if t.kind == 'speech' and t.scene_id == scene.id), None)
         for j, element in enumerate(scene.elements):
             element_id = f"{scene.id}-element-{j+1}"
-            if isinstance(element, TextElement):
+            if isinstance(element, (TextElement, CardElement)):
                 text = html.escape(element.text, quote=False)
-                markup = f'<div id="{element_id}" class="copy">{text}</div>'
+                style = (f'class="card" style="background:{element.color}"' if isinstance(element, CardElement)
+                         else 'class="copy"')
+                markup = f'<div id="{element_id}" {style}>{text}</div>'
+                selector = f"#{element_id}"
+            elif isinstance(element, ProgressElement):
+                markup = (f'<div class="progress"><div id="{element_id}" '
+                          f'style="height:100%;background:{element.color}"></div></div>')
                 selector = f"#{element_id}"
             elif isinstance(element, ImageElement):
                 source = (project_root / element.path).resolve()
@@ -71,7 +85,13 @@ def _write_plan_html(plan: VideoPlan, root: Path, project_root: Path) -> None:
             pieces.append(
                 f'<div id="{scene.id}-item-{j+1}" class="item clip" data-start="{start}" data-duration="{length}" data-track-index="{j}">{markup}</div>'
             )
-            if element.animation == "fade-up":
+            if isinstance(element, ProgressElement):
+                fill_seconds = min(length-offset, max(1/plan.canvas.fps, (length-offset)*element.duration_ratio))
+                timeline.append(
+                    f'  tl.fromTo("{selector}", {{scaleX:0,transformOrigin:"left center"}}, '
+                    f'{{scaleX:1,duration:{fill_seconds:.9g},ease:"none"}}, {offset});'
+                )
+            elif element.animation == "fade-up":
                 timeline.append(
                     f'  tl.fromTo("{selector}", '
                     f'{{opacity:0.7,y:28}}, {{opacity:1,y:0,duration:{min(0.55, length-offset+start)},ease:"power2.out"}}, {offset});'
@@ -92,6 +112,8 @@ gap:24px;padding:8% 10%;text-align:center;background:linear-gradient(145deg,#101
 color:#fff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}}
 .copy{{font-size:min(8vw,96px);line-height:1.13;font-weight:650;max-width:100%;overflow-wrap:anywhere;
 text-shadow:0 3px 18px #0008}}.item{{display:contents}}.visual{{max-width:80%;max-height:62%;object-fit:contain}}
+.card{{width:80%;padding:0.65em 1em;border-radius:0.45em;font-size:min(4vw,6vh);line-height:1.25;overflow-wrap:anywhere}}
+.progress{{width:80%;height:2.2vh;flex:none;overflow:hidden;background:#354660;border-radius:2vh}}
 </style></head><body>
 <section id="{scene.id}" data-composition-id="{scene.id}" data-start="0" data-duration="{scene.duration}"
 data-width="{width}" data-height="{height}">{''.join(pieces)}</section>
@@ -102,8 +124,15 @@ window.__timelines=window.__timelines||{{}};window.__timelines["{scene.id}"]=tl;
         scenes.append(
             f'<div id="{scene.id}-composition" class="clip" data-composition-id="{scene.id}" '
             f'data-composition-src="compositions/{scene.id}.html" data-start="{scene.start}" '
-            f'data-duration="{scene.duration}" data-track-index="{index}"></div>'
+            f'data-duration="{scene.duration + outgoing_overlap}" data-track-index="{index}"></div>'
         )
+        if scene.transition == 'fade':
+            fade_duration = min(scene.transition_duration, scene.duration)
+            selector = f'#{scene.id}-composition'
+            main_timeline.extend([
+                f'  tl.set("{selector}", {{opacity:0}}, {scene.start});',
+                f'  tl.to("{selector}", {{opacity:1,duration:{fade_duration}}}, {scene.start});',
+            ])
     audio_root = root / "assets"
     if plan.audio:
         audio_root.mkdir(exist_ok=True)
@@ -132,6 +161,7 @@ window.__timelines=window.__timelines||{{}};window.__timelines["{scene.id}"]=tl;
 {''.join(scenes)}
 </main><script src="gsap.min.js"></script><script>
 const tl=gsap.timeline({{paused:true}});
+{chr(10).join(main_timeline)}
 window.__timelines=window.__timelines||{{}};window.__timelines.main=tl;tl.seek(0);
 </script></body></html>"""
     (root / "index.html").write_text(document, encoding="utf-8")
@@ -139,65 +169,59 @@ window.__timelines=window.__timelines||{{}};window.__timelines.main=tl;tl.seek(0
 
 
 def _build_files(build):
-    files = [build / name for name in ('index.html', 'gsap.min.js', 'package.json', 'plan.json')]
-    for folder in ('compositions', 'assets'):
-        files.extend(p for p in (build / folder).rglob('*') if p.is_file())
-    return {p.relative_to(build).as_posix(): digest(p) for p in files}
+    return snapshot(build)
 
 
-def _assert_build(root: Path, build_id: str) -> Path:
+class PendingMotion(ValueError):
+    pass
+
+
+def _scene_edited(scene_id, original, files):
+    name = f'compositions/{scene_id}.html'
+    return name in files and files[name] != original.get(name)
+
+
+def _failure(exc):
+    if isinstance(exc, DownloadCancelled):
+        return Failure(ok=False, code='cancelled', error='Cancelled', hint='Stop until asked to resume.', next_actions=[])
+    if isinstance(exc, BuildChanged):
+        code, hint = 'build_changed', 'Use prepare_code_video with action=refresh and the current source_build_id.'
+    elif isinstance(exc, PreviewUnavailable):
+        code, hint = 'preview_unavailable', 'Retry preview_code_video for the current build.'
+    elif isinstance(exc, CheckFailed):
+        return exc.args[0]
+    elif isinstance(exc, PendingMotion):
+        return Failure(ok=False, code='custom_motion_pending', error=str(exc)[:800],
+                       hint='Use refresh with scene_updates for pending scenes. Supply complete HTML for each scene.',
+                       next_actions=['edit_scenes'])
+    elif getattr(exc, 'winerror', None) in (32, 33):
+        code, hint = 'build_busy', 'Close the file holding the build and retry after checking status.'
+    else:
+        code, hint = 'operation_failed', 'Read current plan status and resolve the error before retrying.'
+    return Failure(ok=False, code=code, error=f'{type(exc).__name__}: {exc}'[:800], hint=hint,
+                   next_actions=['check_status'])
+
+
+def _assert_build(root: Path, build_id: str, plan_id: str | None = None) -> Path:
     if not _BUILD_ID.fullmatch(build_id):
         raise ValueError("Use the exact build ID returned by prepare_code_video")
-    build = (root / "generated" / "code-video" / "builds" / build_id).resolve()
-    if not build.is_relative_to(root.resolve()) or not (build / "build.json").is_file():
+    plans = Plans(root)
+    if plan_id:
+        candidates = [plans.builds_folder(plan_id) / build_id]
+    else:
+        candidates = (directory / 'builds' / build_id for directory in plans.project_dirs())
+    build = next((candidate for candidate in candidates
+                  if candidate.resolve() == candidate
+                  and (candidate / "build.json").is_file()
+                  and not (candidate / "build.json").is_symlink()), None)
+    if build is None:
         raise ValueError("Code-video build does not exist in the current project")
     state = json.loads((build / "build.json").read_text("utf-8"))
-    if state.get("build_id") != build_id or state.get("status") != "ready":
+    if (state.get("build_id") != build_id or state.get("status") != "ready"
+            or (plan_id is not None and state.get("plan_id") != plan_id)
+            or build.parent != plans.builds_folder(state.get("plan_id") or "")):
         raise ValueError("Build is incomplete or failed HyperFrames checks")
     return build
-
-
-def _studio_preview_url(runtime_manager, root, build, cancel_event, env, existing_url=None):
-    def is_live(url):
-        parsed = urlsplit(url or '')
-        if parsed.scheme != 'http' or parsed.hostname not in ('localhost', '127.0.0.1'):
-            return False
-        if parsed.path != '/' or parsed.fragment != f'project/{build.name}' or not parsed.port:
-            return False
-        try:
-            with urlopen(url, timeout=1) as response:
-                return response.status == 200
-        except (OSError, URLError, ValueError):
-            return False
-
-    if is_live(existing_url):
-        return existing_url
-
-    with socket.socket() as listener:
-        listener.bind(('127.0.0.1', 0))
-        port = listener.getsockname()[1]
-    output = run_command(
-        [runtime_manager.node, root / ENTRY, 'preview', '--background', '--no-open',
-         f'--port={port}', str(build)],
-        build, cancel_event, 180, env,
-    )
-    match = re.search(r'(?m)^\s*Studio\s+(http://localhost:\d+/#project/[0-9a-f]{32})\s*$', output)
-    url = match.group(1) if match else f'http://localhost:{port}/#project/{build.name}'
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        if cancel_event and cancel_event.is_set():
-            raise RuntimeError('Preview startup was cancelled')
-        if is_live(url):
-            return url
-        time.sleep(0.2)
-    raise RuntimeError('HyperFrames Studio did not become available')
-
-
-def _stop_studio_preview(runtime_manager, root, build, cancel_event, env):
-    return run_command(
-        [runtime_manager.node, root / ENTRY, 'preview', '--stop', str(build)],
-        build, cancel_event, 30, env,
-    )
 
 
 def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager=None, audio_store=None, **kwargs) -> ToolBundle:
@@ -212,7 +236,9 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
 
     def manage_code_video_plan(action: str, plan_id: str = '', revision: int | None = None,
                                plan: Brief | None = None, restore_revision: int | None = None) -> dict:
-        """Create a brief before production. Actions: create(plan), read/status/history(plan_id),
+        """Plan every shot before production. Use card for grouped text, progress for a moving bar.
+        Declare unsupported effects in custom_motion for implementation before the first preview.
+        Actions: create(plan), read/status/history(plan_id),
         update(full plan), restore(restore_revision), sync_audio(measure and schedule).
         Mutations after creation need plan_id and current revision. See bundled code-video skill.
         """
@@ -229,56 +255,146 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
                 if revision is None or 'video' not in state:
                     raise ValueError('Run sync_audio and supply the current revision')
                 video, assets = plans.validated_video(state)
-                return plans.save(state, 'validated', assets=assets, build_id=None, mp4_path=None) | {
+                if state.get('assets') == assets and state.get('build_id'):
+                    build = _assert_build(project_root, state['build_id'], state['plan_id'])
+                    current_build(build, build.name, ('prepared', 'previewed', 'rendered'), allow_pending=True)
+                    summary = plans.summary(state, verify_files=False)
+                else:
+                    summary = plans.save(state, 'validated', assets=assets)
+                return summary | {
                     'duration': video.duration, 'scenes': len(video.scenes), 'tracks': len(video.audio)}
             video = VideoPlan.model_validate(plan)
             return {"ok": True, "next_actions": [], "duration": video.duration, "scenes": len(video.scenes), "tracks": len(video.audio)}
         except (ValueError, OSError, KeyError) as exc:
-            return {"ok": False, "error": str(exc)[:800]}
+            return _failure(exc)
 
-    def prepare_code_video(plan_id: str, revision: int) -> dict:
-        """Prepare an editable HyperFrames build only for a validated revision. Installs components on demand."""
+    def prepared_result(build, state, actions):
+        diagnostics = state.get('diagnostics')
+        if diagnostics:
+            # Only failed checks should point back to the previous build.
+            diagnostics = dict(diagnostics, source_build_id=None)
+            if actions != ['review_warnings'] and not diagnostics.get('errors'):
+                diagnostics.update(issues=[], omitted_groups=0)
+        return dict(ok=True, plan_id=state['plan_id'], revision=state['revision'], build_id=build.name,
+                    status='ready', duration=state['duration'], title=state['title'], canvas=state['canvas'],
+                    pending_scenes=state.get('pending_scenes', []), diagnostics=diagnostics,
+                    check=state['check'], next_actions=actions, project_path=build.relative_to(project_root).as_posix(),
+                    plan_path=(build / 'plan.json').relative_to(project_root).as_posix())
+
+    def prepare_code_video(plan_id: str, revision: int, action: str = 'prepare', source_build_id: str | None = None,
+                           scene_updates: list[SceneUpdate] | None = None) -> dict:
+        """Compile or reuse a build. For custom motion, refresh with current source_build_id and
+        scene_updates=[{scene_id, html}] for all target shots. Replace complete documents without deleting files.
+        A failed batch is discarded. Correct it and resubmit the whole batch. Finish pending_scenes before preview.
+        For existing disk edits, refresh without scene_updates. Fix blocking diagnostics by group across scene_ids.
+        On review_warnings, fix only clear user-visible problems together in ONE refresh or preview immediately.
+        On preview_code_video, stop editing and publish the returned build_id even if warnings remain.
+        """
         try:
+            check_cancelled(cancel_event)
             current = plans.load(plan_id, revision)
-            if current['status'] != 'validated':
+            if current['status'] not in ('validated', 'prepared', 'previewed', 'rendered'):
                 raise ValueError('Run validate_code_video_plan first')
             video, assets = plans.validated_video(current)
             if assets != current['assets']:
                 raise ValueError('Assets changed. Revalidate the plan')
             if project_root != Path(project.canonical_path).resolve():
-                raise RuntimeError("Project changed")
+                raise RuntimeError('Project changed')
+            source = None
+            pending = [s['id'] for s in current['brief']['scenes'] if s.get('custom_motion', '').strip()]
+            if action == 'refresh':
+                if not source_build_id or current.get('build_id') != source_build_id:
+                    latest = current.get('build_id')
+                    if latest:
+                        return Failure(ok=False, code='build_changed', error='Refresh requires the current source_build_id',
+                                       hint=f'Use source_build_id={latest}. Check status for its project_path. '
+                                            'Do not edit older builds or replay changes without checking the current files.',
+                                       next_actions=['check_status'])
+                    raise ValueError('Prepare a build before refreshing')
+                source = _assert_build(project_root, source_build_id, plan_id)
+                metadata = json.loads((source / 'build.json').read_text('utf-8'))
+                if metadata['plan_id'] != plan_id or metadata['revision'] != revision:
+                    raise ValueError('Build belongs to another plan or revision')
+                pending = current.get('pending_scenes', [])
+                if scene_updates:
+                    try:
+                        validate_scene_updates(video, scene_updates)
+                    except ValueError as exc:
+                        return Failure(ok=False, code='invalid_input', error=str(exc)[:800],
+                                       hint='Preserve the generated scene envelope and resubmit the batch.',
+                                       next_actions=['correct_input'])
+            elif current.get('build_id'):
+                build = _assert_build(project_root, current['build_id'], plan_id)
+                current_build(build, build.name, ('prepared', 'previewed', 'rendered'), allow_pending=True)
+                return prepared_result(build, json.loads((build / 'build.json').read_text('utf-8')),
+                                       plans.summary(current, verify_files=False)['next_actions'])
             root = ensure_video_runtime(runtime_manager, cancel_event)
-            if cancel_event and cancel_event.is_set():
-                return {"ok": False, "error": "Cancelled"}
-            build_id = uuid.uuid4().hex
-            build = (project_root / "generated" / "code-video" / "builds" / build_id).resolve()
-            if not build.is_relative_to(project_root):
-                raise ValueError("Unsafe project path")
-            build.mkdir(parents=True, exist_ok=False)
-            (build / "plan.json").write_text(video.model_dump_json(indent=2), encoding="utf-8")
-            _write_plan_html(video, build, project_root)
-            _ensure_gsap_link(root, build)
-            env = _runtime_environment(runtime_manager)
-            result = run_command([runtime_manager.node, root / ENTRY, "check", "--no-cache", str(build)],
-                                 build, cancel_event, 240, env)
-            state = {"plan_id": plan_id, "revision": revision, "build_id": build_id, "status": "ready", "duration": video.duration,
-                     "title": video.title, "canvas": video.canvas.model_dump(), "check": result[-2000:]}
-            (build / "build.json").write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-            plans.save(current, "prepared", build_id=build_id, files=_build_files(build), preview_url=None)
-            return {"ok": True, **state, "next_actions": ["preview_code_video"], "project_path": build.relative_to(project_root).as_posix(),
-                    "plan_path": (build / "plan.json").relative_to(project_root).as_posix()}
+            check_cancelled(cancel_event)
+            with unpublished_build(project_root, plan_id, revision) as build:
+                if source:
+                    source_files = copy_inputs(source, build, video, cancel_event)
+                    files = source_files
+                    if scene_updates:
+                        files = apply_scene_updates(build, scene_updates, current['files'], source_files, cancel_event)
+                    missing = [s for s in pending if not _scene_edited(s, current['files'], files)]
+                    if missing and (not scene_updates or len(missing) == len(pending)):
+                        raise PendingMotion('Implement pending scenes: ' + ', '.join(missing))
+                    pending = missing
+                else:
+                    (build / 'plan.json').write_text(video.model_dump_json(indent=2), encoding='utf-8')
+                    _write_plan_html(video, build, project_root)
+                    _ensure_gsap_link(root, build)
+                    files = _build_files(build)
+                # The CLI otherwise spawns a warm check server with the build as its working directory.
+                env = dict(_runtime_environment(runtime_manager), CI='1')
+                check_cancelled(cancel_event)
+                try:
+                    run_command([runtime_manager.node, root / ENTRY, 'check', '--no-cache', str(build)],
+                                root, cancel_event, 240, env)
+                except DownloadCancelled:
+                    raise
+                except (RuntimeError, TimeoutError) as exc:
+                    raise CheckFailed(check_failure(build, plans, current, source, exc, batch=bool(scene_updates))) from exc
+                check_cancelled(cancel_event)
+                report = collect_check(build, plans, current, source, failed=False)
+                if report.errors:
+                    raise CheckFailed(check_failure(build, plans, current, source, RuntimeError('Check reported errors'),
+                                                    batch=bool(scene_updates)))
+                if files != _build_files(build) or (source and source_files != _build_files(source)):
+                    raise BuildChanged('Build changed during HyperFrames check')
+                if plans.validated_video(current)[1] != assets:
+                    raise ValueError('Assets changed during check. Revalidate the plan')
+                state = dict(plan_id=plan_id, revision=revision, build_id=build.name, status='ready',
+                             duration=video.duration, title=video.title, canvas=video.canvas.model_dump(),
+                             pending_scenes=pending, diagnostics=report.model_dump(),
+                             check=(f'Passed with {report.warnings} warnings' if report.errors is not None
+                                    else 'HyperFrames check passed'))
+                check_cancelled(cancel_event)
+                atomic_write(build / 'build.json', json.dumps(state, ensure_ascii=False, indent=2))
+                review = current.get('warning_review')
+                if review == 'open':
+                    review = 'closed'
+                elif not review and not pending and report.issues:
+                    review = 'open'
+                summary = plans.save(current, 'prepared', build_id=build.name, files=files,
+                                     pending_scenes=pending, warning_review=review)
+            return prepared_result(build, state, summary['next_actions'])
         except Exception as exc:
-            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:800]}
+            return _failure(exc)
 
-    def current_build(build, build_id, allowed):
+    def current_build(build, build_id, allowed, *, allow_pending=False):
         meta = json.loads((build / 'build.json').read_text('utf-8'))
         current = plans.load(meta['plan_id'], meta['revision'])
         if current.get('build_id') != build_id:
             raise ValueError('Use the current build and run preview_code_video before rendering')
         if _build_files(build) != current['files']:
-            raise ValueError('Build changed. Revalidate, prepare and preview again')
+            raise BuildChanged('Build changed. Refresh and preview the edited project before rendering')
         if current['status'] not in allowed:
             raise ValueError('Use the current build and run preview_code_video before rendering')
+        if current.get('pending_scenes') and not allow_pending:
+            raise PendingMotion('Implement before preview: ' + ', '.join(current['pending_scenes']))
+        if 'assets' in current and plans.validated_video(current)[1] != current['assets']:
+            raise ValueError('Assets changed. Revalidate the plan')
         return current
 
     def preview_code_video(build_id: str) -> dict:
@@ -288,38 +404,47 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
             current = current_build(build, build_id, ('prepared', 'previewed'))
             root = ensure_video_runtime(runtime_manager, cancel_event)
             env = _runtime_environment(runtime_manager)
-            preview_url = _studio_preview_url(runtime_manager, root, build, cancel_event, env,
-                                              current.get('preview_url'))
-            current_build(build, build_id, ('prepared', 'previewed'))
-            plans.save(current, 'previewed', preview_url=preview_url)
+            key = (project_root, current['plan_id'])
+            with previews.publish(key, build, runtime_manager.node, root, cancel_event, env) as preview_url:
+                current = current_build(build, build_id, ('prepared', 'previewed'))
+                check_cancelled(cancel_event)
+                if current.get('previewed_build_id') != build_id:
+                    plans.save(current, 'previewed', previewed_build_id=build_id)
             return {"ok": True, "build_id": build_id, "next_actions": ["confirm_preview"],
                     "preview_url": preview_url,
-                    "instructions": "Open the HyperFrames Studio link to play and review the current build before approving render."}
+                    "instructions": "Review in HyperFrames Studio before approving render. The link expires after "
+                                    "2 hours idle or a backend restart. If unavailable, call preview_code_video "
+                                    "again with this build_id and share the returned link."}
+        except DownloadCancelled:
+            return {"ok": False, "error": "Cancelled"}
         except Exception as exc:
-            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:800]}
+            return _failure(exc)
 
     def render_code_video(build_id: str) -> dict:
         """Render an approved build to MP4. Approval applies to this exact build ID."""
+        staged_output = None
         try:
             build = _assert_build(project_root, build_id)
             current = current_build(build, build_id, ('previewed',))
-            if not current.get('preview_url'):
+            if current.get('previewed_build_id') != build_id:
                 raise ValueError('Open the current HyperFrames Studio preview before rendering')
             root = ensure_video_runtime(runtime_manager, cancel_event)
-            output_dir = (project_root / "generated" / "code-video" / "renders").resolve()
+            output_dir = plans.renders_folder(current['plan_id']).resolve()
             if not output_dir.is_relative_to(project_root):
                 raise ValueError("Unsafe render path")
             output_dir.mkdir(parents=True, exist_ok=True)
             output = output_dir / f"{build_id}.mp4"
+            staged_output = output_dir / f".{build_id}.{uuid.uuid4().hex}.part.mp4"
             env = _runtime_environment(runtime_manager)
             result = run_command([runtime_manager.node, root / ENTRY, "render", "--format=mp4",
                                   "--quality=delivery", "--workers=1", *(["--no-browser-gpu"] if os.name == "nt" else []),
-                                  f"--output={output}", str(build)],
-                                 build, cancel_event, 900, env)
-            if not output.is_file() or output.stat().st_size == 0:
+                                  f"--output={staged_output}", str(build)],
+                                 root, cancel_event, 900, env)
+            check_cancelled(cancel_event)
+            if not staged_output.is_file() or staged_output.stat().st_size == 0:
                 raise RuntimeError("Renderer exited without creating an MP4")
             probe = run_command([env['HYPERFRAMES_FFPROBE_PATH'], '-v', 'error', '-show_entries',
-                                 'stream=codec_type,duration', '-of', 'json', str(output)], build, cancel_event, 30, env)
+                                 'stream=codec_type,duration', '-of', 'json', str(staged_output)], root, cancel_event, 30, env)
             streams = json.loads(probe)['streams']
             video_stream = next((s for s in streams if s['codec_type'] == 'video'), None)
             if not video_stream or (current['video']['audio'] and not any(s['codec_type'] == 'audio' for s in streams)):
@@ -327,25 +452,24 @@ def create_code_video_bundle(*, project=None, cancel_event=None, runtime_manager
             duration = float(video_stream['duration'])
             expected = current['video']['duration']
             if abs(duration - expected) > 0.5 / current['video']['canvas']['fps']:
-                output.unlink(missing_ok=True)
                 raise RuntimeError(f"Rendered duration {duration:.2f}s differs from plan {expected:.2f}s")
             current_build(build, build_id, ('previewed',))
-            preview_closed = False
-            if current.get('preview_url'):
-                try:
-                    _stop_studio_preview(runtime_manager, root, build, cancel_event, env)
-                    preview_closed = True
-                except Exception:
-                    preview_closed = False
-            plans.save(current, 'rendered', mp4_path=output.relative_to(project_root).as_posix(),
-                       preview_url=None if preview_closed else current.get('preview_url'))
+            check_cancelled(cancel_event)
+            plans.publish_render(current, staged_output, output)
+            staged_output = None
+            preview_closed = previews.close((project_root, current['plan_id']), build)
             return {"ok": True, "build_id": build_id, "next_actions": ["deliver"],
                     "project_path": build.relative_to(project_root).as_posix(),
                     "mp4_path": output.relative_to(project_root).as_posix(),
                     "duration_seconds": round(duration, 3), "bytes": output.stat().st_size, "diagnostics": result[-1200:],
                     "preview_closed": preview_closed}
+        except DownloadCancelled:
+            return {"ok": False, "error": "Cancelled"}
         except Exception as exc:
-            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:800]}
+            return _failure(exc)
+        finally:
+            if staged_output is not None:
+                cleanup(staged_output)
 
     tools = [
         video_tool(manage_code_video_plan),

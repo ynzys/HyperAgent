@@ -364,7 +364,7 @@ Windows 冷安装已通过本机 `ComponentManager` 完成 Node 24.14.1、HyperF
 | 校验和准备 | `validate_code_video_plan` → `prepare_code_video` | 都引用 plan_id 和 revision。检查完整时间轴和素材，校验通过后才允许准备工程，返回 build_id。直接提交 VideoPlan v1 仅作结构诊断。 |
 | 审片和交付 | `preview_code_video` → `render_code_video` | 工具核对当前 build_id、版本、工程文件摘要和预览状态。渲染后通过 FFprobe 检查视频时长及所需音视频流。 |
 
-每个项目在 `generated/code-video/projects/<plan_id>/` 保存同源的 `plan.md`、`plan.json` 和版本快照。使用 read/status 续做，update 提交完整策划，history 列出版本，restore 将历史策划恢复为新草稿。每次改稿、配音、校准或配乐使用返回的新 revision，旧构建失效。更新文案会清除该镜复用的旧录音。校验、准备、预览和渲染推进状态，不改变内容版本。
+每个项目在 `generated/code-video/projects/<plan_id>/` 建立独立工程目录，按 `plan/`、`audio/`、`builds/<build_id>/` 和 `renders/` 分开保存计划、音频、可编辑构建和成片。使用 read/status 续做，update 提交完整策划，history 列出版本，restore 将历史策划恢复为新草稿。每次改稿、配音、校准或配乐使用返回的新 revision，旧构建失效。更新文案会清除该镜复用的旧录音。校验、准备、预览和渲染推进状态，不改变内容版本。
 
 Agent 负责获得联网发送文案的许可和对具体预览版本的确认。宿主按权限模式处理音频和渲染工具审批。工具成功启动 Studio 不代表用户已审片或同意渲染。
 

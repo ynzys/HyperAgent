@@ -15,8 +15,7 @@ def test_local_background_music_is_nonempty_playable_wav(tmp_path):
     write_ambient_music(path, 5, "calm", 64)
     with wave.open(str(path), "rb") as wav:
         assert wav.getnchannels() == 1
-        assert wav.getframerate() == 22_050
-        assert wav.getnframes() == 5 * 22_050
+        assert wav.getnframes() == 5 * wav.getframerate()
         assert wav.readframes(1024)
 
 
@@ -73,6 +72,55 @@ def test_saved_defaults_drive_private_agent_audio(tmp_path):
     sync_result = tool.invoke(dict(kind='music', plan_id=pid, revision=result['revision']))
     assert sync_result["style"] == "bright" and sync_result["duration_seconds"] == 5
     assert (workspace / result["path"]).is_file()
+    assert not (workspace / 'generated/code-video/audio').exists()
     assert client.post("/code-video/audio/preview", json={"project_id": project.id, "duration_seconds": 5}).is_success
     assert not list(workspace.rglob("preview-*.wav"))
     store.close()
+
+
+@pytest.mark.parametrize('style', ['calm', 'warm', 'bright'])
+@pytest.mark.parametrize('seconds', [1/60, 13/24, 17.3])
+def test_score_has_soft_edges_even_on_partial_beats(tmp_path, style, seconds):
+    import array
+    path = tmp_path / 'music.wav'
+    write_ambient_music(path, seconds, style, 77)
+    with wave.open(str(path)) as wav:
+        assert wav.getnframes() == round(seconds * wav.getframerate())
+        samples = array.array('h', wav.readframes(wav.getnframes()))
+    assert samples[0] == samples[-1] == 0
+    width = min(480, len(samples)//40)
+    peak = max(map(abs, samples))
+    assert 500 < peak < 32767
+    assert max(map(abs, samples[:width] + samples[-width:])) < peak * .12
+
+
+def test_score_preserves_timing_and_ducks_under_narration(tmp_path):
+    import array
+    def samples(name, spans):
+        path = tmp_path / name
+        write_ambient_music(path, 5, 'bright', 100, scene_starts=(0, 1, 4), speech_spans=spans)
+        with wave.open(str(path)) as wav:
+            return array.array('h', wav.readframes(wav.getnframes())), wav.getframerate()
+    full, rate = samples('full.wav', ())
+    ducked, _ = samples('ducked.wav', ((2, 3),))
+    assert full[:rate] == ducked[:rate] and full[4*rate:] == ducked[4*rate:]
+    assert max(ducked[2*rate:3*rate]) < .6 * max(full[2*rate:3*rate])
+
+
+def test_fractional_music_through_private_tools(tmp_path):
+    from app.code_video import create_code_video_bundle
+    project = SimpleNamespace(id='p', canonical_path=tmp_path, archived=False, removed=False)
+    store = SimpleNamespace(path=tmp_path/'db', project=lambda _: project)
+    tools = {t.name: t.invoke for t in create_code_video_bundle(
+        project=project, runtime_manager=object(), audio_store=store).tools}
+    manage = tools['manage_code_video_plan']
+    draft = manage(dict(action='create', plan=dict(title='Timing', audience='users', style='simple',
+        target_seconds=2.125, timing='strict', music='local', music_style='warm', music_tempo=96,
+        canvas=dict(width=640, height=360, fps=24),
+        scenes=[dict(id='one', purpose='demo', estimate=2, elements=[dict(type='text', text='Hi')])])))
+    pid = draft['plan_id']
+    synced = manage(dict(action='sync_audio', plan_id=pid, revision=1))
+    result = tools['make_code_video_audio'](dict(kind='music', plan_id=pid, revision=synced['revision']))
+    assert result['style'] == 'warm'
+    assert result['duration_seconds'] == result['plan_duration_seconds'] == 2.125
+    assert tools['validate_code_video_plan'](dict(plan_id=pid, revision=result['revision']))['ok']

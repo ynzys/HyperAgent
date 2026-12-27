@@ -1491,7 +1491,7 @@ def _native_tool_policy(
 _NATIVE_TOOL_DESCRIPTIONS = {
     "ls": "List files in the project workspace.",
     "read_file": "Read a file from the project workspace.",
-    "write_file": "Write a file to the project workspace.",
+    "write_file": "Create a project file or replace its entire contents.",
     "edit_file": "Edit an existing file in the project workspace.",
     "delete": "Delete a file or directory from the project workspace.",
     "glob": "Find project files by a glob pattern.",
@@ -1954,6 +1954,7 @@ def _delegated_agent_prompt(
             f"{original_request.strip()}\n\n"
             "Delegated runtime: your tools are limited by both the parent Run policy and this Agent's declarations. "
             "Use exposed file tools to read/write project files; Agent Skill/script mounts are read-only. "
+            "Use write_file to create or replace a whole file and edit_file for targeted changes. "
             "Use your assigned output directory to avoid concurrent edits with other tasks. "
             "Return artifact paths and validation results, not complete file contents. "
             "Execute is host shell access, not a sandbox, and follows the parent's approval policy."
@@ -2000,7 +2001,7 @@ def _direct_agent_prompt(instructions: str) -> str:
         "The native filesystem virtual root `/` is the project workspace; use native file tools for project files. "
         f"{_FILE_LINK_PATH_INSTRUCTION} "
         "Full access is still governed by the tools exposed in this Run and does not mount the Agent package under `/`. "
-        "Use write_file for complete new-file contents and edit_file only with file_path, old_string, and new_string. "
+        "Use write_file to create or replace a whole file. For targeted changes use edit_file with file_path, old_string, and new_string. "
         "Native argument names are exact: ls, glob, and grep use path; read_file, write_file, edit_file, and delete use file_path; execute uses command. "
         "Do not use shell heredocs or shell redirection to create or modify project files."
     )
@@ -2462,18 +2463,7 @@ def _local_shell_backend_for_policy(
         def write(self, file_path: str, content: str) -> WriteResult:
             if policy.filesystem_write is PermissionDecision.DENY:
                 return WriteResult(error=denied("filesystem write"))
-            try:
-                resolved_path = self._resolve_path(file_path)
-                resolved_path.parent.mkdir(parents=True, exist_ok=True)
-                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                fd = os.open(resolved_path, flags, 0o644)
-                with os.fdopen(fd, "w", encoding="utf-8", newline="") as output:
-                    output.write(content)
-                return WriteResult(path=file_path)
-            except FileExistsError:
-                return WriteResult(error=f"File '{file_path}' already exists; use edit_file to change it.")
-            except (OSError, RuntimeError, UnicodeEncodeError) as exc:
-                return WriteResult(error=f"Error writing file '{file_path}': {exc}")
+            return super().write(file_path, content)
 
         def edit(self, file_path: str, old_string: str, new_string: str, replace_all: bool = False) -> EditResult:
             if policy.filesystem_write is PermissionDecision.DENY:

@@ -45,7 +45,25 @@ class ShapeElement(PlanModel):
     animation: Literal["none", "fade"] = "fade"
 
 
-VisualElement = Annotated[TextElement | ImageElement | ShapeElement, Field(discriminator="type")]
+class CardElement(PlanModel):
+    type: Literal["card"]
+    text: str = Field(min_length=1, max_length=180)
+    color: str = Field(default="#243752", pattern=r"^#[0-9a-fA-F]{6}$")
+    animation: Literal["none", "fade", "fade-up"] = "fade-up"
+
+
+class ProgressElement(PlanModel):
+    """Fill a track from left to right, starting at speech onset or shot start."""
+    type: Literal["progress"]
+    color: str = Field(default="#42D7B1", pattern=r"^#[0-9a-fA-F]{6}$")
+    duration_ratio: float = Field(default=0.65, gt=0, le=1,
+                                  description="Fraction of remaining shot time to fill. Larger is slower.")
+    animation: Literal["fill"] = "fill"
+
+
+VisualElement = Annotated[
+    TextElement | ImageElement | ShapeElement | CardElement | ProgressElement, Field(discriminator="type")
+]
 
 
 class Scene(PlanModel):

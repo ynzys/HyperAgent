@@ -75,6 +75,9 @@ def test_private_video_tools(tmp_path, mode, enabled):
     assert private_names.intersection(bundle.tool_sources) == expected
     assert private_names.intersection(tools) == expected
     assert owner["bundled_skill_resources"][0]["name"] == "code-video"
+    assert set(owner['native_tool_allowlist']) == {
+        'ls', 'read_file', 'glob', 'grep', 'write_file', 'edit_file', 'delete', 'execute', 'write_todos',
+    }
     if enabled:
         assert all(callable(tools[name].func) for name in private_names)
         manage = tools['manage_code_video_plan'].invoke
@@ -242,42 +245,92 @@ def test_preview_starts_hyperframes_studio_for_user_review(tmp_path, monkeypatch
     from app import code_video
 
     build_id = "a" * 32
-    build = tmp_path / "generated" / "code-video" / "builds" / build_id
-    build.mkdir(parents=True)
-    (build / "build.json").write_text('{"build_id":"' + build_id + '","status":"ready"}')
     from app.code_video_projects import Plans
     plans = Plans(tmp_path)
     draft = plans.manage('create', '', None, dict(title='demo', audience='test', style='simple', target_seconds=2,
                          canvas=dict(width=1280, height=720), scenes=[dict(id='intro', purpose='intro', estimate=2,
                          elements=[dict(type='text', text='Demo')])]), None)
     pid = draft['plan_id']
+    build = plans.builds_folder(pid) / build_id
+    build.mkdir(parents=True)
     (build / 'build.json').write_text('{' + f'"build_id":"{build_id}","status":"ready","plan_id":"{pid}","revision":1' + '}')
-    monkeypatch.setattr(code_video, '_build_files', lambda *_: {})
-    plans.save(plans.load(pid), 'prepared', build_id=build_id, files={})
+    for filename in ('index.html', 'plan.json', 'package.json', 'gsap.min.js'):
+        (build / filename).touch()
+    plans.save(plans.load(pid), 'prepared', build_id=build_id, files=code_video._build_files(build))
     monkeypatch.setattr(code_video, "ensure_video_runtime", lambda *_: tmp_path)
     monkeypatch.setattr(code_video, "_runtime_environment", lambda *_: {})
-    def run(args, *_):
-        assert args[2] == 'preview'
-        assert '--background' in args and '--no-open' in args
+    import io
+    import json
+    from app import code_video_previews
+
+    def spawn(args, **opts):
+        assert {'preview', '--foreground', '--no-open', '--force-new', '--json'} <= set(args)
+        assert opts['env']['HYPERFRAMES_PREVIEW_HOST'] == '127.0.0.1'
         port = next(value.split('=', 1)[1] for value in args
                     if isinstance(value, str) and value.startswith('--port='))
-        return f'Studio http://localhost:{port}/#project/{build_id}'
+        ready = dict(operation='start', ok=True, result=dict(state='started', mode='foreground', ready=True,
+                     pid=12, projectName=build_id, projectDir=str(build), port=int(port)))
+        pipe = io.BytesIO()
+        return SimpleNamespace(stdin=pipe, stdout=io.BytesIO(json.dumps(ready).encode()), pid=12,
+                               poll=lambda: 0 if pipe.closed else None, wait=lambda **_: 0)
 
-    class Response:
-        status = 200
-        def __enter__(self): return self
-        def __exit__(self, *_): return False
-
-    monkeypatch.setattr(code_video, "run_command", run)
-    monkeypatch.setattr(code_video, "urlopen", lambda *_args, **_kwargs: Response())
+    monkeypatch.setattr(code_video_previews.subprocess, 'Popen', spawn)
     bundle = code_video.create_code_video_bundle(project=SimpleNamespace(canonical_path=tmp_path),
                                                  runtime_manager=SimpleNamespace(node="node"))
     plans.save(plans.load(pid), 'previewed', preview_paths=['old-frame.png'])
     blocked = next(t for t in bundle.tools if t.name == "render_code_video").invoke({"build_id": build_id})
     assert not blocked['ok'] and 'HyperFrames Studio' in blocked['error']
     plans.save(plans.load(pid), 'prepared', preview_url=None)
-    result = next(t for t in bundle.tools if t.name == "preview_code_video").invoke({"build_id": build_id})
+    preview = next(t for t in bundle.tools if t.name == "preview_code_video")
+    with monkeypatch.context() as patch:
+        patch.setattr(code_video_previews, '_READY_SECONDS', .5)
+        patch.setattr(code_video_previews.Studio, 'reachable', lambda studio: False)
+        failed = preview.invoke({"build_id": build_id})
+        assert failed['code'] == 'preview_unavailable'
+        assert plans.load(pid)['status'] == 'prepared'
+    attempts = iter([False, True])
+    monkeypatch.setattr(code_video_previews.Studio, 'reachable', lambda studio: next(attempts, True))
+    result = preview.invoke({"build_id": build_id})
     assert result["ok"]
+    assert result['preview_url'].startswith('http://127.0.0.1:')
     assert result["preview_url"].endswith(f'#project/{build_id}')
     assert plans.manage('status', pid, 1, None, None)['preview_url'] == result['preview_url']
+    assert code_video_previews.previews.close((tmp_path, pid))
+    assert plans.manage('status', pid, 1, None, None)['preview_url'] is None
     assert not (build / '.hyperframes' / 'artifacts' / 'snapshots').exists()
+
+
+def test_studio_checks_http_project_before_sharing(tmp_path):
+    import json
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from types import SimpleNamespace
+    from app.code_video_previews import Studio
+
+    project = dict(id=tmp_path.name, dir=str(tmp_path), files=['index.html'])
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == '/':
+                body = b'<html>Studio</html>'
+            elif self.path == '/api/projects/' + tmp_path.name:
+                body = json.dumps(project).encode()
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+    with HTTPServer(('127.0.0.1', 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            studio = Studio(SimpleNamespace(poll=lambda: None), tmp_path, server.server_port, 0)
+            assert studio.reachable()
+            project['dir'] = str(tmp_path.parent)
+            assert not studio.reachable()
+            project.update(dir=str(tmp_path), files=[])
+            assert not studio.reachable()
+        finally:
+            server.shutdown()
+            thread.join()

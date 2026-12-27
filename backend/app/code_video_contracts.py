@@ -16,7 +16,8 @@ Seconds = Annotated[float, Field(gt=0)]
 Action = Literal['create', 'read', 'status', 'history', 'update', 'restore', 'sync_audio']
 Next = Literal['correct_input', 'check_status', 'review_plan', 'confirm_speech',
                'sync_audio', 'make_music', 'validate_code_video_plan', 'prepare_code_video',
-               'preview_code_video', 'confirm_preview', 'deliver']
+               'preview_code_video', 'confirm_preview', 'deliver', 'edit_scenes', 'refresh',
+               'fix_plan', 'fix_source', 'inspect_check', 'review_warnings']
 
 
 class PlanInput(PlanModel):
@@ -46,6 +47,34 @@ class PlanInput(PlanModel):
 class VersionInput(PlanModel):
     plan_id: Identifier = Field(description='Saved plan ID returned by manage_code_video_plan')
     revision: Revision = Field(description='Latest integer revision, including audio changes')
+
+
+class SceneUpdate(PlanModel):
+    scene_id: str = Field(pattern=r'^[a-zA-Z][a-zA-Z0-9_-]{0,63}$', description='Exact planned ID, never a file path')
+    html: str = Field(min_length=1, max_length=262144,
+                      description='Complete HTML document. Preserve the composition ID, dimensions, duration and paused GSAP timeline registration.')
+
+
+class PrepareInput(VersionInput):
+    action: Literal['prepare', 'refresh'] = Field('prepare', description='Prepare or reuse. Refresh copies edited files into a new checked build.')
+    source_build_id: Identifier | None = Field(None, description='For refresh only. Exact current build ID.')
+    scene_updates: list[SceneUpdate] | None = Field(
+        None, min_length=1, max_length=120,
+        description='Refresh only. Replace existing shots together with complete HTML. No delete/write_file or prior edits. Omit for existing on-disk edits.')
+
+    @model_validator(mode='after')
+    def check_source(self):
+        if self.action == 'refresh' and not self.source_build_id:
+            raise ValueError('refresh requires source_build_id')
+        if self.action != 'refresh' and self.model_fields_set & {'source_build_id', 'scene_updates'}:
+            raise ValueError('Omit source_build_id and scene_updates unless refreshing')
+        if self.scene_updates:
+            ids = {s.scene_id.casefold() for s in self.scene_updates}
+            if len(ids) != len(self.scene_updates):
+                raise ValueError('Submit each scene only once per refresh')
+            if sum(len(s.html) for s in self.scene_updates) > 1048576:
+                raise ValueError('Split scene_updates into batches of at most 1048576 characters')
+        return self
 
 
 class AudioInput(VersionInput):
@@ -80,12 +109,36 @@ class BuildInput(PlanModel):
     build_id: Identifier = Field(description='Exact current build ID returned by prepare_code_video')
 
 
+class CheckIssue(PlanModel):
+    section: str
+    severity: Literal['error', 'warning']
+    code: str
+    message: str
+    file: str | None = None
+    scene_id: str | None = None
+    selector: str | None = None
+    fix: str | None = None
+    occurrences: int = Field(default=1, ge=1)
+    scene_ids: list[str] = Field(default_factory=list, max_length=120)
+
+
+class CheckReport(PlanModel):
+    errors: int | None = Field(ge=0)
+    warnings: int | None = Field(ge=0)
+    issues: list[CheckIssue] = Field(max_length=8)
+    omitted_groups: int = Field(default=0, ge=0)
+    report_path: PathText | None
+    source_build_id: Identifier | None
+
+
 class Failure(PlanModel):
     ok: Literal[False]
-    code: Literal['invalid_input', 'invalid_output', 'cancelled', 'operation_failed']
+    code: Literal['invalid_input', 'invalid_output', 'cancelled', 'operation_failed', 'build_changed',
+                  'build_busy', 'check_failed', 'preview_unavailable', 'custom_motion_pending']
     error: str = Field(min_length=1, max_length=800)
     hint: str
     next_actions: list[Next]
+    diagnostics: CheckReport | None = None
 
 
 class Success(PlanModel):
@@ -95,13 +148,16 @@ class Success(PlanModel):
 
 class Summary(Success, VersionInput):
     status: Literal['draft', 'synced', 'validated', 'prepared', 'previewed', 'rendered']
-    document: PathText
-    data: PathText
+    document: PathText = Field(description='Project-relative plan.md inside this video project directory')
+    data: PathText = Field(description='Project-relative plan.json inside this video project directory')
     scene_count: int = Field(ge=1, le=120)
     duration_seconds: Seconds
     build_id: Identifier | None
     mp4_path: PathText | None
     preview_url: str | None = None
+    pending_scenes: list[str] = Field(default_factory=list)
+    project_path: PathText | None = None
+    needs_refresh: bool = False
 
 
 class ReadResult(Summary):
@@ -149,7 +205,7 @@ class Diagnostic(Success):
 
 
 class Validated(Summary, Diagnostic):
-    status: Literal['validated']
+    status: Literal['validated', 'prepared', 'previewed', 'rendered']
 
 
 class Prepared(Success, VersionInput):
@@ -159,12 +215,14 @@ class Prepared(Success, VersionInput):
     title: str
     canvas: Canvas
     check: str
-    project_path: PathText
-    plan_path: PathText
+    diagnostics: CheckReport | None = None
+    pending_scenes: list[str] = Field(default_factory=list)
+    project_path: PathText = Field(description='Project-relative checked build directory inside this video project')
+    plan_path: PathText = Field(description='Project-relative plan.json copied into the checked build')
 
 
 class Preview(Success, BuildInput):
-    preview_url: str = Field(pattern=r'^http://localhost:\d+/#project/[0-9a-f]{32}$',
+    preview_url: str = Field(pattern=r'^http://(?:127\.0\.0\.1|localhost):\d+/#project/[0-9a-f]{32}$',
                              description='HyperFrames Studio link for user playback and review')
     instructions: str
 
@@ -183,7 +241,7 @@ CONTRACTS = {
     'manage_code_video_plan': (PlanInput, Summary | ReadResult | HistoryResult),
     'make_code_video_audio': (AudioInput, SpeechResult | MusicResult),
     'validate_code_video_plan': (ValidateInput, Validated | Diagnostic),
-    'prepare_code_video': (VersionInput, Prepared),
+    'prepare_code_video': (PrepareInput, Prepared),
     'preview_code_video': (BuildInput, Preview),
     'render_code_video': (BuildInput, Rendered),
 }

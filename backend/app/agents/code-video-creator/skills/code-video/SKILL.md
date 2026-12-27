@@ -5,7 +5,11 @@ description: 用内置代码视频工具策划分镜、生成配音配乐、校�
 
 ## 设计分镜
 
-先想清楚观众看完要理解什么、做什么。每镜一个重点，按自然停顿拆旁白，屏显文字只留关键词。给阅读和转场留出时间，让各镜估时合计接近目标。严格卡点选 strict，可随语音延长选 flexible。style 记录创意方向，真正上屏的是 elements。短句配淡入，图片留足边距，避免长字幕挤压主体。
+提取交付阶段、时长、分镜、声音和必须出现的动作。逐镜写清观众看到什么、什么时间发生变化、结束时如何验收。每镜一个重点，按自然停顿拆旁白，留出阅读和转场时间。严格卡点用 strict，可随语音延长用 flexible。不要把计划另抄成多轮任务清单。
+
+- style 和 purpose 说明意图。elements 按顺序纵向排列，文字用 text，跟随语音用 caption，图片用 image，几何图形用 shape。带底色的文字卡用 card，进度推进用 progress。矩形 fade 只会淡入。
+- 进度条从旁白起点（无旁白则镜头起点）开始，按 duration_ratio 占剩余镜头时长的比例从左向右填满。比例越大越慢。场景之间淡入时，第一镜用 cut，后续镜头用 fade。
+- 需要多列布局、路径运动或复杂联动时，先读本 Skill 目录下的 [动画技术参考](references/motion.md)。把坐标、相对秒数、动作实现、起止状态和验收标准写进对应镜头的 custom_motion。保留必要的基础元素，准备后由你实现该效果。普通镜头直接用 elements。
 
 用 manage_code_video_plan 保存完整方案。示例中的旁白在策划阶段只写稿。
 
@@ -25,7 +29,9 @@ description: 用内置代码视频工具策划分镜、生成配音配乐、校�
                     {"type": "caption", "text": "捏住刹车，轻推车身"}]},
       {"id": "lights", "purpose": "确认能被看见", "estimate": 5,
        "narration": "再打开前灯和尾灯，确认都亮了。",
-       "elements": [{"type": "text", "text": "检查前后灯", "animation": "fade"}]}
+       "transition": "fade",
+       "elements": [{"type": "card", "text": "检查前后灯", "animation": "fade"},
+                    {"type": "progress", "color": "#42D7B1", "duration_ratio": 0.65}]}
     ]
   }
 }
@@ -33,12 +39,29 @@ description: 用内置代码视频工具策划分镜、生成配音配乐、校�
 
 ## 制作与审片
 
+- 新视频由 create 在 generated/code-video 下建立“标题-短编号”目录。改标题、改稿、恢复版本都沿用原工程。以工具返回的路径为准，公共 audio 只用于独立音频，不向公共 builds 或 renders 写文件。
+- 工程目录按 `plan/`、`audio/`、`builds/<build_id>/`、`renders/` 分开。工具返回的 `document`、`data`、音频 `path`、`project_path` 和 `mp4_path` 都是当前 HyperAgent 项目的相对路径，直接使用工具返回值。
 - 记下 plan_id 和最新 revision，同一计划串行操作。每步检查 ok 和 next_actions。confirm_speech 与 confirm_preview 提醒核对用户许可，不能自动批准。
 - 已有录音填 speech_path。获准联网后，仅对缺录音的旁白逐镜调用 make_code_video_audio，使用 speech 和对应 scene_id。无旁白时可用纯画面和字幕。
 - 用 sync_audio 实测排时。字幕随该镜语音起止，动画从语音起点开始。严格时长不足时，根据报错精简长句并重配该镜，保留必要停顿。不要截断语音或擅自放宽目标。
-- local 配乐在校准后调用 make_code_video_audio 的 music。音频返回的 duration_seconds 是文件长度，plan_duration_seconds 是计划时长。文件配乐须覆盖全片。
-- validate_code_video_plan 通过后用 prepare_code_video 创建工程。对同一 build_id 调用 preview_code_video，向用户提供返回的 preview_url。用户在 HyperFrames Studio 播放画面、试听音频并检查时间轴。明确确认该 build_id 后才调用 render_code_video 交付。
+- 本地配乐选 music="local"。按需在计划中指定 music_style（calm、warm、bright）、music_tempo（48–100 BPM）及 music_volume，省略风格和速度则用设置页默认值。sync_audio 后用 make_code_video_audio(kind="music") 一次生成全曲，按实测时长淡入淡出、随分镜变化、旁白期间自动降低音量。禁止自行写配乐脚本或运行命令。超出能力时说明限制，可使用用户提供且覆盖全片的 music="file" 音频。
+- validate_code_video_plan 传 plan_id 和 revision。通过后 prepare_code_video 将校准的分镜和音轨编译为 index.html、compositions/<id>.html、本地素材和 GSAP 时间轴。直接传给验证工具的 v1 JSON 只做诊断。勿手改计划文件。
+- 提交前对照用户要求核对内容、关键动作、转场和声音。edit_scenes 时只完成 pending_scenes。技术检查通过且镜头齐全即可送审，无需另开一轮全面检查。
+- review_warnings 时一次看完 diagnostics.issues，按 scene_ids 汇总。关键文字太小、停留太短、被线穿过或动画确实冲突时，将全部必要修改合并成一次 scene_updates 并 refresh。刻意裁切的背景、装饰小字和文件行数不触发返工。没有实质问题就直接预览。
+- next_actions 为 preview_code_video 时立即用最新 build_id 发布，即使复查仍有警告也停止修改。展示可点击的 preview_url、时长和 build_id，等用户在 Studio 审片。明确确认当前 build_id 后才调用 render_code_video。
 
 ## 续做与改稿
 
-用 status 查进度，read 取完整 plan。update 提交改后的完整方案，保留未改镜头的录音。history 查版本，restore 恢复为新草稿。改稿后重新校准、配乐和审片。失败时读 error 和 hint，修正后再继续。invalid_output 时先核实落盘状态，避免重复执行。
+- 只读最新 project_path 下目标 compositions/<id>.html 和必要的关联文件。整批替换占位镜头时直接用 prepare_code_video，传 action="refresh"、plan_id、revision、最新 build_id 作为 source_build_id 和 scene_updates。数组每项为 {"scene_id":"lights","html":"完整 HTML 文档"}，合并样式、结构和时间轴。保留根节点的 id、data-composition-id、尺寸、起点、时长、本地 GSAP 和暂停时间轴注册。
+- 短片一次提交全部目标镜头。长片按镜头分批，每次成功都换用返回的新 build_id 和 project_path，继续完成 pending_scenes。清空后才可预览。检查通过仅说明技术条件满足，未看过画面时不要声称已逐帧验收。
+- 仅改颜色等局部属性时可用 edit_file 一次精准替换。已有磁盘修改时省略 scene_updates，直接 refresh，避免覆盖同镜改动。替换未命中先回读，禁止逐行盲试。不要修改 build.json 和 plan.json。每个新版均需重新审片。
+- 跨轮用 status 获得当前编号和 project_path。needs_refresh 为真时先核实编辑并 refresh，不能沿用历史审片。仅服务已关闭时可对同一未变更版本重开预览。变更旁白、画布或时间轴时 read 取计划，update 提交完整方案并保留未改录音，再校准、按需配乐、校验和制作。history 查版本，restore 生成新草稿。
+
+## 失败恢复
+
+- 用户反馈预览拒绝连接或打不开时，先查 status。当前构建未变更且可预览时，用同一 build_id 再调用 preview_code_video，发送本次返回的链接。闲置两小时或后端重启后链接可能失效，无需重建工程或重新配乐。
+
+- 先读 code、hint 和 next_actions。invalid_output 或结果不明先查 status，禁止重复外发或渲染。check_failed 优先读 diagnostics.issues 中的 error、file、scene_id 和 fix，必要时只读 diagnostics.report_path。警告单独评估，不追求清零。
+- fix_source 按组修复。occurrences 是出现次数，scene_ids 列出受影响镜头，file、scene_id 和 selector 仅代表首例。omitted_groups 大于零时读完整报告。整镜提交失败会丢弃整批，保留源工程，用 diagnostics.source_build_id 重提本批全部镜头。磁盘改稿失败时直接修源文件再 refresh。
+- fix_plan 表示首版未发布，修正计划后重走受影响步骤。inspect_check 先看报告和错误，证据不足时说明阻塞。禁止查找已清理的候选构建或自行运行 npx。
+- 同一阻断错误最多修复并复查两轮。没有新证据时提前停止，给出具体阻塞、未完成项、plan_id、revision、源构建编号和可用报告路径。为复查、预览和回复保留轮次。

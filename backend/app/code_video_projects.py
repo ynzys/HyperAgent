@@ -5,24 +5,51 @@ import math
 import re
 import threading
 import uuid
+import wave
 from typing import Literal
 
 from pydantic import Field, model_validator
 
 from .attachments.audio_video_validation import media_duration_milliseconds
-from .code_video_plan import AudioTrack, Canvas, ImageElement, PlanModel, Scene, VideoPlan, VisualElement
+from .code_video_plan import AudioTrack, Canvas, ImageElement, PlanModel, ProgressElement, Scene, VideoPlan, VisualElement
 
 _LOCK = threading.RLock()
 
 
+def _normalize_stage(state):
+    """Drop stale downstream fields, including those written by older validators."""
+    status = state['status']
+    if status in ('draft', 'synced', 'validated'):
+        state.pop('build_id', None)
+        state.pop('files', None)
+        state.pop('pending_scenes', None)
+        state.pop('warning_review', None)
+    if status != 'rendered':
+        state.pop('mp4_path', None)
+    if status == 'previewed' and state.get('build_id') and state.get('preview_url'):
+        # Migrate Studio previews, never the old screenshot-only previews.
+        if state['preview_url'].endswith('#project/' + state['build_id']):
+            state['previewed_build_id'] = state['build_id']
+    if status not in ('previewed', 'rendered'):
+        state.pop('previewed_build_id', None)
+    state.pop('preview_paths', None)
+    state.pop('preview_url', None)  # Live URLs belong to the process manager.
+    return state
+
+
 class Shot(PlanModel):
     id: str = Field(pattern=r'^[a-zA-Z][a-zA-Z0-9_-]{0,63}$')
-    purpose: str = Field(min_length=1, max_length=500)
+    purpose: str = Field(min_length=1, max_length=500, description='Shot intent. Only elements generate visuals.')
+    custom_motion: str = Field(default='', max_length=600, description=(
+        'For effects beyond elements, specify layout, timing and visible acceptance criteria. '
+        'Requires editing this scene HTML and refreshing before preview. Omit for built-in effects.'))
     estimate: float = Field(gt=0, le=600, description='Estimated shot length in seconds, before measuring speech')
     narration: str = Field(default='', max_length=8000)
     speech_path: str | None = Field(None, description='Existing project-relative MP3/WAV. Omit to synthesize narration.')
     lead: float = Field(default=0.3, ge=0, le=60, description='Seconds before narration')
     tail: float = Field(default=0.5, ge=0, le=60, description='Seconds after narration')
+    transition: Literal['cut', 'fade'] = Field(default='cut', description='Transition into this shot')
+    transition_duration: float = Field(default=0.4, gt=0, le=2, description='Fade duration in seconds')
     elements: list[VisualElement] = Field(min_length=1, max_length=8)
 
 
@@ -34,6 +61,8 @@ class Brief(PlanModel):
     target_seconds: float = Field(gt=0, le=600)
     timing: Literal['strict', 'flexible'] = Field('flexible', description='Strict requires exact whole-frame target. Flexible extends shots to fit speech.')
     music: Literal['none', 'local', 'file'] = 'none'
+    music_style: Literal['calm', 'warm', 'bright'] | None = Field(None, description='Optional local score override. Omit to use settings.')
+    music_tempo: int | None = Field(None, ge=48, le=100, description='Local score BPM. Omit to use settings.')
     music_path: str | None = Field(None, description='Project-relative MP3/WAV required only for file music')
     music_volume: float = Field(default=0.18, ge=0, le=1)
     scenes: list[Shot] = Field(min_length=1, max_length=120)
@@ -44,6 +73,8 @@ class Brief(PlanModel):
             raise ValueError('Duplicate scene ID')
         if (self.music == 'file') != (self.music_path is not None):
             raise ValueError('Supply music_path only for file music')
+        if self.music != 'local' and (self.music_style or self.music_tempo):
+            raise ValueError('music_style and music_tempo require local music')
         for path in [self.music_path, *(s.speech_path for s in self.scenes)]:
             if path is not None:
                 AudioTrack(path=path)
@@ -100,7 +131,8 @@ def compile_timeline(root, brief):
     cursor, scenes, tracks = 0, [], []
     for shot, frames in zip(brief.scenes, lengths):
         scenes.append(Scene(id=shot.id, purpose=shot.purpose, elements=shot.elements,
-                            start=cursor/fps, duration=frames/fps))
+                            start=cursor/fps, duration=frames/fps, transition=shot.transition,
+                            transition_duration=shot.transition_duration))
         if shot.id in speech:
             offset, seconds = speech[shot.id]
             tracks.append(AudioTrack(kind='speech', scene_id=shot.id, path=shot.speech_path,
@@ -119,6 +151,8 @@ def document(state):
              f'画布 · {b.canvas.width}×{b.canvas.height} / {b.canvas.fps} fps',
              f'目标 · {b.target_seconds:g} 秒（{b.timing}） · 预估 {sum(s.estimate for s in b.scenes):g} 秒',
              f'配乐 · {b.music} · 音量 {b.music_volume:g} · {b.music_path or ""}']
+    if b.music == 'local':
+        lines.append(f"本地配乐 · {b.music_style or '默认风格'} · {b.music_tempo or '默认速度'} BPM · 按校准时长淡入淡出")
     audio = {}
     if video:
         lines.append(f"校准时长 · {video['duration']:.3f} 秒")
@@ -129,10 +163,16 @@ def document(state):
                 audio[track['scene_id']] = track
     for i, s in enumerate(b.scenes):
         lines.extend([f'## {i+1}. {s.id} · {s.purpose}', f'预估 {s.estimate:g} 秒'])
+        lines.append(f'转场 · {s.transition} · {s.transition_duration:g} 秒')
+        if s.custom_motion.strip():
+            lines.append(f'自定义动画与验收 · {s.custom_motion}')
         if video:
             scene = video['scenes'][i]
             lines.append(f"画面 {scene['start']:.3f} 至 {scene['start']+scene['duration']:.3f} 秒")
         for e in s.elements:
+            if isinstance(e, ProgressElement):
+                lines.append(f'- 进度条 · {e.color} · 从左至右填满 · 占可用时长 {e.duration_ratio:.0%}')
+                continue
             content = e.path if isinstance(e, ImageElement) else getattr(e, 'text', None) or f'{e.shape} {e.color}'
             lines.append(f'- {e.type} · {content} · {e.animation}')
         if s.narration or s.speech_path:
@@ -155,14 +195,63 @@ def atomic_write(path, content):
 class Plans:
     def __init__(self, root):
         self.root = root.resolve()
-        self.base = self.root / 'generated' / 'code-video' / 'projects'
+        self.base = self.root / 'generated' / 'code-video'
 
-    def folder(self, plan_id):
+    def _new_folder(self, plan_id, title):
+        # Keep names portable, bounded and independent of subsequent title edits.
+        name = re.sub(r'[^\w -]+', ' ', title)
+        name = ' '.join(name.split())[:32].strip(' -') or 'video'
+        folder = self.base / f'{name}-{plan_id[:8]}'
+        if folder.resolve() != folder:
+            raise ValueError('Unsafe project directory')
+        return folder
+
+    def project_dirs(self):
+        if self.base.resolve() != self.base or not self.base.is_dir():
+            return
+        for directory in self.base.iterdir():
+            if re.fullmatch(r'.+-[0-9a-f]{8}', directory.name) and directory.is_dir() and directory.resolve() == directory:
+                yield directory
+        # Existing self-contained projects keep their original paths and asset references.
+        scoped = self.base / 'projects'
+        if scoped.resolve() == scoped and scoped.is_dir():
+            for directory in scoped.iterdir():
+                if re.fullmatch(r'[0-9a-f]{32}', directory.name) and directory.is_dir() and directory.resolve() == directory:
+                    yield directory
+
+    def project_folder(self, plan_id):
+        """Return the root directory owned by one code-video project."""
         if not re.fullmatch('[0-9a-f]{32}', plan_id):
             raise ValueError('Use the exact plan_id returned by create')
-        folder = self.base / plan_id
-        if folder.resolve() != folder:
-            raise ValueError('Unsafe plan directory')
+        for directory in self.project_dirs():
+            if directory.name != plan_id and not directory.name.endswith('-' + plan_id[:8]):
+                continue
+            plan = directory / 'plan' / 'plan.json'
+            if plan.resolve() != plan or not plan.is_file():
+                continue
+            if json.loads(plan.read_text('utf-8')).get('plan_id') == plan_id:
+                return directory
+        raise ValueError('Video project not found. Check plan_id')
+
+    def folder(self, plan_id):
+        return self.project_folder(plan_id) / 'plan'
+
+    def audio_folder(self, plan_id):
+        folder = self.project_folder(plan_id) / 'audio'
+        if folder.resolve() != folder or not folder.is_relative_to(self.root):
+            raise ValueError('Unsafe audio directory')
+        return folder
+
+    def builds_folder(self, plan_id):
+        folder = self.project_folder(plan_id) / 'builds'
+        if folder.resolve() != folder or not folder.is_relative_to(self.root):
+            raise ValueError('Unsafe builds directory')
+        return folder
+
+    def renders_folder(self, plan_id):
+        folder = self.project_folder(plan_id) / 'renders'
+        if folder.resolve() != folder or not folder.is_relative_to(self.root):
+            raise ValueError('Unsafe renders directory')
         return folder
 
     def load(self, plan_id, revision=None):
@@ -174,29 +263,48 @@ class Plans:
         original = json.loads(asset(self.root, snapshot).read_text('utf-8'))
         if any(state.get(k) != original.get(k) for k in ('plan_id', 'revision', 'brief', 'video')):
             raise ValueError('Plan changed outside the workflow. Use update with a saved brief')
-        return state
+        return _normalize_stage(state)
 
     def save(self, state, status, *, advance=False, **fields):
-        folder = self.folder(state['plan_id'])
         with _LOCK:
             if state['revision']:
+                folder = self.folder(state['plan_id'])
                 if self.load(state['plan_id']) != state:
                     raise ValueError('Plan changed. Read the latest plan before continuing')
             else:
-                folder.mkdir(parents=True, exist_ok=False)
+                project = self._new_folder(state['plan_id'], state['brief']['title'])
+                project.mkdir(parents=True, exist_ok=False)
+                folder = project / 'plan'
+                folder.mkdir()
             if advance:
                 state = {k: state[k] for k in ('plan_id', 'revision', 'brief')}
                 state['revision'] += 1
-            updated = dict(state, status=status, **fields)
+            updated = _normalize_stage(dict(state, status=status, **fields))
             data = json.dumps(updated, ensure_ascii=False, indent=2)
             markdown = document(updated)
             if advance:
                 atomic_write(folder / f"revision-{updated['revision']}.json", data)
             atomic_write(folder / 'plan.md', markdown)
             atomic_write(folder / 'plan.json', data)
-            return self.summary(updated)
+            return self.summary(updated, verify_files=False)
 
-    def summary(self, state):
+    def publish_render(self, state, staged, output):
+        with _LOCK:
+            if self.load(state['plan_id']) != state:
+                raise ValueError('Plan changed during render. Read the latest plan.')
+            if output.exists():
+                raise ValueError('Output already exists. Check the current delivery before retrying.')
+            staged.replace(output)
+            try:
+                self.save(state, 'rendered', mp4_path=output.relative_to(self.root).as_posix())
+            except BaseException:
+                output.replace(staged)
+                raise
+
+    def summary(self, state, *, verify_files=True):
+        from .code_video_previews import previews
+        from .code_video_builds import snapshot
+
         folder = self.folder(state['plan_id']).relative_to(self.root)
         scenes = state['brief']['scenes']
         status = state['status']
@@ -210,11 +318,34 @@ class Plans:
         else:
             actions = [{'validated': 'prepare_code_video', 'prepared': 'preview_code_video',
                         'previewed': 'confirm_preview', 'rendered': 'deliver'}[status]]
+        url = None
+        if status == 'previewed':
+            url = previews.url(self.root, state['plan_id'], state.get('build_id'))
+            if not url:
+                actions = ['preview_code_video']
+        project_path = None
+        needs_refresh = False
+        pending_scenes = state.get('pending_scenes', []) if state.get('build_id') else []
+        if state.get('build_id') and re.fullmatch('[0-9a-f]{32}', state['build_id']):
+            build = self.builds_folder(state['plan_id']) / state['build_id']
+            if build.resolve() == build and build.is_dir():
+                project_path = build.relative_to(self.root).as_posix()
+                try:
+                    needs_refresh = verify_files and snapshot(build) != state.get('files')
+                except (OSError, ValueError):
+                    needs_refresh = True
+            else:
+                needs_refresh = True
+            if pending_scenes or needs_refresh:
+                url = None
+                actions = ['refresh' if needs_refresh else 'edit_scenes']
+            elif status == 'prepared' and state.get('warning_review') == 'open':
+                actions = ['review_warnings']
         return dict(ok=True, next_actions=actions, plan_id=state['plan_id'], revision=state['revision'], status=state['status'],
                     document=(folder/'plan.md').as_posix(), data=(folder/'plan.json').as_posix(),
                     scene_count=len(scenes), duration_seconds=state.get('video', {}).get('duration', sum(s['estimate'] for s in scenes)),
                     build_id=state.get('build_id'), mp4_path=state.get('mp4_path'),
-                    preview_url=state.get('preview_url'))
+                    preview_url=url, pending_scenes=pending_scenes, needs_refresh=needs_refresh, project_path=project_path)
 
     def manage(self, action, plan_id, revision, plan, restore_revision):
         if action == 'create':
@@ -258,7 +389,14 @@ class Plans:
             raise ValueError('Timeline changed. Run sync_audio again')
         paths = {e.path for s in video.scenes for e in s.elements if isinstance(e, ImageElement)}
         for track in video.audio:
-            if track.kind == 'music' and media_duration_milliseconds(asset(self.root, track.path))/1000 < track.duration:
-                raise ValueError('Music too short. Replace the file')
+            if track.kind == 'music':
+                music = asset(self.root, track.path)
+                if brief.music == 'local':
+                    # FFmpeg's text duration rounds to centiseconds on systems without ffprobe.
+                    with wave.open(str(music), 'rb') as wav:
+                        if wav.getnframes() != round(track.duration * wav.getframerate()):
+                            raise ValueError('Local music length changed. Regenerate music after sync_audio')
+                elif media_duration_milliseconds(music)/1000 < track.duration:
+                    raise ValueError('Music too short. Replace the file')
             paths.add(track.path)
         return video, {p: digest(asset(self.root, p)) for p in paths}

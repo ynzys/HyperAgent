@@ -102,6 +102,13 @@
 }
 
 .message-audio-attachment { width: min(360px, 100%); }
+.message-media-attachment .message-play-audio {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  height: var(--control-height);
+}
 .message-video-attachment { width: min(480px, 100%); max-height: 320px; border-radius: var(--radius-md); background: var(--surface-subtle); }
 .message-media-attachment { display: grid; gap: 4px; width: min(480px, 100%); min-width: min(320px, calc(100vw - 48px)); }
 .message-media-attachment small { color: var(--text-muted); font-size: var(--font-size-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

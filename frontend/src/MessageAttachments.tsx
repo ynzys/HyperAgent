@@ -1,9 +1,12 @@
-import { FileText, LoaderCircle, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { FileText, LoaderCircle, Play, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { api, type MessageAttachment } from "./api";
 import { useI18n } from "./i18n";
 import { useAttachmentImageSource } from "./useAttachmentImageSource";
 import { useAttachmentMediaSource } from "./useAttachmentMediaSource";
+import { DesktopMedia } from "./preview/DesktopMedia";
+import { IS_DESKTOP_MODE } from "./product";
 import { ConfirmDialog } from "./DeleteDialog";
 import "./MessageAttachments.css";
 
@@ -20,7 +23,7 @@ export function formatAttachmentSize(byteSize: number) {
   return `${(byteSize / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Shared attachment cards and media players for Web and mobile messages. */
+/** Shared attachment cards and media players for chat messages. */
 export function MessageAttachments({ attachments, onOpen, conversationId, onDeleted }: { attachments: MessageAttachment[]; onOpen?: (attachment: MessageAttachment) => void; conversationId?: string; onDeleted?: (attachmentId: string) => void }) {
   const { t } = useI18n();
   const [removedIds, setRemovedIds] = useState<Set<string>>(() => new Set());
@@ -76,6 +79,53 @@ export function MessageAttachments({ attachments, onOpen, conversationId, onDele
   </div>;
 }
 
+function DesktopMessageMedia({ attachment, audio, fallback, onError }: {
+  attachment: MessageAttachment;
+  audio: boolean;
+  fallback: string;
+  onError: () => void;
+}) {
+  const { t } = useI18n();
+  const card = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined");
+  const [requested, setRequested] = useState(false);
+  const [aspectRatio, setAspectRatio] = useState<string>();
+  const name = attachment.original_name;
+
+  useEffect(() => {
+    if (!card.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      const inView = entries[entries.length - 1].isIntersecting;
+      setVisible(inView);
+      if (audio) setRequested(inView && !!card.current?.querySelector("audio"));
+    });
+    observer.observe(card.current);
+    return () => observer.disconnect();
+  }, [audio]);
+
+  // Keep the card's height when releasing offscreen video so the transcript stays put.
+  const idle = audio
+    ? <button type="button" className="secondary message-play-audio" onClick={() => setRequested(true)} aria-label={t("chat.playAudioAttachment", { name })}>
+        <Play size={16} aria-hidden="true" />{t("chat.playAudio")}
+      </button>
+    : <video className="message-video-attachment" style={{ aspectRatio }} aria-hidden="true" />;
+
+  return <div className="message-media-attachment" ref={card}>
+    <DesktopMedia source={{ kind: "attachment", id: attachment.id, name }} fallback={fallback}
+      active={audio ? requested : visible} autoPlay={audio} inactive={idle}>
+      {(src, events) => audio
+        ? <audio {...events} key={src} className="message-audio-attachment" controls
+            src={src} aria-label={name} onError={events.onError ?? onError} />
+        : <video {...events} key={src} className="message-video-attachment" controls preload="metadata"
+            style={{ aspectRatio }} src={src} aria-label={name} onError={events.onError ?? onError}
+            onLoadedMetadata={({ currentTarget }) => {
+              if (currentTarget.videoHeight) setAspectRatio(`${currentTarget.videoWidth} / ${currentTarget.videoHeight}`);
+            }} />}
+    </DesktopMedia>
+    <small>{name}</small>
+  </div>;
+}
+
 function MessageAttachmentCard({ attachment, kind, onOpen }: { attachment: MessageAttachment; kind: NonNullable<MessageAttachment["kind"]>; onOpen?: (attachment: MessageAttachment) => void }) {
   const { t } = useI18n();
   const { source, failed, onError } = useAttachmentImageSource(attachment.id, kind === "image");
@@ -83,6 +133,9 @@ function MessageAttachmentCard({ attachment, kind, onOpen }: { attachment: Messa
   const mediaSource = useAttachmentMediaSource(attachment.id, attachment.original_name, media);
   if (media && mediaSource.failed) return <p className="message-media-attachment-error" role="alert">{t("chat.attachmentUnavailable", { name: attachment.original_name })}</p>;
   if (media && !mediaSource.source) return <p className="message-media-attachment-status" role="status">{t("mobile.loading")}</p>;
+  if (media && mediaSource.source && IS_DESKTOP_MODE && isTauri()) {
+    return <DesktopMessageMedia attachment={attachment} audio={kind === "audio"} fallback={mediaSource.source} onError={mediaSource.onError} />;
+  }
   if (kind === "audio") return <div className="message-media-attachment"><audio className="message-audio-attachment" controls preload="none" src={mediaSource.source ?? undefined} aria-label={attachment.original_name} onError={mediaSource.onError} /><small>{attachment.original_name}</small></div>;
   if (kind === "video") return <div className="message-media-attachment"><video className="message-video-attachment" controls preload="metadata" src={mediaSource.source ?? undefined} aria-label={attachment.original_name} onError={mediaSource.onError} /><small>{attachment.original_name}</small></div>;
   const file = kind === "file";

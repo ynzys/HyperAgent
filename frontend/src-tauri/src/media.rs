@@ -15,6 +15,9 @@ use uuid::Uuid;
 
 const BLOB_LIMIT: u64 = 4 * 1024 * 1024;
 const RANGE_LIMIT: u64 = 1024 * 1024;
+// Tauri protocol responses own a complete Vec. Use the streaming HTTP fallback
+// if a client requests a larger file without byte ranges.
+const FULL_RESPONSE_LIMIT: u64 = 32 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -75,11 +78,13 @@ impl Media {
         let mime = match ext.to_ascii_lowercase().as_str() {
             "mp3" => "audio/mpeg",
             "wav" => "audio/wav",
-            "ogg" => "audio/ogg",
+            "ogg" | "oga" | "opus" => "audio/ogg",
+            "weba" => "audio/webm",
             "m4a" => "audio/mp4",
             "flac" => "audio/flac",
             "aac" => "audio/aac",
             "mp4" => "video/mp4",
+            "mpeg" | "mpg" => "video/mpeg",
             "webm" => "video/webm",
             "mov" => "video/quicktime",
             "mkv" => "video/x-matroska",
@@ -223,23 +228,24 @@ fn serve(media: &Media, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     if request.method() != Method::GET {
         return status(StatusCode::METHOD_NOT_ALLOWED);
     }
-    let range = request
-        .headers()
-        .get(header::RANGE)
-        .map_or("bytes=0-", |value| value.to_str().unwrap_or_default());
-    let Some((start, length)) = byte_range(range, size) else {
-        return response
-            .status(StatusCode::RANGE_NOT_SATISFIABLE)
-            .header(header::CONTENT_RANGE, format!("bytes */{size}"))
-            .body(Vec::new())
-            .unwrap();
-    };
-    if request.headers().contains_key(header::RANGE) || length < size {
+    let (start, length) = if let Some(range) = request.headers().get(header::RANGE) {
+        let Some((start, length)) = byte_range(range.to_str().unwrap_or_default(), size) else {
+            return response
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{size}"))
+                .body(Vec::new())
+                .unwrap();
+        };
         response = response.status(StatusCode::PARTIAL_CONTENT).header(
             header::CONTENT_RANGE,
             format!("bytes {start}-{}/{size}", start + length - 1),
         );
-    }
+        (start, length)
+    } else if size <= FULL_RESPONSE_LIMIT {
+        (0, size)
+    } else {
+        return status(StatusCode::SERVICE_UNAVAILABLE);
+    };
     match media.read(start, length) {
         Ok(bytes) => response
             .header(header::CONTENT_LENGTH, length)
@@ -285,6 +291,47 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn serves_complete_get_or_defers_to_streaming_without_truncation() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        for (ext, mime) in [
+            ("OGA", "audio/ogg"),
+            ("opus", "audio/ogg"),
+            ("weba", "audio/webm"),
+            ("mpeg", "video/mpeg"),
+            ("mpg", "video/mpeg"),
+        ] {
+            let path = dir.join(format!("clip.{ext}"));
+            fs::write(&path, b"sample").unwrap();
+            assert_eq!(Media::open(&path).unwrap().mime, mime);
+        }
+        let path = dir.join("large.mp4");
+        let file = File::create(&path).unwrap();
+        file.set_len(BLOB_LIMIT + 1).unwrap();
+        let get = Request::get("/").body(vec![]).unwrap();
+        let full = serve(&Media::open(&path).unwrap(), &get);
+        assert_eq!(full.status(), StatusCode::OK);
+        assert!(!full.headers().contains_key(header::CONTENT_RANGE));
+        assert_eq!(full.body().len() as u64, BLOB_LIMIT + 1);
+        file.set_len(FULL_RESPONSE_LIMIT + 1).unwrap();
+        drop(file);
+        let media = Media::open(&path).unwrap();
+        assert_eq!(
+            serve(&media, &get).status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        let range = Request::get("/")
+            .header(header::RANGE, "bytes=0-")
+            .body(vec![])
+            .unwrap();
+        let part = serve(&media, &range);
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(part.body().len() as u64, RANGE_LIMIT);
+        drop(media);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn parses_bounded_open_and_suffix_ranges() {

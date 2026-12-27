@@ -24,8 +24,8 @@ export function resourceKind(path: string): ResourceKind {
   if (suffix === "excalidraw") return "canvas";
   if (["html", "htm"].includes(suffix)) return "html";
   if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico"].includes(suffix)) return "image";
-  if (["mp3", "wav", "ogg", "m4a", "flac", "aac"].includes(suffix)) return "audio";
-  if (["mp4", "webm", "mov", "mkv", "avi"].includes(suffix)) return "video";
+  if (["mp3", "wav", "ogg", "oga", "opus", "weba", "m4a", "flac", "aac"].includes(suffix)) return "audio";
+  if (["mp4", "webm", "mov", "mkv", "avi", "mpeg", "mpg"].includes(suffix)) return "video";
   if (suffix === "pdf") return "pdf";
   if (["doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp"].includes(suffix)) return "office";
   if (["txt", "py", "ts", "tsx", "js", "jsx", "json", "yaml", "yml", "toml", "ini", "cfg", "conf", "css", "scss", "xml", "csv", "sql", "sh", "ps1", "rs", "go", "java", "c", "h", "cpp", "hpp", "log", "env", "gitignore"].includes(suffix)) return "text";

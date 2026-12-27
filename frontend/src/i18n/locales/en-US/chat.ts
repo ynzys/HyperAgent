@@ -207,6 +207,8 @@ export const chat = {
   "chat.sendEditedMessage": "Send edited message",
   "chat.sendingEditedMessage": "Sending edited message",
   "chat.previewAttachment": "Preview {name}",
+  "chat.playAudio": "Play audio",
+  "chat.playAudioAttachment": "Play audio {name}",
   "chat.attachmentUnavailable": "Attachment data is no longer available: {name}",
   "chat.attachmentDataUnavailable": "Attachment data unavailable",
   "chat.openReference": "Open {value}",

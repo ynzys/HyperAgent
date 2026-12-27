@@ -207,6 +207,8 @@ export const chat = {
   "chat.sendEditedMessage": "发送修改后的消息",
   "chat.sendingEditedMessage": "正在发送修改后的消息",
   "chat.previewAttachment": "预览{name}",
+  "chat.playAudio": "播放音频",
+  "chat.playAudioAttachment": "播放音频 {name}",
   "chat.attachmentUnavailable": "附件数据不再可用：{name}",
   "chat.attachmentDataUnavailable": "附件数据不可用",
   "chat.openReference": "打开 {value}",

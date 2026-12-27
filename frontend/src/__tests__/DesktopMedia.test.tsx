@@ -3,6 +3,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { ResourceContentView } from "../preview/ResourceContentView";
+import { resourceKind } from "../preview/resource-types";
 
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
@@ -31,6 +32,60 @@ afterEach(() => {
 });
 
 describe("desktop media preview", () => {
+  it("recognizes the additional formats allowed in attachments", () => {
+    for (const ext of ["OGA", "opus", "weba"]) expect(resourceKind("clip." + ext)).toBe("audio");
+    for (const ext of ["MPEG", "mpg"]) expect(resourceKind("clip." + ext)).toBe("video");
+  });
+
+  it("retries the native source after a temporary failure and a tab switch", async () => {
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("Empty media file")).mockResolvedValueOnce(handle);
+    const view = render(preview());
+    await waitFor(() => expect(view.container.querySelector("video")).toHaveAttribute("src", api.resourcePreviewUrl("project", "clip.mp4")));
+    view.rerender(preview(false));
+    expect(view.container.querySelector("video")).toBeNull();
+    view.rerender(preview());
+    await waitFor(() => expect(view.container.querySelector("video")).toHaveAttribute("src", "http://hamedia.localhost/handle"));
+  });
+
+  it("retains position and playback intent when switching sources, then releases the paused fallback", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(handle);
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const view = render(preview());
+    await waitFor(() => expect(view.container.querySelector("video")).toHaveAttribute("src", "http://hamedia.localhost/handle"));
+    const native = view.container.querySelector("video")!;
+    native.currentTime = 12;
+    native.muted = true;
+    fireEvent.play(native);
+    fireEvent.error(native);
+    const fallback = view.container.querySelector("video")!;
+    Object.defineProperty(fallback, "duration", { value: 20 });
+    fireEvent.loadedMetadata(fallback);
+    expect(fallback.currentTime).toBe(12);
+    expect(fallback.muted).toBe(true);
+    expect(play).toHaveBeenCalledOnce();
+    view.rerender(preview(false));
+    expect(view.container.querySelector("video")).toBe(fallback);
+    fireEvent.pause(fallback);
+    expect(view.container.querySelector("video")).toBeNull();
+  });
+
+  it("times out a pending native open and closes a late handle without replacing HTTP", async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: (value: typeof handle) => void;
+      vi.mocked(invoke).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+      const view = render(preview());
+      await act(async () => { await vi.advanceTimersByTimeAsync(8001); });
+      const fallback = view.container.querySelector("video")!;
+      expect(fallback).toHaveAttribute("src", api.resourcePreviewUrl("project", "clip.mp4"));
+      await act(async () => finish(handle));
+      expect(invoke).toHaveBeenCalledWith("close_media", { token: "handle" });
+      expect(view.container.querySelector("video")).toBe(fallback);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reads small audio once and releases its object URL when hidden", async () => {
     vi.mocked(invoke).mockResolvedValueOnce({ ...handle, small: true, mime: "audio/mpeg" })
       .mockResolvedValueOnce(new ArrayBuffer(12));

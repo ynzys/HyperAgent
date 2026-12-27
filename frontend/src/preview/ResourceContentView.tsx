@@ -7,10 +7,13 @@ import remarkGfm from "remark-gfm";
 import { api } from "../api";
 import { IS_WEB_MODE } from "../product";
 import { resourceKind, type ResourceTab } from "./resource-types";
+import { DesktopMedia, type DesktopMediaSource, type MediaEvents } from "./DesktopMedia";
 import { useI18n } from "../i18n";
 
 type ResourceContentViewProps = {
   projectId: string;
+  projectRoot?: string;
+  active?: boolean;
   tab: ResourceTab | null;
   blobUrl?: string;
   content: string;
@@ -49,7 +52,8 @@ type NativePreviewEvent = { label: string; url: string };
 type NativePreviewTitleEvent = { label: string; title: string };
 type NativePreviewState = { label: string | null; creating: boolean; created: boolean };
 type ImageContentViewProps = { src: string; alt: string; fit: boolean; zoom: number; unavailableTitle: string; unavailableDetail: string; onZoomRequest?: (zoom: number) => void };
-type VideoContentViewProps = { src: string; title: string; t: (key: "preview.videoLoading" | "preview.videoDecodeUnavailable" | "preview.videoUnavailable") => string };
+type MediaContentProps = { src?: string; title: string; events?: MediaEvents };
+type VideoContentViewProps = MediaContentProps & { t: (key: "preview.videoLoading" | "preview.videoDecodeUnavailable" | "preview.videoUnavailable") => string };
 type Size = { width: number; height: number };
 
 function previewWebviewLabel(previewKey: string) {
@@ -353,7 +357,7 @@ function ImageContentView({ src, alt, fit, zoom, unavailableTitle, unavailableDe
   }} onError={() => setFailedSource(src)} /></div></div><div className="resource-image-zoom-badge" aria-label={t("preview.imageZoom")}>{Math.round(effectiveZoom * 100)}%</div></div>;
 }
 
-function AudioContentView({ src, title }: { src: string; title: string }) {
+function AudioContentView({ src, title, events }: MediaContentProps) {
   const { t } = useI18n();
   const [startedAt] = useState(() => performance.now());
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
@@ -372,20 +376,21 @@ function AudioContentView({ src, title }: { src: string; title: string }) {
 
   return <div className="resource-media resource-audio">
     <audio
+      {...events}
       controls
       preload="metadata"
       src={src}
       aria-label={title}
       onLoadedMetadata={(event) => handleStage("metadata", event.currentTarget)}
       onCanPlay={(event) => handleStage("canplay", event.currentTarget)}
-      onError={(event) => handleStage("error", event.currentTarget)}
+      onError={events?.onError ?? ((event) => handleStage("error", event.currentTarget))}
     >{t("preview.audioUnavailable")}</audio>
     {state === "loading" && <div className="resource-audio-status" role="status">{t("preview.audioLoading")}</div>}
     {state === "error" && <div className="resource-audio-status error" role="alert"><FileWarning size={16} />{t("preview.audioLoadFailed")}</div>}
   </div>;
 }
 
-function VideoContentView({ src, title, t }: VideoContentViewProps) {
+function VideoContentView({ src, title, t, events }: VideoContentViewProps) {
   const startedAt = useRef<number | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
 
@@ -423,13 +428,13 @@ function VideoContentView({ src, title, t }: VideoContentViewProps) {
   }
 
   return <div className="resource-media resource-video">
-    <video controls preload="metadata" src={src} aria-label={title} onLoadedMetadata={handleLoadedMetadata} onCanPlay={handleCanPlay} onError={handleError}>{t("preview.videoUnavailable")}</video>
+    <video {...events} controls preload="metadata" src={src} aria-label={title} onLoadedMetadata={handleLoadedMetadata} onCanPlay={handleCanPlay} onError={events?.onError ?? handleError}>{t("preview.videoUnavailable")}</video>
     {state === "loading" && <div className="resource-video-status" role="status">{t("preview.videoLoading")}</div>}
     {state === "error" && <div className="resource-video-status error" role="alert"><FileWarning size={16} />{t("preview.videoDecodeUnavailable")}</div>}
   </div>;
 }
 
-export function ResourceContentView({ projectId, tab, blobUrl: suppliedBlobUrl, content, loading, error, encoding, editing, imageFit = true, imageZoom = 1, onContentChange, onImageZoom, onOpenExternal, showExternalAction = true, onWebOpenRequest, onMarkdownLink }: ResourceContentViewProps) {
+export function ResourceContentView({ projectId, projectRoot, active = true, tab, blobUrl: suppliedBlobUrl, content, loading, error, encoding, editing, imageFit = true, imageZoom = 1, onContentChange, onImageZoom, onOpenExternal, showExternalAction = true, onWebOpenRequest, onMarkdownLink }: ResourceContentViewProps) {
   const { t } = useI18n();
   const encodingNote = encoding && encoding !== "utf-8" && encoding !== "utf-8-sig" ? <p className="resource-encoding-note">{t("preview.encodingKeptOnSave", { encoding })}</p> : null;
   const wrapDocument = (body: ReactNode) => encodingNote ? <div className="resource-document">{encodingNote}{body}</div> : body;
@@ -437,12 +442,34 @@ export function ResourceContentView({ projectId, tab, blobUrl: suppliedBlobUrl, 
   if (tab.kind === "web") return null;
   const kind = resourceKind(tab.path);
   const blobUrl = tab.previewUrl || suppliedBlobUrl || api.resourceBlobUrl(projectId, tab.path);
+  const mediaUrl = kind === "audio" || kind === "video"
+    ? tab.previewUrl || (tab.source === "attachment"
+      ? blobUrl
+      : tab.source === "local"
+        ? api.localPreviewUrl(tab.path)
+        : suppliedBlobUrl || api.resourcePreviewUrl(projectId, tab.path))
+    : blobUrl;
   if (kind === "image") {
     const isMessageAttachment = Boolean(tab.previewUrl);
     return <ImageContentView src={blobUrl} alt={tab.name} fit={imageFit} zoom={imageZoom} unavailableTitle={isMessageAttachment ? t("preview.attachmentUnavailable") : t("preview.imageUnavailable")} unavailableDetail={isMessageAttachment ? t("preview.originalAttachmentMissing") : t("preview.imageCouldNotLoad")} onZoomRequest={onImageZoom} />;
   }
-  if (kind === "audio") return <AudioContentView key={blobUrl} src={blobUrl} title={tab.name} />;
-  if (kind === "video") return <VideoContentView src={blobUrl} title={tab.name} t={(key) => t(key)} />;
+  if (kind === "audio" || kind === "video") {
+    const player = (src?: string, events?: MediaEvents) => kind === "audio"
+      ? <AudioContentView key={src} src={src} title={tab.name} events={events} />
+      : <VideoContentView key={src} src={src} title={tab.name} events={events} t={(key) => t(key)} />;
+    if (IS_WEB_MODE || !isTauri() || mediaUrl.startsWith("blob:")) return player(mediaUrl);
+    let source: DesktopMediaSource;
+    if (tab.source === "attachment" && tab.id.startsWith("attachment:")) {
+      source = { kind: "attachment", id: tab.id.slice("attachment:".length), name: tab.name };
+    } else if (tab.source === "local") {
+      source = { kind: "local", path: tab.path };
+    } else if (!tab.previewUrl && !suppliedBlobUrl && tab.source !== "attachment") {
+      source = { kind: "project", root: projectRoot ?? "", path: tab.path };
+    } else {
+      return player(mediaUrl);
+    }
+    return <DesktopMedia key={mediaUrl} source={source} active={active} fallback={mediaUrl}>{player}</DesktopMedia>;
+  }
   if (kind === "pdf") return <iframe className="resource-pdf" title={tab.name} src={blobUrl} />;
   if (kind === "office" || kind === "unknown") return <div className="resource-empty"><FileWarning size={24} /><strong>{kind === "office" ? t("preview.officeExternal") : t("preview.fileTypeUnavailable")}</strong><span>{kind === "office" ? t("preview.officeHint") : t("preview.fileTypeHint")}</span>{showExternalAction && <button type="button" onClick={onOpenExternal}><ExternalLink size={15} /> {t("preview.openExternally")}</button>}</div>;
   if (loading) return <div className="resource-empty">{t("preview.loadingFile")}</div>;

@@ -28,6 +28,8 @@ use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::{process::CommandEvent, ShellExt};
 use tauri_plugin_updater::UpdaterExt;
 
+#[cfg(desktop)]
+mod media;
 mod product;
 use product::{env_name, home_data_dir, product};
 
@@ -1595,7 +1597,7 @@ pub fn run() {
         .manage(RuntimeStartupState::default())
         .manage(DownloadedUpdate::default());
     #[cfg(desktop)]
-    let builder = builder.manage(TerminalSessions::default());
+    let builder = media::register(builder).manage(TerminalSessions::default());
     #[cfg(desktop)]
     let builder = builder.manage(PreviewTabActionsPopupSession::default());
 
@@ -1612,6 +1614,12 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            #[cfg(desktop)]
+            media::open_media,
+            #[cfg(desktop)]
+            media::read_small_media,
+            #[cfg(desktop)]
+            media::close_media,
             #[cfg(desktop)]
             terminal_start,
             #[cfg(desktop)]

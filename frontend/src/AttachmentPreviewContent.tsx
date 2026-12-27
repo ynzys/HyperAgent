@@ -1,9 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import { api, type MessageAttachment } from "./api";
 import { useI18n } from "./i18n";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import { AttachmentImageViewer } from "./AttachmentImageViewer";
-import { viteEnvName } from "./product";
+import { IS_DESKTOP_MODE, viteEnvName } from "./product";
+import { DesktopMedia, type MediaEvents } from "./preview/DesktopMedia";
 import "./AttachmentPreviewContent.css";
 
 const PdfPreview = lazy(() => import("./MobilePdfPreview"));
@@ -60,8 +62,14 @@ export function AttachmentPreviewContent({ attachment }: { attachment: MessageAt
   const previewUrl = native && !text ? blobUrl : url;
   if (!previewUrl) return <p role="status">{t("mobile.loading")}</p>;
   if (image) return <AttachmentImageViewer url={previewUrl} name={attachment.original_name} onError={() => setFailed(true)} />;
-  if (audio) return <audio controls src={previewUrl} aria-label={attachment.original_name} onError={() => setFailed(true)} />;
-  if (video) return <video controls src={previewUrl} aria-label={attachment.original_name} onError={() => setFailed(true)} />;
+  if (audio || video) {
+    const Player = audio ? "audio" : "video";
+    const player = (src?: string, events?: MediaEvents) => (
+      <Player {...events} key={src} controls src={src} aria-label={attachment.original_name} onError={events?.onError ?? (() => setFailed(true))} />
+    );
+    if (native || !IS_DESKTOP_MODE || !isTauri()) return player(previewUrl);
+    return <DesktopMedia key={attachment.id} source={{ kind: "attachment", id: attachment.id, name: attachment.original_name }} fallback={url}>{player}</DesktopMedia>;
+  }
   if (pdf) return <Suspense fallback={<p role="status">{t("mobile.loading")}</p>}><PdfPreview url={previewUrl} name={attachment.original_name} /></Suspense>;
   if (text) return content === null ? <p role="status">{t("mobile.loading")}</p> : <div>
     <div className="attachment-zoom-toolbar" role="group" aria-label={t("chat.textZoom")}>

@@ -1390,21 +1390,34 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-areas:
-    "model context"
-    "vision auto"
+    "model temperature"
+    "context vision"
+    "limit output"
+    "detect detect"
     "reasoning management"
-    "temperature ."
     ". save";
   align-items: start;
   gap: 12px;
 }
 
 .model-capability-model { grid-area: model; }
+.model-capability-controls:not(:has(.model-capability-temperature)) > .model-capability-model { grid-column: 1 / -1; }
 .model-capability-context { grid-area: context; }
+.model-capability-limit { grid-area: limit; }
+.model-capability-limit input:read-only { cursor: default; }
+.model-capability-editor .model-capability-controls small[role="alert"] { color: var(--danger-text); }
+.model-capability-output { grid-area: output; }
+.model-output-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 8px;
+}
+.model-output-controls > :is(input, select) { min-width: 0; }
+.model-output-controls > :is(input, select):disabled { opacity: .5; cursor: not-allowed; }
 .model-capability-vision-area { grid-area: vision; }
 .model-capability-reasoning { grid-area: reasoning; }
 .model-capability-temperature { grid-area: temperature; }
-.model-capability-controls > .model-capability-auto { grid-area: auto; justify-self: end; align-self: center; }
+.model-capability-controls > .model-capability-auto { grid-area: detect; justify-self: end; align-self: center; }
 .model-capability-controls > .model-reasoning-levels { grid-area: management; align-self: start; }
 .model-capability-save { grid-area: save; justify-self: end; align-self: start; }
 
@@ -1455,7 +1468,7 @@
   color: var(--text-link);
 }
 
-.model-capability-controls > :is(label, .model-capability-vision) {
+.model-capability-controls > :is(label, .model-capability-vision, .model-capability-output) {
   display: grid;
   gap: 6px;
   color: var(--text-secondary);
@@ -2253,8 +2266,10 @@
     grid-template-areas:
       "model"
       "context"
+      "limit"
+      "output"
       "vision"
-      "auto"
+      "detect"
       "reasoning"
       "management"
       "temperature"
@@ -2300,7 +2315,7 @@
 .profile-form input[type="checkbox"] { min-height: 0; }
 .model-field > button,
 .model-add-field > button { min-height: 38px; font-size: var(--font-size-control); }
-.model-capability-controls > :is(label, .model-capability-vision) { font-size: var(--font-size-label); line-height: 1.4; }
+.model-capability-controls > :is(label, .model-capability-vision, .model-capability-output) { font-size: var(--font-size-label); line-height: 1.4; }
 .model-capability-controls :is(select, input[type="number"]),
 .vision-state-control { min-height: var(--control-height); font-size: var(--font-size-control); line-height: 1.4; }
 .model-capability-editor small { font-size: var(--font-size-help); line-height: 1.45; }

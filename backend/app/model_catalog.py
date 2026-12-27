@@ -33,6 +33,7 @@ class DiscoveredModel:
     model_id: str
     context_window: int | None = None
     vision_input: bool | None = None
+    provider_output_limit: int | None = None
 
 
 def normalize_base_url(value: str) -> str:
@@ -230,6 +231,11 @@ def _positive_integer(item: dict[str, object], names: tuple[str, ...]) -> int | 
     return None
 
 
+def _output_limit(item: dict[str, object], *fields: str) -> int | None:
+    value = _positive_integer(item, fields)
+    return value if value is not None and value <= 2**53 - 1 else None
+
+
 _IMAGE_MODALITY = "image"
 
 
@@ -321,6 +327,8 @@ def fetch_openai_model_catalog(
             model_id=model_id,
             context_window=candidate.context_window if candidate.context_window is not None else (existing.context_window if existing else None),
             vision_input=candidate.vision_input if candidate.vision_input is not None else (existing.vision_input if existing else None),
+            provider_output_limit=_output_limit(item, "max_output_tokens", "max_completion_tokens")
+            or (existing.provider_output_limit if existing else None),
         )
 
     models = [discovered[model_id] for model_id in sorted(discovered)]
@@ -371,15 +379,18 @@ def fetch_anthropic_model_catalog(
     for item in items:
         model_id = item.strip() if isinstance(item, str) else ""
         context_window = None
+        output_limit = None
         if isinstance(item, dict):
             raw_model_id = item.get("id")
             model_id = raw_model_id.strip() if isinstance(raw_model_id, str) else ""
             context_window = _positive_integer(item, ("max_input_tokens", "context_window", "context_length", "max_context_length"))
+            output_limit = _output_limit(item, "max_tokens", "max_output_tokens")
         if model_id:
             existing = discovered.get(model_id)
             discovered[model_id] = DiscoveredModel(
                 model_id=model_id,
                 context_window=context_window if context_window is not None else (existing.context_window if existing else None),
+                provider_output_limit=output_limit or (existing.provider_output_limit if existing else None),
             )
 
     models = [discovered[model_id] for model_id in sorted(discovered)]
@@ -447,6 +458,7 @@ def fetch_google_genai_model_catalog(
         discovered[model_id] = DiscoveredModel(
             model_id=model_id,
             context_window=candidate.context_window if candidate.context_window is not None else (existing.context_window if existing else None),
+            provider_output_limit=_output_limit(item, "outputTokenLimit") or (existing.provider_output_limit if existing else None),
         )
 
     models = [discovered[model_id] for model_id in sorted(discovered)]

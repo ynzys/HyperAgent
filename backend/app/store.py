@@ -78,7 +78,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, env, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 67
+SCHEMA_VERSION = 70
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 _UNCHANGED = object()
 
@@ -290,6 +290,9 @@ class Store:
               profile_id TEXT NOT NULL REFERENCES model_profiles(id) ON DELETE CASCADE,
               model_id TEXT NOT NULL,
               context_window INTEGER,
+              max_output_tokens INTEGER,
+              provider_output_limit INTEGER,
+              manual_output_limit INTEGER,
               vision_input INTEGER NOT NULL DEFAULT 0,
               capability_source TEXT NOT NULL DEFAULT 'unknown',
               vision_source TEXT NOT NULL DEFAULT 'unknown',
@@ -772,6 +775,14 @@ class Store:
         if version < 35:
             self._migrate_model_parameter_configuration()
             self._migrate_protocol_reasoning_levels()
+        if version < 70:
+            columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_catalog)")}
+            if "max_output_tokens" not in columns:
+                self.conn.execute("ALTER TABLE model_catalog ADD COLUMN max_output_tokens INTEGER")
+            if "provider_output_limit" not in columns:
+                self.conn.execute("ALTER TABLE model_catalog ADD COLUMN provider_output_limit INTEGER")
+            if "manual_output_limit" not in columns:
+                self.conn.execute("ALTER TABLE model_catalog ADD COLUMN manual_output_limit INTEGER")
         self._assert_baseline_schema()
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings
@@ -2142,7 +2153,8 @@ class Store:
                 "request_protocol", "transport_mode", "proxy_url", "is_default", "created_at", "updated_at",
             },
             "model_catalog": {
-                "profile_id", "model_id", "context_window", "vision_input", "capability_source", "vision_source",
+                "profile_id", "model_id", "context_window", "max_output_tokens", "provider_output_limit",
+                "manual_output_limit", "vision_input", "capability_source", "vision_source",
                 "reasoning_level_exclusions_json", "reasoning_levels_by_protocol_json",
                 "reasoning_level_exclusions_by_protocol_json", "discovered_at", "updated_at",
             },
@@ -7143,6 +7155,7 @@ class Store:
             discovered_by_id[model_id] = DiscoveredModel(
                 model_id=model_id,
                 context_window=discovered.context_window if discovered.context_window is not None else (existing.context_window if existing else None),
+                provider_output_limit=discovered.provider_output_limit or (existing.provider_output_limit if existing else None),
                 vision_input=discovered.vision_input if discovered.vision_input is not None else (existing.vision_input if existing else None),
             )
 
@@ -7154,12 +7167,13 @@ class Store:
             conn.execute(
                 f"""DELETE FROM model_catalog
                     WHERE profile_id = ? AND capability_source != ? AND vision_source != ?
-                    AND model_id NOT IN ({placeholders})""",
+                    AND max_output_tokens IS NULL AND manual_output_limit IS NULL AND model_id NOT IN ({placeholders})""",
                 (profile_id, manual_source, manual_source, *model_ids),
             )
         else:
             conn.execute(
-                "DELETE FROM model_catalog WHERE profile_id = ? AND capability_source != ? AND vision_source != ?",
+                """DELETE FROM model_catalog WHERE profile_id = ? AND capability_source != ?
+                   AND vision_source != ? AND max_output_tokens IS NULL AND manual_output_limit IS NULL""",
                 (profile_id, manual_source, manual_source),
             )
 
@@ -7176,9 +7190,10 @@ class Store:
             )
             conn.execute(
                 """INSERT INTO model_catalog
-                   (profile_id, model_id, context_window, vision_input, capability_source, vision_source, discovered_at, updated_at)
-                   VALUES (?, ?, ?, COALESCE(?, 0), ?, ?, ?, ?)
+                   (profile_id, model_id, context_window, provider_output_limit, vision_input, capability_source, vision_source, discovered_at, updated_at)
+                   VALUES (?, ?, ?, ?, COALESCE(?, 0), ?, ?, ?, ?)
                    ON CONFLICT(profile_id, model_id) DO UPDATE SET
+                     provider_output_limit = excluded.provider_output_limit,
                      context_window = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.context_window ELSE excluded.context_window END,
                      vision_input = CASE
                        WHEN model_catalog.vision_source = ? THEN model_catalog.vision_input
@@ -7195,6 +7210,7 @@ class Store:
                     profile_id,
                     discovered.model_id,
                     discovered.context_window,
+                    discovered.provider_output_limit,
                     None if discovered.vision_input is None else int(discovered.vision_input),
                     source,
                     vision_source,
@@ -7216,6 +7232,9 @@ class Store:
         model_id: str,
         *,
         context_window: int | None | object = _UNCHANGED,
+        max_output_tokens: int | None | object = _UNCHANGED,
+        provider_output_limit: int | None | object = _UNCHANGED,
+        manual_output_limit: int | None | object = _UNCHANGED,
         vision_state: VisionInputState | object = _UNCHANGED,
         source: ModelCapabilitySource = ModelCapabilitySource.MANUAL,
         vision_source: ModelCapabilitySource | None = None,
@@ -7235,6 +7254,10 @@ class Store:
         normalized_model_id = model_id.strip()
         if not normalized_model_id:
             raise ValueError("A model ID is required")
+        for value in (max_output_tokens, manual_output_limit, provider_output_limit):
+            if value is not _UNCHANGED and value is not None:
+                if type(value) is not int or not 1 <= value <= 2**53 - 1:
+                    raise ValueError("Output token limits must be positive safe integers")
         if temperature is not _UNCHANGED and temperature is not None:
             parameter_config = profile.model_parameter_config
             if not parameter_config.temperature_supported:
@@ -7320,10 +7343,15 @@ class Store:
         with self.transaction() as conn:
             conn.execute(
                 """INSERT INTO model_catalog
-                   (profile_id, model_id, context_window, vision_input, capability_source, vision_source, temperature, reasoning_level, reasoning_level_exclusions_json, reasoning_levels_by_protocol_json, reasoning_level_exclusions_by_protocol_json, discovered_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   (profile_id, model_id, context_window, max_output_tokens, provider_output_limit, manual_output_limit,
+                    vision_input, capability_source, vision_source, temperature, reasoning_level, reasoning_level_exclusions_json,
+                    reasoning_levels_by_protocol_json, reasoning_level_exclusions_by_protocol_json, discovered_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(profile_id, model_id) DO UPDATE SET
                      context_window = excluded.context_window,
+                     max_output_tokens = CASE WHEN ? THEN model_catalog.max_output_tokens ELSE excluded.max_output_tokens END,
+                     provider_output_limit = CASE WHEN ? THEN model_catalog.provider_output_limit ELSE excluded.provider_output_limit END,
+                     manual_output_limit = CASE WHEN ? THEN model_catalog.manual_output_limit ELSE excluded.manual_output_limit END,
                      vision_input = excluded.vision_input,
                      capability_source = excluded.capability_source,
                      vision_source = excluded.vision_source,
@@ -7337,6 +7365,9 @@ class Store:
                     profile_id,
                     normalized_model_id,
                     resolved_context_window,
+                    None if max_output_tokens is _UNCHANGED else max_output_tokens,
+                    None if provider_output_limit is _UNCHANGED else provider_output_limit,
+                    None if manual_output_limit is _UNCHANGED else manual_output_limit,
                     int(resolved_vision_input),
                     resolved_source.value,
                     resolved_vision_source.value,
@@ -7347,9 +7378,20 @@ class Store:
                     json.dumps(resolved_exclusions_by_protocol, ensure_ascii=False),
                     existing["discovered_at"] if existing else timestamp,
                     timestamp,
+                    max_output_tokens is _UNCHANGED,
+                    provider_output_limit is _UNCHANGED,
+                    manual_output_limit is _UNCHANGED,
                 ),
             )
-        return self.model_capability_for_profile(profile_id, normalized_model_id)
+            # Check the merged row under the write lock. A failed partial edit rolls back atomically.
+            saved = self.model_capability_for_profile(profile_id, normalized_model_id)
+            if manual_output_limit is not _UNCHANGED and saved.provider_output_limit is not None:
+                raise ValueError("The endpoint reports an output limit. It is read-only.")
+            # Discovery may lower the ceiling. Keep the preference and cap outgoing requests.
+            if provider_output_limit is _UNCHANGED or max_output_tokens is not _UNCHANGED:
+                if saved.output_limit is not None and saved.max_output_tokens is not None and saved.max_output_tokens > saved.output_limit:
+                    raise ValueError(f"Maximum output tokens cannot exceed the model limit of {saved.output_limit}")
+        return saved
 
     def delete_model_capability(self, profile_id: str, model_id: str) -> list[str]:
         """Remove one model from a profile's catalog. Idempotent for unknown IDs."""
@@ -7520,6 +7562,9 @@ class Store:
             profile_id=r["profile_id"],
             model_id=r["model_id"],
             context_window=r["context_window"],
+            max_output_tokens=r["max_output_tokens"],
+            provider_output_limit=r["provider_output_limit"],
+            manual_output_limit=r["manual_output_limit"],
             vision_input=bool(r["vision_input"]),
             temperature=r["temperature"],
             reasoning_level=r["reasoning_level"],

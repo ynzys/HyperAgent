@@ -2290,6 +2290,7 @@ class DiscoveredModelRequest(BaseModel):
 
     model_id: str = Field(min_length=1, max_length=512)
     context_window: int | None = Field(default=None, ge=1)
+    provider_output_limit: int | None = Field(default=None, strict=True, ge=1, le=2**53 - 1)
     # `None` keeps whatever is stored, so an unknown modality never clears a
     # vision choice that is already configured.
     vision_input: bool | None = None
@@ -2478,6 +2479,8 @@ class ModelCapabilityRequest(BaseModel):
 
     model_id: str = Field(min_length=1, max_length=512)
     context_window: int | None = Field(default=None, ge=1)
+    max_output_tokens: int | None = Field(default=None, strict=True, ge=1, le=2**53 - 1)
+    manual_output_limit: int | None = Field(default=None, strict=True, ge=1, le=2**53 - 1)
     vision_state: VisionInputState | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
     reasoning_level: str | None = Field(default=None, min_length=1, max_length=80)
@@ -6094,6 +6097,7 @@ def _preserve_manual_capabilities(catalog: dict, stored: list[ModelCapability]) 
             entry["vision_input"] = stored_item.vision_input
             entry["vision_source"] = stored_item.vision_source.value
             entry["vision_state"] = stored_item.vision_state.value
+        entry["max_output_tokens"] = stored_item.max_output_tokens
         entry["temperature"] = stored_item.temperature
         entry["reasoning_level"] = stored_item.reasoning_level
         entry["reasoning_level_exclusions"] = stored_item.reasoning_level_exclusions
@@ -6113,6 +6117,7 @@ def preview_model_catalog_response(base_url: str, models: list[str | DiscoveredM
         discovered_by_id[model_id] = DiscoveredModel(
             model_id=model_id,
             context_window=model.context_window if model.context_window is not None else (existing.context_window if existing else None),
+            provider_output_limit=model.provider_output_limit or (existing.provider_output_limit if existing else None),
             vision_input=model.vision_input if model.vision_input is not None else (existing.vision_input if existing else None),
         )
     discovered_models = [discovered_by_id[model_id] for model_id in sorted(discovered_by_id)]
@@ -6123,6 +6128,7 @@ def preview_model_catalog_response(base_url: str, models: list[str | DiscoveredM
             {
                 "model_id": model.model_id,
                 "context_window": model.context_window,
+                **({"provider_output_limit": model.provider_output_limit} if model.provider_output_limit else {}),
                 # `None` means neither the endpoint nor the provider package
                 # knows, which must stay distinct from "no image support".
                 "vision_input": model.vision_input,
@@ -6147,7 +6153,7 @@ def save_profile(body: SavedProfileRequest):
         profile_data = body.model_dump(exclude={"api_key", "clear_api_key", "discovered_models"})
         if "discovered_models" in body.model_fields_set:
             profile_data["discovered_models"] = [
-                DiscoveredModel(model_id=item.model_id, context_window=item.context_window, vision_input=item.vision_input)
+                DiscoveredModel(**item.model_dump())
                 for item in body.discovered_models
             ]
         if "temperature" not in body.model_fields_set:
@@ -6184,7 +6190,7 @@ def save_profile_model_catalog(profile_id: str, body: ProfileModelCatalogRequest
     try:
         store.replace_models_for_profile(
             profile_id,
-            [DiscoveredModel(model_id=item.model_id, context_window=item.context_window, vision_input=item.vision_input) for item in body.models],
+            [DiscoveredModel(**item.model_dump()) for item in body.models],
         )
         return model_catalog_response(store.profile_or_raise(profile_id))
     except KeyError as exc:
@@ -6314,6 +6320,8 @@ def save_model_capability(profile_id: str, body: ModelCapabilityRequest):
             profile.id,
             body.model_id,
             **({"context_window": body.context_window} if "context_window" in body.model_fields_set else {}),
+            **({"max_output_tokens": body.max_output_tokens} if "max_output_tokens" in body.model_fields_set else {}),
+            **({"manual_output_limit": body.manual_output_limit} if "manual_output_limit" in body.model_fields_set else {}),
             **({"vision_state": body.vision_state} if "vision_state" in body.model_fields_set and body.vision_state is not None else {}),
             **({"temperature": body.temperature} if "temperature" in body.model_fields_set else {}),
             **({"reasoning_level": body.reasoning_level} if "reasoning_level" in body.model_fields_set else {}),
@@ -6352,10 +6360,10 @@ def auto_model_capability(profile_id: str, body: ModelCapabilityAutoRequest):
             # The code is what a localized client maps to its own wording; the
             # detail stays a readable English fallback for other callers.
             raise HTTPException(400, api_error("capability_model_not_listed", f"This endpoint does not list {model_id}"))
-        if match.context_window is None and match.vision_input is None:
+        if match.context_window is None and match.vision_input is None and match.provider_output_limit is None:
             raise HTTPException(
                 400,
-                api_error("capability_not_advertised", f"This endpoint advertises no context window or vision support for {model_id}"),
+                api_error("capability_not_advertised", f"This endpoint advertises no context window or vision support and no output limit for {model_id}"),
             )
         existing = store.model_capability_for_profile(profile.id, model_id)
         # Each field is restored on its own: an endpoint that publishes one of
@@ -6371,6 +6379,7 @@ def auto_model_capability(profile_id: str, body: ModelCapabilityAutoRequest):
             profile.id,
             model_id,
             context_window=match.context_window if match.context_window is not None else existing.context_window,
+            provider_output_limit=match.provider_output_limit,
             vision_state=vision_state,
             # Only a discovered window makes the row discovery-owned. Marking it
             # otherwise would let the next refresh clear a window this endpoint

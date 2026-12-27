@@ -3213,6 +3213,21 @@ def _init_langchain_chat_model(**kwargs: Any) -> Any:
     return init_chat_model(**kwargs)
 
 
+def _output_limit_options(profile: ModelProfile, limit: int, extra_body: dict | None = None) -> dict[str, Any]:
+    if profile.provider is ModelProvider.GOOGLE_GENAI:
+        return {"max_output_tokens": limit}
+    if (
+        profile.provider is ModelProvider.OPENAI_COMPATIBLE
+        and getattr(profile, "request_protocol", None) is RequestProtocol.CHAT_COMPLETIONS
+    ):
+        base_url = profile.base_url.strip() or os.environ.get("OPENAI_BASE_URL") or os.environ.get("OPENAI_API_BASE")
+        if urlsplit(base_url or "").hostname == "api.deepseek.com":
+            # DeepSeek Chat expects max_tokens. ChatOpenAI otherwise renames it to max_completion_tokens.
+            return {"extra_body": {**(extra_body or {}), "max_tokens": limit}}
+    # ChatOpenAI translates this to the correct field for Chat Completions or Responses.
+    return {"max_tokens": limit}
+
+
 def _build_chat_model(request: RunRequest, api_key: str, http_client: Any | None = None) -> Any:
     try:
         options = _provider_chat_model_options(request, api_key, http_client)
@@ -3224,6 +3239,11 @@ def _build_chat_model(request: RunRequest, api_key: str, http_client: Any | None
             if not _anthropic_adaptive_thinking_supported(request.profile.model):
                 shared_parameters.pop("thinking", None)
             options.update(shared_parameters)
+        if request.capability and request.capability.max_output_tokens is not None:
+            requested = request.capability.max_output_tokens
+            ceiling = request.capability.output_limit
+            limit = min(requested, ceiling) if ceiling is not None else requested
+            options.update(_output_limit_options(request.profile, limit, options.get("extra_body")))
         if request.profile.provider is ModelProvider.GOOGLE_GENAI:
             logger.info(
                 "Google GenAI request options run=%s model=%s thinking_level=%s include_thoughts=%s",
@@ -6480,8 +6500,8 @@ def conversation_summary_model(request: RunRequest, billing_meter=None):
         try:
             with _model_transport(request) as http_client:
                 model = _build_chat_model(request, api_key, http_client)
-                limit = "max_output_tokens" if profile.provider is ModelProvider.GOOGLE_GENAI else "max_tokens"
-                response = model.invoke([SystemMessage(content=system), HumanMessage(content=user)], **{limit: max_output})
+                limits = _output_limit_options(profile, max_output, getattr(model, "extra_body", None))
+                response = model.invoke([SystemMessage(content=system), HumanMessage(content=user)], **limits)
             output = assistant_text(response)
             usage = _model_usage_payload(response)
             if reservation is not None:

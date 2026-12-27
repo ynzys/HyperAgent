@@ -1647,6 +1647,74 @@ def test_a_failing_mcp_tool_ends_the_real_graph_unless_the_error_policy_is_insta
     assert result["messages"][-1].content == "answered without the tool"
 
 
+@pytest.mark.parametrize(("provider", "protocol", "host", "model_id", "field"), [
+    ("openai_compatible", "responses", "api.deepseek.com", "deepseek-v4-flash", "max_output_tokens"),
+    ("openai_compatible", "chat_completions", "api.openai.com", "gpt-4o", "max_completion_tokens"),
+    ("openai_compatible", "chat_completions", "api.deepseek.com", "deepseek-chat", "max_tokens"),
+    ("anthropic", "provider_native", "api.anthropic.com", "claude-sonnet-4-5", "max_tokens"),
+    ("google_genai", "provider_native", "generativelanguage.googleapis.com", "gemini-2.5-pro", "maxOutputTokens"),
+])
+def test_model_output_limit_in_stream_request(tmp_path, monkeypatch, provider, protocol, host, model_id, field):
+    import socket
+    import httpx
+
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile", name="Offline", provider=provider, request_protocol=protocol,
+        model=model_id, base_url=f"https://{host}", api_key_env="OFFLINE_KEY",
+        created_at=now, updated_at=now,
+    )
+    capability = ModelCapability(
+        profile_id=profile.id, model_id=model_id, max_output_tokens=32768,
+        provider_output_limit=16384, manual_output_limit=65536,
+        discovered_at=now, updated_at=now,
+    )
+    request = RunRequest(run_id="test", thread_id="offline", project_path=tmp_path,
+                         prompt="hello", profile=profile, capability=capability)
+    bodies = []
+
+    class RequestCaptured(BaseException):
+        pass
+
+    def capture(self, req, **kwargs):
+        bodies.append(json.loads(req.read()))
+        raise RequestCaptured
+
+    def block_network(*args, **kwargs):
+        pytest.fail("Model serialization must stay offline")
+
+    monkeypatch.setattr(socket.socket, "connect", block_network)
+    monkeypatch.setattr(socket, "getaddrinfo", block_network)
+    monkeypatch.setattr(httpx.Client, "send", capture)
+    with httpx.Client(trust_env=False) as client:
+        model = runtime._build_chat_model(request, "offline-key", client)
+        if provider == "google_genai":
+            # Google may use httpx2. Intercept the serialized payload before transport selection.
+            def capture_google(http_method, path, request_dict, http_options=None):
+                bodies.append(request_dict)
+                raise RequestCaptured
+
+            monkeypatch.setattr(model.client._api_client, "request_streamed", capture_google)
+        with pytest.raises(RequestCaptured):
+            list(model.stream("hello"))
+        if provider == "openai_compatible":
+            manual = capability.model_copy(update={"provider_output_limit": None, "manual_output_limit": 24000})
+            manual_model = runtime._build_chat_model(replace(request, capability=manual), "offline-key", client)
+            with pytest.raises(RequestCaptured):
+                list(manual_model.stream("hello"))
+            assert bodies[-1][field] == 24000
+            cleared = capability.model_copy(update={"max_output_tokens": None})
+            default_model = runtime._build_chat_model(replace(request, capability=cleared), "offline-key", client)
+            with pytest.raises(RequestCaptured):
+                list(default_model.stream("hello"))
+    body = bodies[0]
+    config = body.get("generationConfig", body)
+    keys = {"max_tokens", "max_completion_tokens", "max_output_tokens", "maxOutputTokens"}
+    assert {key: config[key] for key in keys if key in config} == {field: 16384}
+    if provider == "openai_compatible":
+        assert keys.isdisjoint(bodies[-1])
+
+
 def test_provider_native_chat_model_uses_langchain_provider_boundary(tmp_path: Path, monkeypatch):
     captured: dict[str, Any] = {}
     now = datetime.now(timezone.utc)

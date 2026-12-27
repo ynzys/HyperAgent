@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { api, ApiError, DEFAULT_MODEL_PARAMETER_CONFIG, type ModelCapability, type ModelCapabilityInput, type ModelParameterConfig, type RequestProtocol, type VisionInputState } from "./api";
 import { useI18n, type MessageKey } from "./i18n";
@@ -11,6 +11,8 @@ const CAPABILITY_ERROR_KEYS: Record<string, MessageKey> = {
   capability_model_not_listed: "chat.capabilityErrorNotListed",
   capability_not_advertised: "chat.capabilityErrorNotAdvertised",
 };
+
+const OUTPUT_PRESETS = [4096, 8192, 16384, 32768, 65536, 131072];
 
 function tokenFieldValue(value?: number | null, minimum = 1) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum ? String(value) : "";
@@ -43,6 +45,10 @@ export function ModelCapabilityEditor({ profileId, defaultModelId, modelIds, cap
   const [modelId, setModelId] = useState("");
   const [contextWindow, setContextWindow] = useState("");
   const [contextWindowDirty, setContextWindowDirty] = useState(false);
+  const [maxOutputTokens, setMaxOutputTokens] = useState("");
+  const [manualLimit, setManualLimit] = useState("");
+  const outputId = useId();
+  const outputInput = useRef<HTMLInputElement>(null);
   const [visionState, setVisionState] = useState<VisionInputState>("unknown");
   const [visionStateDirty, setVisionStateDirty] = useState(false);
   const [temperature, setTemperature] = useState("");
@@ -70,6 +76,14 @@ export function ModelCapabilityEditor({ profileId, defaultModelId, modelIds, cap
   };
   const modelIdsKey = modelIds.join("|");
   const capability = useMemo(() => capabilities.find((item) => item.model_id === modelId), [capabilities, modelId]);
+  const endpointLimit = capability?.provider_output_limit;
+  const parsedManual = parseTokenField(manualLimit);
+  const ceiling = endpointLimit ?? parsedManual.value;
+  const outputValue = Number(maxOutputTokens);
+  const exceedsLimit = ceiling !== null && outputValue > ceiling;
+  const invalidManual = endpointLimit == null && !parsedManual.valid;
+  const preset = !maxOutputTokens ? "" : outputValue === ceiling ? "endpoint"
+    : OUTPUT_PRESETS.includes(outputValue) ? String(outputValue) : "custom";
   const protocolKey = requestProtocol === "chat_completions" || requestProtocol === "responses" ? requestProtocol : null;
   const configuredReasoningLevels = protocolKey
     ? parameterConfig.reasoning_levels_by_protocol?.[protocolKey] ?? (Object.keys(parameterConfig.reasoning_levels_by_protocol || {}).length ? [] : parameterConfig.reasoning_levels)
@@ -110,6 +124,15 @@ export function ModelCapabilityEditor({ profileId, defaultModelId, modelIds, cap
     setError(null);
   }, [profileId, modelId, capability?.context_window, capability?.vision_state, capability?.temperature, savedReasoningLevel, capabilityExclusionsKey, configuredReasoningLevelsKey, profileTemperature, syncToken]);
 
+  // Discovering context and vision capabilities must not replace a pending output limit.
+  useLayoutEffect(() => {
+    setMaxOutputTokens(tokenFieldValue(capability?.max_output_tokens));
+  }, [profileId, modelId, capability?.max_output_tokens]);
+
+  useLayoutEffect(() => {
+    setManualLimit(tokenFieldValue(capability?.manual_output_limit));
+  }, [profileId, modelId, capability?.manual_output_limit, endpointLimit]);
+
   // The "just restored" note belongs to the probe alone, so only a different
   // model, profile, or a fresh fetch clears it.
   useLayoutEffect(() => {
@@ -119,6 +142,7 @@ export function ModelCapabilityEditor({ profileId, defaultModelId, modelIds, cap
   async function saveCapability() {
     setError(null);
     setRestored(false);
+    if (invalidManual || exceedsLimit) return;
     if (!modelId) {
       setError(t("chat.selectModelCapability"));
       return;
@@ -127,6 +151,11 @@ export function ModelCapabilityEditor({ profileId, defaultModelId, modelIds, cap
     const contextWindowValue = parseTokenField(contextWindow);
     if (!contextWindowValue.valid) {
       setError(t("chat.contextWindowPositive"));
+      return;
+    }
+    const outputLimit = parseTokenField(maxOutputTokens);
+    if (!outputLimit.valid) {
+      setError(t("chat.maxOutputTokensPositive"));
       return;
     }
     const temperatureValue = Number(temperature);
@@ -147,6 +176,10 @@ export function ModelCapabilityEditor({ profileId, defaultModelId, modelIds, cap
         ...(protocolKey ? { request_protocol: requestProtocol } : {}),
       };
       if (contextWindowDirty) input.context_window = contextWindowValue.value;
+      if (endpointLimit == null && parsedManual.value !== (capability?.manual_output_limit ?? null)) {
+        input.manual_output_limit = parsedManual.value;
+      }
+      if (outputLimit.value !== (capability?.max_output_tokens ?? null)) input.max_output_tokens = outputLimit.value;
       if (visionStateDirty) input.vision_state = visionState;
       const saved = await api.saveModelCapability(profileId, input);
       setContextWindowDirty(false);
@@ -202,6 +235,46 @@ export function ModelCapabilityEditor({ profileId, defaultModelId, modelIds, cap
         </select>
       </label>
       <label className="model-capability-context"><span className="capability-field-heading">{t("chat.contextWindowTokens")}<span className={`capability-source-badge ${source}`} title={t("chat.capabilitySource", { source })}>{sourceLabel}</span></span><input type="number" min="1" step="1" inputMode="numeric" aria-label={t("chat.contextWindowTokens")} value={contextWindow} onChange={(event) => { const value = event.target.value; const parsed = parseTokenField(value); setContextWindow(value); setContextWindowDirty(!parsed.valid || parsed.value !== (capability?.context_window ?? null)); setRestored(false); }} placeholder="e.g. 32768" /><small>{t("chat.contextWindowHint")}</small></label>
+      <label className="model-capability-limit">
+        <span className="capability-field-heading">{t("chat.modelOutputLimit")}
+          {endpointLimit != null && <span className="capability-source-badge provider">{t("chat.capabilitySourceProvider")}</span>}
+        </span>
+        <input type="number" min="1" step="1" inputMode="numeric" aria-label={t("chat.modelOutputLimit")}
+          value={endpointLimit ?? manualLimit} readOnly={endpointLimit != null} disabled={saving || restoring || !modelId}
+          aria-invalid={invalidManual} placeholder={t("chat.outputLimitUnknown")}
+          onChange={(event) => { setManualLimit(event.target.value); setRestored(false); }} />
+        <small role={invalidManual ? "alert" : undefined}>{t(invalidManual ? "chat.manualLimitInvalid"
+          : endpointLimit != null ? "chat.outputLimitDetected" : "chat.manualLimitHint")}</small>
+      </label>
+      <div className="model-capability-output">
+        <label className="capability-field-heading" htmlFor={outputId}>{t("chat.maxOutputTokens")}</label>
+        <div className="model-output-controls">
+          <select aria-label={t("chat.outputPreset")} value={preset} disabled={saving || !modelId}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value === "custom") {
+                outputInput.current?.focus();
+                outputInput.current?.select();
+                return;
+              }
+              setMaxOutputTokens(value === "endpoint" ? tokenFieldValue(ceiling) : value);
+              setRestored(false);
+            }}>
+            <option value="">{t("chat.maxOutputTokensDefault")}</option>
+            {OUTPUT_PRESETS.map((value) => <option key={value} value={value}
+              disabled={ceiling != null && value > ceiling}>{value / 1024}K</option>)}
+            {ceiling != null && <option value="endpoint">{t(endpointLimit != null ? "chat.outputEndpoint" : "chat.useModelLimit")}</option>}
+            <option value="custom">{t("chat.outputCustom")}</option>
+          </select>
+          <input id={outputId} ref={outputInput} type="number" min="1" step="1" inputMode="numeric"
+            max={ceiling ?? undefined} aria-invalid={exceedsLimit}
+            aria-describedby={outputId + "-hint"} value={maxOutputTokens} placeholder={t("chat.maxOutputTokensDefault")}
+            disabled={saving || !modelId} onChange={(event) => { setMaxOutputTokens(event.target.value); setRestored(false); }} />
+        </div>
+        <small id={outputId + "-hint"} role={exceedsLimit ? "alert" : undefined}>{exceedsLimit && ceiling !== null
+          ? t("chat.outputAboveLimit", { limit: ceiling })
+          : t("chat.maxOutputTokensHint")}</small>
+      </div>
       {parameterConfig.temperature_supported && <label className="model-capability-temperature">{t("chat.modelTemperature")}<input type="number" min={parameterConfig.temperature_min} max={parameterConfig.temperature_max} step={parameterConfig.temperature_step} inputMode="decimal" value={temperature} onChange={(event) => setTemperature(event.target.value)} /><small>{t("chat.modelTemperatureHint", { step: parameterConfig.temperature_step })}</small></label>}
       <label className="model-capability-reasoning">{t("chat.modelReasoningLevel")}<select value={reasoningLevel} onChange={(event) => setReasoningLevel(event.target.value)} disabled={saving || restoring || !modelId}>
         <option value="">{t("chat.reasoningModelDefault")}</option>
@@ -228,7 +301,7 @@ export function ModelCapabilityEditor({ profileId, defaultModelId, modelIds, cap
         <small>{visionStateOptionTitle(t, visionState)}</small>
       </div>
       <button type="button" className="model-capability-auto" onClick={() => void restoreAutoCapability()} disabled={saving || restoring || !modelId} title={t("chat.restoreAutoCapabilityHint")}>{restoring ? t("chat.restoringAutoCapability") : t("chat.restoreAutoCapability")}</button>
-      <div className="model-capability-save"><button type="button" className="primary" onClick={() => void saveCapability()} disabled={saving || restoring || !modelId}>{saving ? t("common.saving") : t("chat.saveModelCapability")}</button></div>
+      <div className="model-capability-save"><button type="button" className="primary" onClick={() => void saveCapability()} disabled={saving || restoring || !modelId || invalidManual || exceedsLimit}>{saving ? t("common.saving") : t("chat.saveModelCapability")}</button></div>
       {configuredReasoningLevels.length > 0 && <section className="model-reasoning-levels" aria-label={t("chat.modelReasoningAvailability")}>
       <div className="model-reasoning-levels-heading">
         <span>{t("chat.modelAvailableReasoningLevels")}</span>

@@ -523,13 +523,16 @@ export type ProfileInput = Partial<Profile> & {
   model: string;
   api_key?: string;
   clear_api_key?: boolean;
-  discovered_models?: Array<Pick<ModelCapability, "model_id" | "context_window" | "vision_input">>;
+  discovered_models?: Array<Pick<ModelCapability, "model_id" | "context_window" | "vision_input" | "provider_output_limit">>;
 };
 export type ChooseProjectResult = { cancelled: boolean; project?: Project; conversations?: Conversation[] };
 export type CreateWebProjectResult = { project: Project; conversations: Conversation[] };
 export type ModelCapability = {
   model_id: string;
   context_window: number | null;
+  max_output_tokens?: number | null;
+  manual_output_limit?: number | null;
+  provider_output_limit?: number | null;
   temperature?: number | null;
   reasoning_level?: string | null;
   reasoning_level_exclusions?: string[];
@@ -551,6 +554,8 @@ export type VisionInputState = "supported" | "unsupported" | "unknown";
 export type ModelCapabilityInput = {
   model_id: string;
   context_window?: number | null;
+  max_output_tokens?: number | null;
+  manual_output_limit?: number | null;
   vision_state?: VisionInputState;
   temperature?: number | null;
   reasoning_level?: string | null;
@@ -2458,7 +2463,7 @@ export const api = {
   saveProfileModelParameters: (id: string, parameters: Pick<Profile, "temperature" | "model_parameter_config">) => IS_WEB_MODE
     ? webCatalogRequest<Profile>(`/models/${encodeURIComponent(id)}/parameters`, { method: "PUT", body: JSON.stringify(parameters) })
     : request<Profile>(`/model-profiles/${encodeURIComponent(id)}/parameters`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(parameters) }),
-  saveProfileModelCatalog: (id: string, models: Array<Pick<ModelCapability, "model_id" | "context_window" | "vision_input">>) => IS_WEB_MODE
+  saveProfileModelCatalog: (id: string, models: Array<Pick<ModelCapability, "model_id" | "context_window" | "vision_input" | "provider_output_limit">>) => IS_WEB_MODE
     ? webCatalogRequest<ModelCatalog>(`/models/${encodeURIComponent(id)}/catalog`, { method: "PUT", body: JSON.stringify({ models }) })
     : request<ModelCatalog>(`/model-profiles/${encodeURIComponent(id)}/models`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ models }) }),
   setDefaultProfile: (id: string) => IS_WEB_MODE

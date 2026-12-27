@@ -728,6 +728,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           return {
             model_id: modelId,
             context_window: capability?.context_window ?? null,
+            provider_output_limit: capability?.provider_output_limit,
             vision_input: capability && capability.vision_state !== "unknown" ? capability.vision_state === "supported" : null,
           };
         }))
@@ -898,6 +899,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             return {
               model_id: modelId,
               context_window: capability?.context_window ?? null,
+              provider_output_limit: capability?.provider_output_limit,
               vision_input: capability && capability.vision_state !== "unknown" ? capability.vision_state === "supported" : null,
             };
           }),

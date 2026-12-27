@@ -72,7 +72,9 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 - `context_window` 是模型能力元数据，可未知。未知时 UI 只显示估算 token，不给出伪精确的剩余容量或百分比。
 - `context_settings.auto_compact_threshold` 是全局设置，默认 `0.85`。它不是每个模型的参数；一个 Run 入队时会把当时的阈值快照写入 `model_snapshot_json`，使排队 Run 不会被稍后设置修改。
 - Composer 的上下文统计是本地保守估算，包含 BaseChat 系统提示、历史消息和当前草稿。它不是 Provider 返回的精确 token 账单。
-- `output_token_reserve` 与 Provider max output 均已从请求、响应、模型 Profile 和数据库列中移除，不再参与运行时决策。
+- 桌面版用户和 Web 管理员可在“编辑连接 → 模型能力”按连接和模型设置单次最大输出。该值保存在 `model_catalog.max_output_tokens`，留空按 SDK 或供应商默认值处理。输出上限不参与上下文剩余额度计算，系统不再使用旧字段 `output_token_reserve`。
+- 刷新模型列表或自动获取模型能力时，端点公布的上限保存在 `model_catalog.provider_output_limit`，界面只读。端点未公布时可填 `manual_output_limit`，留空表示未知，0 无效。端点值优先，之前保存的手动值保留作备用。
+- 已知上限时，界面和保存接口都会拒绝超限设置。刷新发现更低的上限时，保留用户的单次输出设置，新请求按两者较小值发送。单次输出留空时沿用默认值。
 
 ## 4. 本轮交付状态
 

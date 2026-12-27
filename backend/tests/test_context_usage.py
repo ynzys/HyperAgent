@@ -101,7 +101,7 @@ def test_model_capabilities_are_scoped_to_profile_and_model(tmp_path: Path):
     assert same_model_on_second_profile.context_window is None
     assert other_model.context_window is None
     assert "output_token_reserve" not in saved.model_dump()
-    assert "max_output_tokens" not in saved.model_dump()
+    assert saved.max_output_tokens is None
 
 
 def test_pre_baseline_model_catalog_requires_rebuild(tmp_path: Path):
@@ -280,7 +280,7 @@ def test_retired_context_fields_are_rejected_by_public_requests(tmp_path: Path, 
     profile = client.post("/model-profiles", json={"name": "Configured", "model": "model-a"}).json()
     retired_capability = client.put(
         f"/model-profiles/{profile['id']}/model-capabilities",
-        json={"model_id": "model-a", "context_window": 10_000, "max_output_tokens": 2_048},
+        json={"model_id": "model-a", "context_window": 10_000, "output_token_reserve": 2_048},
     )
 
     assert retired_profile.status_code == 422
@@ -325,7 +325,7 @@ def test_context_usage_api_uses_the_active_conversation_model_context_window(tmp
     ).json()
     configured = client.put(
         f"/model-profiles/{profile['id']}/model-capabilities",
-        json={"model_id": "model-a", "context_window": 10_000},
+        json={"model_id": "model-a", "context_window": 10_000, "max_output_tokens": 2_048},
     )
     assert configured.status_code == 200
     assert configured.json()["source"] == "manual"
@@ -355,7 +355,7 @@ def test_context_usage_api_uses_the_active_conversation_model_context_window(tmp
     catalog = client.get(f"/model-profiles/{profile['id']}/models").json()
     assert catalog["models"] == ["model-a"]
     assert "output_token_reserve" not in catalog["capabilities"][0]
-    assert "max_output_tokens" not in catalog["capabilities"][0]
+    assert catalog["capabilities"][0]["max_output_tokens"] == 2_048
 
 
 def test_context_usage_api_prefers_the_latest_provider_usage(tmp_path: Path, monkeypatch):

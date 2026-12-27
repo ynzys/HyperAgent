@@ -629,6 +629,7 @@ class WebDiscoveredModelRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model_id: str = Field(min_length=1, max_length=512)
     context_window: int | None = Field(default=None, ge=1)
+    provider_output_limit: int | None = Field(default=None, strict=True, ge=1, le=2**53 - 1)
     vision_input: bool | None = None
 
 
@@ -671,6 +672,8 @@ class WebModelCapabilityRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model_id: str = Field(min_length=1, max_length=512)
     context_window: int | None = Field(default=None, ge=1)
+    max_output_tokens: int | None = Field(default=None, strict=True, ge=1, le=2**53 - 1)
+    manual_output_limit: int | None = Field(default=None, strict=True, ge=1, le=2**53 - 1)
     vision_state: VisionInputState | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
     reasoning_level: str | None = Field(default=None, min_length=1, max_length=80)
@@ -4002,7 +4005,7 @@ def create_web_auth_router(
             profile_data = body.model_dump(exclude={"api_key", "clear_api_key", "discovered_models"})
             if "discovered_models" in body.model_fields_set:
                 profile_data["discovered_models"] = [
-                    DiscoveredModel(model_id=item.model_id, context_window=item.context_window, vision_input=item.vision_input)
+                    DiscoveredModel(**item.model_dump())
                     for item in body.discovered_models
                 ]
             if "temperature" not in body.model_fields_set:
@@ -4047,7 +4050,7 @@ def create_web_auth_router(
             raise HTTPException(503, "Model profile catalog is unavailable")
         try:
             await asyncio.to_thread(runtime_store.replace_models_for_profile, profile_id, [
-                DiscoveredModel(model_id=item.model_id, context_window=item.context_window, vision_input=item.vision_input)
+                DiscoveredModel(**item.model_dump())
                 for item in body.models
             ])
             profile = await asyncio.to_thread(runtime_store.profile_or_raise, profile_id)
@@ -4080,6 +4083,7 @@ def create_web_auth_router(
             capabilities = [{
                 "model_id": item.model_id,
                 "context_window": item.context_window,
+                **({"provider_output_limit": item.provider_output_limit} if item.provider_output_limit else {}),
                 "vision_input": item.vision_input,
                 "source": "provider" if item.context_window is not None else "unknown",
                 "vision_source": "provider" if item.vision_input is not None else "unknown",
@@ -4148,6 +4152,8 @@ def create_web_auth_router(
             await asyncio.to_thread(runtime_store.profile_or_raise, profile_id)
             capability = await asyncio.to_thread(runtime_store.save_model_capability, profile_id, body.model_id,
                 **({"context_window": body.context_window} if "context_window" in body.model_fields_set else {}),
+                **({"max_output_tokens": body.max_output_tokens} if "max_output_tokens" in body.model_fields_set else {}),
+                **({"manual_output_limit": body.manual_output_limit} if "manual_output_limit" in body.model_fields_set else {}),
                 **({"vision_state": body.vision_state} if "vision_state" in body.model_fields_set and body.vision_state is not None else {}),
                 **({"temperature": body.temperature} if "temperature" in body.model_fields_set else {}),
                 **({"reasoning_level": body.reasoning_level} if "reasoning_level" in body.model_fields_set else {}),
@@ -4176,7 +4182,7 @@ def create_web_auth_router(
             match = next((item for item in discovered if item.model_id == body.model_id.strip()), None)
             if match is None:
                 raise HTTPException(400, "This endpoint does not list the requested model")
-            if match.context_window is None and match.vision_input is None:
+            if match.context_window is None and match.vision_input is None and match.provider_output_limit is None:
                 raise HTTPException(400, "This endpoint advertises no model capabilities")
             existing = await asyncio.to_thread(runtime_store.model_capability_for_profile, profile.id, body.model_id.strip())
             if match.vision_input is None:
@@ -4186,6 +4192,7 @@ def create_web_auth_router(
                 vision_source = ModelCapabilitySource.PROVIDER
             capability = await asyncio.to_thread(runtime_store.save_model_capability, profile.id, body.model_id.strip(),
                 context_window=match.context_window if match.context_window is not None else existing.context_window,
+                provider_output_limit=match.provider_output_limit,
                 vision_state=vision_state,
                 source=ModelCapabilitySource.PROVIDER if match.context_window is not None else existing.source,
                 vision_source=vision_source,

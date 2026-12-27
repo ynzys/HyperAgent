@@ -280,6 +280,97 @@ def test_connection_save_does_not_overwrite_separately_saved_provider_parameters
     assert updated.model_parameter_config.reasoning_levels_by_protocol["chat_completions"] == parameters.reasoning_levels
 
 
+def test_output_limit_migrates_and_survives_catalog_refresh(tmp_path: Path):
+    path = tmp_path / "models.sqlite3"
+    store = Store(path)
+    profile = store.save_profile({"name": "First", "model": "a"})
+    other = store.save_profile({"name": "Second", "model": "a"})
+    store.replace_models_for_profile(profile.id, [DiscoveredModel(model_id="a", context_window=32000)])
+    store.conn.execute("ALTER TABLE model_catalog DROP COLUMN max_output_tokens")
+    store.conn.execute("ALTER TABLE model_catalog DROP COLUMN provider_output_limit")
+    store.conn.execute("ALTER TABLE model_catalog DROP COLUMN manual_output_limit")
+    store.conn.execute("PRAGMA user_version = 67")
+    store.conn.commit()
+    store.conn.close()
+
+    store = Store(path)
+    original = store.model_capability_for_profile(profile.id, "a")
+    assert original.context_window == 32000 and original.max_output_tokens is None
+    store.save_model_capability(profile.id, "a", max_output_tokens=16384)
+    assert store.model_capability_for_profile(other.id, "a").max_output_tokens is None
+    assert store.model_capability_for_profile(profile.id, "b").max_output_tokens is None
+    for models in (["b"], [], [DiscoveredModel(model_id="a", context_window=64000)]):
+        assert "a" in store.replace_models_for_profile(profile.id, models)
+        assert store.model_capability_for_profile(profile.id, "a").max_output_tokens == 16384
+    assert store.model_capability_for_profile(profile.id, "a").context_window == 64000
+    store.replace_models_for_profile(profile.id, [DiscoveredModel(model_id="a", provider_output_limit=65536)])
+    updated = store.save_model_capability(profile.id, "a", max_output_tokens=32768)
+    assert updated.provider_output_limit == 65536
+    assert updated.max_output_tokens == 32768
+    store.save_model_capability(profile.id, "a", max_output_tokens=None)
+    assert "a" not in store.replace_models_for_profile(profile.id, [])
+
+
+def test_manual_limit_is_a_fallback_when_the_endpoint_stops_reporting(tmp_path):
+    store = Store(tmp_path / "manual.sqlite3")
+    profile = store.save_profile({"name": "Manual", "model": "m"})
+    store.save_model_capability(profile.id, "m", manual_output_limit=32000)
+    assert "m" in store.replace_models_for_profile(profile.id, [])
+    store.save_model_capability(profile.id, "m", max_output_tokens=32000)
+    store.replace_models_for_profile(profile.id, [DiscoveredModel("m", provider_output_limit=8192)])
+    detected = store.model_capability_for_profile(profile.id, "m")
+    assert detected.output_limit == 8192 and detected.max_output_tokens == 32000
+    with pytest.raises(ValueError, match="read-only"):
+        store.save_model_capability(profile.id, "m", manual_output_limit=64000)
+    with pytest.raises(ValueError, match="8192"):
+        store.save_model_capability(profile.id, "m", max_output_tokens=8193)
+    store.save_model_capability(profile.id, "m", max_output_tokens=8192)
+    store.replace_models_for_profile(profile.id, ["m"])
+    assert store.model_capability_for_profile(profile.id, "m").output_limit == 32000
+
+
+def test_model_limits_reject_inconsistent_partial_updates_and_allow_reset(tmp_path, monkeypatch):
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    client = TestClient(importlib.reload(main).app)
+    profile = client.post("/model-profiles", json={"name": "Limits", "model": "m"}).json()
+    url = f"/model-profiles/{profile['id']}/model-capabilities"
+
+    def update(**values):
+        return client.put(url, json={"model_id": "m", **values})
+
+    for invalid in (0, -1, True, 1.5, "64000", 2**53):
+        assert update(manual_output_limit=invalid).status_code == 422
+    assert update(manual_output_limit=32000, max_output_tokens=32001).status_code == 400
+    assert update(manual_output_limit=32000, max_output_tokens=32000).status_code == 200
+    assert update(max_output_tokens=32001).status_code == 400
+    assert update(manual_output_limit=31999, context_window=64000).status_code == 400
+    saved = update().json()
+    assert saved["manual_output_limit"] == saved["max_output_tokens"] == 32000
+    assert saved["context_window"] is None
+    assert update(manual_output_limit=None, max_output_tokens=64000).json()["manual_output_limit"] is None
+    assert update(max_output_tokens=None, manual_output_limit=8192).json()["max_output_tokens"] is None
+
+
+def test_model_output_limit_api_omission_validation_and_reset(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    client = TestClient(importlib.reload(main).app)
+    profile = client.post("/model-profiles", json={"name": "Gateway", "model": "a"}).json()
+    url = f"/model-profiles/{profile['id']}/model-capabilities"
+    for value in (0, -1, True, "16384", 1.5, 2**53):
+        assert client.put(url, json={"model_id": "a", "max_output_tokens": value}).status_code == 422
+    saved = client.put(url, json={"model_id": "a", "max_output_tokens": 32768})
+    assert saved.json()["max_output_tokens"] == 32768
+    changed = client.put(url, json={"model_id": "a", "context_window": 64000})
+    assert changed.json()["max_output_tokens"] == 32768
+    cleared = client.put(url, json={"model_id": "a", "max_output_tokens": None})
+    assert cleared.json()["max_output_tokens"] is None
+    assert cleared.json()["context_window"] == 64000
+
+
 def test_profile_parameter_endpoint_is_independent_from_basic_profile_save(tmp_path: Path, monkeypatch):
     monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
@@ -982,6 +1073,9 @@ def test_openai_compatible_discovery_uses_only_explicit_context_window_extension
                 "data": [
                     {"id": "plain-model"},
                     {"id": "advertised-model", "context_length": 65_536, "max_completion_tokens": 8_192},
+                    {"id": "deepseek", "max_output_tokens": 65_536},
+                    {"id": "deepseek"},
+                    {"id": "unavailable", "max_output_tokens": True, "max_tokens": 42},
                 ]
             }
 
@@ -1003,8 +1097,10 @@ def test_openai_compatible_discovery_uses_only_explicit_context_window_extension
     discovered = fetch_openai_model_catalog("https://api.example.test/v1", "test-key")
 
     assert discovered == [
-        DiscoveredModel(model_id="advertised-model", context_window=65_536),
+        DiscoveredModel(model_id="advertised-model", context_window=65_536, provider_output_limit=8_192),
+        DiscoveredModel(model_id="deepseek", provider_output_limit=65_536),
         DiscoveredModel(model_id="plain-model"),
+        DiscoveredModel(model_id="unavailable"),
     ]
 
 
@@ -1016,7 +1112,7 @@ def test_anthropic_model_discovery_uses_native_models_endpoint(monkeypatch):
             return
 
         def json(self):
-            return {"data": [{"id": "claude-opus-4-5", "max_input_tokens": 200_000}, {"id": "claude-sonnet-4-5"}]}
+            return {"data": [{"id": "claude-opus-4-5", "max_input_tokens": 200_000, "max_tokens": 64000}, {"id": "claude-sonnet-4-5"}]}
 
     class _FakeHttpClient:
         def __init__(self, **kwargs):
@@ -1040,7 +1136,7 @@ def test_anthropic_model_discovery_uses_native_models_endpoint(monkeypatch):
     discovered = fetch_anthropic_model_catalog("https://api.anthropic.com/v1/", "test-key", transport_mode="direct")
 
     assert discovered == [
-        DiscoveredModel(model_id="claude-opus-4-5", context_window=200_000),
+        DiscoveredModel(model_id="claude-opus-4-5", context_window=200_000, provider_output_limit=64000),
         DiscoveredModel(model_id="claude-sonnet-4-5"),
     ]
     assert received == {
@@ -1119,6 +1215,7 @@ def test_google_genai_model_discovery_filters_generate_content_models(monkeypatc
                     {
                         "name": "models/gemini-2.5-pro",
                         "inputTokenLimit": 1_048_576,
+                        "outputTokenLimit": 65535,
                         "supportedGenerationMethods": ["generateContent", "countTokens"],
                     },
                     {
@@ -1159,7 +1256,7 @@ def test_google_genai_model_discovery_filters_generate_content_models(monkeypatc
     )
 
     assert discovered == [
-        DiscoveredModel(model_id="gemini-2.5-pro", context_window=1_048_576),
+        DiscoveredModel(model_id="gemini-2.5-pro", context_window=1_048_576, provider_output_limit=65535),
         DiscoveredModel(model_id="gemini-3.6-flash"),
     ]
     assert received == {

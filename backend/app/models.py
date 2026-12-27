@@ -915,6 +915,14 @@ class ModelCapability(BaseModel):
     profile_id: str
     model_id: str
     context_window: int | None = Field(default=None, ge=1)
+    max_output_tokens: int | None = Field(default=None, strict=True, ge=1, le=2**53 - 1)
+    provider_output_limit: int | None = Field(default=None, strict=True, ge=1, le=2**53 - 1)
+    manual_output_limit: int | None = Field(default=None, strict=True, ge=1, le=2**53 - 1)
+
+    @property
+    def output_limit(self) -> int | None:
+        return self.provider_output_limit or self.manual_output_limit
+
     temperature: float | None = Field(default=None, ge=0, le=2)
     reasoning_level: str | None = Field(default=None, min_length=1, max_length=80)
     reasoning_level_exclusions: list[str] = Field(default_factory=list, max_length=32)

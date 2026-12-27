@@ -497,7 +497,7 @@ def test_web_agent_service_session_list_uses_runtime_store(tmp_path):
         client.close()
 
 
-def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_path):
+def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_path, monkeypatch):
     identity = WebIdentityStore(tmp_path / "web-security.sqlite3")
     runtime = Store(tmp_path / "runtime.sqlite3")
     env_store = LocalEnvStore(tmp_path / ".env")
@@ -544,9 +544,24 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
         assert parameters_saved.status_code == 200
         capability_saved = client.put(f"/api/web/v1/models/{profile['id']}/capabilities", headers=csrf, json={
             "model_id": "model-a",
+            "manual_output_limit": 65536,
+            "max_output_tokens": 32768,
             "reasoning_level_exclusions": ["high"],
         })
         assert capability_saved.status_code == 200
+        assert capability_saved.json()["max_output_tokens"] == 32768
+        assert capability_saved.json()["manual_output_limit"] == 65536
+        limit_url = f"/api/web/v1/models/{profile['id']}/capabilities"
+        assert client.put(limit_url, headers=csrf, json={"model_id": "model-a", "manual_output_limit": 8192}).status_code == 400
+        monkeypatch.setattr("app.web_auth.fetch_provider_model_catalog",
+                            lambda *args, **kwargs: [DiscoveredModel("model-a", provider_output_limit=64000)])
+        detected = client.post(f"/api/web/v1/models/{profile['id']}/capabilities/auto",
+                               headers=csrf, json={"model_id": "model-a"})
+        assert detected.status_code == 200
+        assert detected.json()["provider_output_limit"] == 64000
+        assert client.put(limit_url, headers=csrf, json={"model_id": "model-a", "max_output_tokens": 65000}).status_code == 400
+        assert client.put(limit_url, headers=csrf, json={"model_id": "model-a", "manual_output_limit": None}).status_code == 400
+        assert detected.json()["max_output_tokens"] == 32768
         assert capability_saved.json()["reasoning_level_exclusions"] == ["high"]
         updated_basic = client.post("/api/web/v1/models", headers=csrf, json={
             "id": profile["id"], "name": "Primary renamed", "provider": "openai_compatible",
@@ -557,7 +572,9 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
         assert updated_basic.json()["model_parameter_config"]["reasoning_levels_by_protocol"]["chat_completions"][0]["id"] == "high"
 
         assert client.get("/api/web/v1/models").json()[0]["id"] == profile["id"]
-        assert client.get(f"/api/web/v1/models/{profile['id']}/catalog").json()["models"] == ["model-a", "model-b"]
+        catalog = client.get(f"/api/web/v1/models/{profile['id']}/catalog").json()
+        assert catalog["models"] == ["model-a", "model-b"]
+        assert [item["max_output_tokens"] for item in catalog["capabilities"]] == [32768, None]
 
         duplicate = client.post("/api/web/v1/models", headers=csrf, json={
             "name": "Secondary provider", "provider": "anthropic", "base_url": "https://secondary.example/v1",
@@ -579,6 +596,9 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
         assert visible_profiles.json()[0]["model"] == "model-b"
         visible_catalog = client.get(f"/api/web/v1/models/{profile['id']}/catalog")
         assert visible_catalog.json()["models"] == ["model-b"]
+        assert client.put(f"/api/web/v1/models/{profile['id']}/capabilities", headers=csrf, json={
+            "model_id": "model-b", "max_output_tokens": 1024,
+        }).status_code == 403
         assert len(client.get("/api/web/v1/models").json()) == 1
         assert client.get(f"/api/web/v1/models/{duplicate_profile['id']}/catalog").status_code == 404
 

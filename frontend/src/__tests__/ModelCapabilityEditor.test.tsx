@@ -14,6 +14,88 @@ const capability: ModelCapability = {
 describe("ModelCapabilityEditor", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it("blocks invalid limits, accepts equality and preserves the output on discovery", async () => {
+    const save = vi.spyOn(api, "saveModelCapability").mockResolvedValue(capability);
+    const props = { profileId: "profile-1", defaultModelId: "model-1", modelIds: ["model-1"],
+      onCapabilitySaved: vi.fn(), onSaved: vi.fn().mockResolvedValue(undefined) };
+    const view = render(<ModelCapabilityEditor {...props} capabilities={[capability]} />);
+    const limit = screen.getByLabelText("Model output limit (tokens)");
+    const output = screen.getByLabelText("Max output (tokens)");
+    const submit = screen.getByRole("button", { name: "Save model capability" });
+    expect(limit).toHaveValue(null);
+    for (const value of ["0", "-1", "1.5"]) {
+      fireEvent.change(limit, { target: { value } });
+      expect(submit).toBeDisabled();
+    }
+    fireEvent.change(limit, { target: { value: "32768" } });
+    fireEvent.change(output, { target: { value: "32769" } });
+    expect(submit).toBeDisabled();
+    expect(screen.getByRole("option", { name: "64K" })).toBeDisabled();
+    fireEvent.change(output, { target: { value: "32768" } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(save).toHaveBeenCalledWith("profile-1", expect.objectContaining({ manual_output_limit: 32768, max_output_tokens: 32768 }));
+    view.rerender(<ModelCapabilityEditor {...props} capabilities={[{ ...capability, provider_output_limit: 8192 }]} />);
+    expect(limit).toHaveAttribute("readonly");
+    expect(limit).toHaveValue(8192);
+    expect(output).toHaveValue(32768);
+    expect(submit).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("8192");
+    view.rerender(<ModelCapabilityEditor {...props} capabilities={[{ ...capability, manual_output_limit: 64000 }]} />);
+    expect(limit).not.toHaveAttribute("readonly");
+    fireEvent.change(limit, { target: { value: "" } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(save).toHaveBeenLastCalledWith("profile-1", expect.objectContaining({ manual_output_limit: null }));
+  });
+
+  it("keeps the chosen output separate from a discovered limit and supports custom values", async () => {
+    const save = vi.spyOn(api, "saveModelCapability").mockResolvedValue(capability);
+    render(<ModelCapabilityEditor profileId="profile-1" defaultModelId="model-1" modelIds={["model-1"]}
+      capabilities={[{ ...capability, provider_output_limit: 64000, max_output_tokens: 8192 }]}
+      onCapabilitySaved={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
+    const field = screen.getByLabelText("Max output (tokens)");
+    const presets = screen.getByLabelText("Max output preset");
+    expect(field).toHaveValue(8192);
+    expect(screen.getByRole("option", { name: "64K" })).toBeDisabled();
+    fireEvent.change(presets, { target: { value: "endpoint" } });
+    expect(field).toHaveValue(64000);
+    fireEvent.change(presets, { target: { value: "" } });
+    expect(field).toHaveValue(null);
+    fireEvent.change(presets, { target: { value: "32768" } });
+    expect(field).toHaveValue(32768);
+    fireEvent.change(field, { target: { value: "24000" } });
+    expect(presets).toHaveValue("custom");
+    fireEvent.click(screen.getByRole("button", { name: "Save model capability" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("profile-1", expect.objectContaining({ max_output_tokens: 24000 })));
+  });
+
+  it("isolates output limits by model and only sends changes including an explicit reset", async () => {
+    const save = vi.spyOn(api, "saveModelCapability").mockResolvedValue(capability);
+    const second = { ...capability, model_id: "model-2", max_output_tokens: 8192 };
+    render(<ModelCapabilityEditor profileId="profile-1" defaultModelId="model-1" modelIds={["model-1", "model-2"]}
+      capabilities={[capability, second]} onCapabilitySaved={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
+    const field = screen.getByLabelText("Max output (tokens)");
+    const submit = screen.getByRole("button", { name: "Save model capability" });
+    expect(field).toHaveValue(null);
+    for (const value of ["0", "-2", "1.5", "9007199254740992"]) {
+      fireEvent.change(field, { target: { value } });
+      fireEvent.click(submit);
+      expect(screen.getByText(/positive whole number for max output/)).toBeInTheDocument();
+    }
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: "32768" } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(save).toHaveBeenCalledWith("profile-1", expect.objectContaining({ model_id: "model-1", max_output_tokens: 32768 }));
+    fireEvent.change(screen.getByLabelText("Select model"), { target: { value: "model-2" } });
+    expect(field).toHaveValue(8192);
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(save).toHaveBeenLastCalledWith("profile-1", expect.objectContaining({ model_id: "model-2", max_output_tokens: null }));
+  });
+
   it("saves the selected model's context window and visual-input capability", async () => {
     const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue(capability);
     render(<ModelCapabilityEditor profileId="profile-1" defaultModelId="model-1" modelIds={["model-1"]} capabilities={[capability]} onCapabilitySaved={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);

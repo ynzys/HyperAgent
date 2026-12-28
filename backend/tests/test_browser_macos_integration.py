@@ -47,15 +47,20 @@ def test_macos_managed_components_launch_headless_browser(
     )
     try:
         tools = {binding.name: binding.tool for binding in bundle.bindings}
-        opened = tools["browser_open"].invoke({"url": "https://example.com/"})
+        # Use the project's public repository. The document title and the
+        # rendered body are independent, and the page copy can change.
+        url = "https://github.com/ynzys/HyperAgent"
+        opened = tools["browser_open"].invoke({"url": url})
         assert opened["ok"], opened
-        assert opened["title"] == "Example Domain"
-        assert "Example Domain" in opened["text"]
+        assert opened["url"] == url
+        assert "HyperAgent" in opened["title"]
+        body = opened["text"].strip()
+        assert body and body != opened["title"].strip()
 
         screenshot = tools["browser_screenshot"].invoke({})
         assert screenshot["ok"], screenshot
         assert screenshot.get("capture_id")
-        assert Path(screenshot["saved_path"]).is_file()
+        assert Path(screenshot["saved_path"]).stat().st_size > 0
         assert tools["browser_finish"].invoke({})["ok"] is True
     finally:
         bundle.close()

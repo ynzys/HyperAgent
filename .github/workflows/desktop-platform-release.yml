@@ -148,6 +148,13 @@ jobs:
           INITIAL_VERSION="$(python -c 'import json; print(json.load(open("frontend/package.json", encoding="utf-8"))["version"])')"
           python scripts/validate-desktop-release-version.py --channel "${{ inputs.channel }}" --tag "$RELEASE_TAG" --endpoint "$UPDATE_ENDPOINT" --initial-version "$INITIAL_VERSION"
 
+      - name: Validate desktop update summary
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          python scripts/make-update-manifest.py --check-notes --changelog CHANGELOG.md \
+            --channel "${{ inputs.channel }}" --version "${{ steps.resolve.outputs.version }}"
+
       - name: Prepare updater configuration
         if: inputs.platform == 'windows'
         run: python scripts/prepare-tauri-release-config.py --version "${{ steps.resolve.outputs.version }}" --channel "${{ inputs.channel }}"
@@ -625,6 +632,7 @@ jobs:
             --base-url "${{ steps.product.outputs.updateBaseUrl }}" \
             --dist release-artifacts \
             --changelog CHANGELOG.md \
+            --notes-out desktop-update.md \
             --out "release-artifacts/latest-${{ inputs.channel }}.json"
       - name: Verify updater manifest
         run: python scripts/test-upgrade-contract.py --manifest "release-artifacts/latest-${{ inputs.channel }}.json"
@@ -715,7 +723,8 @@ jobs:
           find release-artifacts -type f -name '*.app.tar.gz' -print
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.resolve.outputs.release_tag }}
+          tag_name: ${{ github.ref_name }}
+          body_path: desktop-update.md
           target_commitish: ${{ github.sha }}
           files: |
             release-artifacts/**/*.msi

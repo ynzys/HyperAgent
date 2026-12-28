@@ -210,6 +210,12 @@ function UpdateSettingsContent({ initialUpdate = null, updateReady }: UpdateSett
     }
   }
 
+  const pending = updateReady.ready.update;
+  const available = update?.available ? update : null;
+  const targetVersion = pending?.version ?? available?.version;
+  const summary = pending?.body?.trim() || (available?.version === targetVersion ? available?.body?.trim() : "");
+  const lines = summary?.split(/\r?\n/).filter((line) => line.trim());
+
   return <section className="settings-page context-settings-page">
     <header className="settings-page-header">
       <div>
@@ -246,14 +252,16 @@ function UpdateSettingsContent({ initialUpdate = null, updateReady }: UpdateSett
         </button>
       </footer>
       {urlError && <div className="form-error" role="alert">{urlError}</div>}
-      {update?.available && update.version && <div className="settings-status">
-        <strong>{t("settings.updateVersion", { version: update.version })}</strong>
-        {update.body && <details className="settings-update-details">
+      {targetVersion && (!pending || summary) && <div className="settings-status">
+        {!pending && <strong>{t("settings.updateVersion", { version: targetVersion })}</strong>}
+        {summary && <details key={targetVersion} open className="settings-update-details">
           <summary>{t("settings.updateDetails")}</summary>
-          <p>{update.body}</p>
+          {lines?.every((line) => line.startsWith("- "))
+            ? <ul>{lines.map((line, index) => <li key={index}>{line.slice(2)}</li>)}</ul>
+            : <p>{summary}</p>}
         </details>}
       </div>}
-      {message && <div className="settings-status" role="status">{message}</div>}
+      {message && !targetVersion && <div className="settings-status" role="status">{message}</div>}
       {error && <div className="form-error" role="alert">{error}</div>}
       {installing && progress?.total && progress.total > 0 && <div className="settings-status" role="status">
         <p>{t("settings.downloadingUpdate", { percent: Math.round((progress.downloaded / progress.total) * 100) })}</p>

@@ -382,6 +382,59 @@ def test_updater_manifest_can_be_limited_to_one_target(tmp_path: Path) -> None:
     assert set(manifest["platforms"]) == {"windows-x86_64"}
 
 
+@pytest.mark.parametrize(("channel", "version", "filename", "expected"), [
+    ("windows-x86_64", "0.2.127", "HyperAgent_0.2.127_x64-setup.exe", "- Windows 预览改进"),
+    ("darwin-aarch64", "0.2.126", "HyperAgent_aarch64.app.tar.gz", "- macOS 修复\n- 更快启动"),
+    ("darwin-x86_64", "0.2.126", "HyperAgent_x86_64.app.tar.gz", "- macOS 修复\n- 更快启动"),
+])
+def test_desktop_summary_matches_exact_tag_and_release_body(tmp_path, channel, version, filename, expected):
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(
+        "## [0.2.129]\n"
+        "### 桌面更新概要 v0.2.127\n\n- Windows 预览改进\n"
+        "### 桌面更新概要 macos-aarch64-v0.2.126 macos-x86_64-v0.2.126\n"
+        "- macOS 修复\n- 更快启动\n"
+        "### 其他平台\n- 不能混入\n## [Web 0.2.126]\n- Web 修复\n",
+        encoding="utf-8",
+    )
+    (tmp_path / filename).touch()
+    (tmp_path / (filename + ".sig")).write_text("signature", encoding="utf-8")
+    manifest = tmp_path / "latest.json"
+    release = tmp_path / "release.md"
+    command = [
+        sys.executable, str(ROOT / "scripts" / "make-update-manifest.py"),
+        "--version", version, "--channel", channel, "--changelog", str(changelog),
+    ]
+    subprocess.run([*command, "--check-notes"], check=True)
+    subprocess.run([
+        *command, "--tag", "v" + version, "--repo", "example/project", "--dist", str(tmp_path),
+        "--out", str(manifest), "--notes-out", str(release),
+    ], check=True)
+    assert json.loads(manifest.read_text(encoding="utf-8"))["notes"] == expected
+    assert release.read_text(encoding="utf-8") == expected + "\n"
+
+
+@pytest.mark.parametrize("content", [
+    "## [Unreleased]\n### 桌面更新概要 v0.2.12\n- In progress",
+    "## [0.2.12]\n- Generic notes\n### 桌面更新概要 v0.2.120 macos-aarch64-v0.2.12\n- Other",
+    "## [0.2.12]\n### 桌面更新概要 v0.2.12\n-   \n### Other\n- Other",
+    "## [0.2.12]\n### 桌面更新概要 v0.2.12\n- One\n### 桌面更新概要 v0.2.12\n- Two",
+    "## [0.2.12]\n### 桌面更新概要 v0.2.12 v0.2.12\n- Repeated tag",
+])
+def test_official_desktop_summary_rejects_missing_empty_or_ambiguous_notes(tmp_path, content):
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(content, encoding="utf-8")
+    command = [
+        sys.executable, str(ROOT / "scripts" / "make-update-manifest.py"),
+        "--channel", "windows-x86_64", "--version", "0.2.12", "--changelog", str(changelog),
+    ]
+    for suffix in (["--check-notes"], ["--notes-out", str(tmp_path / "body.md")]):
+        result = subprocess.run([*command, *suffix], capture_output=True)
+        assert result.returncode != 0
+        assert b"v0.2.12" in result.stderr
+    assert not (tmp_path / "body.md").exists()
+
+
 def test_download_page_combines_platform_manifests_at_the_same_version(tmp_path: Path) -> None:
     dist = tmp_path / "dist"
     dist.mkdir()

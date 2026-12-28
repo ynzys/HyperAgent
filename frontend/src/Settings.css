@@ -1582,6 +1582,8 @@
   width: fit-content;
   cursor: pointer;
   color: var(--text-secondary);
+  font-size: var(--font-size-control);
+  font-weight: var(--font-weight-label);
 }
 
 .settings-update-details summary:hover,
@@ -1589,10 +1591,15 @@
   color: var(--text-strong);
 }
 
-.settings-update-details p {
+.settings-update-details p,
+.settings-update-details ul {
   margin: 8px 0 0;
-  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
+
+.settings-update-details p { white-space: pre-wrap; }
+.settings-update-details ul { padding-inline-start: 1.4em; }
+.settings-update-details li + li { margin-top: 4px; }
 
 .profile-form > .settings-save-footer {
   margin-top: 7px;

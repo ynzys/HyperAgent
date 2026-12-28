@@ -346,14 +346,36 @@ describe("update ready state", () => {
     expect(await screen.findByText("Signature verification failed", {}, { timeout: 3000 })).toBeInTheDocument();
   });
 
-  it("starts update details collapsed", () => {
+  it("shows the update summary before installation and lets the user collapse it", () => {
     render(<UpdateSettings
-      initialUpdate={{ available: true, version: "0.2.22", currentVersion: "0.2.21", body: "Reliability fixes" }}
+      initialUpdate={{ available: true, version: "0.2.22", currentVersion: "0.2.21", body: "- Reliability fixes\n- Faster previews" }}
     />);
 
     const details = document.querySelector(".settings-update-details");
-    expect(details).toBeInTheDocument();
+    expect(details).toHaveAttribute("open");
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByText(/Reliability fixes/)).toBeVisible();
+    fireEvent.click(screen.getByText("What's new"));
     expect(details).not.toHaveAttribute("open");
-    expect(screen.getByText("Reliability fixes")).not.toBeVisible();
+  });
+
+  it("displays the downloaded version's saved summary even if a newer version is available", async () => {
+    nativeUpdate.invoke.mockImplementation((command: string) => Promise.resolve(
+      command === "get_pending_update" ? { version: "0.2.22", body: "Downloaded fixes" } : null,
+    ));
+    render(<UpdateSettings
+      initialUpdate={{ available: true, version: "0.2.23", currentVersion: "0.2.21", body: "Newer fixes" }}
+    />);
+    expect(await screen.findByText("Downloaded fixes")).toBeVisible();
+    expect(screen.queryByText("Newer fixes")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("0.2.22");
+  });
+
+  it("does not show an empty summary for a legacy update", () => {
+    render(<UpdateSettings
+      initialUpdate={{ available: true, version: "0.2.22", currentVersion: "0.2.21", body: "   " }}
+    />);
+    expect(screen.queryByText("What's new")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Install update" })).toBeVisible();
   });
 });

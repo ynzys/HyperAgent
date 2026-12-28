@@ -267,6 +267,27 @@ MAJOR.MINOR.PATCH
 
 发布口令授权执行完整流程，包括版本更新、必要检查、提交、推送、创建标签及正式发布，无需逐步重复确认。讨论方案、修改规范或仅要求修改版本字段，不自动触发发布。
 
+## 桌面更新概要
+
+每次正式发布 Windows、macOS Apple Silicon 或 macOS Intel 前，在 [CHANGELOG.md](../CHANGELOG.md) 对应的已编号版本下写一段面向用户的更新概要。推荐用 2 到 5 条短句说明用户能使用的新功能、操作变化和重要修复。每条以 `- ` 开头并独占一行。桌面端按纯文本展示，避免 Markdown 样式、内部提交号和构建日志。
+
+三级标题以 `### 桌面更新概要` 开头，后接本次适用的完整发布标签，以空格分隔。同一段概要可以覆盖多个不同版本的桌面目标。平台差异较大时分别写概要，每个标签只出现一次。下例对应上一批桌面版本。
+
+```markdown
+### 桌面更新概要 v0.2.127 macos-aarch64-v0.2.126 macos-x86_64-v0.2.126
+
+- 浏览器组件下载和安装时可查看进度。
+- 优化工作区拖拽排序。
+```
+
+概要到下一条 Markdown 标题结束。其他平台的变化另起标题。创建标签前对每个桌面目标运行以下命令，将通道和版本换成本次实际值。通道为 `windows-x86_64`、`darwin-aarch64` 或 `darwin-x86_64`。
+
+```powershell
+backend\.venv\Scripts\python.exe scripts/make-update-manifest.py --check-notes --changelog CHANGELOG.md --channel windows-x86_64 --version 0.2.127
+```
+
+正式构建和发布均检查摘要，缺失、重复或空白时停止。手动验证构建跳过这项检查。发布后核对 GitHub Release 正文和对应 `latest-<channel>.json` 的 `notes`。桌面端在「设置 → 更新」中显示该字段，待安装时以已下载的版本为准。
+
 ## 发布流程
 
 1. 明确发布目标和版本；检查工作区、分支、远端与待发布改动。只提交本次发布范围内的改动，不混入无关文件。先检查本地与远端目标标签是否存在；已有标签不得删除、移动或强制覆盖，发布修复使用新版本。
@@ -278,6 +299,7 @@ MAJOR.MINOR.PATCH
    - `frontend/src-tauri/Cargo.lock`
    - `frontend/src-tauri/tauri.conf.json`
 3. 更新 `CHANGELOG.md`，将待发布内容从 `Unreleased` 移到目标版本，使用实际发布日期；同步本文当前版本和版本说明。版本字段与成功发布状态分开核实，不能仅凭标签存在宣称发布成功。
+   桌面目标在创建标签前逐个核对并校验[桌面更新概要](#桌面更新概要)。
 4. 运行与改动范围匹配的测试或构建验证及 `git diff --check`；按 `AGENTS.md` 要求完成修改前影响分析和提交前 `gitnexus_detect_changes()` 范围检查。后端本地测试使用工程虚拟环境。
 5. 确认待发布实现与 CI 配置都在发布提交中。提交版本更新，提交信息建议为 `chore: release vX.Y.Z`，记录完整提交 SHA。
 6. 先推送发布提交，再按目标在该提交上创建 annotated tag。以下示例中的 `RELEASE_COMMIT` 替换为已核对的发布提交 SHA；全端发布执行两条命令：

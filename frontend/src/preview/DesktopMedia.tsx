@@ -153,6 +153,11 @@ export function DesktopMedia({ source, fallback, active = true, autoPlay = false
         settings.current = undefined;
       }
       if (position.current > 0 && position.current < player.duration) player.currentTime = position.current;
+      else if (player.tagName === "VIDEO" && player.currentTime === 0 && Number.isFinite(player.duration) && player.duration > 0.001) {
+        // WebKit does not paint a poster frame until a seek or play; a small
+        // seek makes the first frame visible without changing playback intent.
+        player.currentTime = 0.001;
+      }
       if (failed && resume.current && player.paused) {
         void player.play().catch((error: unknown) => {
           if (playerRef.current !== player) return;

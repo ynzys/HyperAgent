@@ -37,6 +37,19 @@ describe("desktop media preview", () => {
     for (const ext of ["MPEG", "mpg"]) expect(resourceKind("clip." + ext)).toBe("video");
   });
 
+  it("preloads the first frame and clears the metadata status without waiting for playback", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(handle);
+    const view = render(preview());
+    await waitFor(() => expect(view.container.querySelector("video")).toHaveAttribute("src", "http://hamedia.localhost/handle"));
+    const video = view.container.querySelector("video")!;
+    expect(video.preload).toBe("auto");
+    expect(view.getByRole("status")).toHaveTextContent("preview.videoLoading");
+    Object.defineProperty(video, "duration", { value: 20, configurable: true });
+    fireEvent.loadedMetadata(video);
+    expect(view.queryByRole("status")).toBeNull();
+    expect(video.currentTime).toBe(0.001);
+  });
+
   it("retries the native source after a temporary failure and a tab switch", async () => {
     vi.mocked(invoke).mockRejectedValueOnce(new Error("Empty media file")).mockResolvedValueOnce(handle);
     const view = render(preview());

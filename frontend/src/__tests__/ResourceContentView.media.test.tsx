@@ -1,4 +1,4 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { ResourceContentView } from "../preview/ResourceContentView";
@@ -13,8 +13,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderAudio(tab: ResourceTab, blobUrl?: string) {
-  const view = render(
+function renderMedia(tab: ResourceTab, blobUrl?: string) {
+  return render(
     <ResourceContentView
       projectId="project-1"
       tab={tab}
@@ -27,7 +27,10 @@ function renderAudio(tab: ResourceTab, blobUrl?: string) {
       onOpenExternal={() => undefined}
     />,
   );
-  return view.container.querySelector("audio")?.getAttribute("src");
+}
+
+function renderAudio(tab: ResourceTab, blobUrl?: string) {
+  return renderMedia(tab, blobUrl).container.querySelector("audio")?.getAttribute("src");
 }
 
 describe("ResourceContentView media URLs", () => {
@@ -55,5 +58,14 @@ describe("ResourceContentView media URLs", () => {
   it("preserves an attachment preview URL", () => {
     expect(renderAudio({ id: "audio.mp3", kind: "file", path: "audio.mp3", name: "audio.mp3", source: "attachment", previewUrl: "blob:attachment-audio" }))
       .toBe("blob:attachment-audio");
+  });
+
+  it("clears the video metadata status on loadedmetadata before canplay", () => {
+    const view = renderMedia({ id: "video.mp4", kind: "file", source: "project", path: "video.mp4", name: "video.mp4" });
+    const video = view.container.querySelector("video")!;
+    expect(video.preload).toBe("metadata");
+    expect(view.getByRole("status")).toHaveTextContent("preview.videoLoading");
+    fireEvent.loadedMetadata(video);
+    expect(view.queryByRole("status")).toBeNull();
   });
 });

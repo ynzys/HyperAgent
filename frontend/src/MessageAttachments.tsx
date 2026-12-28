@@ -116,7 +116,7 @@ function DesktopMessageMedia({ attachment, audio, fallback, onError }: {
       {(src, events) => audio
         ? <audio {...events} key={src} className="message-audio-attachment" controls
             src={src} aria-label={name} onError={events.onError ?? onError} />
-        : <video {...events} key={src} className="message-video-attachment" controls preload="metadata"
+        : <video {...events} key={src} className="message-video-attachment" controls preload="auto"
             style={{ aspectRatio }} src={src} aria-label={name} onError={events.onError ?? onError}
             onLoadedMetadata={({ currentTarget }) => {
               if (currentTarget.videoHeight) setAspectRatio(`${currentTarget.videoWidth} / ${currentTarget.videoHeight}`);

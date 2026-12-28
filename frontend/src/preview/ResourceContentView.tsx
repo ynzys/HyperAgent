@@ -399,7 +399,7 @@ function VideoContentView({ src, title, t, events }: VideoContentViewProps) {
     setState("loading");
   }, [src]);
 
-  function logStage(stage: "metadata" | "canplay" | "error", video: HTMLVideoElement) {
+  function logStage(stage: "metadata" | "loadeddata" | "canplay" | "error", video: HTMLVideoElement) {
     const elapsed = startedAt.current === null ? null : Math.round(performance.now() - startedAt.current);
     console.debug("[HyperAgent] video preview", {
       stage,
@@ -413,13 +413,23 @@ function VideoContentView({ src, title, t, events }: VideoContentViewProps) {
     });
   }
 
+  function markReady() {
+    setState((current) => (current === "error" ? current : "ready"));
+  }
+
   function handleLoadedMetadata(event: SyntheticEvent<HTMLVideoElement>) {
     logStage("metadata", event.currentTarget);
+    markReady();
+  }
+
+  function handleLoadedData(event: SyntheticEvent<HTMLVideoElement>) {
+    logStage("loadeddata", event.currentTarget);
+    markReady();
   }
 
   function handleCanPlay(event: SyntheticEvent<HTMLVideoElement>) {
     logStage("canplay", event.currentTarget);
-    setState("ready");
+    markReady();
   }
 
   function handleError(event: SyntheticEvent<HTMLVideoElement>) {
@@ -428,7 +438,7 @@ function VideoContentView({ src, title, t, events }: VideoContentViewProps) {
   }
 
   return <div className="resource-media resource-video">
-    <video {...events} controls preload="metadata" src={src} aria-label={title} onLoadedMetadata={handleLoadedMetadata} onCanPlay={handleCanPlay} onError={events?.onError ?? handleError}>{t("preview.videoUnavailable")}</video>
+    <video {...events} controls preload={events ? "auto" : "metadata"} src={src} aria-label={title} onLoadedMetadata={handleLoadedMetadata} onLoadedData={handleLoadedData} onCanPlay={handleCanPlay} onError={events?.onError ?? handleError}>{t("preview.videoUnavailable")}</video>
     {state === "loading" && <div className="resource-video-status" role="status">{t("preview.videoLoading")}</div>}
     {state === "error" && <div className="resource-video-status error" role="alert"><FileWarning size={16} />{t("preview.videoDecodeUnavailable")}</div>}
   </div>;

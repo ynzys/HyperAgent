@@ -30,7 +30,7 @@ describe("ModelCapabilityEditor", () => {
     fireEvent.change(limit, { target: { value: "32768" } });
     fireEvent.change(output, { target: { value: "32769" } });
     expect(submit).toBeDisabled();
-    expect(screen.getByRole("option", { name: "64K" })).toBeDisabled();
+    expect(screen.getByRole("option", { name: "65536" })).toBeDisabled();
     fireEvent.change(output, { target: { value: "32768" } });
     fireEvent.click(submit);
     await waitFor(() => expect(submit).toBeEnabled());
@@ -57,7 +57,7 @@ describe("ModelCapabilityEditor", () => {
     const field = screen.getByLabelText("Max output (tokens)");
     const presets = screen.getByLabelText("Max output preset");
     expect(field).toHaveValue(8192);
-    expect(screen.getByRole("option", { name: "64K" })).toBeDisabled();
+    expect(screen.getByRole("option", { name: "65536" })).toBeDisabled();
     fireEvent.change(presets, { target: { value: "endpoint" } });
     expect(field).toHaveValue(64000);
     fireEvent.change(presets, { target: { value: "" } });

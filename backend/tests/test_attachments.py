@@ -293,6 +293,60 @@ def test_delete_attachment_tool_requires_approval_and_removes_sent_attachment(tm
     assert not store.attachments_for_conversation(conversation.id)
 
 
+def test_live_attachment_tools_drop_deleted_files_without_expanding_run_scope(tmp_path: Path, monkeypatch):
+    from app.attachments.models import RunAttachments
+
+    store, _, conversation, service = attachment_context(tmp_path)
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
+    drafts = []
+    for name in ("removed.txt", "delivered.txt", "outside.txt"):
+        source = tmp_path / name
+        source.write_text("needle", encoding="utf-8")
+        drafts.append(service.create_file_draft_from_path(conversation.id, name, source))
+    store.begin_run(conversation.id, "Search", {}, attachment_ids=tuple(item.id for item in drafts))
+    removed, delivered, outside = (store.attachment(item.id) for item in drafts)
+    scope = RunAttachments([removed])
+    bundle = create_attachment_tool_bundle(attachment_service=service, attachments=scope)
+    tools = {tool.name: tool for tool in bundle.tools}
+    scope.indexed[delivered.id] = delivered
+    service.delete_attachment(removed.id, conversation.id)
+
+    listed = tools["list_attachments"].invoke({})["attachments"]
+    assert [item["attachment_id"] for item in listed] == [delivered.id]
+    assert list(scope.indexed) == [delivered.id]
+    searched = tools["search_attachments"].invoke({"query": "needle"})
+    assert [item["attachment_id"] for item in searched["matches"]] == [delivered.id]
+    for item in (removed, outside):
+        result = tools["delete_attachment"].invoke({"attachment_id": item.id})
+        assert result["error"]["code"] == "attachment_not_available"
+    assert store.attachment(outside.id) == outside
+    service.delete_attachment(delivered.id, conversation.id)
+    result = tools["get_attachment_summary"].invoke({"attachment_id": delivered.id})
+    assert result["error"]["code"] == "attachment_not_available"
+    assert not scope.indexed
+    store.close()
+
+
+def test_delete_attachment_handles_another_deletion_during_the_call(tmp_path: Path, monkeypatch):
+    store, _, conversation, service = attachment_context(tmp_path)
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
+    draft = service.create_image_draft(conversation.id, "diagram.png", png_bytes())
+    store.begin_run(conversation.id, "Delete", {}, attachment_ids=(draft.id,))
+    bundle = create_attachment_tool_bundle(attachment_service=service, attachments=[store.attachment(draft.id)])
+    delete = service.delete_attachment
+
+    def competing_delete(attachment_id, conversation_id):
+        delete(attachment_id, conversation_id)
+        return delete(attachment_id, conversation_id)
+
+    monkeypatch.setattr(service, "delete_attachment", competing_delete)
+    tools = {tool.name: tool for tool in bundle.tools}
+    result = tools["delete_attachment"].invoke({"attachment_id": draft.id})
+    assert result["error"]["code"] == "attachment_not_available"
+    assert tools["list_attachments"].invoke({}) == {"attachments": []}
+    store.close()
+
+
 def test_project_file_tool_uses_existing_extractor_without_creating_attachment(tmp_path: Path):
     store, project, conversation, attachments = attachment_context(tmp_path)
     source = Path(project.canonical_path) / "notes.txt"
@@ -527,6 +581,37 @@ def test_project_file_tool_obeys_filesystem_read_permission(tmp_path: Path):
 
     assert "understand_project_file" in interrupted.approval_tool_names
     assert "understand_project_file" not in {tool.name for tool in denied.tools}
+
+
+def test_copy_attachment_to_workspace_obeys_write_policy_and_preserves_existing_files(tmp_path: Path, monkeypatch):
+    store, project, conversation, attachments = attachment_context(tmp_path)
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
+    source = tmp_path / "clip.txt"
+    source.write_bytes(b"video payload")
+    attachment = attachments.create_file_draft_from_path(conversation.id, source.name, source)
+    folder = project.canonical_path and Path(project.canonical_path) / "media"
+    folder.mkdir()
+
+    controlled = create_attachment_tool_bundle(
+        attachment_service=attachments,
+        attachments=[attachment],
+        project=project,
+        permission_policy=PermissionPolicy(filesystem_write=PermissionDecision.INTERRUPT),
+    )
+    tool = next(item for item in controlled.tools if item.name == "copy_attachment_to_workspace")
+    assert "copy_attachment_to_workspace" in controlled.approval_tool_names
+    assert tool.invoke({"attachment_id": attachment.id, "path": "media/clip.mp4"})["ok"] is True
+    assert (folder / "clip.mp4").read_bytes() == b"video payload"
+    assert tool.invoke({"attachment_id": attachment.id, "path": "media/clip.mp4"})["error"]["code"] == "destination_exists"
+    assert tool.invoke({"attachment_id": attachment.id, "path": "../escape.mp4"})["error"]["code"] == "invalid_destination"
+    assert "copy_attachment_to_workspace" not in create_attachment_tool_bundle(
+        attachment_service=attachments,
+        attachments=[attachment],
+        project=project,
+        permission_policy=PermissionPolicy(filesystem_write=PermissionDecision.DENY),
+    ).base_chat_tool_names
+
+    store.close()
 
 
 def test_search_attachments_finds_content_without_a_selected_attachment(tmp_path: Path, monkeypatch):

@@ -159,6 +159,8 @@ export function MobileApp() {
   const [treeItems, setTreeItems] = useState<Array<{ name: string; path: string; kind: "directory" | "file" }>>([]);
   const [nextFileOffset, setNextFileOffset] = useState<number | null>(null);
   const [filesBusy, setFilesBusy] = useState(false);
+  const [highlightedSavedFilePath, setHighlightedSavedFilePath] = useState<string | null>(null);
+  const savedFileHighlightTimerRef = useRef<number | null>(null);
   const [filePreview, setFilePreview] = useState<MobileProjectFile | null>(null);
   const [filePreviewHtmlSource, setFilePreviewHtmlSource] = useState(false);
   const [resourceDeleteTarget, setResourceDeleteTarget] = useState<TreeItem | null>(null);
@@ -1050,6 +1052,19 @@ export function MobileApp() {
     await openDirectory("");
   }
 
+  async function revealSavedAttachment(path: string) {
+    if (!projectId) return;
+    setFilePreview(null);
+    setHighlightedSavedFilePath(path);
+    if (savedFileHighlightTimerRef.current !== null) window.clearTimeout(savedFileHighlightTimerRef.current);
+    savedFileHighlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedSavedFilePath((current) => current === path ? null : current);
+      savedFileHighlightTimerRef.current = null;
+    }, 2400);
+    changeScreen("files");
+    await loadFilePage(projectId, "");
+  }
+
   async function openDirectory(nextPath: string) {
     setFilePreview(null);
     await loadFilePage(projectId, nextPath);
@@ -1222,7 +1237,7 @@ export function MobileApp() {
         {detail && <MobileChatTranscript detail={detail} modelLabel={activeProfile?.name || PRODUCT_NAME} sending={chat.sending} formatTime={(value) => formatTime(value, locale)} decidingApprovalId={chat.decidingApprovalId} onDecideApproval={(id, decision, fullAccessForRun) => void chat.decideApproval(id, decision, fullAccessForRun)} onAttachmentDeleted={(attachmentId) => chat.updateDetail(detail.conversation.id, (current) => ({ ...current, messages: current.messages.map((message) => ({ ...message, attachments: message.attachments?.filter((attachment) => attachment.id !== attachmentId) || [] })) }))} onOpenExport={openExportFile} />}
         {!detail?.messages.length && !running && <div className="mobile-chat-empty"><span className="mobile-chat-empty-mark">{PRODUCT_NAME.slice(0, 1)}</span><strong>{t("mobile.whatToWorkOn")}</strong><small>{t("mobile.connectedService")}</small></div>}
       </section>
-      {detail && attachmentsConversationId === detail.conversation.id && <ConversationAttachments key={detail.conversation.id} detail={detail} onClose={() => setAttachmentsConversationId(null)} onLocate={(messageId) => {
+      {detail && attachmentsConversationId === detail.conversation.id && <ConversationAttachments key={detail.conversation.id} detail={detail} onSavedToProject={(savedPath) => void revealSavedAttachment(savedPath)} onClose={() => setAttachmentsConversationId(null)} onLocate={(messageId) => {
         setAttachmentsConversationId(null);
         locatedConversationRef.current = detail.conversation.id;
         requestAnimationFrame(() => locateAttachmentMessage(transcriptRef.current, messageId));
@@ -1376,7 +1391,7 @@ export function MobileApp() {
           const isSwiped = gestures.swipe.id === swipeId && gestures.swipe.offset === -88;
           return <div className="mobile-swipe-row" key={item.path} data-mobile-swipe-id={swipeId}>
             <button type="button" className="mobile-swipe-delete" aria-label={t("mobile.deleteProjectResourceNamed", { name: item.name })} tabIndex={isSwiped ? 0 : -1} aria-hidden={!isSwiped} onClick={() => setResourceDeleteTarget(item)}><Trash2 size={18} />{t("common.delete")}</button>
-            <button type="button" className="mobile-file-row" style={{ transform: `translateX(${gestures.swipe.id === swipeId ? gestures.swipe.offset : 0}px)` }} onClick={() => { if (gestures.swipe.id) gestures.closeSwipe(); else if (item.kind === "directory") void openDirectory(item.path); else openFile(item); }}>{item.kind === "directory" ? <Folder size={19} /> : <FileIcon size={18} />}<span>{item.name}</span>{item.kind === "directory" && <ChevronRight size={16} />}</button>
+            <button type="button" className={`mobile-file-row${item.path === highlightedSavedFilePath ? " revealed" : ""}`} style={{ transform: `translateX(${gestures.swipe.id === swipeId ? gestures.swipe.offset : 0}px)` }} onClick={() => { if (gestures.swipe.id) gestures.closeSwipe(); else if (item.kind === "directory") void openDirectory(item.path); else openFile(item); }}>{item.kind === "directory" ? <Folder size={19} /> : <FileIcon size={18} />}<span>{item.name}</span>{item.kind === "directory" && <ChevronRight size={16} />}</button>
           </div>;
         })}
         {nextFileOffset !== null && <button type="button" className="mobile-update-button mobile-file-more" disabled={filesBusy} onClick={() => void loadFilePage(projectId, path, nextFileOffset)}><Plus size={18} />{t("mobile.loadMoreFiles")}</button>}

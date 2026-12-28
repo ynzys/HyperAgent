@@ -1,5 +1,6 @@
 ﻿import asyncio
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -333,6 +334,26 @@ def test_catalog_caches_unchanged_agent_trees_and_invalidates_file_changes(tmp_p
 
     resource.write_text("Changed again before resolution", encoding="utf-8")
     assert manager.resolve("cached-agent").content_hash != updated.effective_agents[0].content_hash
+
+
+def test_agent_snapshot_ignores_directory_timestamp_but_tracks_children(tmp_path: Path):
+    from app.agents import _agent_tree_snapshot
+
+    directory = write_agent(tmp_path, "cached-agent")
+    resources = directory / "resources"
+    resources.mkdir()
+    original = _agent_tree_snapshot(directory)
+    metadata = resources.stat()
+    os.utime(resources, ns=(metadata.st_atime_ns, metadata.st_mtime_ns + 2_000_000_000))
+    assert _agent_tree_snapshot(directory).signature == original.signature
+
+    resource = resources / "notes.md"
+    resource.write_text("Added", encoding="utf-8")
+    added = _agent_tree_snapshot(directory)
+    assert added.signature != original.signature
+    assert added.fingerprint() != original.fingerprint()
+    resource.unlink()
+    assert _agent_tree_snapshot(directory).signature == original.signature
 
 
 def test_deleting_override_falls_back_to_distribution_profile(tmp_path: Path):

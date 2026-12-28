@@ -99,6 +99,45 @@ def test_canvas_and_svg_resources_can_be_created_and_reopened(tmp_path: Path, mo
     assert not (workspace / "output-svg").exists()
 
 
+def test_workspace_upload_saves_binary_files_and_preserves_existing_files(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    project = create_project(client, workspace)
+    (workspace / "media").mkdir()
+
+    root_upload = client.post(
+        f"/projects/{project['id']}/resources/upload",
+        data={"path": ""},
+        files={"file": ("root.mp3", b"root-audio", "audio/mpeg")},
+    )
+    nested_upload = client.post(
+        f"/projects/{project['id']}/resources/upload",
+        data={"path": "media"},
+        files={"file": ("clip.wav", b"wave-data", "audio/wav")},
+    )
+    duplicate = client.post(
+        f"/projects/{project['id']}/resources/upload",
+        data={"path": "media"},
+        files={"file": ("clip.wav", b"replacement", "audio/wav")},
+    )
+    escaped = client.post(
+        f"/projects/{project['id']}/resources/upload",
+        data={"path": "../"},
+        files={"file": ("escape.mp3", b"no", "audio/mpeg")},
+    )
+
+    assert root_upload.status_code == 200
+    assert root_upload.json()["path"] == "root.mp3"
+    assert (workspace / "root.mp3").read_bytes() == b"root-audio"
+    assert nested_upload.status_code == 200
+    assert nested_upload.json()["path"] == "media/clip.wav"
+    assert (workspace / "media" / "clip.wav").read_bytes() == b"wave-data"
+    assert duplicate.status_code == 409
+    assert (workspace / "media" / "clip.wav").read_bytes() == b"wave-data"
+    assert escaped.status_code == 404
+    assert not (tmp_path / "escape.mp3").exists()
+
+
 def test_message_exports_are_saved_inside_the_project_and_return_a_preview_path(tmp_path: Path, monkeypatch):
     client = resource_client(tmp_path, monkeypatch)
     workspace = tmp_path / "workspace"

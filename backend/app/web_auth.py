@@ -293,6 +293,13 @@ class WebProjectImageAttachmentBody(BaseModel):
     path: str = Field(min_length=1, max_length=2_000)
 
 
+class WebProjectAttachmentCopyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    attachment_id: str = Field(min_length=1, max_length=128)
+    conversation_id: str = Field(min_length=1, max_length=128)
+    directory: str = Field(default="", max_length=2_000)
+
+
 class AdminProjectOwnerBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     account_id: str = Field(min_length=1, max_length=128)
@@ -1750,6 +1757,48 @@ def create_web_auth_router(
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         return await asyncio.to_thread(project_resources.create_canvas_resource, account.id, project_id, body.name, body.content)
+
+    @catalog_router.post("/projects/{project_id}/resources/upload")
+    async def upload_owned_project_resource(
+        project_id: str,
+        request: Request,
+        file: UploadFile = File(...),
+        directory: str = Form(default="", max_length=2_000),
+    ):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        return await asyncio.to_thread(
+            project_resources.upload_file,
+            account.id,
+            project_id,
+            directory,
+            file.filename or "",
+            file.file,
+        )
+
+    @catalog_router.post("/projects/{project_id}/resources/from-attachment")
+    async def copy_owned_attachment_to_project(
+        project_id: str,
+        body: WebProjectAttachmentCopyBody,
+        request: Request,
+    ):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_project(account, project_id, request)
+        await require_owned_conversation(account, body.conversation_id, request)
+        if runtime_store is None or runtime_service is None or not hasattr(runtime_service, "attachments"):
+            raise HTTPException(503, "Attachment service is unavailable")
+        return await asyncio.to_thread(
+            project_resources.copy_attachment,
+            account.id,
+            project_id,
+            body.attachment_id,
+            body.conversation_id,
+            runtime_service.attachments,
+            body.directory,
+        )
 
     @catalog_router.put("/projects/{project_id}/message-exports")
     async def save_owned_message_export(
@@ -5332,6 +5381,7 @@ def create_web_auth_router(
         allowed_scope_names = {
             "catalog:read", "sessions:read", "sessions:create", "sessions:update", "sessions:delete",
             "runs:create", "runs:read", "runs:cancel", "approvals:decide", "attachments:read", "attachments:write",
+            "workspace:write",
             "agent-service:sync",
         }
         scopes = sorted(set(body.scopes))
@@ -5395,6 +5445,7 @@ def create_web_auth_router(
         allowed_scope_names = {
             "catalog:read", "sessions:read", "sessions:create", "sessions:update", "sessions:delete",
             "runs:create", "runs:read", "runs:cancel", "approvals:decide", "attachments:read", "attachments:write",
+            "workspace:write",
             "agent-service:sync",
         }
         scopes = sorted(set(body.scopes))
@@ -6018,8 +6069,11 @@ def _service_access_key_scope(path: str, method: str) -> str | None:
                 return "sessions:read"
             if method == "PUT":
                 return "sessions:update"
-        if len(parts) >= 4 and parts[2] == "resources" and method == "GET":
-            return "catalog:read"
+        if len(parts) >= 4 and parts[2] == "resources":
+            if method == "GET":
+                return "catalog:read"
+            if len(parts) == 4 and parts[3] in {"upload", "from-attachment"} and method == "POST":
+                return "workspace:write"
         if len(parts) == 3 and parts[2] == "conversations" and method == "POST":
             return "sessions:create"
     if len(parts) >= 2 and parts[0] == "conversations":

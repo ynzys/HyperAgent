@@ -862,13 +862,15 @@ def _agent_tree_snapshot(directory: Path) -> _AgentTreeSnapshot:
                 continue
             _assert_path_is_safe(child)
             try:
+                if entry.is_dir(follow_symlinks=False):
+                    # Windows can report a delayed directory timestamp. We enumerate its children below.
+                    signature.append((relative, "dir"))
+                    stack.append(child)
+                    continue
                 metadata = entry.stat(follow_symlinks=False)
             except OSError as exc:
                 raise ValueError(f"Unable to inspect Agent directory: {exc}") from exc
-            if entry.is_dir(follow_symlinks=False):
-                signature.append((relative, "dir", metadata.st_mtime_ns, metadata.st_ctime_ns))
-                stack.append(child)
-            elif entry.is_file(follow_symlinks=False):
+            if entry.is_file(follow_symlinks=False):
                 signature.append((relative, "file", metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns))
                 files.append((relative, child))
             else:

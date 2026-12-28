@@ -20,6 +20,7 @@ const ACCESS_KEY_SCOPES = [
   ["approvals:decide", "处理运行审批"],
   ["attachments:read", "读取附件"],
   ["attachments:write", "上传附件"],
+  ["workspace:write", "写入工作区"],
   ["agent-service:sync", "同步 Agent、模型范围与 MCP"],
 ] as const;
 
@@ -100,7 +101,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   const [accessKeys, setAccessKeys] = useState<WebAccessKey[]>([]);
   const [accessKeyName, setAccessKeyName] = useState("");
   const [accessKeyPassword, setAccessKeyPassword] = useState("");
-  const [accessKeyScopes, setAccessKeyScopes] = useState<string[]>(ACCESS_KEY_SCOPES.map(([scope]) => scope));
+  const [accessKeyScopes, setAccessKeyScopes] = useState<string[]>(ACCESS_KEY_SCOPES.map(([scope]) => scope).filter((scope) => scope !== "workspace:write"));
   const [accessKeyExpiry, setAccessKeyExpiry] = useState<number | null>(null);
   const [accessKeyAgentsLimited, setAccessKeyAgentsLimited] = useState(false);
   const [accessKeyAgents, setAccessKeyAgents] = useState<string[]>([]);

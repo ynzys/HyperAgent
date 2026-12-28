@@ -7,6 +7,9 @@ use std::{
     time::Instant,
 };
 
+#[cfg(windows)]
+use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
 #[cfg(desktop)]
 use std::io::Read;
 #[cfg(desktop)]
@@ -27,6 +30,20 @@ use tauri_plugin_shell::process::CommandChild;
 #[cfg(not(debug_assertions))]
 use tauri_plugin_shell::{process::CommandEvent, ShellExt};
 use tauri_plugin_updater::UpdaterExt;
+
+#[cfg(windows)]
+#[link(name = "user32")]
+extern "system" {
+    fn OpenClipboard(owner: *mut std::ffi::c_void) -> i32;
+    fn CloseClipboard() -> i32;
+    fn GetClipboardData(format: u32) -> *mut std::ffi::c_void;
+}
+
+#[cfg(windows)]
+#[link(name = "shell32")]
+extern "system" {
+    fn DragQueryFileW(drop: *mut std::ffi::c_void, index: u32, path: *mut u16, length: u32) -> u32;
+}
 
 #[cfg(desktop)]
 mod media;
@@ -153,6 +170,73 @@ fn windows_terminal_directory(path: &Path) -> String {
     path.strip_prefix(r"\\?\")
         .unwrap_or(&path)
         .to_string()
+}
+
+#[cfg(windows)]
+#[tauri::command]
+fn read_clipboard_file_paths() -> Result<Vec<PathBuf>, String> {
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return Err("Unable to read the Windows clipboard".into());
+        }
+        let result = (|| {
+            let drop = GetClipboardData(15);
+            if drop.is_null() {
+                return Ok(Vec::new());
+            }
+            let count = DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0);
+            let mut paths = Vec::with_capacity(count as usize);
+            for index in 0..count {
+                let length = DragQueryFileW(drop, index, std::ptr::null_mut(), 0);
+                let mut buffer = vec![0_u16; length as usize + 1];
+                let copied = DragQueryFileW(drop, index, buffer.as_mut_ptr(), buffer.len() as u32);
+                if copied > 0 {
+                    paths.push(PathBuf::from(OsString::from_wide(&buffer[..copied as usize])));
+                }
+            }
+            Ok(paths)
+        })();
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+#[cfg(windows)]
+#[tauri::command]
+fn copy_clipboard_files_to_directory(paths: Vec<PathBuf>, directory: String) -> Result<Vec<String>, String> {
+    use std::fs::OpenOptions;
+    use std::io::copy;
+
+    let destination_directory = PathBuf::from(directory)
+        .canonicalize()
+        .map_err(|error| format!("Unable to open the destination directory: {error}"))?;
+    if !destination_directory.is_dir() {
+        return Err("The destination is not a directory".into());
+    }
+    let mut copied_names = Vec::with_capacity(paths.len());
+    for source in paths {
+        let metadata = std::fs::metadata(&source).map_err(|error| format!("Unable to read {}: {error}", source.display()))?;
+        if !metadata.is_file() {
+            return Err(format!("{} is not a file", source.display()));
+        }
+        let name = source.file_name().ok_or_else(|| "A clipboard item has no file name".to_string())?;
+        let target = destination_directory.join(name);
+        let mut input = std::fs::File::open(&source).map_err(|error| error.to_string())?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::AlreadyExists => "destination_exists".to_string(),
+                _ => format!("Unable to create {}: {error}", target.display()),
+            })?;
+        if let Err(error) = copy(&mut input, &mut output) {
+            let _ = std::fs::remove_file(&target);
+            return Err(format!("Unable to copy {}: {error}", source.display()));
+        }
+        copied_names.push(name.to_string_lossy().into_owned());
+    }
+    Ok(copied_names)
 }
 
 #[cfg(desktop)]
@@ -1622,6 +1706,10 @@ pub fn run() {
             media::close_media,
             #[cfg(desktop)]
             terminal_start,
+            #[cfg(windows)]
+            read_clipboard_file_paths,
+            #[cfg(windows)]
+            copy_clipboard_files_to_directory,
             #[cfg(desktop)]
             terminal_write,
             #[cfg(desktop)]
@@ -1848,6 +1936,25 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn clipboard_copy_reports_conflicts_and_preserves_both_files() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let destination = root.join("destination");
+        std::fs::create_dir_all(&destination).unwrap();
+        std::fs::write(root.join("first.txt"), b"first").unwrap();
+        std::fs::write(root.join("dup.txt"), b"replacement").unwrap();
+        std::fs::write(destination.join("dup.txt"), b"original").unwrap();
+        let result = copy_clipboard_files_to_directory(
+            vec![root.join("first.txt"), root.join("dup.txt")],
+            destination.to_string_lossy().into_owned(),
+        );
+        assert_eq!(result.unwrap_err(), "destination_exists");
+        assert_eq!(std::fs::read(destination.join("first.txt")).unwrap(), b"first");
+        assert_eq!(std::fs::read(destination.join("dup.txt")).unwrap(), b"original");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[cfg(windows)]
     #[test]

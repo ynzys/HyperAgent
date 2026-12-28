@@ -95,6 +95,18 @@ describe("conversation attachments", () => {
     });
   });
 
+  it("saves an attachment to the current project root", async () => {
+    const copy = vi.spyOn(api, "copyAttachmentToProject").mockResolvedValue({ path: "photo.png", revision: "1:11" });
+    const onSavedToProject = vi.fn();
+    render(<I18nProvider><ConversationAttachments detail={{ ...detail, conversation: { ...detail.conversation, project_id: "project-1" } }} onClose={vi.fn()} onLocate={vi.fn()} onSavedToProject={onSavedToProject} /></I18nProvider>);
+
+    fireEvent.click(screen.getByRole("button", { name: "保存附件 photo.png 到当前工程" }));
+
+    await waitFor(() => expect(copy).toHaveBeenCalledWith("project-1", "c1", attachment.id, "photo.png", "image/png"));
+    expect(onSavedToProject).toHaveBeenCalledWith("photo.png");
+    expect(screen.getByRole("status")).toHaveTextContent("已保存到当前工程根目录");
+  });
+
   it("shows empty state and clears selection on a conversation key change", () => {
     const { rerender } = render(<I18nProvider><ConversationAttachments key="c1" detail={detail} onClose={vi.fn()} onLocate={vi.fn()} /></I18nProvider>);
     fireEvent.click(screen.getByRole("button", { name: /^预览/ }));

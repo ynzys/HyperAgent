@@ -72,7 +72,31 @@ Runtime model creation has one boundary:
 
 ## Model discovery
 
-OpenAI-compatible model refresh remains supported through `/models`. Provider-native refresh is deliberately disabled in phase one because Anthropic and Gemini do not share one OpenAI-compatible discovery surface. Users can still add model IDs manually and set context windows in the existing capability editor. A later phase can add provider-specific discovery behind the same profile/catalog contract.
+HyperAgent refreshes the model list through the selected provider's API. OpenAI-compatible, Anthropic, and Gemini connections each have a discovery adapter in `backend/app/model_catalog.py`. A gateway can omit model metadata or lack a model-list endpoint. In that case users can add the model ID manually and supply known limits.
+
+### Output token limits
+
+Each `(profile_id, model_id)` has three optional positive integers in `model_catalog`. The desktop capability editor and Web admin editor share the same rules.
+
+| Field | Owner and meaning |
+| --- | --- |
+| `provider_output_limit` | The endpoint's advertised ceiling. Read-only in the editor. |
+| `manual_output_limit` | A fallback ceiling entered when the endpoint supplies none. It remains stored if discovery later finds a ceiling. |
+| `max_output_tokens` | The user's per-request maximum. A blank value leaves the ordinary chat request at the SDK or provider default. |
+
+The following table describes HyperAgent's discovery code and the serialized request fields covered by `backend/tests/test_runtime.py`. Gateways may omit the discovery fields.
+
+| Adapter | Discovery fields in precedence order | Request field |
+| --- | --- | --- |
+| OpenAI-compatible Chat Completions | `max_output_tokens`, `max_completion_tokens` | `max_completion_tokens` |
+| Chat Completions at `api.deepseek.com` | Same as above | `max_tokens` |
+| OpenAI-compatible Responses | `max_output_tokens`, `max_completion_tokens` | `max_output_tokens` |
+| Anthropic | `max_tokens`, `max_output_tokens` | `max_tokens` |
+| Gemini | `outputTokenLimit` | `generationConfig.maxOutputTokens` |
+
+The provider ceiling takes precedence over the manual ceiling. The editor and API reject a requested maximum above a known ceiling. A refresh may discover a lower ceiling. It preserves the saved maximum and the Runtime sends the smaller value on subsequent requests. The conversation history summary tool separately caps each summary request at 1024 tokens, applies any lower configured maximum or ceiling, and reserves the same output amount for billing.
+
+The maximum controls one model call. The context window and Agent turn limit are independent. See the [Runtime API](../HydroAgent-当前Runtime-API清单.md) for update and reset semantics.
 
 ### Context windows, modalities, and their source
 
@@ -100,7 +124,7 @@ Each catalog row carries a `capability_source`:
 - `manual`: the user set the value, so discovery never overwrites it.
 - `unknown`: nothing is known yet.
 
-Saving the capability editor always writes `manual`, and a refresh preserves those rows. The editor's `Auto` action calls `POST /model-profiles/{id}/model-capabilities/auto`, which re-reads the endpoint's advertised context window for that one model and writes it back as `provider`, so a value that was overridden by hand can be handed back to discovery. The same action restores vision support when discovery knows it, and keeps the stored choice when it does not. Auto responses update the editor and its catalog callbacks only while the originating profile, model selection, and catalog revision remain current. Switching away (even if switching back), refreshing the catalog, or unmounting the editor invalidates pending UI updates; it does not cancel a server-side restore already in progress. A discovery preview keeps each manually owned field visible, so a refresh never makes a hand-set window or vision choice look replaced before the user saves. A catalog refresh also retains rows when either the context-window source or the vision source is manual, even if the provider temporarily omits that model.
+Context-window and vision ownership are tracked separately. Refresh preserves manual choices for those fields. The editor's **Auto** action asks the provider for the selected model's context window, vision support, and output ceiling. It preserves the current context window or vision setting when that field is missing. An output ceiling alone is sufficient for a successful lookup. The action keeps the user's per-request maximum. The UI discards stale results when the profile, selected model, or catalog revision changes.
 
 The preview's image-recognition gate reads the model's `vision_state` alone: the `Recognize image` action is offered only when the selected model is stated as `supported`, and the MCP catalog no longer decides it. The MCP catalog is still reloaded when returning from Settings, so edits to enabled/trusted flags, JSON configuration, or server removal take effect in the composer's server picker without changing projects.
 
@@ -134,4 +158,6 @@ Schema version `2` normalizes legacy provider labels:
 - `google`, `gemini`, and `google_genai` become `google_genai`.
 - Unknown legacy provider labels are treated as `openai_compatible` to preserve existing OpenAI-compatible endpoint behavior.
 
-Provider-native rows keep existing endpoint overrides, fill blank endpoint values with the official endpoint, and use the explicit `provider_native` protocol marker; saved transport routes remain profile-specific. Schema version `5` repairs every saved profile's default `model` into `model_catalog` so Settings can render the same catalog-backed model-list control for saved OpenAI-compatible, Anthropic, and Gemini profiles even before provider-native refresh is implemented. Schema version `6` migrates the previous official Gemini URL `https://generativelanguage.googleapis.com/v1beta` to `https://generativelanguage.googleapis.com` while preserving custom third-party gateway URLs. Schema version `7` rebuilds the profile table constraint to allow `provider_native` and migrates existing Anthropic/Gemini rows to that marker.
+Provider-native rows keep existing endpoint overrides, fill blank endpoint values with the official endpoint, and use the explicit `provider_native` protocol marker; saved transport routes remain profile-specific. Schema version `5` repairs every saved profile's default `model` into `model_catalog` so Settings can render the same catalog-backed model-list control for saved OpenAI-compatible, Anthropic, and Gemini profiles. Schema version `6` migrates the previous official Gemini URL `https://generativelanguage.googleapis.com/v1beta` to `https://generativelanguage.googleapis.com` while preserving custom third-party gateway URLs. Schema version `7` rebuilds the profile table constraint to allow `provider_native` and migrates existing Anthropic/Gemini rows to that marker.
+
+Schema version `70` adds the three nullable output fields to `model_catalog` when missing. Existing models keep their previous defaults until discovery or a user supplies a value.

@@ -72,10 +72,22 @@ ha.<key-id>.<random-secret>
 | `runs:cancel` | 取消自己的 Run |
 | `approvals:decide` | 对自己有权访问的审批作出决定 |
 | `attachments:read` | 读取自己会话中的附件 |
-| `attachments:write` | 上传、删除或从项目图片创建附件 |
+| `attachments:write` | 上传、删除或从项目图片创建会话附件 |
+| `workspace:write` | 上传文件到项目目录，或将所属会话的附件复制到项目目录 |
 | `agent-service:sync` | 将客户端自己的 Agent Profile 和 MCP 配置同步到指定项目 |
 
 Scope 只能缩小账号能力，不能扩大账号授权。账号停用、API 资格关闭、Agent/模型授权撤回、项目转移或 Key 过期都会立即影响旧 Key。未授权资源统一按不可见处理，客户端不要依赖错误响应判断其他账号是否存在。
+
+### 把文件保存到项目
+
+使用 Bearer Key 写入工作区时，需要单独授予 `workspace:write`。只有 `attachments:write` 的旧 Key 需要补充授权。浏览器登录用户沿用账号授权和 CSRF 校验。
+
+| 操作 | 请求 | 参数 |
+| --- | --- | --- |
+| 上传本地文件 | `POST /api/web/v1/projects/{project_id}/resources/upload` | multipart 表单，`file` 为单个文件，最大 500 MiB，可选 `directory` |
+| 保存会话附件 | `POST /api/web/v1/projects/{project_id}/resources/from-attachment` | JSON，必填 `conversation_id`、`attachment_id`，可选 `directory`。附件必须属于该项目下的指定会话。 |
+
+`directory` 指向已有的项目相对目录，省略时写入项目根目录。成功返回 `path` 和 `revision`。重名返回 HTTP 409，可更换目标目录，上传本地文件时也可先改名。删除会话附件不会删除项目副本。
 
 ## 4. 普通客户端调用流程
 
@@ -83,7 +95,7 @@ Scope 只能缩小账号能力，不能扩大账号授权。账号停用、API �
 
 ```powershell
 $base = "http://127.0.0.1:8768/api/web/v1"
-$headers = @{ Authorization = "Bearer $env:HYDROAGENT_ACCESS_KEY" }
+$headers = @{ Authorization = "Bearer $env:HYPERAGENT_ACCESS_KEY" }
 ```
 
 ### 4.1 查找可用项目
@@ -214,7 +226,7 @@ Content-Type: application/json
 
 ## 7. 与历史 App Key 的关系
 
-旧客户端使用的 `X-HydroAgent-App-Key`、`/agent/v1/*` 和旧 App 归属只在保留旧协议的历史部署中作为兼容合同单独保留；当前 Web profile 对这些入口 fail-closed。它们不是新 Key 的别名，也不会自动迁移到新账号空间。新客户端应直接升级为本指南的 Bearer Key；如果必须继续运行旧客户端，请按[历史 Agent 集成协议](agent-service-integration.md)处理，并明确记录其兼容范围、归属和撤销方式。
+旧客户端使用的 `X-HyperAgent-App-Key`、`/agent/v1/*` 和旧 App 归属只在保留旧协议的历史部署中作为兼容合同单独保留；当前 Web profile 对这些入口 fail-closed。它们不是新 Key 的别名，也不会自动迁移到新账号空间。新客户端应直接升级为本指南的 Bearer Key；如果必须继续运行旧客户端，请按[历史 Agent 集成协议](agent-service-integration.md)处理，并明确记录其兼容范围、归属和撤销方式。
 
 ## 8. 安全和部署清单
 

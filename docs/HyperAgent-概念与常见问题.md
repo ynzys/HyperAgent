@@ -3,7 +3,7 @@
 > 状态：持续维护的知识文档。
 > 用途：记录设计与实现过程中的常见疑问；本文优先解释边界和机制，不替代代码、测试或正式设计稿。
 > 当前系统的存储、合同与交付状态以 [当前实现与持久化边界](HydroAgent-当前实现与持久化边界.md) 为准。
-> 已发布版本基线：Windows 桌面版 `0.2.119`，各平台最新发布版本请以 [版本规则与发布记录](VERSIONING.md) 为准。下文的“当前实现”以仓库代码为准，`0.2.119` 之后提交中的功能不代表已包含在该正式版本中。
+> 下文说明当前仓库中的功能，平台发布情况见[版本规则与发布记录](VERSIONING.md)。
 
 ## 1. 先建立一个正确的心智模型
 
@@ -71,7 +71,7 @@ request = RunRequest(
 )
 ```
 
-因此，同一 Project 下的新会话自动获得同一份项目规则和记忆上下文。`AGENTS.md` 不存在时不会自动创建。读取项目文件的工具仍按当前 Run 的权限独立控制，`AGENTS.md` 的自动加载不提供通用文件读写能力。Chat only Run 也会收到这份只读上下文。
+因此，同一 Project 下的新会话自动获得同一份项目规则和记忆上下文。`AGENTS.md` 不存在时不会自动创建。读取项目文件的工具仍按当前 Run 的权限独立控制，`AGENTS.md` 的自动加载不提供通用文件读写能力。
 
 相关实现：`backend/app/project_memory.py`、`backend/app/service.py` 的 `_execute_inner()` 与 `backend/app/runtime.py` 的 `DeepAgentsAdapter.start()`。
 
@@ -104,7 +104,13 @@ backend = StateBackend()
 agent = create_deep_agent(model=model, backend=backend, middleware=[no_tools_policy])
 ```
 
-未来若引入 `LocalShellBackend(root_dir=project_path, virtual_mode=True)`，它也不等于操作系统级 Shell 沙箱；危险命令拦截、用户审批和容器隔离仍属于 HyperAgent 的责任。
+桌面项目使用的 `LocalShellBackend` 以项目目录为文件工具的虚拟根。Shell 命令以当前系统账号运行，可能访问项目目录外的资源。Web 项目禁用原生 `execute`。
+
+### 能否直接覆盖已有文件？
+
+可以。在开放写入工具的项目中，`write_file` 创建文件或用传入的完整内容替换原文件。要保留其余内容、只改一段文字，请使用 `edit_file`。受控访问会在写入前请求批准，完全访问下已获授权的写入直接执行。直接运行和委派都受项目策略及 Agent 的工具声明约束。
+
+上传文件、粘贴文件和将附件保存到工作区遇到重名时会保留原文件。可以先改名或选择其他目录。
 
 ## 6. Conversation、Run 与模型调用是一回事吗？
 
@@ -118,6 +124,17 @@ agent = create_deep_agent(model=model, backend=backend, middleware=[no_tools_pol
 | `thread_id` | Conversation 的 checkpoint 恢复键 |
 
 一次 Run 可能调用模型多次，也可能调用文件、Shell、Skill 或 MCP 工具；因此不能将 Run 等同于一次模型请求。
+
+### 如何设置模型输出量？
+
+桌面用户和 Web 管理员打开 **编辑连接 → 模型能力**，选中模型后点击 **自动获取模型能力**。
+
+| 设置 | 填写方法 |
+| --- | --- |
+| 模型输出上限（token） | 端点公布的上限只读。未公布时可按模型说明手填，未知就留空，不能填 `0`。 |
+| 单次最大输出（token） | 可选 `4096`、`8192`、`16384`、`32768`、`65536`、`131072`，也可手填正整数。留空使用默认值。 |
+
+例如，模型上限为 `65536`，单次设为 `32768`，普通聊天每次最多请求 `32768` 个输出 token。已知上限时无法保存超限值。上限未知时，端点仍可能拒绝过大的请求。设置更大的输出值不会增加 Agent 轮次上限，也不保证一次完成任务。
 
 ## 7. 新会话能否按需读取其他会话？
 
@@ -158,10 +175,10 @@ Conversation 仍使用各自独立的 `thread_id` 和 checkpoint，不会自动�
 | --- | --- |
 | Project 路径持久化、Project 下创建会话 | 已实现 |
 | Conversation 到独立 `thread_id` 的绑定 | 已实现 |
-| 每次 Run 注入 `project_path` | 已实现（当前 BaseChat 模式不加载工具 backend） |
+| 项目工作目录 | 从会话关联的项目解析。BaseChat 使用 `StateBackend`，不自动挂载项目原生文件工具。 |
 | 消息、Run、事件、审批、Artifact 的 SQLite 持久化 | 已实现 |
 | 同一 Conversation 重启后用相同 `thread_id` 继续 | 已实现 |
-| 多模型配置（OpenAI 兼容 API）含 transport_mode / request_protocol / 手动模型 ID 增删 | 已实现 |
+| 多模型配置 | 已支持 OpenAI 兼容协议、Anthropic 和 Gemini。每个连接下的模型可单独设置上下文窗口、视觉能力和单次最大输出。 |
 | 会话归档 / 恢复 / 永久删除（含 LangGraph checkpoint 清理） | 已实现 |
 | Run 取消（含取消过渡态） | 已实现 |
 | 右侧预览区图片浏览（缩放/拖拽平移/fit 模式/缩放徽章固定可见区）| 已实现 |
@@ -170,7 +187,7 @@ Conversation 仍使用各自独立的 `thread_id` 和 checkpoint，不会自动�
 | 后端结构化日志（logging） | 已实现 |
 | 后端测试覆盖（models / env_store / store / runtime / conversation / cancellation） | 已实现 |
 | 前端测试框架（vitest + happy-dom + testing-library） | 已就位 |
-| BaseChat 模式（无文件/shell/MCP/subagent 工具） | 已实现 |
+| BaseChat 模式 | 只装配当前运行允许的基础工具，不自动开放项目文件和宿主 Shell 工具。 |
 | BaseChat 工具标记防护（tool-trained 模型误输出 `&lt;DSML&gt;` 等） | 已实现 |
 | 离线 Demo 模式（无需 API key 即可演示生命周期） | 已实现 |
 | 工具权限管理与原生工具挂载 | 已实现 |

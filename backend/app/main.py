@@ -38,14 +38,13 @@ import psutil
 
 from .resource_limits import join_thread
 from .resource_deletion import remove_readonly
+from .workspace_uploads import write_workspace_upload
 from .canvas_resources import canvas_resource_path, ensure_canvas_directory
 from .message_exports import read_message_export_body, write_message_export
 from .env_store import LocalEnvStore
 from .image_generation_settings import register_local_image_generation_routes
 from .video_generation_settings import register_local_video_generation_routes
 from .podcast_generation_settings import register_local_podcast_generation_routes
-from .code_video_audio import register_code_video_audio_routes
-from .code_video import CODE_VIDEO_CAPABILITY
 from .product import (
     LOGGER_NAME,
     PRODUCT,
@@ -952,7 +951,6 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title=f"{PRODUCT_NAME} Runtime", lifespan=lifespan)
 
 if not WEB_MODE:
-    register_code_video_audio_routes(app, store=store)
     register_local_image_generation_routes(
         app,
         store=store,
@@ -1825,7 +1823,7 @@ async def gate_web_profile_until_authorized(request: Request, call_next):
     if request.method == "OPTIONS":
         return await call_next(request)
     if request.method in {"GET", "HEAD"} and (
-        path in {"/", "/index.html", "/favicon.ico", "/vite.svg"}
+        path in {"/", "/index.html", "/favicon.ico", "/vite.svg", "/hyperagent-web-icon.svg"}
         or path.startswith("/assets/")
     ):
         return await call_next(request)
@@ -3224,8 +3222,6 @@ def _builtin_tool_catalog(project) -> list[dict[str, Any]]:
     }
     result = []
     for capability in service.builtin_tool_catalog.capabilities:
-        if capability == CODE_VIDEO_CAPABILITY:
-            continue
         bundle = None
         try:
             bundle = service.builtin_tool_catalog.resolve((capability,), **common_options)
@@ -4540,6 +4536,24 @@ def create_resource_file(project_id: str, body: ResourceFileCreateRequest):
         except OSError as exc:
             raise HTTPException(400, "Unable to create the resource") from exc
     return {"path": target.relative_to(root).as_posix(), "revision": resource_revision(target)}
+
+
+@app.post("/projects/{project_id}/resources/upload")
+def upload_project_resource(
+    project_id: str,
+    file: UploadFile = File(...),
+    path: str = Form(default="", max_length=2_000),
+):
+    try:
+        root = Path(store.project(project_id).canonical_path).resolve(strict=True)
+        parent = root if not path else project_resource_path(project_id, path)[1]
+    except KeyError as exc:
+        raise HTTPException(404, "Project not found") from exc
+    if not parent.is_dir():
+        raise HTTPException(400, "Upload destination is not a directory")
+    with resource_write_lock:
+        destination = write_workspace_upload(parent, file.filename or "", file.file)
+    return {"path": destination.relative_to(root).as_posix(), "revision": resource_revision(destination)}
 
 
 @app.put("/projects/{project_id}/message-exports")

@@ -65,6 +65,7 @@ vi.mock("../preview/CanvasTab", () => ({
 
 import { ApiError, api, type Project } from "../api";
 import { IS_DESKTOP_MODE } from "../product";
+import * as product from "../product";
 import { PreviewRail } from "../preview/PreviewRail";
 import { PreviewTabActionsPopup } from "../preview/PreviewTabActionsPopup";
 
@@ -105,7 +106,6 @@ const secondProject: Project = {
   display_name: "Second demo",
 };
 const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-const originalConfirmDescriptor = Object.getOwnPropertyDescriptor(window, "confirm");
 
 describe("PreviewRail", () => {
   afterEach(() => {
@@ -120,8 +120,6 @@ describe("PreviewRail", () => {
     vi.restoreAllMocks();
     if (originalClipboardDescriptor) Object.defineProperty(navigator, "clipboard", originalClipboardDescriptor);
     else Reflect.deleteProperty(navigator, "clipboard");
-    if (originalConfirmDescriptor) Object.defineProperty(window, "confirm", originalConfirmDescriptor);
-    else Reflect.deleteProperty(window, "confirm");
   });
 
   it("exports SVG into the open output directory without a success notice", async () => {
@@ -186,8 +184,6 @@ describe("PreviewRail", () => {
       removedPaths.add(path);
       return { ok: true };
     });
-    Object.defineProperty(window, "confirm", { configurable: true, value: vi.fn().mockReturnValue(true) });
-
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "docs" }));
     fireEvent.click(await screen.findByRole("button", { name: "nested" }));
@@ -196,6 +192,9 @@ describe("PreviewRail", () => {
 
     fireEvent.contextMenu(screen.getByRole("button", { name: "delete-me.md" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    expect(deleteResource).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Confirm deletion" })).toHaveTextContent('Delete file "delete-me.md"? This cannot be undone.');
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(deleteResource).toHaveBeenCalledWith(project.id, "docs/nested/delete-me.md"));
     await waitFor(() => expect(screen.queryByRole("button", { name: "delete-me.md" })).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "keep.md" })).toBeInTheDocument();
@@ -203,6 +202,7 @@ describe("PreviewRail", () => {
 
     fireEvent.contextMenu(screen.getByRole("button", { name: "nested" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(deleteResource).toHaveBeenCalledWith(project.id, "docs/nested"));
     await waitFor(() => expect(screen.queryByRole("button", { name: "nested" })).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "docs" })).toBeInTheDocument();
@@ -901,6 +901,19 @@ describe("PreviewRail", () => {
     expect(screen.getByRole("button", { name: "index.ts" })).toBeInTheDocument();
   });
 
+  it("refreshes and highlights a newly saved workspace file", async () => {
+    const tree = vi.spyOn(api, "tree")
+      .mockResolvedValueOnce({ path: "", items: [] })
+      .mockResolvedValue({ path: "", items: [{ name: "photo.png", path: "photo.png", kind: "file" as const }] });
+    const { rerender } = render(<PreviewRail project={project} open workspaceRevision={0} onClose={vi.fn()} onNotice={vi.fn()} />);
+    await waitFor(() => expect(tree).toHaveBeenCalledTimes(1));
+
+    rerender(<PreviewRail project={project} open workspaceRevision={0} resourceRevealRequest={{ projectId: project.id, path: "photo.png", requestId: "saved-photo" }} onClose={vi.fn()} onNotice={vi.fn()} />);
+
+    expect(await screen.findByRole("button", { name: "photo.png" })).toHaveClass("revealed");
+    expect(tree).toHaveBeenCalledTimes(2);
+  });
+
   it("never overwrites a buffer the reader is editing when files change underneath", async () => {
     const tree = vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
     const content = vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "# Notes", revision: "1" });
@@ -1547,6 +1560,44 @@ describe("PreviewRail", () => {
 
     fireEvent.contextMenu(screen.getByRole("menu", { name: "Actions for notes.md" }));
     expect(screen.queryByRole("menu", { name: "Actions for notes.md" })).not.toBeInTheDocument();
+  });
+
+  it.each(["web", "windows"])("shows files already added when a later %s file collides", async (platform) => {
+    const web = platform === "web";
+    vi.spyOn(product, "IS_WEB_MODE", "get").mockReturnValue(web);
+    vi.spyOn(product, "IS_DESKTOP_MODE", "get").mockReturnValue(!web);
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows NT 10.0");
+    nativePreview.enabled = !web;
+    const notice = vi.fn();
+    let copied = false;
+    vi.spyOn(api, "tree").mockImplementation(async (_, path = "") => path === "docs"
+      ? { path, items: copied ? [{ name: "first.txt", path: "docs/first.txt", kind: "file" }] : [] }
+      : { path, items: [{ name: "docs", path: "docs", kind: "directory" }] });
+    vi.spyOn(api, "uploadProjectResource").mockImplementationOnce(async () => {
+      copied = true;
+      return { path: "docs/first.txt", revision: "1" };
+    }).mockRejectedValueOnce(new ApiError("Duplicate name", null, 409));
+    nativePreview.invoke.mockImplementation(async (command) => {
+      if (command === "read_clipboard_file_paths") return ["C:/first.txt", "C:/duplicate.txt"];
+      if (command === "copy_clipboard_files_to_directory") {
+        copied = true;
+        throw "destination_exists";
+      }
+    });
+    const { container } = render(<PreviewRail project={project} open onNotice={notice} />);
+    const folder = await screen.findByRole("button", { name: "docs" });
+    fireEvent.click(folder);
+    await waitFor(() => expect(api.tree).toHaveBeenCalledWith(project.id, "docs"));
+    fireEvent.contextMenu(folder, { clientX: 20, clientY: 20 });
+    const action = await screen.findByRole("menuitem", { name: web ? "Upload files here" : "Paste files" });
+    await waitFor(() => expect(action).toBeEnabled());
+    fireEvent.click(action);
+    if (web) {
+      const files = [new File(["a"], "first.txt"), new File(["b"], "duplicate.txt")];
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files } });
+    }
+    expect(await screen.findByRole("button", { name: "first.txt" })).toHaveAttribute("title", "docs/first.txt");
+    expect(notice).toHaveBeenCalledWith(expect.stringContaining("already exists"));
   });
 
   it("copies the absolute or relative resource path and inserts the same path into chat", async () => {

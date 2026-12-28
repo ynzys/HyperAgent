@@ -101,22 +101,6 @@ describe("ComponentInstallationProgress", () => {
 });
 
 describe("ComponentDownloadCard", () => {
-  it("shows renderer phases without reporting npm completion as installation completion", async () => {
-    const renderer = installation({ name: "code-video-renderer", component: "code-video-renderer@0.10.36-r1",
-      version: "0.10.36-r1", percent: 100, downloaded_bytes: 1024, total_bytes: 1024 });
-    vi.spyOn(api, "components").mockResolvedValue(status({ installation: renderer }));
-    render(<ComponentDownloadCard />);
-    expect(await screen.findByText(/Downloading npm/)).toBeInTheDocument();
-    expect(screen.queryByText(/browser tool/)).toBeNull();
-    expect(screen.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
-    act(() => listenerRef.current?.({ ...renderer, state: "extracting", percent: null, total_bytes: null, downloaded_bytes: 0 }));
-    expect(screen.getByText(/installing renderer dependencies/)).toBeInTheDocument();
-    act(() => listenerRef.current?.({ ...renderer, state: "probing" }));
-    expect(screen.getByText(/Checking the renderer/)).toBeInTheDocument();
-    act(() => listenerRef.current?.({ ...renderer, state: "failed" }));
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-  });
-
   it("renders progress in the conversation and cancels the active installation", async () => {
     vi.spyOn(api, "components").mockResolvedValue(status());
     const cancel = vi.spyOn(api, "cancelComponentInstall").mockResolvedValue(

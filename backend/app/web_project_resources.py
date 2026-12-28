@@ -9,6 +9,7 @@ import stat
 import tempfile
 import threading
 from pathlib import Path
+from typing import BinaryIO
 
 from fastapi import HTTPException
 
@@ -17,6 +18,7 @@ from .web_identity import IdentityError
 from .canvas_resources import canvas_resource_path, ensure_canvas_directory
 from .message_exports import write_message_export
 from .resource_deletion import remove_readonly
+from .workspace_uploads import write_workspace_upload
 
 
 _MAX_INLINE_BYTES = 2 * 1024 * 1024
@@ -188,6 +190,63 @@ class WebProjectResourceAccess:
             except OSError as exc:
                 raise HTTPException(400, "Unable to create the resource") from exc
         return {"path": target.relative_to(root).as_posix(), "revision": self._revision(target)}
+
+    def upload_file(
+        self,
+        account_id: str,
+        project_id: str,
+        directory: str,
+        name: str,
+        source: BinaryIO,
+    ) -> dict[str, str]:
+        root = self._project_root(account_id, project_id)
+        if directory:
+            _, parent = self._mutable_target(account_id, project_id, directory)
+            if not parent.is_dir():
+                raise HTTPException(400, "Upload destination is not a directory")
+        else:
+            parent = root
+        with _RESOURCE_WRITE_LOCK:
+            destination = write_workspace_upload(parent, name, source)
+        return {"path": destination.relative_to(root).as_posix(), "revision": self._revision(destination)}
+
+    def copy_attachment(
+        self,
+        account_id: str,
+        project_id: str,
+        attachment_id: str,
+        conversation_id: str,
+        attachment_service,
+        directory: str = "",
+    ) -> dict[str, str]:
+        """Copy an owned conversation attachment into its project's workspace."""
+        root = self._project_root(account_id, project_id)
+        if directory:
+            _, parent = self._mutable_target(account_id, project_id, directory)
+            if not parent.is_dir():
+                raise HTTPException(400, "Copy destination is not a directory")
+        else:
+            parent = root
+
+        try:
+            attachment = self._runtime_store.attachment(attachment_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Attachment not found") from exc
+        try:
+            conversation = self._runtime_store.conversation_summary(conversation_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Attachment not found") from exc
+        if attachment.conversation_id != conversation_id or conversation.project_id != project_id:
+            raise HTTPException(404, "Attachment not found")
+        try:
+            source = attachment_service.storage.path_for(attachment.storage_key)
+            if not source.is_file() or source.stat().st_size != attachment.byte_size:
+                raise OSError("Attachment data is unavailable")
+            with source.open("rb") as attachment_file, _RESOURCE_WRITE_LOCK:
+                destination = write_workspace_upload(parent, attachment.original_name, attachment_file)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(404, "Attachment data is unavailable") from exc
+        return {"path": destination.relative_to(root).as_posix(), "revision": self._revision(destination)}
 
     def save_message_export(
         self,

@@ -236,13 +236,54 @@ def test_read_requires_project_and_matching_conversation_id(chats):
     assert response["messages"][0]["text"] == "Source text."
 
 
+def _tied_messages(store, source, monkeypatch, contents):
+    # The Windows clock can return the same timestamp for adjacent writes.
+    ids = iter(f"00000000-0000-4000-8000-{i:012d}" for i in range(len(contents), 0, -1))
+    with monkeypatch.context() as patch:
+        patch.setattr("app.store.now", lambda: "2026-01-01T00:00:01+00:00")
+        patch.setattr("app.store.uid", lambda: next(ids))
+        return [store.create_conversation_assistant_message(source.id, content) for content in contents]
+
+
+def test_history_pages_use_transcript_order_for_tied_timestamps(chats, monkeypatch):
+    store, _, conversations, _ = chats
+    source = conversations[1]
+    messages = _tied_messages(store, source, monkeypatch, [f"Item {n}" for n in range(8)])
+    history = history_for(chats)
+    expected = [message.id for message in store.conversation_detail(source.id).messages]
+    assert expected == [message.id for message in messages]
+    first = json.loads(history.read(source.project_id, source.id, mode="search", query="Item"))
+    second = json.loads(history.read(source.project_id, source.id, mode="search", query="Item", cursor=first["cursor"]))
+    assert [item["id"] for item in second["messages"] + first["messages"]] == expected
+    assert "cursor" not in second
+
+
+def test_history_resumes_legacy_id_order_for_tied_timestamps(chats, monkeypatch):
+    store, _, conversations, _ = chats
+    source = conversations[1]
+    first, last = _tied_messages(store, source, monkeypatch, ["First", "Last"])
+    stamp = "2026-01-01T00:00:01+00:00"
+    history = history_for(chats)
+    legacy_cursor = {"before_at": stamp, "before_id": first.id, "remaining": 1}
+    page = json.loads(history.read(source.project_id, source.id, mode="recent", message_count=1, cursor=legacy_cursor))
+    assert [item["id"] for item in page["messages"]] == [last.id]
+
+    saved = dict(end_at=stamp, end_id=first.id, as_of=stamp, last_at=stamp, last_id=last.id, messages=1)
+    with store.transaction() as conn:
+        conn.execute("INSERT INTO conversation_summary_progress(destination_id, source_id, progress_json) VALUES (?, ?, ?)",
+                     (conversations[0].id, source.id, json.dumps(saved)))
+    history.summarizer.model = lambda previous, batch: json.loads(batch)[0]["text"]
+    resumed = json.loads(history.read(source.project_id, source.id, mode="full_summary", resume_summary=True))
+    assert resumed["coverage"]["complete"] and resumed["coverage"]["messages"] == 2
+    assert resumed["summary"] == "First"
+
+
 def test_full_summary_walks_fixed_snapshot_and_resumes_in_a_new_run(chats, monkeypatch):
     from app import conversation_summary
 
     store, projects, conversations, run = chats
     source = conversations[1]
-    first = store.create_conversation_assistant_message(source.id, "first-" + "甲" * 2700)
-    last = store.create_conversation_assistant_message(source.id, "Last item in the snapshot")
+    first, last = _tied_messages(store, source, monkeypatch, ["first-" + "甲" * 2700, "Last item in the snapshot"])
     store.record_compaction(source.id, event_key="record", source="manual", summary="Existing summary")
     monkeypatch.setattr(conversation_summary, "_MAX_BATCHES_PER_RUN", 1)
     collected = []
@@ -353,11 +394,10 @@ def test_summary_model_uses_selected_transport_output_limit_and_web_billing(tmp_
     assert calls == [("conversation_summary", 12, 5)]
 
 
-def test_recent_read_finishes_long_message_before_counting_it(chats):
+def test_recent_read_finishes_long_message_before_counting_it(chats, monkeypatch):
     store, _, conversations, _ = chats
     source = conversations[1]
-    store.create_conversation_assistant_message(source.id, "Older message")
-    long = store.create_conversation_assistant_message(source.id, "x" * 1851 + " final original text")
+    _, long = _tied_messages(store, source, monkeypatch, ["Older message", "x" * 1851 + " final original text"])
     history = history_for(chats)
     fragments = []
     cursor = None

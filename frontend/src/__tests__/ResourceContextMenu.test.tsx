@@ -48,4 +48,39 @@ describe("ResourceContextMenu image recognition", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Copy relative path" }));
     expect(callbacks.onCopyRelativePath).toHaveBeenCalledOnce();
   });
+
+  it("offers workspace transfer actions when the host provides them", () => {
+    const callbacks = {
+      ...actions(),
+      onPasteFiles: vi.fn(),
+      onUploadFiles: vi.fn(),
+    };
+    render(<ResourceContextMenu
+      item={{ name: "media", path: "media", kind: "directory" }}
+      position={{ x: 20, y: 20 }}
+      {...callbacks}
+    />);
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Paste files" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Upload files here" }));
+    expect(callbacks.onPasteFiles).toHaveBeenCalledOnce();
+    expect(callbacks.onUploadFiles).toHaveBeenCalledOnce();
+  });
+
+  it("disables paste when the clipboard has no files", () => {
+    const callbacks = {
+      ...actions(),
+      onPasteFiles: vi.fn(),
+    };
+    render(<ResourceContextMenu
+      item={{ name: "media", path: "media", kind: "directory" }}
+      position={{ x: 20, y: 20 }}
+      pasteFilesDisabled
+      {...callbacks}
+    />);
+
+    expect(screen.getByRole("menuitem", { name: "Paste files" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Paste files" }));
+    expect(callbacks.onPasteFiles).not.toHaveBeenCalled();
+  });
 });

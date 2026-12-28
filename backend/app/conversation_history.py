@@ -11,7 +11,7 @@ from typing import Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
-from .conversation_summary import ORIGINAL_MESSAGES, ConversationSummarizer
+from .conversation_summary import ORIGINAL_MESSAGES, ConversationSummarizer, message_rowid
 from .tooling import BUILTIN_TOOL_SOURCE, ToolBundle
 from .web_authorization import WebAuthorizationService
 
@@ -39,6 +39,7 @@ class ConversationCursor(BaseModel):
     before_id: str = Field(min_length=1, max_length=128)
     remaining: int | None = Field(None, ge=1, le=1000)
     fragment_offset: int = Field(0, ge=0, le=2**31 - 1)
+    insertion_order: bool = False
 
 
 class ReadConversationInput(BaseModel):
@@ -279,10 +280,16 @@ class ConversationHistory:
             clauses = [ORIGINAL_MESSAGES]
             params = [source.id]
             fragment_offset = cursor.fragment_offset if cursor is not None and mode == "recent" else 0
+            # Match transcript order for new reads, preserving the UUID order of old cursors.
+            insertion_order = cursor is None or cursor.insertion_order
+            tie_breaker = "m.rowid" if insertion_order else "m.id"
             if cursor is not None:
                 comparison = "<=" if fragment_offset else "<"
-                clauses.append(f"(m.created_at, m.id) {comparison} (?, ?)")
-                params.extend((_stamp(cursor.before_at), cursor.before_id))
+                key = message_rowid(self.store.conn, source.id, cursor.before_id) if insertion_order else cursor.before_id
+                if key is None:
+                    return '{"status":"invalid_request","detail":"The cursor message is no longer available."}'
+                clauses.append(f"(m.created_at, {tie_breaker}) {comparison} (?, ?)")
+                params.extend((_stamp(cursor.before_at), key))
             if start_at is not None:
                 clauses.append("m.created_at >= ?")
                 params.append(_stamp(start_at))
@@ -307,11 +314,11 @@ class ConversationHistory:
                            (length(content) >= text_offset + {_MAX_EXCERPT}
                              OR (? AND text_offset > 1)) AS partial
                    FROM (
-                       SELECT m.id, m.role, m.created_at, m.content, {offset} AS text_offset
+                       SELECT m.id, m.role, m.created_at, m.content, {tie_breaker} AS sort_key, {offset} AS text_offset
                        FROM messages m WHERE {" AND ".join(clauses)}
-                       ORDER BY m.created_at DESC, m.id DESC LIMIT ?
+                       ORDER BY m.created_at DESC, sort_key DESC LIMIT ?
                    )
-                   ORDER BY created_at DESC, id DESC""",
+                   ORDER BY created_at DESC, sort_key DESC""",
                 [bool(query), *excerpt_params, *params, limit + 1],
             ).fetchall()
             summary = None
@@ -327,7 +334,7 @@ class ConversationHistory:
             if mode == "overview":
                 limit = 3 if summary is not None else 5
 
-            return self._format_page(source, project, mode, rows, summary, limit, remaining, budget, query)
+            return self._format_page(source, project, mode, rows, summary, limit, remaining, budget, query, insertion_order)
 
     def _full_summary(self, project, source, resume, budget):
         def can_read():
@@ -353,7 +360,7 @@ class ConversationHistory:
                 return output
         return '{"status":"budget_exhausted","resume_summary":true}'
 
-    def _format_page(self, source, project, mode, rows, summary, limit, remaining, budget, query):
+    def _format_page(self, source, project, mode, rows, summary, limit, remaining, budget, query, insertion_order):
         counts = list(range(min(limit, len(rows)), 0, -1))
         attempts = [(count, _MAX_EXCERPT, summary_size) for summary_size in (440, 160) for count in counts]
         if rows:
@@ -401,6 +408,7 @@ class ConversationHistory:
                 oldest = rows[delivered - 1]
                 payload["cursor"] = {
                     "before_at": oldest["created_at"], "before_id": oldest["id"], "remaining": left,
+                    "insertion_order": insertion_order,
                 }
                 if fragment is not None:
                     payload["cursor"]["fragment_offset"] = fragment

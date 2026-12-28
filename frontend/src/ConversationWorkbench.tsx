@@ -77,6 +77,7 @@ type ConversationWorkbenchProps = {
   onPreviewImage: (attachment: MessageAttachment) => void;
   onOpenReference: OpenChatReference;
   onAttachmentDeleted?: (attachmentId: string) => void;
+  onAttachmentSavedToProject?: (path: string) => void;
   onDecideApproval: (approvalId: string, decision: ApprovalDecision, fullAccessForRun?: boolean) => void;
   onToggleSidebar: () => void;
   onTogglePreview: () => void;
@@ -89,7 +90,7 @@ type ConversationWorkbenchProps = {
 
 type RunNavigationItem = { messageId: string; sequence: number; prompt: string };
 
-export function ConversationWorkbench({ project, detail, draftMode = false, imBindings, imConfigured, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onOpenProject, onImBindingsChanged, onQueueChanged, onPreviewImage, onAttachmentDeleted, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized, onAttachmentsOpenChange, attachmentChoices, onChooseAttachment, onDismissAttachmentChoices }: ConversationWorkbenchProps) {
+export function ConversationWorkbench({ project, detail, draftMode = false, imBindings, imConfigured, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onOpenProject, onImBindingsChanged, onQueueChanged, onPreviewImage, onAttachmentDeleted, onAttachmentSavedToProject, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized, onAttachmentsOpenChange, attachmentChoices, onChooseAttachment, onDismissAttachmentChoices }: ConversationWorkbenchProps) {
   const { t } = useI18n();
   const draftPrompt = project ? t("chat.projectDraftPrompt", { project: project.display_name }) : "";
   const draftProjectStart = project ? draftPrompt.indexOf(project.display_name) : -1;
@@ -578,7 +579,7 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
         </div>,
         document.querySelector("main.shell[data-theme]") || document.body,
       )}
-      {attachmentsOpen && <ConversationAttachments key={detail.conversation.id} detail={detail} attachmentIds={attachmentChoices} onChoose={attachmentChoices ? onChooseAttachment : undefined} onDeleted={onAttachmentDeleted} onClose={() => {
+      {attachmentsOpen && <ConversationAttachments key={detail.conversation.id} detail={detail} attachmentIds={attachmentChoices} onChoose={attachmentChoices ? onChooseAttachment : undefined} onDeleted={onAttachmentDeleted} onSavedToProject={onAttachmentSavedToProject} onClose={() => {
         onDismissAttachmentChoices?.();
         setAttachmentsConversationId(null);
       }} onLocate={(messageId) => {

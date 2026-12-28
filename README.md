@@ -14,37 +14,39 @@ For closed-source distribution or hosted modifications that you cannot offer und
 
 ## Current implementation
 
-The current application is a local personal workflow, not a hosted multi-user service.
+HyperAgent runs as a local desktop application or as a self-hosted Web service with separate accounts and project workspaces. The features below describe this checkout. See [release records](docs/VERSIONING.md) for platform availability.
 
 - Projects are registered from existing local directories. The project list supports active, archived, and removed states; removal hides the project without deleting its data, while deletion clears HyperAgent data and LangGraph checkpoints but never deletes the source directory.
 - Conversations belong to one Project. Their active and archived lists can be reordered independently, and each Conversation has an internal LangGraph thread binding that is never returned to the UI API.
 - The desktop workbench combines project and chat navigation on the left, the transcript and composer in the center, and an optional file preview panel on the right.
 - The desktop preview panel also hosts interactive local terminal tabs. Use the terminal button or ask in chat to open, switch, close, or run a command in a terminal. Completed commands return captured output and exit code to the model. Web mode does not provide this feature. See the [desktop preview terminal guide](docs/HyperAgent-桌面预览终端设计与使用.md).
-- Model profiles are OpenAI-compatible local connections. A Profile owns its cached model catalog; each `(profile, model)` capability can optionally record a context window.
+- Chat connections support OpenAI-compatible Chat Completions and Responses, native Anthropic, and Google Gemini. Desktop users and Web administrators can set a maximum output per request for each model. See [model discovery and output limits](docs/design/model-provider-protocols.md#output-token-limits).
 - Context usage shown in the composer is a conservative local estimate. Its context window is model-specific; the automatic-compaction threshold is a global setting, defaulting to 85%, and is snapshotted when a Run is queued.
 - Appearance is a local WebView preference (`dark`, `light`, or `system`), stored in browser/WebView local storage rather than SQLite.
-- Browser and Tauri clients use the local FastAPI/SSE API. They do not open SQLite and do not retain model API keys.
+- Browser and Tauri clients use the Runtime HTTP/SSE API. The Runtime owns SQLite and stores model credentials separately.
 
 The complete factual storage and contract boundary is documented in [Current implementation and persistence boundary](docs/HydroAgent-当前实现与持久化边界.md).
 
-### Skills, MCP, and images
+### Agents, tools, and attachments
 
-Version `0.2.119` is the published Windows desktop baseline recorded in [VERSIONING.md](docs/VERSIONING.md). Changes after that release in this repository add desktop tray and single-instance behavior, configurable Run completion voice reminders, selectable image-preview presentation, structured local Tool packages and direct CLI registration, Agent-bundled Tools and task checklists, and an interactive desktop preview terminal. These are repository capabilities and do not imply that every change has shipped in a release. See the [desktop enhancements guide](docs/HyperAgent-桌面端增强功能设计与使用.md), [local Tool package guide](docs/HyperAgent-本地工具包使用指南.md), and [CLI Tool design](docs/HydroAgent-结构化本地工具设计.md).
+The bundled Agents are `capability-builder`, `industry-intelligence`, `image-creator`, `video-creator`, and `podcast-creator`. The [video Agent](docs/视频生成使用指南.md) uses a configured video generation model for text or image prompts. Code-based animation requires a separately installed workflow.
 
-Open **Settings → Skills** to manage Skills in either the global directory (`%USERPROFILE%\.hyperagent\skills`) or the current project's `.hyperagent\skills` directory. Skills can be discovered from directories copied into those locations, installed from a local folder, or installed from a Git repository with an optional ref and subdirectory. The `industry-intelligence` built-in Agent supports direct run and delegation from the Composer. The `0.2.119` release baseline also includes persistent IM outbox recovery and bounded text/PDF/Office/audio/video attachment tools. The current IM release scope is Feishu; DingTalk and WeCom remain undecided.
+In a writable project, `write_file` creates a file or replaces its entire contents. Use `edit_file` for targeted changes. Workspace uploads, Windows file paste, and saving an attachment to the workspace preserve an existing file with the same name. See the [desktop guide](docs/HyperAgent-桌面端增强功能设计与使用.md) and [local Tool package guide](docs/HyperAgent-本地工具包使用指南.md).
 
-Select an installed Skill from the composer to add an explicit `/skill` request. HyperAgent reads the Skill and its bundled resources without project-file read approval; scripts and external commands still use the Run's ordinary tool permission. `Controlled access` asks for approval before every file, command, task, and MCP action; `Full access` runs them directly. Skill installation and runtime state are local to this HyperAgent instance and do not use `.claude/skills`.
+Desktop users can manage Skills under **Settings → Skills**. HyperAgent discovers global and project Skills under the active data root and the project's `.hyperagent/skills` directory. You can install them from a local directory or Git repository.
 
-Open **Settings → MCP** to manage trusted Global or Project MCP servers. They are loaded only when selected for a Run. The composer also supports PNG, JPEG, and WebP attachments through file selection, paste, or clipboard copy; visual input is sent only to models whose capability explicitly enables it.
+Select a Skill in the composer to request it explicitly. Skill resources are mounted read-only. In project runs, **Controlled access** requests approval for file writes, including replacements. **Full access** runs permitted writes directly. Both modes respect the tools available to the Agent. Web projects do not expose the host shell.
+
+Manage trusted MCP servers under **Settings → MCP**. Conversations support image, text, PDF, Office, audio, and video attachments. You can save an attachment to the project and delete it from the conversation independently. Deleting the attachment keeps the saved copy.
 
 ## Run locally
 
-Deep Agents is managed as a pip dependency (`deepagents>=0.6.12`). The backend's `[deepagents]` extra pulls it in along with all transitive runtime dependencies.
+The backend pins `deepagents==0.7.53` in its `deepagents` extra. From the repository root, use the project environment to install the locked dependencies and start the development Runtime.
 
 ```powershell
-pip install -e "./backend[deepagents,dev]"
+uv sync --project backend --locked --extra deepagents --extra dev
 
-python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8865
+backend\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8865
 ```
 
 In another terminal:
@@ -76,7 +78,7 @@ powershell -ExecutionPolicy Bypass -File scripts\stop-ds.ps1
 
 In Model settings, add an OpenAI-compatible, Anthropic, or Gemini API URL, choose or enter a model ID, and save its API key. The key is written only to the active data root's `.env` (`%USERPROFILE%\.hyperagent\.env` for installed releases and `%USERPROFILE%\.hyperagent-dev\.env` for development); SQLite retains profile metadata and key-configured state, not the key itself. A saved model key may be explicitly revealed in the local settings UI.
 
-Web Access uses DuckDuckGo by default. To use Tavily, register at [Tavily](https://app.tavily.com), then paste the key in **Settings -> Web access** and save. HyperAgent writes it to its managed local `.env`; users do not need to define a Windows environment variable. The key is never placed in SQLite, Run snapshots, chat history, tool output, or audit logs.
+Choose a search provider in **Settings → Web access**. HyperAgent stores provider credentials in the active data root’s `.env` file.
 
 For MCP and other local integrations, **Settings -> Environment** manages only generic variables without a dedicated Settings owner. Model and Tavily variables remain exclusively in their owning Settings pages. Values are never returned, and MCP entries can reference generic variables as `${VARIABLE_NAME}`.
 
@@ -100,26 +102,18 @@ Installed releases use `%USERPROFILE%\.hyperagent`. The repository launchers use
 ```powershell
 $env:HYPERAGENT_DATA_DIR = "$env:USERPROFILE\.hyperagent-dev"
 $env:HYPERAGENT_LOG_DIR = "$env:USERPROFILE\.hyperagent-dev\logs"
-python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8865
+backend\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8865
 ```
 
 `HYPERAGENT_DATA_DIR` remains available for explicitly isolated automation and review runs; it is not used to override the repository's normal development launcher profile.
 
 The data root holds two SQLite files (`foundation.sqlite3` and `runtime/langgraph.sqlite3`) plus `.env`. See [Current implementation and persistence boundary](docs/HydroAgent-当前实现与持久化边界.md) for the full boundary.
 
-### v1 storage baseline and old development data
+### Database upgrades
 
-HyperAgent ships official releases on the `0.x` line (see [docs/VERSIONING.md](docs/VERSIONING.md)). The current storage schema is treated as the v1 baseline, and development databases predating it are not automatically migrated. If the Runtime fails to start with a message that the Foundation database predates the v1 baseline, rebuild the data root instead of adding compatibility code.
+Before upgrading a supported older `foundation.sqlite3`, the Runtime creates a database backup under `migration-backups/` in the active data root. If the migration fails, the Runtime restores the previous database. Schema 70 adds the per-model output settings. The database backup excludes attachments, credentials, project files, and LangGraph checkpoints.
 
-Recommended safe reset:
-
-```powershell
-# Stop the Runtime first.
-$backup = "$env:USERPROFILE\.hyperagent.backup.$(Get-Date -Format yyyyMMdd-HHmmss)"
-Move-Item "$env:USERPROFILE\.hyperagent" $backup
-```
-
-Then start HyperAgent again; it will create a fresh `.hyperagent` data root. Keep or delete the backup only after checking whether you still need anything from it. The `.env` file may contain model API keys, so do not delete or share it casually.
+If a development database predates the v1 baseline, stop the development Runtime and preserve its data directory before starting with a new, isolated development directory. Leave the installed profile in place.
 
 Revealing or copying a saved API key is a sensitive local-only operation. It is served by the local Runtime only for the configured host (`127.0.0.1`/`localhost`) and requires the Runtime write token; it is not a safe capability to expose beyond a trusted local machine.
 
@@ -132,9 +126,7 @@ powershell -ExecutionPolicy Bypass -File scripts\check.ps1
 # Or run each layer manually:
 
 # Backend (from repo root):
-cd backend
-.venv\Scripts\python.exe -m pytest -q
-cd ..
+backend\.venv\Scripts\python.exe -m pytest backend\tests -q
 
 # Frontend (from repo root):
 cd frontend

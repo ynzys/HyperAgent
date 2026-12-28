@@ -262,7 +262,7 @@ export function ModelCapabilityEditor({ profileId, defaultModelId, modelIds, cap
             }}>
             <option value="">{t("chat.maxOutputTokensDefault")}</option>
             {OUTPUT_PRESETS.map((value) => <option key={value} value={value}
-              disabled={ceiling != null && value > ceiling}>{value / 1024}K</option>)}
+              disabled={ceiling != null && value > ceiling}>{value}</option>)}
             {ceiling != null && <option value="endpoint">{t(endpointLimit != null ? "chat.outputEndpoint" : "chat.useModelLimit")}</option>}
             <option value="custom">{t("chat.outputCustom")}</option>
           </select>

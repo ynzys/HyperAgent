@@ -135,6 +135,22 @@ def test_browser_component_endpoints_prefer_background_install_and_cancel(main_a
     assert calls == ["start", "cancel"]
 
 
+def test_web_profile_allows_only_reading_the_bundled_icon(main_app, monkeypatch):
+    monkeypatch.setattr(main_app, "WEB_MODE", True)
+
+    async def downstream(_request):
+        return PlainTextResponse("reached router")
+
+    def status(method, path):
+        request = Request({"type": "http", "method": method, "path": path, "headers": [], "query_string": b""})
+        return asyncio.run(main_app.gate_web_profile_until_authorized(request, downstream)).status_code
+
+    assert status("GET", "/hyperagent-web-icon.svg") == 200
+    assert status("HEAD", "/hyperagent-web-icon.svg") == 200
+    assert status("POST", "/hyperagent-web-icon.svg") == 404
+    assert status("GET", "/other.svg") == 404
+
+
 def test_web_profile_allowlists_admin_project_owner_transfer_only(main_app, monkeypatch):
     monkeypatch.setattr(main_app, "WEB_MODE", True)
 

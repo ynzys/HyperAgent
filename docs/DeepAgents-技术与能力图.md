@@ -1,7 +1,7 @@
 # DeepAgents 技术与能力图
 
-> 源码快照：`langchain-ai/deepagents`，提交 `efa86c5`（当前 `main` 快照）。
-> **2026-08-05 更新**：deepagents 本地源码已从 `HydroAgent/deepagents/` 移走，备份在 `C:\workspace\develop\gitStudy\deepagents-source-backup\`。本文档中 `../deepagents/` 开头的内部链接指向该备份目录；若备份被清理，请以 PyPI 版本或上游仓库源码为准。
+> 上游源码快照取自 `langchain-ai/deepagents` 提交 `efa86c5`。下文的 `libs/` 和 `openwiki/` 路径均相对于该快照。
+> 当前 HyperAgent 使用发布包。依赖版本见 [pyproject.toml](../backend/pyproject.toml)，文件工具与权限适配见 [runtime.py](../backend/app/runtime.py)，行为验证见 [test_runtime.py](../backend/tests/test_runtime.py)。
 >
 > 图谱依据：本地源码回读 + GitNexus 索引（28,333 个节点、91,606 条关系、1,525 个功能簇、300 条流程）。GitNexus 为导航工具；涉及能力边界的结论均以对应源码为准。索引跳过了 3 个大于 512KB 的生成/供应文件。
 >
@@ -50,7 +50,7 @@ flowchart TB
 
 ## 3. 核心运行时装配图
 
-核心公共入口是 [`libs/deepagents/deepagents/graph.py`](../deepagents/libs/deepagents/deepagents/graph.py) 中的 `create_deep_agent()`；它返回的是一个 LangGraph `CompiledStateGraph`，而非 HTTP 服务或应用对象。
+核心公共入口是 `libs/deepagents/deepagents/graph.py` 中的 `create_deep_agent()`；它返回的是一个 LangGraph `CompiledStateGraph`，而非 HTTP 服务或应用对象。
 
 ```mermaid
 flowchart LR
@@ -89,7 +89,7 @@ Skills（可选）
 | Agent 构建 | `graph.py:create_deep_agent` | 组合模型、工具、middleware、结构化输出、state schema、checkpointer、store | 返回 graph，不提供应用服务、项目或消息模型 |
 | 模型与 Profile | `_models.py`、`profiles/` | `provider:model` 或 `BaseChatModel`；provider/harness profile 可调整 prompt、middleware 和工具描述 | 生产应用应显式传入模型；隐式默认模型已进入弃用路径 |
 | 调用方工具 | `tools=` | 接受 LangChain `BaseTool`、callable 或 tool dict | Core 只消费“已经准备好的工具”，不负责工具目录、授权或生命周期 |
-| 文件工具 | `middleware/filesystem.py` | `ls`、`read_file`、`write_file`、`edit_file`、`delete`、`glob`、`grep`；大结果可写回 backend 并以引用返回 | HyperAgent 使用 DeepAgents 0.7.53 原生 `delete`，递归删除受文件写权限、审批中断和 project-rooted backend 约束；默认 `StateBackend` 没有真实 shell |
+| 文件工具 | `middleware/filesystem.py` | `ls`、`read_file`、`glob`、`grep` 用于查看和检索。`write_file` 新建或整文件替换，`edit_file` 局部修改，`delete` 支持递归删除。 | HyperAgent 使用 DeepAgents 0.7.53。三种写操作共同受项目根目录、Run 写权限和审批规则限制。默认 `StateBackend` 没有真实 Shell。 |
 | Shell 执行 | `SandboxBackendProtocol`、`LocalShellBackend`、sandbox backends | 支持 `execute`，但仅在 backend 实现 shell 时暴露 | `LocalShellBackend` 是宿主机无隔离执行；虚拟根目录不约束 shell 命令 |
 | Skills | `middleware/skills.py` | 按 Agent Skills 风格扫描 `SKILL.md`；向模型注入元数据与路径，全文由模型按需 `read_file` | 仅是指令/资源的渐进披露，不会自动加载 MCP、工具、权限或新 Agent |
 | 同步子 Agent | `middleware/subagents.py` | Declarative `SubAgent` 或调用方提供的 `CompiledSubAgent`，通过 `task` 工具委派 | 不是 Agent registry 或生命周期平台；预编译子 Agent 不自动继承主 Agent middleware/state |
@@ -127,7 +127,7 @@ flowchart LR
     TOOLS --> CORE["create_deep_agent(tools=...)"]
 ```
 
-Core SDK 没有 MCP client、server registry、OAuth、工具发现、连接缓存或懒连接管理。`deepagents-code` 的 [`mcp_tools.py`](../deepagents/libs/code/deepagents_code/mcp_tools.py) 实现了相对成熟的产品方案：配置发现/合并、stdio 与远端 transport、环境变量插值、allow/deny filter、项目 trust、OAuth、懒建 session、重连和 UI 信息展示。
+Core SDK 没有 MCP client、server registry、OAuth、工具发现、连接缓存或懒连接管理。`deepagents-code` 的 `libs/code/deepagents_code/mcp_tools.py` 实现了相对成熟的产品方案：配置发现/合并、stdio 与远端 transport、环境变量插值、allow/deny filter、项目 trust、OAuth、懒建 session、重连和 UI 信息展示。
 
 这部分可以作为未来通用 MCP adapter 的设计参考，但不应误认为是 Core 的稳定通用 API。
 
@@ -260,14 +260,14 @@ DeepAgents 负责
 
 建议按下列顺序阅读，逐步从内核走向产品层：
 
-1. [`openwiki/architecture/overview.md`](../deepagents/openwiki/architecture/overview.md)：仓库与运行时总览。
-2. [`libs/deepagents/deepagents/graph.py`](../deepagents/libs/deepagents/deepagents/graph.py)：`create_deep_agent` 的真实装配逻辑。
-3. [`libs/deepagents/deepagents/middleware/`](../deepagents/libs/deepagents/deepagents/middleware/)：Skills、Filesystem、Subagents、Memory、Permissions、Summarization。
-4. [`libs/deepagents/deepagents/backends/`](../deepagents/libs/deepagents/deepagents/backends/)：State、Store、Filesystem、Composite、Shell/Sandbox 的能力与安全边界。
-5. [`libs/code/ARCHITECTURE.md`](../deepagents/libs/code/ARCHITECTURE.md)：DCode 产品的客户端/服务端拓扑。
-6. [`libs/code/deepagents_code/mcp_tools.py`](../deepagents/libs/code/deepagents_code/mcp_tools.py)：MCP 产品层实现。
-7. [`libs/code/deepagents_code/sessions.py`](../deepagents/libs/code/deepagents_code/sessions.py)：checkpoint 与线程视图。
-8. [`libs/acp/README.md`](../deepagents/libs/acp/README.md)、[`libs/talon/README.md`](../deepagents/libs/talon/README.md)：协议适配与长期运行 host 的边界。
+1. `openwiki/architecture/overview.md`：仓库与运行时总览。
+2. `libs/deepagents/deepagents/graph.py`：`create_deep_agent` 的真实装配逻辑。
+3. `libs/deepagents/deepagents/middleware/`：Skills、Filesystem、Subagents、Memory、Permissions、Summarization。
+4. `libs/deepagents/deepagents/backends/`：State、Store、Filesystem、Composite、Shell/Sandbox 的能力与安全边界。
+5. `libs/code/ARCHITECTURE.md`：DCode 产品的客户端/服务端拓扑。
+6. `libs/code/deepagents_code/mcp_tools.py`：MCP 产品层实现。
+7. `libs/code/deepagents_code/sessions.py`：checkpoint 与线程视图。
+8. `libs/acp/README.md`、`libs/talon/README.md`：协议适配与长期运行 host 的边界。
 
 ## 11. 后续维护规则
 

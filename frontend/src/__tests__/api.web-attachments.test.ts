@@ -173,6 +173,26 @@ describe("Web attachment API", () => {
     expect(new Headers(init.headers).has("Content-Type")).toBe(false);
   });
 
+  it("copies an attachment into its project through the CSRF protected Web catalog", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-copy" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ path: "photo.png", revision: "1:68" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.copyAttachmentToProject("project/1", "chat/1", "attachment/1", "photo.png", "image/png"))
+      .resolves.toEqual({ path: "photo.png", revision: "1:68" });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      `${window.location.origin}/api/web/v1/projects/project%2F1/resources/from-attachment`,
+      expect.objectContaining({
+        credentials: "include",
+        method: "POST",
+        body: JSON.stringify({ conversation_id: "chat/1", attachment_id: "attachment/1" }),
+      }),
+    );
+    expect(new Headers((fetchMock.mock.calls[1][1] as RequestInit).headers).get("X-HyperAgent-CSRF")).toBe("csrf-copy");
+  });
+
   it("uses the owner-scoped Blob URL for Web previews", () => {
     expect(api.attachmentBlobUrl("attachment/1")).toBe(
       `${window.location.origin}/api/web/v1/attachments/attachment%2F1/blob`,

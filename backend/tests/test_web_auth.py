@@ -161,6 +161,18 @@ def test_access_key_scope_maps_conversation_attachment_upload_routes():
         path = f"/api/web/v1/conversations/chat-a/attachments/{attachment_type}"
         assert _service_access_key_scope(path, "POST") == "attachments:write"
         assert _service_access_key_scope(path, "GET") is None
+    assert _service_access_key_scope(
+        "/api/web/v1/projects/project-a/resources/from-attachment", "POST",
+    ) == "workspace:write"
+    assert _service_access_key_scope(
+        "/api/web/v1/projects/project-a/resources/upload", "POST",
+    ) == "workspace:write"
+    assert _service_access_key_scope(
+        "/api/web/v1/projects/project-a/resources/upload", "GET",
+    ) == "catalog:read"
+    assert _service_access_key_scope(
+        "/api/web/v1/projects/project-a/resources/content", "PUT",
+    ) is None
 
 
 def test_access_key_scope_maps_model_profile_catalog_reads():
@@ -1736,6 +1748,28 @@ def test_web_attachments_are_scoped_to_the_owned_conversation(tmp_path, monkeypa
         assert file_preview.headers["content-disposition"].startswith("inline;")
         assert "sandbox" in file_preview.headers["content-security-policy"]
 
+        saved_to_project = client.post(
+            f"/api/web/v1/projects/{project.id}/resources/from-attachment",
+            headers=headers,
+            json={"conversation_id": conversation.id, "attachment_id": file_id},
+        )
+        assert saved_to_project.status_code == 200, saved_to_project.text
+        assert saved_to_project.json()["path"] == "notes.txt"
+        assert (project_root / "notes.txt").read_bytes() == b"private note"
+        duplicate_save = client.post(
+            f"/api/web/v1/projects/{project.id}/resources/from-attachment",
+            headers=headers,
+            json={"conversation_id": conversation.id, "attachment_id": file_id},
+        )
+        assert duplicate_save.status_code == 409
+        assert (project_root / "notes.txt").read_bytes() == b"private note"
+        invalid_source_project = client.post(
+            f"/api/web/v1/projects/{other_project.id}/resources/from-attachment",
+            headers=headers,
+            json={"conversation_id": conversation.id, "attachment_id": file_id},
+        )
+        assert invalid_source_project.status_code == 404
+
         bob_id = _active_account(identity, client, login="bob")
         assert bob_id != alice_id
         assert client.get(f"/api/web/v1/conversations/{conversation.id}").status_code == 404
@@ -1754,6 +1788,11 @@ def test_web_attachments_are_scoped_to_the_owned_conversation(tmp_path, monkeypa
         assert client.get(f"/api/web/v1/attachments/{file_id}/preview").status_code == 404
         assert client.get(f"/api/web/v1/attachments/{snapshot_id}/blob").status_code == 404
         assert client.get(f"/api/web/v1/attachments/{snapshot_id}/preview").status_code == 404
+        assert client.post(
+            f"/api/web/v1/projects/{project.id}/resources/from-attachment",
+            headers=_csrf(client),
+            json={"conversation_id": conversation.id, "attachment_id": file_id},
+        ).status_code == 404
         assert client.delete(
             f"/api/web/v1/conversations/{conversation.id}/attachments/{image_id}", headers=_csrf(client),
         ).status_code == 404
@@ -2327,9 +2366,16 @@ def test_web_project_resources_are_owner_scoped_with_safe_writes(tmp_path):
             alice_id, api_enabled=True, service_enabled=True, allowed_agents=["writer"],
             allowed_models=[], monthly_quota=1000, concurrency_limit=1, actor_account_id=alice_id,
         )
+        read_only_key = "ha.directory-host.test-secret"
         store.create_service_access_key(
-            alice_id, key_id="directory-host", secret_hash="hashed-key", display_prefix="ha.directory-host.",
+            alice_id, key_id="directory-host", secret_hash=digest_token(read_only_key), display_prefix="ha.directory-host.",
             name="Directory host", scopes=["catalog:read"], allowed_agents=["writer"],
+            project_ids=["project-a"], expires_at=None, created_by=alice_id,
+        )
+        workspace_key = "ha.workspace-writer.test-secret"
+        store.create_service_access_key(
+            alice_id, key_id="workspace-writer", secret_hash=digest_token(workspace_key), display_prefix="ha.workspace-writer.",
+            name="Workspace writer", scopes=["workspace:write"], allowed_agents=["writer"],
             project_ids=["project-a"], expires_at=None, created_by=alice_id,
         )
         protected_directory = project_root / "protected-directory"
@@ -2349,6 +2395,45 @@ def test_web_project_resources_are_owner_scoped_with_safe_writes(tmp_path):
         assert content.status_code == 200
         assert content.json()["content"] == '{"ok": true}'
         assert str(project_root) not in content.text
+
+        uploaded = client.post(
+            "/api/web/v1/projects/project-a/resources/upload",
+            headers=_csrf(client),
+            data={"directory": "nested"},
+            files={"file": ("sample.mp3", b"web-audio", "audio/mpeg")},
+        )
+        duplicate_upload = client.post(
+            "/api/web/v1/projects/project-a/resources/upload",
+            headers=_csrf(client),
+            data={"directory": "nested"},
+            files={"file": ("sample.mp3", b"replacement", "audio/mpeg")},
+        )
+        assert uploaded.status_code == 200, uploaded.text
+        assert uploaded.json()["path"] == "nested/sample.mp3"
+        assert (project_root / "nested" / "sample.mp3").read_bytes() == b"web-audio"
+        assert duplicate_upload.status_code == 409
+        assert (project_root / "nested" / "sample.mp3").read_bytes() == b"web-audio"
+        with TestClient(app) as bearer_client:
+            read_only_key_upload = bearer_client.post(
+                "/api/web/v1/projects/project-a/resources/upload",
+                headers={"Authorization": f"Bearer {read_only_key}"},
+                data={"directory": "nested"},
+                files={"file": ("read-only.mp3", b"denied", "audio/mpeg")},
+            )
+            workspace_key_upload = bearer_client.post(
+                "/api/web/v1/projects/project-a/resources/upload",
+                headers={"Authorization": f"Bearer {workspace_key}"},
+                data={"directory": "nested"},
+                files={"file": ("key-upload.mp3", b"key-audio", "audio/mpeg")},
+            )
+        assert read_only_key_upload.status_code == 403
+        assert not (project_root / "nested" / "read-only.mp3").exists()
+        assert workspace_key_upload.status_code == 200, workspace_key_upload.text
+        assert workspace_key_upload.json()["path"] == "nested/key-upload.mp3"
+        assert (project_root / "nested" / "key-upload.mp3").read_bytes() == b"key-audio"
+        store.revoke_service_access_key(
+            alice_id, "workspace-writer", actor_account_id=alice_id,
+        )
 
         export_content = b"# Web answer\n"
         saved_export = client.put(

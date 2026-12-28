@@ -182,6 +182,9 @@ describe("embedded Web account settings", () => {
 
     fireEvent.change(await screen.findByLabelText("名称"), { target: { value: "CI" } });
     fireEvent.change(screen.getByLabelText("当前密码"), { target: { value: "current-password" } });
+    const workspaceWrite = screen.getByRole("checkbox", { name: /写入工作区/ });
+    expect(workspaceWrite).not.toBeChecked();
+    fireEvent.click(workspaceWrite);
     fireEvent.click(screen.getByRole("button", { name: "创建 API Key" }));
 
     expect(await screen.findByText("ha.key_123.secret-once")).toBeInTheDocument();
@@ -189,7 +192,7 @@ describe("embedded Web account settings", () => {
     expect(screen.getByText("ha.key_123.…")).toBeInTheDocument();
     expect(api.webAuth.createAccessKey).toHaveBeenCalledWith(expect.objectContaining({
       name: "CI", password: "current-password", expires_in_days: null,
-      scopes: ["catalog:read", "sessions:read", "sessions:create", "sessions:update", "sessions:delete", "runs:create", "runs:read", "runs:cancel", "approvals:decide", "attachments:read", "attachments:write", "agent-service:sync"],
+      scopes: ["catalog:read", "sessions:read", "sessions:create", "sessions:update", "sessions:delete", "runs:create", "runs:read", "runs:cancel", "approvals:decide", "attachments:read", "attachments:write", "agent-service:sync", "workspace:write"],
     }));
   });
 

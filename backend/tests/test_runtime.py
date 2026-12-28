@@ -697,7 +697,7 @@ def test_delegate_mode_compiles_multiple_specialists_without_tool_leakage(tmp_pa
     parent_tool = SimpleNamespace(name="parent_tool")
     first_tool = SimpleNamespace(name="web_search")
     second_tool = SimpleNamespace(name="web_research")
-    code_video_tool = SimpleNamespace(name="prepare_code_video")
+    video_tool = SimpleNamespace(name="generate_video")
     script_root = tmp_path / "html-slide-simple"
     script_directory = script_root / "scripts"
     script_directory.mkdir(parents=True)
@@ -723,14 +723,14 @@ def test_delegate_mode_compiles_multiple_specialists_without_tool_leakage(tmp_pa
         "instructions": "Create a designed HTML slideshow.",
         "resolved_builtin_refs": ["builtin:web-research"],
     }
-    code_video_profile = {
-        "name": "code-video-creator",
+    video_profile = {
+        "name": "video-creator",
         "version": "0.1.0",
         "scope": "distribution",
         "source": "builtin",
-        "description": "Creates editable videos from code.",
-        "instructions": "Create a code-rendered video.",
-        "resolved_builtin_refs": ["builtin:code-video"],
+        "description": "Creates videos using a generation model.",
+        "instructions": "Generate a video from a prompt.",
+        "resolved_builtin_refs": ["builtin:video-generation"],
     }
     request = RunRequest(
         run_id="delegate-multi-agent",
@@ -752,11 +752,11 @@ def test_delegate_mode_compiles_multiple_specialists_without_tool_leakage(tmp_pa
             bindings=(
                 ToolBinding(tool=first_tool, source="builtin", requires_approval=True, capability_ref="builtin:web-access"),
                 ToolBinding(tool=second_tool, source="builtin", requires_approval=True, capability_ref="builtin:web-research"),
-                ToolBinding(tool=code_video_tool, source="builtin", requires_approval=True, capability_ref="builtin:code-video"),
+                ToolBinding(tool=video_tool, source="builtin", requires_approval=True, capability_ref="builtin:video-generation"),
             )
         ),
         agent_profile=first_profile,
-        agent_profiles=(first_profile, second_profile, code_video_profile),
+        agent_profiles=(first_profile, second_profile, video_profile),
         agent_mode="delegate",
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
@@ -789,20 +789,20 @@ def test_delegate_mode_compiles_multiple_specialists_without_tool_leakage(tmp_pa
         for event in events
         if event.kind == "runtime" and event.payload.get("phase") == "agent_loaded"
     ]
-    assert loaded == ["html-slide-simple", "html-slide-designer", "code-video-creator"]
+    assert loaded == ["html-slide-simple", "html-slide-designer", "video-creator"]
     assert len(created_agents) == 4
-    first, second, code_video, parent = created_agents
+    first, second, video, parent = created_agents
     assert [tool.name for tool in first["tools"]] == ["web_search", "run_agent_script"]
     assert [tool.name for tool in second["tools"]] == ["web_research"]
-    assert [tool.name for tool in code_video["tools"]] == ["prepare_code_video"]
+    assert [tool.name for tool in video["tools"]] == ["generate_video"]
     assert first["subagents"] == []
     assert second["subagents"] == []
-    assert code_video["subagents"] == []
+    assert video["subagents"] == []
     assert "Create a simple HTML slideshow." in first["system_prompt"]
     assert "Create a designed HTML slideshow." in second["system_prompt"]
-    assert "Create a code-rendered video." in code_video["system_prompt"]
+    assert "Generate a video from a prompt." in video["system_prompt"]
     assert [item["name"] for item in parent["subagents"]] == [
-        "html-slide-simple", "html-slide-designer", "code-video-creator",
+        "html-slide-simple", "html-slide-designer", "video-creator",
     ]
     assert all(item["runnable"] is not None for item in parent["subagents"])
     assert [tool.name for tool in parent["tools"]] == ["parent_tool", "list_available_tools"]
@@ -1713,6 +1713,36 @@ def test_model_output_limit_in_stream_request(tmp_path, monkeypatch, provider, p
     assert {key: config[key] for key in keys if key in config} == {field: 16384}
     if provider == "openai_compatible":
         assert keys.isdisjoint(bodies[-1])
+
+    # The non-streaming summary shares the provider, but has its own billing and output budget.
+    from contextlib import nullcontext
+
+    reservations, released = [], []
+
+    def reserve(category, input_tokens, output_tokens, **kwargs):
+        reservations.append(output_tokens)
+        return category
+
+    meter = SimpleNamespace(store=SimpleNamespace(token_prices_fen_per_million=lambda: (1, 2)),
+                            reserve_tokens=reserve, release=released.append)
+    monkeypatch.setenv(profile.api_key_env, "offline-key")
+    if provider == "google_genai":
+        def capture_summary(self, http_method, path, request_dict, http_options=None):
+            bodies.append(request_dict)
+            raise RequestCaptured
+
+        monkeypatch.setattr(type(model.client._api_client), "request", capture_summary)
+    with httpx.Client(trust_env=False) as client:
+        monkeypatch.setattr(runtime, "_model_transport", lambda _: nullcontext(client))
+        for requested, ceiling, expected in [(16384, None, 1024), (256, 512, 256), (None, 512, 512)]:
+            cap = capability.model_copy(update={"max_output_tokens": requested, "provider_output_limit": ceiling})
+            summarize = runtime.conversation_summary_model(replace(request, capability=cap), meter)
+            with pytest.raises(RequestCaptured):
+                summarize("", "[]")
+            config = bodies[-1].get("generationConfig", bodies[-1])
+            assert {key: config[key] for key in keys if key in config} == {field: expected}
+            assert reservations[-1] == expected and released[-1] == "conversation_summary"
+            assert cap.max_output_tokens == requested
 
 
 def test_provider_native_chat_model_uses_langchain_provider_boundary(tmp_path: Path, monkeypatch):

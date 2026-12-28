@@ -1,7 +1,7 @@
 # DeepAgents 0.7.28 升级风险与实施方案
 
-> 状态：升级实施中；开发数据已备份，后端依赖与运行时适配已完成，验收仍在进行。  
-> 评估基线：HydroAgent 当前声明并安装 `deepagents 0.6.12`；目标为 PyPI `deepagents 0.7.28`（截至 2026-10-20）。  
+> 本文保留 2026 年 10 月的升级评估和当时的测试记录。当前项目锁定 `deepagents==0.7.53`。文件写入以[能力扩展研发指南](HyperAgent-能力扩展研发指南.md#3-权限策略)为准。
+> 当时从 `deepagents 0.6.12` 升级到 `0.7.28`。
 > 目的：在保留现有权限、审批、工具事件、Skills、摘要、会话恢复和发行行为的前提下，记录升级评估、实施与验收。
 
 ## 结论
@@ -16,7 +16,8 @@
 
 - 开发数据副本位于 `%USERPROFILE%\.hydroagent-dev-backups\pre-deepagents-0.7.28-20261020-114857`；备份前开发服务未运行，复制前后均为 248 个文件、2,345,273,732 字节。
 - `backend\.venv` 当前安装 `deepagents 0.7.28`、`langchain 1.4.6`、`langgraph 1.2.16`；`pip check` 通过。
-- 已适配 Skills middleware、手动摘要 session id、原生递归 `delete`、todo middleware 和基础提示、`write_file` 原子防覆盖，并移除调用已删除 backend API 的旧转发。原生删除共享 filesystem write 权限和 interrupt；历史 Agent manifest 的 `delete_file` 会映射为 `delete`。
+- 升级时适配了 Skills middleware、手动摘要 session id、原生递归 `delete`、todo middleware 和基础提示。原生删除共享文件写权限，旧 manifest 的 `delete_file` 映射为 `delete`。
+- 当时 HyperAgent 为兼容旧行为增加了拒绝覆盖的逻辑。后续提交 `3d73509` 已撤销该限制，恢复 DeepAgents 原生的新建和整文件替换语义。
 - 0.6.12 备份中的 LangGraph checkpoint 数据库复制到临时目录后，可由升级后的 saver 读取并加载 checkpoint；原备份未被打开写入。
 - 后端 921 项测试、前端 475 项测试、前端 production build 与 `pip check` 均通过。临时副本上的 Runtime 启动后 `/health` 返回 200（schema 29）；首次探测使用自定义端口但未同步设置 Runtime 端口环境变量，按配置修正后通过。
 - 备份中的 `foundation.sqlite3` 和 `runtime/langgraph.sqlite3` 已分别与源文件做 SHA-256 比对，哈希一致。Checkpoint 读取与服务启动均使用临时副本。
@@ -34,7 +35,7 @@
 | Agent 创建 | 动态导入 `create_deep_agent`、三种 Backend、摘要中间件、通用子 Agent 与 SQLite checkpoint saver | 公开入口仍是主路径，但默认 middleware/tool 组合发生变化，需验证主 Agent、子 Agent、直接 Agent 和手动压缩四种创建场景 |
 | 文件权限与审批 | HydroAgent 中间件检查工具请求并将 interrupt/approval 映射为产品事件；文件路径还会经过项目策略和自定义 backend | 新增或默认启用的原生工具不能绕过同一权限、审批、事件与恢复路径 |
 | 删除 | 0.6.x 由 HydroAgent 注入受策略保护的单文件 `delete_file` | 0.7.28 原生 `delete` 支持递归；已切换并沿用 filesystem write 权限、LocalShell interrupt 和 project-rooted backend，能力范围扩大 |
-| 写入 | DeepAgents 原生 `write_file` 与 `edit_file` 配合 HydroAgent 权限策略 | 0.7 的 `write_file` 可新建也可覆盖已存在文件；需决定如何维持现有用户预期与审批语义 |
+| 写入 | 原生 `write_file` 与 `edit_file` 共用文件写权限 | 已确认前者新建或整文件替换，后者做局部修改 |
 | Backend / Skills | 使用 `StateBackend`、`LocalShellBackend`、`FilesystemBackend`、`CompositeBackend` 和 `SkillsMiddleware`；Skill 路由对只读目录显式设为虚拟路径 | 主体 API 看起来可继续使用；权限、路径、路由及 Skill 刷新行为需对真实包版本验证 |
 | 摘要与历史 | monkeypatch `compute_summarization_defaults` 和 `_build_new_messages_with_path`，按 Run 设置阈值并隐藏 archive 路径；还调用 `SummarizationMiddleware` 私有方法执行手动压缩 | 私有实现改动是高风险点；要优先寻找公开配置/扩展点，只有确认不可替代后才保留窄范围兼容适配 |
 | 状态和模型 profile | 使用 `_messages_delta_reducer`、`deepagents.graph._harness_profile_for_model` 和 harness profile 内部类型/合并函数 | 私有符号和 reducer 细节不能假定跨 0.7 稳定；需建立兼容探测和 reducer 行为测试 |
@@ -50,7 +51,7 @@
 | 默认系统 prompt 变精简，旧 prompt 常量 deprecated | Agent 的工具选择/规划行为可能变化；HydroAgent 部分 Agent 传入自有 prompt，子 Agent 可能使用默认 prompt | 中高 | 将 HydroAgent 需要的行为指令写入产品自有、版本化的 prompt；明确何处使用 DeepAgents 默认 prompt，避免依赖 deprecated prompt 常量 |
 | `FilesystemBackend`/`LocalShellBackend` 默认采用 `virtual_mode=True`，并拒绝越出 root 的路径 | 默认路径语义更安全，但绝对路径、`..`、旧路径映射和 shell 工具可能表现不同 | 中 | 检查所有 backend 构造是否显式设置 mode；验证 Windows 路径、盘符、UNC、junction/symlink、项目根目录和 Skill 路由。保留虚拟根限制，不以关闭限制换兼容 |
 | 文件 middleware 可以暴露递归 `delete`；权限将其视为写操作 | 删除目录可能递归移除子项；递归失败时可能已有部分内容被删除。当前 Run 的 filesystem write 策略也决定删除权限 | **高（数据影响）** | 已启用原生工具，复用 `FilesystemPermission` 的 write 规则和 LocalShell `interrupt_on`；0.7.28 middleware 对递归目标按子项保守检查。接受 `delete_file` 单文件契约到递归删除的行为扩展，并保留项目根路径约束 |
-| `write_file` 在目标已存在时改为覆盖 | 0.6.x 的“文件已存在”保护不再成立；Full access 和受控访问模式下都必须确认用户看到的语义与审批是否符合预期 | **高（数据完整性）** | 做明确的行为选择。若要求零行为变化，应在工具适配层保留“已存在时拒绝/要求 edit_file”的规则，并确保检查路径与实际写路径一致；若接受微调，则只允许在同一条产品审批策略通过后覆盖，并在提示与工具说明中明确覆盖语义 |
+| `write_file` 可覆盖已有文件 | 整文件替换会丢弃未包含在新内容里的旧文本 | **高（数据完整性）** | 在工具说明、直接运行和委派提示中区分整文件替换与局部编辑。按本次 Run 的有效写权限执行。 |
 | 移除 deprecated backend compatibility shims 和旧协议方法 | 自定义 backend 若实现旧方法、使用 backend factory、`files_update` 或旧 Result 字段将失效 | 中高 | 用 0.7 的公开 `BackendProtocol` 和 Result 类型核对每个包装类；不要迁移到已移除的兼容别名 |
 | `read_file` 行号 gutter、空 `ls`/`glob` 输出变化 | 任何解析模型可见文本的逻辑或测试可能失效；业务代码应消费结构化结果 | 中 | 搜索字符串解析依赖，统一使用结果对象；对 HydroAgent 的事件展示和模型消息分别做回归 |
 | `grep`/`glob` 截断、上限、超时、include glob 语义逐步改进 | 通常是正向变化，但“部分结果”和失败语义可能影响模型后续行动 | 中 | 确认截断标记对模型可见，失败不被误报成空结果；检查 HydroAgent 包装是否保留 `truncated` 和异常信息 |
@@ -96,7 +97,7 @@
 - 构造一份显式 middleware 组合，分别用于普通聊天、可委派 Agent、直接 Agent 和手动压缩，不依赖 0.7 隐式默认件。
 - 对照当前 0.6.12 观察到的有效工具集和 system prompt：确认 todo 是否实际出现及被 prompt 使用；如使用，则明确加回主 Agent 和对应子 Agent；如果产品已不用 todo，则记录为允许的微调并验证不会影响内置 Agent 指令。
 - 文件工具制定清单：保留 `read_file`、`edit_file`、`write_file`、`ls`、`glob`、`grep`、`execute` 的现有可见性策略；启用原生 `delete` 并由相同 filesystem write policy/interrupt 控制。历史 Agent manifest 中的 `delete_file` allow/deny 名称规范化为 `delete`。
-- 对 `write_file` 明确覆盖策略。为严格兼容，存在文件时继续拒绝原生覆盖并引导使用 `edit_file`，或者把覆盖操作改成显式审批动作。两种行为不可含糊地依赖 Full access/Controlled access 的偶然差异。
+- `write_file` 新建和覆盖执行同一套审批规则。受控访问按调用审批，完全访问直接执行已授权的操作。没有写权限时保留原文件。
 - 明确产品 prompt 中需要保留的工具选择、审批说明、Skills 使用、子 Agent 委派和文件操作行为；用 HydroAgent 自有文案承载，不依赖已 deprecated 的 SDK prompt 常量。
 - 验证所有 `FilesystemBackend`、`LocalShellBackend`、`CompositeBackend` 实例的根目录和虚拟路径配置。对 symlink/junction 的拒绝与审批采用 0.7.25 更严格的真实解析路径规则。
 
@@ -120,7 +121,7 @@
 |---|---|
 | 普通聊天 | 既有模型 profile 可构建 Agent、流式返回、保存消息并在 UI 中完成 Run；提示词和工具清单符合产品配置 |
 | 文件读取/搜索 | 项目根内读写正常；`glob`/`grep` 空结果、部分结果、超时、匹配上限都可区分；大文件分页和行号展示不丢内容 |
-| 写入保护 | 新文件创建符合现有权限；已有文件按选定的兼容策略拒绝、编辑或审批覆盖；路径逃逸与 symlink 目标受策略控制 |
+| 写入保护 | 验证新建、整文件替换、局部编辑、受控审批与拒绝后原文件不变。另验工作区上传和复制遇到重名时保留原件。 |
 | 删除与权限 | 原生 `delete` 仅在 filesystem write 允许时暴露；Controlled access 在 LocalShell 下挂起审批，拒绝不执行；Full access 仍受 project-rooted backend 的虚拟根约束；验证文件和目录删除、路径逃逸与符号链接 |
 | Skills | 全局/项目 Skill 可发现、刷新和读取；只读路径不能写；Skill 安装目录链接逃逸仍拒绝；`allowed-tools` 与当前 UI/权限语义一致 |
 | 子 Agent | 同步委派和直接 Agent 的模型、工具、权限、interrupt、事件来源与 parent Run 一致；主 Agent 可观察子 Agent 失败；首轮不启用未验证的 async/fork |
@@ -135,7 +136,7 @@
 - 回滚目标包括上一版本安装包、依赖约束和升级前 checkpoint 数据副本。仅降级 `deepagents` 但继续使用新版本写过的 checkpoint，不视作安全回滚。
 - 若旧 checkpoint 在 0.7.28 下不能恢复，或新 checkpoint 无法用旧版读取，则暂停发布，先实现 checkpoint 分版本存储/导出迁移方案。
 - 若新增原生工具可以绕过 HydroAgent permission、approval 或 tool event callback，立即停发；不能以更新系统提示词代替权限控制。
-- 若无法防止未审批覆盖、删除或路径逃逸，升级不进入 canary。
+- 若写入或删除绕过有效权限策略，或出现路径逃逸，暂停灰度发布。
 - 若 provider 集成导致模型工具调用或 stream 结构变更，先定位依赖版本或 adapter 兼容问题；不通过放宽权限或吞掉错误来修复。
 
 ## 资料来源

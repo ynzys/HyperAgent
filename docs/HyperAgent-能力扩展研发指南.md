@@ -1,6 +1,6 @@
 # HyperAgent 能力扩展研发指南
 
-> 状态：`v0.2.48` 当前能力扩展计划入口（2026-10-02）；自动升级第一阶段、M5a Agent Profile/Subagent 基础闭环、飞书 IM 可靠性 S6-1–S6-3，以及附件文本/PDF/Office/音频/视频基础链路均已完成。当前后续选项统一见 [后续开发计划与选项](HydroAgent-后续开发计划与选项.md)；M5b 插件 Tool 与 `coding-workspace` 仍后置。
+> 前五节说明当前运行与权限规则。后文保留分阶段研发计划，当前实现以[运行时与持久化边界](HydroAgent-当前实现与持久化边界.md)为准。
 
 ## 1. 目标与边界
 
@@ -20,7 +20,7 @@ HyperAgent 负责：
 - 将 Deep Agents 的真实 interrupt 映射为 Approval、SSE 事件和 UI，并将用户决策恢复给同一个 LangGraph thread。
 - 展示运行状态、工具审批和上下文使用情况；不向会话正文插入内部工具调用、推理内容或压缩摘要。
 
-不再存在自定义 `workspace.*` 工具、`ToolRegistry`、`tool_ids` 请求字段或发送前的“能力附带”步骤。模型根据用户意图，在原生工具集中自行决定是否调用工具；普通聊天不会因为工具可用而自动调用工具。
+发行包提供 `capability-builder`、`industry-intelligence`、`image-creator`、`video-creator`、`podcast-creator` 五个内置 Agent。模型视频生成由 `video-creator` 声明的 `builtin:video-generation` 提供。代码动画可通过外部 Agent 接入，宿主不随包安装专用渲染器或配音配乐工具。
 
 ## 2. Run 执行模型
 
@@ -49,7 +49,7 @@ Approval + SSE + ApprovalCard
 Command(resume={ decisions })
 ```
 
-消息接口只接受：
+最简文本消息示例
 
 ```json
 {
@@ -57,7 +57,7 @@ Command(resume={ decisions })
 }
 ```
 
-客户端不能附带工具标识，也不能通过请求参数取得更高权限。
+客户端可通过 `capability_refs` 请求能力、用 `agent_mode` 选择直接运行或委派。服务端按项目权限、Agent 声明及实际可用资源装配工具。直接运行由所选 Agent 使用自己的工具，委派时每个子 Agent 独立装配，父 Agent 不会自动得到子 Agent 的工具。完整参数见[当前 Runtime API 清单](HydroAgent-当前Runtime-API清单.md)。
 
 ## 3. 权限策略
 
@@ -89,16 +89,26 @@ Command(resume={ decisions })
 | `execute` | `execute` |
 | `execution_backend` | `filesystem` 或 `local_shell` |
 
+### 文件写入
+
+| 操作 | 目标文件已经存在时 | 应用场景 |
+| --- | --- | --- |
+| `write_file(file_path, content)` | 写入完整新内容，原内容全部替换 | 已有完整文件内容，需要新建或重写 |
+| `edit_file(file_path, old_string, new_string)` | 按匹配文本局部替换 | 保留其余内容，只改指定片段 |
+| 上传、粘贴文件、保存附件或 `copy_attachment_to_workspace` | 返回同名冲突并保留原件 | 从其他位置导入文件 |
+
+主 Agent、直接运行和委派都按本次 Run 实际开放的工具执行。新建与覆盖共用 `filesystem_write`，没有独立的覆盖审批开关。受控访问按调用审批，完全访问直接执行已获授权的操作。拒绝写入时文件保持原样。Agent 的 Skill 与脚本资源挂载保持只读。
+
 ### 后端选择
 
-- `filesystem`：使用 `FilesystemBackend(root_dir=project_path, virtual_mode=True)`。文件工具限制在所选 Project 根目录中，且其文件权限直接使用 Deep Agents 的 `FilesystemPermission`。
-- `local_shell`：使用 `LocalShellBackend(root_dir=project_path, virtual_mode=True)`。文件工具仍以 Project 为根；但 `execute` 是真实本机 Shell，运行账户就是当前 Windows 用户，命令可访问项目外的路径、启动程序或发起网络请求。
+- Web 项目的 `filesystem` 策略允许按权限读写项目文件，禁用原生 `execute`。
+- 桌面项目的 `local_shell` 策略以项目目录为文件工具的虚拟根。`execute` 使用当前操作系统账号运行命令，可能访问项目外路径、启动程序或联网。
 
 当前版本尚未接入远程或容器沙箱。沙箱后端是将来的可选 `execution_backend` 实现，不改变 Project 权限策略和原生 interrupt/resume 语义。
 
 ### 预设
 
-| 预设 | 后端 | 文件 | 执行 |
+| 预设 | 桌面后端 | 项目文件 | 桌面 `execute` |
 | --- | --- | --- | --- |
 | Controlled access | `local_shell` | 读取、写入均 `interrupt` | `interrupt` |
 | Full access | `local_shell` | 读取、写入均 `allow` | `allow` |
@@ -119,11 +129,11 @@ Command(resume={"decisions": [{"type": "approve"}]})
 
 ## 5. 已验证路径
 
-- 普通消息仅发送 `content`，不会自动执行工具。
+- 普通文本消息可只发 `content`。是否调用工具取决于任务和本次 Run 实际装配的能力。
 - 真实 `FilesystemBackend` 的 `read_file` 调用在 interrupt 后能够恢复并完成。
 - 真实 `LocalShellBackend` 的 `execute` 调用在批准前不执行，批准恢复后才执行。
 - 被设置为 `deny` 的工具不暴露给模型。
-- 默认 `task` 子 Agent 获得相同的工具暴露和 interrupt 配置。
+- 委派给多个专家时分别过滤工具，父 Agent 和其他专家不会自动获得某个专家单独声明的工具。
 - 会话区过滤工具调用、`<think>` 内容以及恢复 checkpoint 时可能重放的压缩摘要；自动和手动上下文压缩本身保持可用。
 
 ## 6. 后续扩展
@@ -160,7 +170,7 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 
 #### 目录与规范
 
-- 全局 Skill 根目录为 `~/.hydroagent/skills/<skill-name>/SKILL.md`；项目 Skill 根目录为 `<project>/.hydroagent/skills/<skill-name>/SKILL.md`。不读取或共享 `~/.claude/skills`，也不依赖 `~/.hydroagent/hyperagent` 这样的双层状态目录。
+- 全局 Skill 存放在 `<数据根>/skills/<skill-name>/SKILL.md`，项目 Skill 存放在 `<project>/.hyperagent/skills/<skill-name>/SKILL.md`。
 - Skill 目录是唯一内容源，目录可包含 `scripts/`、模板、参考资料和其他资源。`SKILL.md` 必须是 UTF-8、带 YAML frontmatter，且其小写 kebab-case `name` 必须与目录名一致，并声明非空 `description`。
 - Skill 根及其内容树必须是所属容器内的普通物理目录；symbolic link、Windows junction 或其他 reparse point 会被拒绝，不会被发现、编辑、删除或挂载给 Runtime。
 - 外部直接复制进根目录的标准 Skill 会在下次目录扫描时自动发现，标记为 `external`；不要求先通过应用安装。
@@ -171,7 +181,7 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 - Settings 增加 Skills 页签，按 Global / 当前 Project 明确区分作用域，展示来源、状态、附属资源数量和 Git 元数据。
 - 添加操作支持从本地 Skill 目录复制安装，或从 Git URL 克隆安装；Git 安装可指定 ref 和仓库内 Skill 子目录。
 - HTTP(S) Git 地址不得嵌入用户名或令牌；使用 SSH 地址或 Git Credential Manager 完成认证。旧安装来源和历史 Run 审计中的 HTTP(S) userinfo 会在读取/启动迁移时被清除。
-- 支持读取和编辑已安装 `SKILL.md`、刷新 Git 来源、删除 Skill。安装来源记录在 Skill 根目录的 `.hydroagent-installations.json`，只用于刷新和来源展示，不替代目录发现。
+- 支持读取和编辑已安装 `SKILL.md`、刷新 Git 来源、删除 Skill。安装来源记录在 Skill 根目录的 `.hyperagent-installations.json`，只用于刷新和来源展示，不替代目录发现。
 - Git 刷新保留原 URL、ref 和子目录。M2 不提供 Skill 市场、自动拉取、自动依赖安装或信任评分。
 
 #### Run 加载、资源与权限
@@ -179,7 +189,7 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 - 新 Run 在启动时记录当时有效 Skill 的清单和内容哈希用于审计；Skill 资源不再按 Run 复制，Runtime 直接从全局和项目 Skill 目录读取。编辑、重新安装与审批恢复之间的版本固定将在独立的 Skill 版本管理机制中处理。
 - 使用 Deep Agents 原生 `SkillsMiddleware` 做渐进式发现和 `SKILL.md` 加载，不在 HyperAgent 重新实现 Skill prompt 解析器。`CompositeBackend` 将当前 Skill 根目录同时挂载为 `/skills/global/` 和 `/skills/project/`；HyperAgent 在其元数据加载层保留两个来源并加作用域名称，避免 Deep Agents 的同名去重隐藏其中一项。
 - Controlled access Run 可读取已挂载的 Skill 资源；项目文件、命令和其他原生工具调用仍按同一 Run 的 Approval 决策执行。Skill 不建立旁路执行通道。
-- Full access 的本地 Shell Run 通过 `HYDROAGENT_SKILLS_GLOBAL_ROOT` 和 `HYDROAGENT_SKILLS_PROJECT_ROOT` 访问当前 Skill 目录中的资源程序。执行仍由既有 `execute` 工具和审批策略控制，不为 Skill 建立旁路执行通道。
+- Full access 的本地 Shell Run 通过 `HYPERAGENT_SKILLS_GLOBAL_ROOT` 和 `HYPERAGENT_SKILLS_PROJECT_ROOT` 访问当前 Skill 目录中的资源程序。执行仍由既有 `execute` 工具和审批策略控制，不为 Skill 建立旁路执行通道。
 
 #### 审计与退出条件
 
@@ -207,7 +217,7 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 #### MCP 配置与发现
 
 - MCP 采用 HyperAgent 独立存储，不自动共享 Claude 或 Deep Agents 的配置目录。
-- 全局配置和项目配置分层管理，例如：`%USERPROFILE%\\.hydroagent\\mcp\\servers.json` 与 `<project>\\.hydroagent\\mcp\\servers.json`。
+- 全局 MCP 使用 `<数据根>/mcp/servers.json`，项目 MCP 使用 `<project>/.hyperagent/mcp/servers.json`。
 - 支持标准 `mcpServers` JSON 结构的新增、编辑、删除、启用/禁用和导入；外部复制到受管目录的配置文件在刷新/扫描时可被识别。
 - `stdio` 启动方式提供 `npx`、`npm global` 和 `custom command` 三种入口。`npm global` 在保存时执行一次全局 npm 安装，自动解析包的 executable，并保留用户填写的 args/env；运行时继承宿主环境并优先使用 npm 全局 bin 目录。
 - 每个服务器保留作用域、来源、配置指纹、启用状态和信任状态；最近一次 Refresh 的 Tools、Prompts、Resources 目录保存至同作用域的 `discovery.json`。全局/项目同名服务器不静默覆盖，UI 使用 `global/<name>`、`project/<name>` 标识。
@@ -347,7 +357,7 @@ LangGraph checkpoint (持久化事实)
 状态：已实现，作为 M3 后的运行时安全性补强。
 
 - `ModelCapability` 增加 additive 的 `vision_input` 标识，按 Profile + Model ID 持久化；设置页与输入框都由用户在三态中声明：`支持` / `不支持` / `未知`（`unknown` 表示尚未判断，与「不支持」不同）。该值会进入 Run capability snapshot，因此已创建的 Run 按创建时能力执行。
-- 图片是消息的一等附件，而不是项目资源：输入框支持文件选择、截图粘贴和复制图片；预览区对 PNG/JPEG/WebP 提供 `Recognize image`。附件二进制仅放在 `~/.hydroagent/runtime/message-attachments/`，数据库只保存元数据和消息引用。附件不会自动进入项目工作区，用户可在会话附件管理界面显式复制到所属项目。
+- 图片是消息的一等附件，而不是项目资源：输入框支持文件选择、截图粘贴和复制图片；预览区对 PNG/JPEG/WebP 提供 `Recognize image`。附件二进制仅放在 `<数据根>/runtime/message-attachments/`，数据库只保存元数据和消息引用。附件不会自动进入项目工作区，用户可在会话附件管理界面显式复制到所属项目。
 - 上传仅接受 PNG、JPEG、WebP，限制为 20 MiB 和 20 MP；普通文档/音频限制为 100 MiB，视频限制为 500 MiB，单条消息附件合计限制为 500 MiB。服务端重编码图片并去除 EXIF。消息创建时在同一 SQLite 事务中认领草稿附件，失败不产生半绑定消息；未发送草稿 24 小时后自动清理，删除会话或项目也会同时删除附件二进制。
 - Run 和 checkpoint 仅保存轻量的附件标记。模型调用边界的 Middleware 临时读取并注入标准图片块，避免 Base64 进入持久化历史、上下文估算或项目工作区。
 - 视觉输入按三态执行，但只有 `支持` 会内联发送图片；`不支持` 与 `未知` 都只发送文字化说明（图片交给已加载的 MCP 视觉工具），不发起图片请求。

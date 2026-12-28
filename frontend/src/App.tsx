@@ -483,6 +483,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const [imagePreviewMode, setImagePreviewMode] = useState<ImagePreviewMode>(readImagePreviewMode);
   const [imagePreviewDialog, setImagePreviewDialog] = useState<({ conversationId: string; attachment: MessageAttachment } | { conversationId: string; projectImage: { projectId: string; path: string; name: string } }) | null>(null);
   const [previewOpenRequest, setPreviewOpenRequest] = useState<(PreviewOpenRequest & { conversationId: string }) | null>(null);
+  const [resourceRevealRequest, setResourceRevealRequest] = useState<{ projectId: string; path: string; requestId: string } | null>(null);
   const [canvasActionRequest, setCanvasActionRequest] = useState<CanvasActionRequest | null>(null);
   const [runtimeReady, setRuntimeReady] = useState(false);
   const [startupComplete, setStartupComplete] = useState(false);
@@ -2054,6 +2055,11 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     {!shellLayout.sidebarCollapsed && <div className="pane-resizer sidebar-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizeSidebar")} tabIndex={0} onPointerDown={beginPaneResize("sidebar")} onKeyDown={handlePaneResizeKey("sidebar")} />}
     <ConversationWorkbench
       onAttachmentsOpenChange={setAttachmentsOpen}
+      onAttachmentSavedToProject={(path) => {
+        if (!activePreviewWorkspaceKey || !workbenchProject) return;
+        dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: true });
+        setResourceRevealRequest({ projectId: workbenchProject.id, path, requestId: crypto.randomUUID() });
+      }}
       onAttachmentDeleted={(attachmentId) => dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current ? {
         ...current,
         messages: current.messages.map((message) => ({
@@ -2151,6 +2157,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       messageImagePreview={messageImagePreview?.conversationId === state.conversation?.conversation.id ? messageImagePreview : null}
       previewOpenRequest={previewOpenRequest?.conversationId === state.conversation?.conversation.id ? previewOpenRequest : null}
       canvasActionRequest={canvasActionRequest?.conversationId === state.conversation?.conversation.id ? canvasActionRequest : null}
+      resourceRevealRequest={resourceRevealRequest}
       onFileOpened={expandPreviewForFile}
       onFileTabsCleared={clearFilePreviewAutoExpansion}
       workspaceRevision={state.workspaceRevision}

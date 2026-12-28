@@ -4924,6 +4924,16 @@ class Store:
         with self.transaction() as conn:
             conn.execute(f"DELETE FROM message_attachments WHERE id IN ({placeholders}) AND message_id IS NULL", attachment_ids)
 
+    def existing_attachment_ids(self, attachment_ids: tuple[str, ...]) -> set[str]:
+        """Check a run's delivered IDs in batches without loading unrelated attachments."""
+        existing: set[str] = set()
+        for offset in range(0, len(attachment_ids), 500):
+            batch = attachment_ids[offset:offset + 500]
+            placeholders = ",".join("?" for _ in batch)
+            rows = self.conn.execute(f"SELECT id FROM message_attachments WHERE id IN ({placeholders})", batch)
+            existing.update(row["id"] for row in rows)
+        return existing
+
     def attachments_for_run(self, run_id: str) -> list[StoredAttachment]:
         rows = self.conn.execute(
             """SELECT attachments.*

@@ -26,6 +26,14 @@ class SummaryOutputTruncated(RuntimeError):
     """The provider stopped before completing the batch summary."""
 
 
+def message_rowid(conn, conversation_id: str, message_id: str) -> int | None:
+    # Persist only stable message IDs. SQLite can renumber rowids during VACUUM.
+    row = conn.execute(
+        "SELECT rowid FROM messages WHERE conversation_id = ? AND id = ?", (conversation_id, message_id),
+    ).fetchone()
+    return row[0] if row else None
+
+
 @dataclass
 class SummaryProgress:
     end_at: str
@@ -37,6 +45,8 @@ class SummaryProgress:
     offset: int = 0
     messages: int = 0
     note: str = ""
+    # Older checkpoints broke timestamp ties by UUID. Finish those in their original order.
+    insertion_order: bool = False
 
     @property
     def complete(self) -> bool:
@@ -135,10 +145,10 @@ class ConversationSummarizer:
         row = self.store.conn.execute(
             f"""SELECT m.id, m.created_at FROM messages m
                 WHERE {ORIGINAL_MESSAGES} AND COALESCE(m.completed_at, m.created_at) <= ?
-                ORDER BY m.created_at DESC, m.id DESC LIMIT 1""",
+                ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1""",
             (source_id, as_of),
         ).fetchone()
-        return SummaryProgress(row["created_at"], row["id"], as_of) if row else None
+        return SummaryProgress(row["created_at"], row["id"], as_of, insertion_order=True) if row else None
 
     def _load(self, source_id):
         row = self.store.conn.execute(
@@ -161,20 +171,27 @@ class ConversationSummarizer:
         next_progress = SummaryProgress(**asdict(progress))
         batch = []
         remaining = self.batch_chars
+        tie_breaker = "m.rowid" if progress.insertion_order else "m.id"
+        end_key, last_key = progress.end_id, progress.last_id
+        if progress.insertion_order:
+            end_key = message_rowid(self.store.conn, source_id, progress.end_id)
+            last_key = message_rowid(self.store.conn, source_id, progress.last_id) if progress.last_id else 0
+            if end_key is None or last_key is None:
+                return next_progress, []  # The caller reports source_changed.
         while remaining > 0 and len(batch) < self.batch_messages and not next_progress.complete:
             # A partial message stays at the cursor until all of its text is covered.
             comparison = ">=" if next_progress.offset else ">"
             row = self.store.conn.execute(
-                f"""SELECT m.id, m.created_at, m.role, length(m.content) AS size,
+                f"""SELECT m.id, m.created_at, m.role, {tie_breaker} AS sort_key, length(m.content) AS size,
                            substr(m.content, ?, ?) AS text
                     FROM messages m WHERE {ORIGINAL_MESSAGES}
                       AND COALESCE(m.completed_at, m.created_at) <= ?
-                      AND (m.created_at, m.id) <= (?, ?)
-                      AND (m.created_at, m.id) {comparison} (?, ?)
-                    ORDER BY m.created_at, m.id LIMIT 1""",
+                      AND (m.created_at, {tie_breaker}) <= (?, ?)
+                      AND (m.created_at, {tie_breaker}) {comparison} (?, ?)
+                    ORDER BY m.created_at, {tie_breaker} LIMIT 1""",
                 (
                     next_progress.offset + 1, remaining, source_id, progress.as_of,
-                    progress.end_at, progress.end_id, next_progress.last_at, next_progress.last_id,
+                    progress.end_at, end_key, next_progress.last_at, last_key,
                 ),
             ).fetchone()
             if row is None:
@@ -188,6 +205,7 @@ class ConversationSummarizer:
             offset = start + len(text)
             next_progress.offset = offset if offset < row["size"] else 0
             next_progress.last_at, next_progress.last_id = row["created_at"], row["id"]
+            last_key = row["sort_key"]
             if next_progress.first_at is None:
                 next_progress.first_at = row["created_at"]
             if next_progress.offset == 0:

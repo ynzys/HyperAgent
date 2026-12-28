@@ -66,7 +66,6 @@ from .skills import SkillSources, _tree_fingerprint
 from .mcp import McpManager
 from .mcp_adapter import McpRunToolSet
 from .tooling import BUILTIN_TOOL_SOURCE, ToolBundle
-from .code_video import CODE_VIDEO_CAPABILITY, owns_code_video
 from .project_scripts import build_project_script_tool
 from .attachments.models import RunAttachments, StoredAttachment
 from .attachments.vision import (
@@ -1766,10 +1765,6 @@ def _tools_for_delegated_profile(
         return ref in allowed_mcp
 
     for binding in agent_tool_bundle.bindings:
-        if binding.capability_ref == CODE_VIDEO_CAPABILITY and (
-            not owns_code_video(profile) or CODE_VIDEO_CAPABILITY not in (allowed_builtin or ())
-        ):
-            continue
         if binding.name == "run_agent_script":
             continue
         is_mcp = binding.source == "mcp" or _mcp_ref_from_tool_name(binding.name) is not None
@@ -6491,6 +6486,11 @@ def conversation_summary_model(request: RunRequest, billing_meter=None):
         user = json.dumps({"previous_summary": previous, "messages": json.loads(messages)}, ensure_ascii=False)
         estimated_input = len((system + user).encode("utf-8"))
         max_output = 1024
+        summary_request = request
+        if (capability := request.capability) is not None:
+            max_output = min(max_output, capability.max_output_tokens or max_output, capability.output_limit or max_output)
+            # Responses can prefer the model's construction-time default over invoke kwargs.
+            summary_request = replace(request, capability=capability.model_copy(update={"max_output_tokens": max_output}))
         reservation = None
         if billing_meter is not None and any(billing_meter.store.token_prices_fen_per_million()):
             reservation = billing_meter.reserve_tokens(
@@ -6499,7 +6499,7 @@ def conversation_summary_model(request: RunRequest, billing_meter=None):
             )
         try:
             with _model_transport(request) as http_client:
-                model = _build_chat_model(request, api_key, http_client)
+                model = _build_chat_model(summary_request, api_key, http_client)
                 limits = _output_limit_options(profile, max_output, getattr(model, "extra_body", None))
                 response = model.invoke([SystemMessage(content=system), HumanMessage(content=user)], **limits)
             output = assistant_text(response)

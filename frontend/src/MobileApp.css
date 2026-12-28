@@ -395,6 +395,7 @@ html:has(.mobile-app), body:has(.mobile-app) {
 .mobile-file-breadcrumb span { display: flex; align-items: center; gap: 4px; }
 .mobile-file-row svg:first-child { color: var(--primary, #245f73); }
 .mobile-file-row span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-file-row.revealed { background: var(--surface-selected); box-shadow: inset 3px 0 0 var(--accent); color: var(--text-strong); }
 .mobile-file-preview { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 12px; }
 .mobile-file-preview pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono, monospace); font-size: 13px; line-height: 1.5; }
 .mobile-file-preview img { display: block; max-width: 100%; height: auto; margin: 0 auto; }

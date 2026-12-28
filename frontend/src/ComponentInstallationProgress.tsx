@@ -47,17 +47,10 @@ export function ComponentInstallationProgress({ installation, onCancel, onRetry,
   const failed = state === "failed";
   const cancelled = state === "cancelled";
   const done = state === "done";
-  const renderer = installation.name === "code-video-renderer";
-  const title = renderer ? t("components.rendererTitle") : t("components.downloadTitle");
+  const title = t("components.downloadTitle");
   const name = installation.name ? `${installation.name}${installation.version ? ` ${installation.version}` : ""}` : installation.component;
-  const percent = installation.percent == null || (renderer && active && installation.percent >= 99.5)
-    ? null : Math.max(0, Math.min(100, installation.percent));
-  const status = renderer && state === "downloading" ? t("components.rendererBootstrap")
-    : renderer && state === "extracting" ? t("components.rendererDependencies")
-    : renderer && state === "probing" ? t("components.rendererProbe")
-    : renderer && failed ? t("components.rendererFailed")
-    : renderer && cancelled ? t("components.rendererCancelled")
-    : state === "preparing" ? t("components.downloadPreparing")
+  const percent = installation.percent == null ? null : Math.max(0, Math.min(100, installation.percent));
+  const status = state === "preparing" ? t("components.downloadPreparing")
     : state === "downloading" ? t("components.downloadDownloading", { name: name || t("components.title") })
     : state === "verifying" ? t("components.downloadVerifying")
     : state === "extracting" ? t("components.downloadExtracting")
@@ -100,7 +93,7 @@ export function ComponentInstallationProgress({ installation, onCancel, onRetry,
         {active && installation.can_cancel && onCancel && <button type="button" onClick={onCancel} disabled={busy}>
           <X size={14} aria-hidden="true" />{t("components.cancel")}
         </button>}
-        {(failed || cancelled) && !renderer && onRetry && <button type="button" className="primary" onClick={onRetry} disabled={busy}>
+        {(failed || cancelled) && onRetry && <button type="button" className="primary" onClick={onRetry} disabled={busy}>
           <Download size={14} aria-hidden="true" />{t("components.retry")}
         </button>}
         {(failed || cancelled) && onDismiss && <button type="button" onClick={onDismiss} disabled={busy}>{t("components.dismiss")}</button>}
@@ -114,7 +107,7 @@ export function ComponentInstallationProgress({ installation, onCancel, onRetry,
       aria-valuemax={100}
       aria-valuenow={percent === null ? undefined : Math.round(percent)}
     ><span style={percent === null ? undefined : { width: `${percent}%` }} /></div>}
-    {hint && <p className="component-installation-hint">{renderer ? t("components.rendererHint") : hint}</p>}
+    {hint && <p className="component-installation-hint">{hint}</p>}
     {showMeta && <div className="component-installation-meta">
       {active && installation.downloaded_bytes > 0 && <span>
         {formatComponentBytes(installation.downloaded_bytes)}

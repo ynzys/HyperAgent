@@ -1164,6 +1164,24 @@ describe("MobileApp", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("refreshes the mobile file list and highlights an attachment saved to the project", async () => {
+    prepareApi();
+    const attachment = { id: "a1", original_name: "notes.png", media_type: "image/png", byte_size: 12, width: 10, height: 10, created_at: "2026-11-08T01:00:00Z" };
+    vi.spyOn(api, "conversation").mockResolvedValue({ ...baseDetail(secondConversation), messages: [{ ...message, attachments: [attachment] }] });
+    const copy = vi.spyOn(api, "copyAttachmentToProject").mockResolvedValue({ path: "notes.png", revision: "1:11" });
+    const tree = vi.spyOn(api, "tree").mockResolvedValue({ items: [{ name: "notes.png", path: "notes.png", kind: "file" }] } as never);
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "会话操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "会话附件" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存附件 notes.png 到当前工程" }));
+
+    const savedFile = await screen.findByRole("button", { name: "notes.png" });
+    expect(copy).toHaveBeenCalledWith(project.id, secondConversation.id, attachment.id, attachment.original_name, attachment.media_type);
+    expect(tree).toHaveBeenCalledWith(project.id, "");
+    expect(savedFile).toHaveClass("revealed");
+  });
+
   it("opens a project image without reading it as text and returns to its folder", async () => {
     prepareApi();
     vi.spyOn(api, "tree").mockResolvedValue({ items: [{ name: "photo.png", path: "photo.png", kind: "file" }] } as never);

@@ -20,11 +20,6 @@ if (PREVIEW_API.hostname === "127.0.0.1") PREVIEW_API.hostname = "localhost";
 
 export type WebManagedProject = { id: string; display_name: string; archived: boolean; removed: boolean; owner_account_id: string };
 export type Project = { id: string; canonical_path: string; display_name: string; trust_state: string; archived: boolean; removed: boolean };
-export type CodeVideoProject = { plan_id: string; title: string; folder: string; updated_at: string; running: boolean };
-export type CodeVideoDefaults = { voice: string; rate: number; style: "calm" | "warm" | "bright"; duration_seconds: number; tempo: number };
-export type CodeVideoAudioVoice = {
-  name: string; locale: "zh-CN" | "en-US"; preset: "male_steady" | "male_bright" | "female_gentle" | "female_bright";
-};
 export type SkillScope = "global" | "project";
 export type SkillSource = "external" | "local" | "git";
 export type SkillStatus = "ready" | "invalid";
@@ -1430,19 +1425,6 @@ async function request<T>(path: string, init?: RequestInit, retried = false, alw
   return result;
 }
 
-async function requestBlob(path: string, init: RequestInit, retried = false): Promise<Blob> {
-  if (IS_WEB_MODE) throw new Error("Desktop Runtime APIs are unavailable in Web mode");
-  const headers = new Headers(init.headers);
-  headers.set(RUNTIME_WRITE_TOKEN_HEADER, await getRuntimeWriteToken());
-  const response = await fetch(`${API}${path}`, { ...init, headers });
-  if (response.status === 403 && !retried) {
-    runtimeWriteToken = null;
-    return requestBlob(path, init, true);
-  }
-  if (!response.ok) throw await runtimeError(response);
-  return response.blob();
-}
-
 export type WebAccount = {
   id: string;
   login: string;
@@ -2133,21 +2115,6 @@ export const api = {
   videoGenerationApiKey: (id: string) => IS_WEB_MODE
     ? webCatalogRequest<{ api_key: string }>(`/admin/settings/video-generation/${encodeURIComponent(id)}/api-key`, { cache: "no-store" })
     : request<{ api_key: string }>(`/video-generation-settings/${encodeURIComponent(id)}/api-key`, undefined, false, true),
-  codeVideoProjects: (projectId: string) =>
-    request<CodeVideoProject[]>(`/code-video/projects/${encodeURIComponent(projectId)}`),
-  stopCodeVideoPreview: (projectId: string, planId: string) =>
-    request<{ ok: true }>(`/code-video/projects/${encodeURIComponent(projectId)}/${encodeURIComponent(planId)}/stop`, { method: "POST" }),
-  deleteCodeVideoProject: (projectId: string, planId: string) =>
-    request<{ ok: true }>(`/code-video/projects/${encodeURIComponent(projectId)}/${encodeURIComponent(planId)}`, { method: "DELETE" }),
-  codeVideoDefaults: () => request<CodeVideoDefaults>("/code-video/audio/defaults"),
-  saveCodeVideoDefaults: (input: CodeVideoDefaults) => request<CodeVideoDefaults>("/code-video/audio/defaults", {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
-  }),
-  codeVideoVoices: () => request<{ provider: string; network_required: boolean; voices: CodeVideoAudioVoice[] }>("/code-video/audio/voices"),
-  codeVideoSpeechPreview: (input: Pick<CodeVideoDefaults, "voice" | "rate">) =>
-    requestBlob("/code-video/audio/speech/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
-  codeVideoMusicPreview: (input: Pick<CodeVideoDefaults, "style" | "tempo">) =>
-    requestBlob("/code-video/audio/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
   podcastGenerationSettings: () => IS_WEB_MODE
     ? webCatalogRequest<PodcastGenerationSettings[]>("/admin/settings/podcast-generation")
     : request<PodcastGenerationSettings[]>("/podcast-generation-settings"),
@@ -2235,6 +2202,26 @@ export const api = {
   createResourceFile: (projectId: string, name: string, content: string) => IS_WEB_MODE
     ? webCatalogRequest<{ path: string; revision: string }>(`/projects/${encodeURIComponent(projectId)}/resources/create`, { method: "POST", body: JSON.stringify({ name, content }) })
     : request<{ path: string; revision: string }>(`/projects/${projectId}/resources/create`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, content }) }),
+  uploadProjectResource: async (projectId: string, directory: string, file: File) => {
+    const body = new FormData();
+    body.append(IS_WEB_MODE ? "directory" : "path", directory);
+    body.append("file", file, file.name);
+    const path = `/projects/${encodeURIComponent(projectId)}/resources/upload`;
+    return IS_WEB_MODE
+      ? webCatalogRequest<{ path: string; revision: string }>(path, { method: "POST", body })
+      : request<{ path: string; revision: string }>(`/projects/${projectId}/resources/upload`, { method: "POST", body });
+  },
+  copyAttachmentToProject: async (projectId: string, conversationId: string, attachmentId: string, fileName: string, mediaType: string) => {
+    if (IS_WEB_MODE) {
+      return webCatalogRequest<{ path: string; revision: string }>(`/projects/${encodeURIComponent(projectId)}/resources/from-attachment`, {
+        method: "POST",
+        body: JSON.stringify({ conversation_id: conversationId, attachment_id: attachmentId }),
+      });
+    }
+    const blob = await fetchBinaryUrl(api.attachmentBlobUrl(attachmentId));
+    const file = new File([blob], fileName, { type: mediaType || blob.type });
+    return api.uploadProjectResource(projectId, "", file);
+  },
   saveMessageExport: (projectId: string, messageId: string, fileKind: "png" | "md", content: Blob) => {
     const query = new URLSearchParams({ message_id: messageId, file_kind: fileKind });
     const path = `/projects/${encodeURIComponent(projectId)}/message-exports?${query}`;

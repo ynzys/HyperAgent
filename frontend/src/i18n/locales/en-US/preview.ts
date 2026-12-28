@@ -6,7 +6,7 @@ export const preview = {
   "preview.copyPath": "Copy path",
   "preview.pasteFiles": "Paste files",
   "preview.uploadFiles": "Upload files here",
-  "preview.pasteNoFiles": "There are no files in the clipboard. Copy files in File Explorer first.",
+  "preview.pasteNoFiles": "There are no files in the clipboard. Copy files in Finder or File Explorer first.",
   "preview.workspaceUploadFailed": "Unable to upload files",
   "preview.workspaceFileExists": "A file with that name already exists in this folder. Rename or move it first.",
   "preview.recognizeImage": "Recognize image",

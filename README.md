@@ -33,7 +33,9 @@ The complete factual storage and contract boundary is documented in [Current imp
 
 The bundled Agents are `capability-builder`, `industry-intelligence`, `image-creator`, `video-creator`, and `podcast-creator`. The [video Agent](docs/视频生成使用指南.md) uses a configured video generation model for text or image prompts. Code-based animation requires a separately installed workflow.
 
-In a writable project, `write_file` creates a file or replaces its entire contents. Use `edit_file` for targeted changes. Workspace uploads, Windows file paste, and saving an attachment to the workspace preserve an existing file with the same name. See the [desktop guide](docs/HyperAgent-桌面端增强功能设计与使用.md) and [local Tool package guide](docs/HyperAgent-本地工具包使用指南.md).
+In a writable project, `write_file` creates a file or replaces its entire contents. Use `edit_file` for targeted changes. Workspace uploads, file pastes, and attachments saved to the workspace preserve existing files with the same name. See the [desktop guide](docs/HyperAgent-桌面端增强功能设计与使用.md) and [local Tool package guide](docs/HyperAgent-本地工具包使用指南.md).
+
+On desktop, copy one or more files in Finder or File Explorer. Click a folder in the workspace tree or click empty space for the project root, then press `⌘V` on macOS or `Ctrl+V` on Windows. You can also right-click the destination and choose **Paste files**.
 
 Desktop users can manage Skills under **Settings → Skills**. HyperAgent discovers global and project Skills under the active data root and the project's `.hyperagent/skills` directory. You can install them from a local directory or Git repository.
 

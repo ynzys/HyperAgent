@@ -1562,11 +1562,11 @@ describe("PreviewRail", () => {
     expect(screen.queryByRole("menu", { name: "Actions for notes.md" })).not.toBeInTheDocument();
   });
 
-  it.each(["web", "windows"])("shows files already added when a later %s file collides", async (platform) => {
+  it.each(["web", "windows", "macOS"])("shows files already added when a later %s file collides", async (platform) => {
     const web = platform === "web";
     vi.spyOn(product, "IS_WEB_MODE", "get").mockReturnValue(web);
     vi.spyOn(product, "IS_DESKTOP_MODE", "get").mockReturnValue(!web);
-    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows NT 10.0");
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(platform === "windows" ? "Windows NT 10.0" : "Macintosh");
     nativePreview.enabled = !web;
     const notice = vi.fn();
     let copied = false;
@@ -1593,11 +1593,81 @@ describe("PreviewRail", () => {
     await waitFor(() => expect(action).toBeEnabled());
     fireEvent.click(action);
     if (web) {
+      expect(screen.queryByRole("menuitem", { name: "Paste files" })).toBeNull();
+      fireEvent.keyDown(folder, { key: "v", metaKey: true });
+      fireEvent.paste(folder);
+      expect(nativePreview.invoke).not.toHaveBeenCalledWith("read_clipboard_file_paths");
       const files = [new File(["a"], "first.txt"), new File(["b"], "duplicate.txt")];
       fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files } });
     }
     expect(await screen.findByRole("button", { name: "first.txt" })).toHaveAttribute("title", "docs/first.txt");
     expect(notice).toHaveBeenCalledWith(expect.stringContaining("already exists"));
+  });
+
+  it.each([
+    ["Macintosh", "/Users/test/项目 A", true],
+    ["Windows NT 10.0", "C:/项目 A", false],
+  ] as const)("scopes file paste shortcuts to the focused tree destination on %s", async (ua, root, mac) => {
+    vi.spyOn(product, "IS_DESKTOP_MODE", "get").mockReturnValue(true);
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(ua);
+    nativePreview.enabled = true;
+    const paths = [root + "/源文件/图片 1.png"];
+    nativePreview.invoke.mockImplementation(async (command) => command === "read_clipboard_file_paths" ? paths : undefined);
+    vi.spyOn(api, "tree").mockImplementation(async (_, path = "") => ({ path, items: path ? [] : [
+      { name: "资料", path: "资料", kind: "directory" },
+      { name: "notes.md", path: "notes.md", kind: "file" },
+    ] }));
+    const shortcut = { key: "v", metaKey: mac, ctrlKey: !mac };
+    render(<PreviewRail project={{ ...project, canonical_path: root }} open onNotice={vi.fn()} />);
+    const folder = await screen.findByRole("button", { name: "资料" });
+    const file = screen.getByRole("button", { name: "notes.md" });
+    const tree = folder.closest("nav")!;
+    fireEvent.keyDown(file, shortcut);
+    fireEvent.contextMenu(file);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const input = screen.getByRole("textbox", { name: "Name" });
+    expect(fireEvent.keyDown(input, shortcut)).toBe(true);
+    fireEvent.paste(input);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByText("资料"));
+    expect(folder).toHaveFocus();
+    fireEvent.keyDown(folder, { key: "v", metaKey: !mac, ctrlKey: mac });
+    fireEvent.keyDown(folder, { ...shortcut, shiftKey: true });
+    expect(nativePreview.invoke).not.toHaveBeenCalledWith("read_clipboard_file_paths");
+    expect(fireEvent.keyDown(folder, shortcut)).toBe(false);
+    fireEvent.keyDown(folder, { ...shortcut, repeat: true });
+    fireEvent.paste(folder);
+    await waitFor(() => expect(nativePreview.invoke).toHaveBeenCalledWith("copy_clipboard_files_to_directory", { paths, directory: root + "/资料" }));
+    fireEvent.click(tree);
+    expect(tree).toHaveFocus();
+    fireEvent.keyDown(tree, shortcut);
+    await waitFor(() => expect(nativePreview.invoke).toHaveBeenCalledWith("copy_clipboard_files_to_directory", { paths, directory: root + "/" }));
+    expect(nativePreview.invoke.mock.calls.filter(([command]) => command === "copy_clipboard_files_to_directory")).toHaveLength(2);
+  });
+
+  it("checks Finder files when the root menu opens and re-reads the clipboard on paste", async () => {
+    vi.spyOn(product, "IS_DESKTOP_MODE", "get").mockReturnValue(true);
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+    nativePreview.enabled = true;
+    let paths: string[] = [];
+    nativePreview.invoke.mockImplementation(async (command) => command === "read_clipboard_file_paths" ? paths : undefined);
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    const notice = vi.fn();
+    const { container } = render(<PreviewRail project={{ ...project, canonical_path: "/Users/test/My Project/" }} open onNotice={notice} />);
+    const tree = container.querySelector(".resource-explorer nav")!;
+    fireEvent.contextMenu(tree);
+    const paste = screen.getByRole("menuitem", { name: "Paste files" });
+    expect(paste).toBeDisabled();
+    paths = ["/tmp/previous.txt"];
+    fireEvent.focus(window);
+    await waitFor(() => expect(paste).toBeEnabled());
+    paths = ["/tmp/中文 文件.png", "/tmp/100% #2.txt"];
+    fireEvent.click(paste);
+    await waitFor(() => expect(nativePreview.invoke).toHaveBeenCalledWith("copy_clipboard_files_to_directory", { paths, directory: "/Users/test/My Project/" }));
+    paths = [];
+    fireEvent.paste(tree);
+    await waitFor(() => expect(notice).toHaveBeenCalledWith(expect.stringContaining("Finder")));
+    expect(nativePreview.invoke.mock.calls.filter(([command]) => command === "copy_clipboard_files_to_directory")).toHaveLength(1);
   });
 
   it("copies the absolute or relative resource path and inserts the same path into chat", async () => {

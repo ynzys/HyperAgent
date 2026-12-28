@@ -266,7 +266,7 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
   const activeCanvasEditorRef = useRef<CanvasTabHandle | null>(null);
   const [exportingCanvas, setExportingCanvas] = useState(false);
   const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
-  const resourceMenuSequenceRef = useRef(0);
+  const pastingFilesRef = useRef(false);
   const [tabActionsOpen, setTabActionsOpen] = useState(false);
   const [tabCloseConfirmation, setTabCloseConfirmation] = useState<{ id: string; name: string } | null>(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState<TreeItem | null>(null);
@@ -311,29 +311,35 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
   const imageZooms = workspace.imageZooms || {};
   // Tauri child webviews sit above the main DOM, so their popup menu needs its own top-level window.
   const useNativeTabActionsPopup = IS_DESKTOP_MODE && isTauri();
+  const macDesktop = /Macintosh/i.test(navigator.userAgent);
+  const canPasteFiles = !!project && IS_DESKTOP_MODE && isTauri() && (macDesktop || /Windows/i.test(navigator.userAgent));
+  const pasteMenu = canPasteFiles && resourceMenu?.item.kind === "directory" ? resourceMenu.position : null;
 
   useEffect(() => {
-    if (!resourceMenu || !IS_DESKTOP_MODE || !isTauri() || !/Windows/i.test(navigator.userAgent)) return;
-    const sequence = ++resourceMenuSequenceRef.current;
+    if (!pasteMenu) return;
+    let disposed = false;
     const updateClipboardState = async () => {
+      let available = false;
       try {
         const paths = await invoke<string[]>("read_clipboard_file_paths");
-        if (resourceMenuSequenceRef.current === sequence) {
-          setResourceMenu((current) => current ? { ...current, pasteFilesAvailable: paths.length > 0 } : null);
-        }
+        available = paths.length > 0;
       } catch {
-        if (resourceMenuSequenceRef.current === sequence) {
-          setResourceMenu((current) => current ? { ...current, pasteFilesAvailable: false } : null);
-        }
+        // Leave Paste disabled when the clipboard cannot be read.
+      }
+      if (!disposed) {
+        setResourceMenu((current) => current?.position === pasteMenu ? { ...current, pasteFilesAvailable: available } : current);
       }
     };
     void updateClipboardState();
-    const interval = window.setInterval(() => void updateClipboardState(), 1_000);
+    // Recheck when returning from Finder, without polling the macOS pasteboard.
+    const interval = macDesktop ? undefined : window.setInterval(updateClipboardState, 1_000);
+    if (macDesktop) window.addEventListener("focus", updateClipboardState);
     return () => {
-      resourceMenuSequenceRef.current += 1;
+      disposed = true;
+      window.removeEventListener("focus", updateClipboardState);
       window.clearInterval(interval);
     };
-  }, [resourceMenu?.item.path, resourceMenu?.root]);
+  }, [pasteMenu, macDesktop]);
 
   function enqueueNativeTabActionsPopupCommand(command: string, args?: Record<string, unknown>) {
     const next = nativeTabActionsPopupQueueRef.current.then(() => invoke(command, args));
@@ -1800,9 +1806,19 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
     }
   }
 
+  function handleTreePaste(event: React.SyntheticEvent<HTMLElement>) {
+    if (!canPasteFiles || event.defaultPrevented || !(event.target instanceof HTMLElement)) return;
+    if (resourceMenu && !pasteMenu) return;
+    const directory = resourceMenu?.item.path ?? event.target.dataset.pasteDirectory;
+    if (directory === undefined) return;
+    event.preventDefault();
+    void pasteFilesIntoDirectory(directory);
+  }
+
   async function pasteFilesIntoDirectory(directory: string) {
     setResourceMenu(null);
-    if (!isTauri() || !project || !activeWorkspaceKey) return;
+    if (!canPasteFiles || !project || !activeWorkspaceKey || pastingFilesRef.current) return;
+    pastingFilesRef.current = true;
     let copyStarted = false;
     try {
       const paths = await invoke<string[]>("read_clipboard_file_paths");
@@ -1816,6 +1832,7 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
     } catch (error) {
       reportWorkspaceImportError(error);
     } finally {
+      pastingFilesRef.current = false;
       // The native command can fail after copying earlier items in the batch.
       if (copyStarted) await refreshWorkspaceAfterMutation(activeWorkspaceKey, project.id);
     }
@@ -2060,15 +2077,31 @@ export function PreviewRail({ project, workspaceKey, open, layoutRevision = 0, o
         />}
         <section id="resource-file-explorer" className="resource-explorer" style={{ "--resource-explorer-width": `${explorerWidth}px` } as CSSProperties}>
           <header><strong>{IS_DESKTOP_MODE && <button type="button" onClick={() => void openProjectFolder()} disabled={!project} title={t("preview.openProjectFolder")} aria-label={t("preview.openProjectFolder")}><FolderOpen size={15} /></button>} {t("preview.files")}</strong><span className="resource-explorer-actions">{!activeTab && <button type="button" onClick={toggleExplorerVisibility} title={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")} aria-label={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")}>{explorerVisible ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}</button>}<button type="button" onClick={() => updateCurrentWorkspace((current) => ({ ...current, showHiddenFiles: !current.showHiddenFiles }))} title={workspace.showHiddenFiles ? t("preview.hideHidden") : t("preview.showHidden")} aria-label={workspace.showHiddenFiles ? t("preview.hideHidden") : t("preview.showHidden")}>{workspace.showHiddenFiles ? <Eye size={15} /> : <EyeOff size={15} />}</button><button type="button" onClick={() => void refreshRoot()} title={t("preview.refreshFiles")} aria-label={t("preview.refreshFiles")}><RefreshCw size={15} /></button></span></header>
-          <nav ref={resourceExplorerNavRef} onContextMenu={(event) => {
-            if (!project || event.target !== event.currentTarget) return;
-            event.preventDefault();
-            setResourceMenu({ item: { name: project.display_name, path: "", kind: "directory" }, position: { x: event.clientX, y: event.clientY }, root: true });
+          <nav ref={resourceExplorerNavRef}
+            tabIndex={canPasteFiles ? 0 : undefined}
+            data-paste-directory={canPasteFiles ? "" : undefined}
+            onClickCapture={(event) => {
+              // WebKit doesn't always focus a button on mouse click.
+              if (!canPasteFiles || !(event.target instanceof Element)) return;
+              const target = event.target === event.currentTarget ? event.currentTarget : event.target.closest("button");
+              target?.focus({ preventScroll: true });
+            }}
+            onPaste={handleTreePaste}
+            onKeyDown={(event) => {
+              if (!canPasteFiles || event.altKey || event.shiftKey || event.key.toLowerCase() !== "v") return;
+              if (macDesktop ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return;
+              if (event.repeat) event.preventDefault();
+              else handleTreePaste(event);
+            }}
+            onContextMenu={(event) => {
+              if (!project || event.target !== event.currentTarget) return;
+              event.preventDefault();
+              setResourceMenu({ item: { name: project.display_name, path: "", kind: "directory" }, position: { x: event.clientX, y: event.clientY }, root: true });
           }}>{project ? <ResourceTree items={tree} expanded={expanded} children={children} nextOffsets={workspace.nextOffsets} selectedPath={activeTab?.kind === "file" && activeTab.source !== "local" && !activeTab.previewUrl ? activeTab.path : null} highlightedPath={highlightedResourcePath} showHiddenFiles={workspace.showHiddenFiles} onToggleDirectory={(item) => void toggleDirectory(item)} onOpenFile={openFile} onContextMenu={(item, position) => setResourceMenu({ item, position })} onLoadMore={(path) => void loadMoreResources(path)} /> : <div className="resource-explorer-empty">{t("preview.selectProject")}</div>}</nav>
         </section>
       </>}
     </div>
-    {resourceMenu && <ResourceContextMenu item={resourceMenu.item} position={resourceMenu.position} root={resourceMenu.root} onClose={() => setResourceMenu(null)} onRename={() => beginResourceRename(resourceMenu.item)} onCopyPath={() => void copyResourcePath(resourceMenu.item.path)} onCopyRelativePath={() => void copyResourceRelativePath(resourceMenu.item.path)} onPasteFiles={project && resourceMenu.item.kind === "directory" && IS_DESKTOP_MODE && isTauri() && /Windows/i.test(navigator.userAgent) ? () => void pasteFilesIntoDirectory(resourceMenu.item.path) : undefined} pasteFilesDisabled={!resourceMenu.pasteFilesAvailable} onUploadFiles={project && resourceMenu.item.kind === "directory" && IS_WEB_MODE ? () => openWorkspaceUpload(resourceMenu.item.path) : undefined} onRecognizeImage={() => { const path = resourceMenu.item.path; setResourceMenu(null); if (onRecognizeImage) void onRecognizeImage(path); else onNotice(t("preview.recognizeChat")); }} imageRecognitionDisabled={!canRecognizeImages} onDelete={() => requestResourceDelete(resourceMenu.item)} showExternalAction={!IS_WEB_MODE && !resourceMenu.root} onOpenExternally={() => { setResourceMenu(null); if (project) void openResourceExternally(project.id, resourceMenu.item.path, resourceMenu.item.kind === "directory"); }} />}
+    {resourceMenu && <ResourceContextMenu item={resourceMenu.item} position={resourceMenu.position} root={resourceMenu.root} onClose={() => setResourceMenu(null)} onRename={() => beginResourceRename(resourceMenu.item)} onCopyPath={() => void copyResourcePath(resourceMenu.item.path)} onCopyRelativePath={() => void copyResourceRelativePath(resourceMenu.item.path)} onPasteFiles={pasteMenu ? () => void pasteFilesIntoDirectory(resourceMenu.item.path) : undefined} pasteFilesDisabled={!resourceMenu.pasteFilesAvailable} onUploadFiles={project && resourceMenu.item.kind === "directory" && IS_WEB_MODE ? () => openWorkspaceUpload(resourceMenu.item.path) : undefined} onRecognizeImage={() => { const path = resourceMenu.item.path; setResourceMenu(null); if (onRecognizeImage) void onRecognizeImage(path); else onNotice(t("preview.recognizeChat")); }} imageRecognitionDisabled={!canRecognizeImages} onDelete={() => requestResourceDelete(resourceMenu.item)} showExternalAction={!IS_WEB_MODE && !resourceMenu.root} onOpenExternally={() => { setResourceMenu(null); if (project) void openResourceExternally(project.id, resourceMenu.item.path, resourceMenu.item.kind === "directory"); }} />}
     <input ref={workspaceUploadInputRef} type="file" multiple hidden disabled={uploadingResources} onChange={(event) => void uploadWorkspaceFiles(event.currentTarget.files)} />
     {deleteConfirmation && <div className="resource-rename-backdrop" role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget && !deletingResource) setDeleteConfirmation(null); }}>
       <section className="resource-rename-dialog resource-close-confirmation" role="dialog" aria-modal="true" aria-labelledby="resource-delete-title">

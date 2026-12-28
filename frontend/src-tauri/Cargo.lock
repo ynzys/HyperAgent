@@ -1733,6 +1733,7 @@ dependencies = [
 name = "hyperagent"
 version = "0.2.129"
 dependencies = [
+ "arboard",
  "hex",
  "log",
  "portable-pty",

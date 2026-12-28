@@ -201,8 +201,20 @@ fn read_clipboard_file_paths() -> Result<Vec<PathBuf>, String> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(target_os = "macos")]
 #[tauri::command]
+fn read_clipboard_file_paths() -> Result<Vec<PathBuf>, String> {
+    // Read Finder file URLs via NSPasteboard, never interpret plain text as paths.
+    let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
+    match clipboard.get().file_list() {
+        Ok(paths) => Ok(paths),
+        Err(arboard::Error::ContentNotAvailable) => Ok(Vec::new()),
+        Err(error) => Err(format!("Unable to read the macOS clipboard: {error}")),
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[tauri::command(async)]
 fn copy_clipboard_files_to_directory(paths: Vec<PathBuf>, directory: String) -> Result<Vec<String>, String> {
     use std::fs::OpenOptions;
     use std::io::copy;
@@ -1706,9 +1718,9 @@ pub fn run() {
             media::close_media,
             #[cfg(desktop)]
             terminal_start,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             read_clipboard_file_paths,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             copy_clipboard_files_to_directory,
             #[cfg(desktop)]
             terminal_write,
@@ -1937,7 +1949,31 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn clipboard_copy_preserves_names_and_rejects_directories() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let destination = root.join("工作 目录");
+        std::fs::create_dir_all(&destination).unwrap();
+        let names = ["说明 文件.txt", "100% #2.bin"];
+        let paths = names.map(|name| root.join(name));
+        for (i, source) in paths.iter().enumerate() {
+            std::fs::write(source, [i as u8, 255]).unwrap();
+        }
+        let directory = destination.to_string_lossy().into_owned();
+        assert_eq!(
+            copy_clipboard_files_to_directory(paths.to_vec(), directory.clone()).unwrap(),
+            names
+        );
+        for (i, name) in names.iter().enumerate() {
+            assert_eq!(std::fs::read(destination.join(name)).unwrap(), [i as u8, 255]);
+            assert!(paths[i].exists());
+        }
+        assert!(copy_clipboard_files_to_directory(vec![root.clone()], directory).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn clipboard_copy_reports_conflicts_and_preserves_both_files() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());

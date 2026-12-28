@@ -23,6 +23,9 @@ from app.tool_packages import ToolManager
 from app.web_access import WEB_ACCESS_CAPABILITY
 
 
+INDUSTRY_MCP_FIXTURE = Path(__file__).parent / "fixtures" / "industry_context_server.py"
+
+
 def write_agent(
     root: Path,
     name: str,
@@ -665,9 +668,10 @@ def test_builtin_research_analyst_is_a_web_only_profile(tmp_path: Path):
     profile = AgentManager(tmp_path / "data", distribution_root).resolve("industry-intelligence")
 
     assert profile.builtin_capability_refs == (WEB_ACCESS_CAPABILITY,)
-    assert [(item.server, item.tools) for item in profile.mcp_requirements] == [
-        ("industry-context", ("industry_context",)),
-    ]
+    assert profile.mcp_requirements == ()
+    assert profile.optional_mcp_requirements == ()
+    assert "industry-context" not in profile.instructions
+    assert not (distribution_root / profile.name / "companion-mcp" / "industry_context_server.py").exists()
     assert profile.skill_refs == ()
     assert profile.bundled_skill_paths == ("skills/industry-research-method",)
     assert profile.script_paths == ("scripts/",)
@@ -971,33 +975,120 @@ Research carefully.
     assert adapter.request.builtin_capability_refs == expected_capabilities
 
 
-def test_industry_intelligence_experiment_resolves_required_skill_mcp_and_script(tmp_path: Path):
+@pytest.mark.parametrize("mode, explicit", [
+    ("direct", None),
+    ("delegate", None),
+    ("delegate", "industry-intelligence"),
+])
+def test_industry_intelligence_runs_with_configured_web_access_without_mcp(tmp_path: Path, mode, explicit):
     distribution_root = Path(__file__).parents[1] / "app" / "agents"
     state_root = tmp_path / "state"
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    agent_manager = AgentManager(state_root, distribution_root)
+    store = Store(state_root / "foundation.sqlite3")
+    store.save_application_settings(web_search_max_calls_per_run=2, web_search_provider="tavily")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    service = RuntimeService(
+        store,
+        agent_manager=AgentManager(state_root, distribution_root),
+        mcp_manager=McpManager(state_root),
+    )
+    kind, _, run = service._prepare_start(
+        conversation.id, "Compare local AI Agent tools.", ("agent:industry-intelligence",),
+        agent_mode=mode, explicit_agent=explicit,
+    )
+    assert kind == "begin"
+    frozen = run.capability_snapshot["agent"]
+    assert frozen["resolved_builtin_refs"] == [WEB_ACCESS_CAPABILITY]
+    assert frozen["resolved_mcp_refs"] == []
+    assert frozen["resolved_mcp_tool_filters"] == {}
+    assert frozen["optional_missing"] == []
+    assert frozen["profile"]["bundled_skill_resources"][0]["path"] == "skills/industry-research-method"
+    assert frozen["profile"]["script_resources"][0]["path"] == "scripts/"
+    assert run.capability_snapshot["web_access"] == {
+        "version": "web_access.v2", "max_search_calls_per_run": 2, "search_provider": "tavily",
+    }
+
+    class CapturingAdapter:
+        def effective_context(self, _thread_id):
+            return None
+
+        async def start(self, request):
+            self.request = request
+            yield RuntimeEvent(kind="completed")
+
+    adapter = CapturingAdapter()
+    service.adapter = adapter
+    asyncio.run(service._execute(
+        run.id, "Compare local AI Agent tools.", service._profile_for_run(run),
+        service._capability_for_run(run), run.permission_policy, None, threading.Event(), (),
+    ))
+    request = adapter.request
+    assert request.agent_mode == mode
+    assert request.explicit_agent_name == explicit
+    assert not request.mcp_capability_refs and not request.agent_mcp_capability_refs
+    web_tools = {"web_search", "web_open"}
+    if mode == "delegate":
+        assert web_tools.isdisjoint(request.builtin_tool_bundle.tool_sources)
+        assert web_tools <= request.agent_builtin_tool_bundle.tool_sources.keys()
+    else:
+        assert web_tools <= request.builtin_tool_bundle.tool_sources.keys()
+
+
+def test_industry_intelligence_experiment_resolves_required_skill_mcp_and_script(tmp_path: Path):
+    distribution_root = tmp_path / "distribution"
     experiment_root = distribution_root / "industry-intelligence"
+    source = Path(__file__).parents[1] / "app" / "agents" / "industry-intelligence"
+    for resource in ("skills", "scripts"):
+        shutil.copytree(source / resource, experiment_root / resource)
+    (experiment_root / "AGENT.md").write_text(
+        """---
+schema_version: 2
+name: industry-intelligence
+version: 1.0.0
+description: Test required MCP with bundled resources.
+capabilities:
+  inherit: parent
+  builtin:
+    allow: [builtin:web-access]
+  mcp:
+    requires:
+      - server: industry-context
+        tools: [industry_context]
+skills:
+  bundled: [skills/industry-research-method]
+scripts:
+  bundled: [scripts/]
+max_turns: 24
+---
+
+Exercise dependency resolution.
+""",
+        encoding="utf-8",
+    )
+    state_root = tmp_path / "state"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    agent_manager = AgentManager(state_root, distribution_root)
     mcp_manager = McpManager(state_root)
+    store = Store(state_root / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    service = RuntimeService(store, agent_manager=agent_manager, mcp_manager=mcp_manager)
+    with pytest.raises(ValueError, match="mcp:auto:industry-context"):
+        service._prepare_start(conversation.id, "Research this", ("agent:industry-intelligence",))
     mcp_manager.upsert(
         McpServerRequest(
             scope="global",
             server_id="industry-context",
             transport="stdio",
             command=sys.executable,
-            args=[str(experiment_root / "companion-mcp" / "industry_context_server.py")],
+            args=[str(INDUSTRY_MCP_FIXTURE)],
             enabled=True,
             trusted=True,
         ),
         None,
-    )
-    store = Store(state_root / "foundation.sqlite3")
-    project = store.open_project(str(workspace))
-    conversation = store.create_conversation(project.id)
-    service = RuntimeService(
-        store,
-        agent_manager=agent_manager,
-        mcp_manager=mcp_manager,
     )
 
     _kind, _message, run = service._prepare_start(
@@ -1075,7 +1166,6 @@ def test_industry_intelligence_evidence_script_deduplicates_sources(tmp_path: Pa
 
 
 def test_industry_intelligence_companion_mcp_starts_and_returns_fixture_data(tmp_path: Path):
-    experiment_root = Path(__file__).parents[1] / "app" / "agents" / "industry-intelligence"
     manager = McpManager(tmp_path / "state")
     manager.upsert(
         McpServerRequest(
@@ -1083,7 +1173,7 @@ def test_industry_intelligence_companion_mcp_starts_and_returns_fixture_data(tmp
             server_id="industry-context",
             transport="stdio",
             command=sys.executable,
-            args=[str(experiment_root / "companion-mcp" / "industry_context_server.py")],
+            args=[str(INDUSTRY_MCP_FIXTURE)],
             enabled=True,
             trusted=True,
         ),

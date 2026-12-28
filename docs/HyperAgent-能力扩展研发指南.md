@@ -317,7 +317,7 @@ LangGraph checkpoint (持久化事实)
 - 自动委派：用户可勾选多个专家；主 Agent 仅通过已纳入本次 Run 快照的 `task` 调用这些 Subagent。用户可在 delegate 模式以 `@agent` 显式指定其中一位专家，指定对象同样冻结在 Run 快照中。
 - 主 Agent 与每个 Subagent 分别计算工具集合；Agent Profile 不能扩大父 Run 权限。
 - M5a 的 `task` Subagent 是主 Run 内的 ephemeral invocation，复用现有 Run/Approval/取消/事件合同，不新增 child Run 或第二套 Timeline。
-- 首个验证 Agent 为只读的 `industry-intelligence`（Research Analyst）：使用 `builtin:web-access` 多轮搜索、阅读、比较并返回带引用的结构化报告。
+- 内置行业调研 Agent `industry-intelligence` 使用 `builtin:web-access` 和随包提供的 `industry-research-method` Skill，无需注册外部 MCP。直接运行与委派均沿用应用配置的搜索供应商和次数上限。Agent 最多搜索 4 次、打开 4 次网页，汇总核对引用和来源独立性，返回带出处的结构化报告。核对过程无需 Shell 权限。
 
 详细设计与实施计划见：
 

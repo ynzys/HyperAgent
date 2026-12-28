@@ -923,7 +923,10 @@ class RuntimeService:
                 "refs": list(local_tool_refs),
                 "resources": resolved_local_tool_resources,
             }
-        if WEB_ACCESS_CAPABILITY in builtin_refs:
+        # Freeze search settings for Agent-only web access without granting it to the parent.
+        if WEB_ACCESS_CAPABILITY in builtin_refs or (
+            agent_profiles and WEB_ACCESS_CAPABILITY in agent_snapshot["resolved_builtin_refs"]
+        ):
             capability_snapshot["web_access"] = self._web_access_snapshot()
         if WEB_RESEARCH_CAPABILITY in builtin_refs:
             capability_snapshot["web_research"] = self._web_research_snapshot()

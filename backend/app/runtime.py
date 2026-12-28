@@ -1548,6 +1548,16 @@ def _available_tools_tool(
     )
 
 
+_FILE_EDIT_GUIDANCE = (
+    "When editing is allowed, use write_file to create a new file or replace its complete contents, "
+    "and edit_file for local replacements. Every edit_file call MUST include file_path, old_string, and new_string. "
+    "Never call edit_file with only file_path. Understand the relevant context before editing. "
+    "Whenever practical, complete related changes to the same section in a single coherent edit. "
+    "Avoid multiple small, incremental edits to the same region when the intended changes are already clear. "
+    "Preserve correctness and unrelated content."
+)
+
+
 def _system_prompt_for_run(
     policy: PermissionPolicy | None,
     *,
@@ -1595,9 +1605,7 @@ def _system_prompt_for_run(
         "For current project filesystem questions such as listing, reading, searching, or checking files, "
         "use the filesystem tools to verify the answer; if you rely only on prior conversation context, "
         "state that the information may be stale. "
-        "For file changes, use write_file to create a new file or replace its complete contents, and use edit_file "
-        "only for a local replacement. Every edit_file call MUST include file_path, old_string, and new_string; "
-        "before calling it, use read_file to obtain the exact existing text. Never call edit_file with only file_path."
+        f"{_FILE_EDIT_GUIDANCE}"
     )
     if skill_instruction:
         prompt += skill_instruction
@@ -1951,7 +1959,7 @@ def _delegated_agent_prompt(
             f"{original_request.strip()}\n\n"
             "Delegated runtime: your tools are limited by both the parent Run policy and this Agent's declarations. "
             "Use exposed file tools to read/write project files; Agent Skill/script mounts are read-only. "
-            "Use write_file to create or replace a whole file and edit_file for targeted changes. "
+            f"{_FILE_EDIT_GUIDANCE} "
             "Use your assigned output directory to avoid concurrent edits with other tasks. "
             "Return artifact paths and validation results, not complete file contents. "
             "Execute is host shell access, not a sandbox, and follows the parent's approval policy."
@@ -1998,7 +2006,7 @@ def _direct_agent_prompt(instructions: str) -> str:
         "The native filesystem virtual root `/` is the project workspace; use native file tools for project files. "
         f"{_FILE_LINK_PATH_INSTRUCTION} "
         "Full access is still governed by the tools exposed in this Run and does not mount the Agent package under `/`. "
-        "Use write_file to create or replace a whole file. For targeted changes use edit_file with file_path, old_string, and new_string. "
+        f"{_FILE_EDIT_GUIDANCE} "
         "Native argument names are exact: ls, glob, and grep use path; read_file, write_file, edit_file, and delete use file_path; execute uses command. "
         "Do not use shell heredocs or shell redirection to create or modify project files."
     )

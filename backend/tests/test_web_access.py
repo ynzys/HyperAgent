@@ -29,7 +29,7 @@ def test_project_system_prompt_constrains_native_file_edit_arguments():
 
     assert "use write_file to create a new file or replace its complete contents" in prompt
     assert "Every edit_file call MUST include file_path, old_string, and new_string" in prompt
-    assert "before calling it, use read_file to obtain the exact existing text" in prompt
+    assert "before calling it, use read_file" not in prompt
     assert "Never call edit_file with only file_path" in prompt
 
 

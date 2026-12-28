@@ -1,4 +1,4 @@
-"""Deterministic local MCP fixture for the Industry Intelligence experiment."""
+"""Local MCP fixture for dependency resolution and stdio tests only."""
 
 from __future__ import annotations
 

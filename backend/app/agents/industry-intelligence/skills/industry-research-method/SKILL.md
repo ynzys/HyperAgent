@@ -13,5 +13,9 @@ Use this Skill when producing an industry intelligence brief.
    claims with an independent source where possible.
 5. Separate a source publication date from the date of the event or dataset it
    describes.
-6. Use `references/source-quality.md` and `templates/industry-brief.md` when
+6. Review the full citation list together. Remove duplicate links, including
+   fragment variants, and check that each URL supports its claim. Treat
+   republications of the same underlying report as one source. Flag single
+   sources, single-domain coverage, and uncorroborated claims in Limitations.
+7. Use `references/source-quality.md` and `templates/industry-brief.md` when
    they help the requested output.

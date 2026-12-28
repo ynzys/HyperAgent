@@ -50,6 +50,10 @@ from .models import (
     QueuedInputDraft,
     Run,
     RunSummary,
+    RunTokenUsage,
+    RunUsageCall,
+    RunUsageGroup,
+    RunUsageSummary,
     RunStatus,
     RequestProtocol,
     Schedule,
@@ -77,6 +81,97 @@ from .attachments.file_validation import (
 from .product import LOGGER_NAME, TECHNICAL_PREFIX, env, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
+
+
+def _summarize_run_usage(rows: list[sqlite3.Row]) -> RunUsageSummary | None:
+    calls: list[RunUsageCall] = []
+    seen_call_ids: set[str] = set()
+    through_sequence: int | None = None
+    for row in sorted(rows, key=lambda item: int(item["sequence"])):
+        sequence = int(row["sequence"])
+        through_sequence = sequence if through_sequence is None else max(through_sequence, sequence)
+        try:
+            payload = json.loads(row["payload_json"])
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        raw_call_id = payload.get("model_call_id")
+        model_call_id = raw_call_id.strip() if isinstance(raw_call_id, str) and raw_call_id.strip() else None
+        if model_call_id is not None and model_call_id in seen_call_ids:
+            continue
+        if model_call_id is not None:
+            seen_call_ids.add(model_call_id)
+
+        values: dict[str, int | None] = {}
+        for key in ("input_tokens", "output_tokens", "total_tokens"):
+            value = payload.get(key)
+            values[key] = value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+        if values["total_tokens"] is None and values["input_tokens"] is not None and values["output_tokens"] is not None:
+            values["total_tokens"] = values["input_tokens"] + values["output_tokens"]
+        if all(value is None for value in values.values()):
+            continue
+        role = payload.get("agent_role")
+        role = role if role in {"parent", "child", "other"} else "unknown"
+        name = payload.get("agent_name")
+        name = name.strip() if isinstance(name, str) and name.strip() else None
+        call_id = payload.get("agent_call_id")
+        call_id = call_id.strip() if isinstance(call_id, str) and call_id.strip() else None
+        calls.append(RunUsageCall(
+            sequence=sequence,
+            model_call_id=model_call_id,
+            agent_role=role,
+            agent_name=name,
+            agent_call_id=call_id,
+            **values,
+        ))
+
+    if not calls:
+        return None
+
+    def sum_dimension(items: list[RunUsageCall], key: str) -> tuple[int | None, bool]:
+        values = [getattr(item, key) for item in items]
+        complete = all(value is not None for value in values)
+        return (sum(value for value in values if value is not None) if complete else None), complete
+
+    grouped: dict[tuple[str, str | None], list[RunUsageCall]] = {}
+    for call in calls:
+        display_name = call.agent_name if call.agent_role in {"child", "other"} else None
+        grouped.setdefault((call.agent_role, display_name), []).append(call)
+    groups: list[RunUsageGroup] = []
+    for (role, name), items in grouped.items():
+        inputs, input_complete = sum_dimension(items, "input_tokens")
+        outputs, output_complete = sum_dimension(items, "output_tokens")
+        totals, total_complete = sum_dimension(items, "total_tokens")
+        groups.append(RunUsageGroup(
+            agent_role=role,
+            agent_name=name,
+            agent_call_ids=sorted({item.agent_call_id for item in items if item.agent_call_id}),
+            delegation_count=len({item.agent_call_id for item in items if item.agent_call_id}) if role == "child" else 0,
+            call_count=len(items),
+            input_tokens=inputs,
+            output_tokens=outputs,
+            total_tokens=totals,
+            input_complete=input_complete,
+            output_complete=output_complete,
+            total_complete=total_complete,
+        ))
+    inputs, input_complete = sum_dimension(calls, "input_tokens")
+    outputs, output_complete = sum_dimension(calls, "output_tokens")
+    totals, total_complete = sum_dimension(calls, "total_tokens")
+    latest = calls[-1]
+    return RunUsageSummary(
+        input_tokens=inputs,
+        output_tokens=outputs,
+        total_tokens=totals,
+        recorded_call_count=len(calls),
+        through_sequence=through_sequence,
+        input_complete=input_complete,
+        output_complete=output_complete,
+        total_complete=total_complete,
+        groups=groups,
+        latest_call=latest,
+    )
 
 SCHEMA_VERSION = 70
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
@@ -2837,34 +2932,37 @@ class Store:
         attachments_by_message = self._message_attachments([row["id"] for row in message_rows])
         messages = [self._message(row, attachments_by_message.get(row["id"], [])) for row in message_rows]
         usage_rows = self.conn.execute(
-            """SELECT run_id, payload_json FROM (
-                   SELECT events.run_id, events.payload_json,
-                          ROW_NUMBER() OVER (PARTITION BY events.run_id ORDER BY events.sequence DESC) AS usage_rank
-                   FROM events
-                   JOIN runs ON runs.id = events.run_id
-                   WHERE runs.conversation_id = ? AND events.kind = 'model_usage'
-               ) WHERE usage_rank = 1""",
+            """SELECT events.run_id, events.sequence, events.payload_json
+                 FROM events
+                 JOIN runs ON runs.id = events.run_id
+                WHERE runs.conversation_id = ? AND events.kind = 'model_usage'
+                ORDER BY runs.sequence, events.sequence""",
             (conversation_id,),
         )
-        latest_usage_by_run = {}
+        usage_rows_by_run: dict[str, list[sqlite3.Row]] = {}
         for row in usage_rows:
-            payload = json.loads(row["payload_json"])
-            if not isinstance(payload, dict):
-                continue
-            usage = {
-                key: value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
-                for key in ("input_tokens", "output_tokens", "total_tokens")
-                if (value := payload.get(key)) is not None
-            }
-            if usage and any(value is not None for value in usage.values()):
-                latest_usage_by_run[row["run_id"]] = usage
+            usage_rows_by_run.setdefault(row["run_id"], []).append(row)
+        usage_summary_by_run = {
+            run_id: summary
+            for run_id, rows in usage_rows_by_run.items()
+            if (summary := _summarize_run_usage(rows)) is not None
+        }
 
         runs = [
             RunSummary.from_run(
                 self._run(r),
                 side_effect_event_count=self.side_effect_event_count_for_run(r["id"]),
                 reasoning_event_count=self.reasoning_event_count_for_run(r["id"]),
-                latest_usage=latest_usage_by_run.get(r["id"]),
+                latest_usage=(
+                    RunTokenUsage(
+                        input_tokens=summary.latest_call.input_tokens,
+                        output_tokens=summary.latest_call.output_tokens,
+                        total_tokens=summary.latest_call.total_tokens,
+                    )
+                    if (summary := usage_summary_by_run.get(r["id"])) is not None and summary.latest_call is not None
+                    else None
+                ),
+                usage_summary=usage_summary_by_run.get(r["id"]),
             )
             for r in self.conn.execute(
                 """SELECT * FROM runs WHERE conversation_id = ?

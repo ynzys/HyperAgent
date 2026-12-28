@@ -39,6 +39,8 @@
   "source": "provider_usage",
   "model_call_id": "provider-model-call-id",
   "agent_role": "parent",
+  "agent_name": "main-agent",
+  "agent_call_id": null,
   "input_tokens": 1200,
   "output_tokens": 340,
   "total_tokens": 1540,
@@ -47,7 +49,9 @@
 }
 ```
 
-当前 Runtime 新写入的事件包含 `source`、`model_call_id`、`agent_role` 和 `total_tokens`；输入／输出拆分、Provider／模型名称及 Token detail 字段按供应商返回情况提供。旧事件日志可能没有 `model_call_id` 或 `agent_role`。`agent_role` 为 `parent` 或 `child`；子 Agent 识别依赖运行时元数据。供应商未返回 usage、调用未正常结束或适配器无法识别字段时，不保证产生该事件；事件缺失不能解释为零 Token。该事件不进入助手正文，也不保证位于回复文本末尾。
+当前 Runtime 新写入的事件包含 `source`、`model_call_id`、`agent_role` 和 `total_tokens`；输入／输出拆分、Agent 名、委派调用 ID、Provider／模型名称及 Token detail 字段按运行时和供应商返回情况提供。`agent_role` 可为 `parent`、`child` 或 `other`，旧事件或无法判断归属时消费方按 `unknown` 显示。子 Agent 识别使用委派调用 ID、Agent 元数据和相对根 Agent 的名称判断。供应商未返回 usage、调用未正常结束或适配器无法识别字段时，不保证产生该事件；事件缺失不能解释为零 Token。该事件不进入助手正文，也不保证位于回复文本末尾。
+
+会话详情中的 Run 可附带 `usage_summary`，按唯一 `model_call_id` 汇总整个 Run 的已记录调用，并按 Agent 归属分组。`latest_usage` 保持兼容，仍表示最近一次可识别调用的 Token 值。聚合维度只在所有纳入调用都提供该维度时返回数字，否则返回 `null`，避免把缺失计量当作零。`through_sequence` 是服务端快照已汇总到的事件序号，客户端用它合并之后到达的 SSE 用量事件。
 
 ## Run 状态事件
 

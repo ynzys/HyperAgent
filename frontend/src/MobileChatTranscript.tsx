@@ -6,7 +6,8 @@ import { ApprovalCard } from "./ApprovalCard";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { MessageAttachments } from "./MessageAttachments";
 import { MobileAttachmentPreview } from "./MobileAttachmentPreview";
-import { visibleAssistantMessageContent, visibleUserMessageContent } from "./MessageView";
+import { RunUsageView, visibleAssistantMessageContent, visibleUserMessageContent } from "./MessageView";
+import { runUsageFromLatest } from "./run-usage";
 import { RunTimeline } from "./RunTimeline";
 import { useI18n } from "./i18n";
 import { runAnchorMessageId } from "./useRunLifecycle";
@@ -56,6 +57,14 @@ export function MobileChatTranscript({ detail, modelLabel, sending, formatTime, 
   }, [detail.conversation.id]);
   const messageElements = useRef(new Map<string, HTMLElement>());
   const runs = [...detail.runs].sort((a, b) => a.sequence - b.sequence);
+  const runById = useMemo(() => new Map(detail.runs.map((run) => [run.id, run])), [detail.runs]);
+  const lastAssistantMessageByRun = useMemo(() => {
+    const result = new Map<string, string>();
+    for (const message of detail.messages) {
+      if (message.role === "assistant" && message.run_id) result.set(message.run_id, message.id);
+    }
+    return result;
+  }, [detail.messages]);
   const messageIds = new Set(detail.messages.map((message) => message.id));
   const activeRunIds = useMemo(() => new Set(runs.filter((run) => ACTIVE.has(run.status)).map((run) => run.id)), [runs]);
   const runTimelineInterjectionIds = useMemo(
@@ -67,6 +76,7 @@ export function MobileChatTranscript({ detail, modelLabel, sending, formatTime, 
     return ACTIVE.has(run.status)
       || detail.messages.some((message) => message.role === "user" && message.run_id === run.id && message.queue_state === "applied")
       || run.side_effect_event_count > 0 || (run.reasoning_event_count ?? 0) > 0
+      || Boolean(run.usage_summary || run.latest_usage)
       || ["failed", "cancelled", "interrupted"].includes(run.status) || Boolean(run.error_message);
   };
   const renderRun = (run: Run) => {
@@ -126,16 +136,16 @@ export function MobileChatTranscript({ detail, modelLabel, sending, formatTime, 
           <MessageAttachments attachments={message.attachments || []} conversationId={detail.conversation.id} onDeleted={onAttachmentDeleted} onOpen={(attachment) => setPreview({ conversationId: detail.conversation.id, attachment })} />
         </div>
         <div className="mobile-message-meta"><time>{formatTime(message.role === "assistant" ? message.completed_at || message.created_at : message.created_at)}</time>
-          {message.role === "assistant" && content && <>
+        {message.role === "assistant" && content && <>
             <button type="button" className="message-export" onClick={() => void copyMessage()} title={copied ? t("chat.copiedMessage") : t("chat.copyMessage")} aria-label={copied ? t("chat.copiedMessage") : t("chat.copyMessage")}>{copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}</button>
             <button type="button" className="message-export" onClick={() => void exportMessage("png")} title={t("chat.saveMessageImage")} aria-label={t("chat.saveMessageImage")} disabled={exporting}><Image size={14} aria-hidden="true" /></button>
             <button type="button" className="message-export" onClick={() => void exportMessage("md")} title={t("chat.saveMessageMarkdown")} aria-label={t("chat.saveMessageMarkdown")} disabled={exporting}><FileText size={14} aria-hidden="true" /></button>
             {exportFeedback && <span className="message-export-feedback" role="status" aria-live="polite">{exportFeedback}</span>}
-            {runs.find((run) => run.id === message.run_id)?.latest_usage && <span className="message-run-usage">{t("chat.usageLine", {
-              input: runs.find((run) => run.id === message.run_id)?.latest_usage?.input_tokens?.toLocaleString() ?? "-",
-              output: runs.find((run) => run.id === message.run_id)?.latest_usage?.output_tokens?.toLocaleString() ?? "-",
-              total: runs.find((run) => run.id === message.run_id)?.latest_usage?.total_tokens?.toLocaleString() ?? "-",
-            })}</span>}
+            {message.run_id && lastAssistantMessageByRun.get(message.run_id) === message.id && (() => {
+              const run = runById.get(message.run_id!);
+              const usage = run?.usage_summary || runUsageFromLatest(run?.latest_usage);
+              return usage ? <RunUsageView usage={usage} /> : null;
+            })()}
           </>}
         </div>
       </article>}

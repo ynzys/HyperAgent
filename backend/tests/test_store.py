@@ -649,6 +649,71 @@ def test_conversation_detail_includes_latest_run_usage_without_loading_event_log
     }
 
 
+def test_conversation_detail_summarizes_parent_and_child_usage_once_per_model_call(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    _, run = store.begin_run(conversation.id, "prompt", {})
+    calls = [
+        ("parent", "parent-agent", None, 233270),
+        ("child", "openmotion", "delegate-1", 13881),
+        ("parent", "parent-agent", None, 233544),
+        ("child", "openmotion", "delegate-1", 14327),
+        ("parent", "parent-agent", None, 236350),
+        ("child", "openmotion", "delegate-1", 23511),
+        ("parent", "parent-agent", None, 237524),
+    ]
+    for index, (role, name, delegation_id, total) in enumerate(calls):
+        payload = {
+            "model_call_id": f"model-call-{index}",
+            "agent_role": role,
+            "agent_name": name,
+            "input_tokens": total - 100,
+            "output_tokens": 100,
+            "total_tokens": total,
+        }
+        if delegation_id:
+            payload["agent_call_id"] = delegation_id
+        store.add_event(run.id, "model_usage", payload)
+    store.add_event(run.id, "model_usage", payload)
+
+    summary = store.conversation_detail(conversation.id).runs[0].usage_summary
+
+    assert summary is not None
+    assert summary.recorded_call_count == 7
+    assert summary.total_tokens == 992407
+    assert summary.latest_call is not None
+    assert summary.latest_call.total_tokens == 237524
+    assert summary.through_sequence == 8
+    groups = {group.agent_role: group for group in summary.groups}
+    assert groups["parent"].total_tokens == 940688
+    assert groups["parent"].call_count == 4
+    assert groups["child"].total_tokens == 51719
+    assert groups["child"].call_count == 3
+    assert groups["child"].delegation_count == 1
+
+
+def test_conversation_detail_marks_partial_usage_dimensions_incomplete(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    _, run = store.begin_run(conversation.id, "prompt", {})
+    store.add_event(run.id, "model_usage", {"model_call_id": "call-1", "input_tokens": 12, "output_tokens": 3})
+    store.add_event(run.id, "model_usage", {"model_call_id": "call-2", "input_tokens": 9})
+
+    summary = store.conversation_detail(conversation.id).runs[0].usage_summary
+
+    assert summary is not None
+    assert summary.recorded_call_count == 2
+    assert summary.input_tokens == 21 and summary.input_complete
+    assert summary.output_tokens is None and not summary.output_complete
+    assert summary.total_tokens is None and not summary.total_complete
+
+
 def test_conversation_detail_keeps_a_manual_summary_at_its_write_position(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

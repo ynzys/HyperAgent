@@ -1155,6 +1155,7 @@ def create_web_auth_router(
             } | {
                 "capability_summary": capability_summary.model_dump(mode="json") if capability_summary is not None else None,
                 "latest_usage": latest_usage.model_dump(mode="json") if latest_usage is not None else None,
+                "usage_summary": item.usage_summary.model_dump(mode="json") if getattr(item, "usage_summary", None) is not None else None,
             })
         approvals = []
         for item in detail.approvals:

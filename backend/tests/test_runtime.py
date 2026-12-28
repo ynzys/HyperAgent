@@ -984,6 +984,48 @@ def test_model_usage_callback_supports_provider_token_usage_fallback():
     assert runtime._active_model_call_id() is None
 
 
+def test_model_usage_callback_infers_delegated_identity_from_agent_name_and_tool_call_id():
+    events = []
+    callback = runtime.ToolRunEventCallback(
+        lambda _topic, event: events.append(event),
+        publish_starts_immediately=True,
+        agent_name="parent-agent",
+    )
+    call_id = uuid4()
+    callback.on_chat_model_start(
+        {"kwargs": {"model": "child-model"}},
+        [[]],
+        run_id=call_id,
+        metadata={
+            "lc_agent_name": "openmotion",
+            "lc_subagent_tool_call_id": "delegate-call-7",
+            "ls_provider": "openai",
+        },
+    )
+    callback.on_llm_end(
+        SimpleNamespace(generations=[[SimpleNamespace(message=AIMessage(
+            content="done",
+            usage_metadata={"input_tokens": 13, "output_tokens": 4, "total_tokens": 17},
+        ))]], llm_output=None),
+        run_id=call_id,
+    )
+
+    assert events[0].payload["agent_role"] == "child"
+    assert events[0].payload["agent_name"] == "openmotion"
+    assert events[0].payload["agent_call_id"] == "delegate-call-7"
+
+
+def test_model_usage_does_not_invent_total_when_provider_omits_a_token_dimension():
+    payload = runtime._model_usage_payload(SimpleNamespace(
+        usage_metadata={"input_tokens": 11}, response_metadata={},
+    ))
+
+    assert payload is not None
+    assert payload["input_tokens"] == 11
+    assert "output_tokens" not in payload
+    assert payload["total_tokens"] is None
+
+
 def test_model_usage_callback_persists_usage_even_when_stream_publish_is_cancelled():
     persisted = []
     published = []

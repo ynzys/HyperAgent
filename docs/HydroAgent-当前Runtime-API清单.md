@@ -67,6 +67,8 @@
 
 SSE 事件 kind（完整语义与载荷见 [RunEvent 当前合同](RunEvent-当前合同.md)）：`runtime`、`run.status`、`assistant_delta`、`assistant_reasoning`、`assistant.segment`、`context_compacted`、`context_summary`、`tool.started`、`tool.completed`、`tool.failed`、`approval_required`、`approval_resolved`、`skill.loaded`、`capability.snapshot.updated`、`vision_input_rejected`、`model_usage`、`completed`、`error`、`cancelled`、`end`。
 
+会话详情响应中的每个 Run 保留 `latest_usage` 作为最近一次模型调用用量，并提供可选的 `usage_summary` 作为整个 Run 的去重累计和 Agent 分组。累计值按维度标注完整性，任一调用缺少该维度时返回 `null`；旧服务或旧记录可没有 `usage_summary`。
+
 ## 5. 模型与资源
 
 | 方法 | 路径 | 说明 |

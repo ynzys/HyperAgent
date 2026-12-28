@@ -31,7 +31,7 @@ from langchain_core.tools import StructuredTool
 from pathlib import Path
 from typing import Any, Iterator, Literal, Mapping
 from urllib.parse import urlsplit, urlunsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from .conversation_summary import SummaryOutputTruncated
 from .resource_limits import BoundedCache
@@ -562,7 +562,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
                     continue
                 for generation in batch:
                     message = getattr(generation, "message", None)
-                    payload = _model_usage_payload(message, metadata)
+                    payload = _model_usage_payload(message, metadata, self._agent_name)
                     if payload is not None:
                         break
                 if payload is not None:
@@ -578,7 +578,9 @@ class ToolRunEventCallback(BaseCallbackHandler):
                     if target not in normalized_usage and source in normalized_usage:
                         normalized_usage[target] = normalized_usage[source]
                 payload = _model_usage_payload(
-                    SimpleNamespace(usage_metadata=normalized_usage, response_metadata={}), metadata,
+                    SimpleNamespace(usage_metadata=normalized_usage, response_metadata={}),
+                    metadata,
+                    self._agent_name,
                 )
         if payload is None:
             return
@@ -3068,7 +3070,11 @@ def _chat_model_options(request: RunRequest, api_key: str, http_client: Any) -> 
     return options
 
 
-def _model_usage_payload(message: Any, metadata: Any = None) -> dict[str, Any] | None:
+def _model_usage_payload(
+    message: Any,
+    metadata: Any = None,
+    parent_agent_name: str | None = None,
+) -> dict[str, Any] | None:
     usage = getattr(message, "usage_metadata", None)
     if not isinstance(usage, dict):
         return None
@@ -3080,14 +3086,31 @@ def _model_usage_payload(message: Any, metadata: Any = None) -> dict[str, Any] |
         output_tokens = None
     total_tokens = usage.get("total_tokens")
     if not isinstance(total_tokens, int) or isinstance(total_tokens, bool) or total_tokens < 0:
-        if input_tokens is None and output_tokens is None:
-            return None
-        total_tokens = (input_tokens or 0) + (output_tokens or 0)
+        total_tokens = input_tokens + output_tokens if input_tokens is not None and output_tokens is not None else None
+    if input_tokens is None and output_tokens is None and total_tokens is None:
+        return None
+    safe_metadata = metadata if isinstance(metadata, dict) else {}
+    raw_agent_name = safe_metadata.get("lc_agent_name")
+    agent_name = raw_agent_name.strip() if isinstance(raw_agent_name, str) and raw_agent_name.strip() else parent_agent_name
+    subagent_call_id = safe_metadata.get("lc_subagent_tool_call_id")
+    if not isinstance(subagent_call_id, str) or not subagent_call_id.strip():
+        subagent_call_id = None
+    agent_role = (
+        "child"
+        if safe_metadata.get("ls_agent_type") == "subagent"
+        or subagent_call_id is not None
+        or (parent_agent_name is not None and agent_name is not None and agent_name != parent_agent_name)
+        else "parent"
+    )
     payload: dict[str, Any] = {
         "source": "provider_usage",
         "total_tokens": total_tokens,
-        "agent_role": "child" if isinstance(metadata, dict) and metadata.get("ls_agent_type") == "subagent" else "parent",
+        "agent_role": agent_role,
     }
+    if agent_name is not None:
+        payload["agent_name"] = agent_name
+    if subagent_call_id is not None:
+        payload["agent_call_id"] = subagent_call_id
     if input_tokens is not None:
         payload["input_tokens"] = input_tokens
     if output_tokens is not None:
@@ -6509,7 +6532,12 @@ def conversation_summary_model(request: RunRequest, billing_meter=None):
                 output_tokens = (usage or {}).get("output_tokens", len(output.encode("utf-8")))
                 billing_meter.settle_tokens(reservation, input_tokens, output_tokens, note="Conversation summary")
             elif usage is not None and request.model_usage_sink is not None:
-                request.model_usage_sink({**usage, "agent_role": "child"})
+                request.model_usage_sink({
+                    **usage,
+                    "model_call_id": f"summary:{uuid4()}",
+                    "agent_role": "other",
+                    "agent_name": "conversation-summary",
+                })
         except BaseException:
             if reservation is not None:
                 billing_meter.release(reservation)

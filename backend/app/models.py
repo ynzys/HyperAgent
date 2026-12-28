@@ -671,6 +671,35 @@ class RunTokenUsage(BaseModel):
     total_tokens: int | None = None
 
 
+class RunUsageCall(RunTokenUsage):
+    sequence: int
+    model_call_id: str | None = None
+    agent_role: str = "unknown"
+    agent_name: str | None = None
+    agent_call_id: str | None = None
+
+
+class RunUsageGroup(RunTokenUsage):
+    agent_role: str
+    agent_name: str | None = None
+    agent_call_ids: list[str] = Field(default_factory=list)
+    delegation_count: int = 0
+    call_count: int = 0
+    input_complete: bool = True
+    output_complete: bool = True
+    total_complete: bool = True
+
+
+class RunUsageSummary(RunTokenUsage):
+    recorded_call_count: int = 0
+    through_sequence: int | None = None
+    input_complete: bool = True
+    output_complete: bool = True
+    total_complete: bool = True
+    groups: list[RunUsageGroup] = Field(default_factory=list)
+    latest_call: RunUsageCall | None = None
+
+
 class RunSummary(BaseModel):
     id: str
     trigger_message_id: str
@@ -684,6 +713,7 @@ class RunSummary(BaseModel):
     side_effect_event_count: int = 0
     reasoning_event_count: int = 0
     latest_usage: RunTokenUsage | None = None
+    usage_summary: RunUsageSummary | None = None
 
     @classmethod
     def from_run(
@@ -693,6 +723,7 @@ class RunSummary(BaseModel):
         side_effect_event_count: int = 0,
         reasoning_event_count: int = 0,
         latest_usage: RunTokenUsage | None = None,
+        usage_summary: RunUsageSummary | None = None,
     ) -> "RunSummary":
         return cls(
             id=run.id,
@@ -707,6 +738,7 @@ class RunSummary(BaseModel):
             side_effect_event_count=side_effect_event_count,
             reasoning_event_count=reasoning_event_count,
             latest_usage=latest_usage,
+            usage_summary=usage_summary,
         )
 
 

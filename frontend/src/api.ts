@@ -440,6 +440,41 @@ export type RunCapabilitySummary = {
   tool_permissions: RunToolPermissionSummary[];
 };
 export type RunToolPermissionSummary = { id: string; decision: PermissionDecision };
+export type RunUsageCall = {
+  input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+  sequence: number;
+  model_call_id: string | null;
+  agent_role: "parent" | "child" | "other" | "unknown";
+  agent_name: string | null;
+  agent_call_id: string | null;
+};
+export type RunUsageGroup = {
+  agent_role: "parent" | "child" | "other" | "unknown";
+  agent_name: string | null;
+  agent_call_ids: string[];
+  delegation_count: number;
+  call_count: number;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+  input_complete: boolean;
+  output_complete: boolean;
+  total_complete: boolean;
+};
+export type RunUsageSummary = {
+  input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+  recorded_call_count: number;
+  through_sequence: number | null;
+  input_complete: boolean;
+  output_complete: boolean;
+  total_complete: boolean;
+  groups: RunUsageGroup[];
+  latest_call: RunUsageCall | null;
+};
 export type Run = {
   id: string;
   trigger_message_id: string;
@@ -453,6 +488,7 @@ export type Run = {
   side_effect_event_count: number;
   reasoning_event_count?: number;
   latest_usage?: { input_tokens: number | null; output_tokens: number | null; total_tokens: number | null } | null;
+  usage_summary?: RunUsageSummary | null;
 };
 export type ApprovalDecision = "approve" | "reject";
 export type Approval = { id: string; run_id: string; status: "pending" | "approved" | "rejected"; action_kind: string; action_payload: Record<string, unknown>; decision?: string | null; requested_at: string; decided_at?: string | null };
@@ -1249,6 +1285,63 @@ function validateRun(value: unknown, label = "run response"): Run {
   const latestUsage = record.latest_usage === null || record.latest_usage === undefined
     ? null
     : expectRecord(record.latest_usage, `${label} latest_usage`);
+  const rawUsageSummary = record.usage_summary === null || record.usage_summary === undefined
+    ? null
+    : expectRecord(record.usage_summary, `${label} usage_summary`);
+  const validateUsageValues = (value: unknown, usageLabel: string) => {
+    const usage = expectRecord(value, usageLabel);
+    return {
+      input_tokens: optionalNumber(usage, "input_tokens", usageLabel),
+      output_tokens: optionalNumber(usage, "output_tokens", usageLabel),
+      total_tokens: optionalNumber(usage, "total_tokens", usageLabel),
+    };
+  };
+  const validAgentRole = (usage: Record<string, unknown>, usageLabel: string): RunUsageCall["agent_role"] => {
+    const role = expectString(usage, "agent_role", usageLabel);
+    if (role !== "parent" && role !== "child" && role !== "other" && role !== "unknown") invalidRuntimeResponse(usageLabel);
+    return role;
+  };
+  const usageSummary: RunUsageSummary | null = rawUsageSummary ? (() => {
+    const summaryLabel = `${label} usage_summary`;
+    const groupsValue = expectArray(rawUsageSummary.groups, `${summaryLabel} groups`, (item) => item);
+    const latestValue = rawUsageSummary.latest_call === null || rawUsageSummary.latest_call === undefined
+      ? null : expectRecord(rawUsageSummary.latest_call, `${summaryLabel} latest_call`);
+    return {
+      ...validateUsageValues(rawUsageSummary, summaryLabel),
+      recorded_call_count: expectNumber(rawUsageSummary, "recorded_call_count", summaryLabel),
+      through_sequence: optionalNumber(rawUsageSummary, "through_sequence", summaryLabel),
+      input_complete: expectBoolean(rawUsageSummary, "input_complete", summaryLabel),
+      output_complete: expectBoolean(rawUsageSummary, "output_complete", summaryLabel),
+      total_complete: expectBoolean(rawUsageSummary, "total_complete", summaryLabel),
+      groups: groupsValue.map((item, index) => {
+        const usage = expectRecord(item, `${summaryLabel} groups[${index}]`);
+        const callIds = expectArray(usage.agent_call_ids, `${summaryLabel} groups[${index}] agent_call_ids`, (item) => item)
+          .map((callId, callIndex) => {
+            if (typeof callId !== "string") invalidRuntimeResponse(`${summaryLabel} groups[${index}] agent_call_ids[${callIndex}]`);
+            return callId;
+          });
+        return {
+          ...validateUsageValues(usage, `${summaryLabel} groups[${index}]`),
+          agent_role: validAgentRole(usage, `${summaryLabel} groups[${index}]`),
+          agent_name: optionalString(usage, "agent_name", `${summaryLabel} groups[${index}]`),
+          agent_call_ids: callIds,
+          delegation_count: expectNumber(usage, "delegation_count", `${summaryLabel} groups[${index}]`),
+          call_count: expectNumber(usage, "call_count", `${summaryLabel} groups[${index}]`),
+          input_complete: expectBoolean(usage, "input_complete", `${summaryLabel} groups[${index}]`),
+          output_complete: expectBoolean(usage, "output_complete", `${summaryLabel} groups[${index}]`),
+          total_complete: expectBoolean(usage, "total_complete", `${summaryLabel} groups[${index}]`),
+        };
+      }),
+      latest_call: latestValue ? {
+        ...validateUsageValues(latestValue, `${summaryLabel} latest_call`),
+        sequence: expectNumber(latestValue, "sequence", `${summaryLabel} latest_call`),
+        model_call_id: optionalString(latestValue, "model_call_id", `${summaryLabel} latest_call`),
+        agent_role: validAgentRole(latestValue, `${summaryLabel} latest_call`),
+        agent_name: optionalString(latestValue, "agent_name", `${summaryLabel} latest_call`),
+        agent_call_id: optionalString(latestValue, "agent_call_id", `${summaryLabel} latest_call`),
+      } : null,
+    };
+  })() : null;
   return {
     id: expectString(record, "id", label),
     trigger_message_id: expectString(record, "trigger_message_id", label),
@@ -1266,6 +1359,7 @@ function validateRun(value: unknown, label = "run response"): Run {
       output_tokens: optionalNumber(latestUsage, "output_tokens", `${label} latest_usage`),
       total_tokens: optionalNumber(latestUsage, "total_tokens", `${label} latest_usage`),
     } : null,
+    usage_summary: usageSummary,
   };
 }
 

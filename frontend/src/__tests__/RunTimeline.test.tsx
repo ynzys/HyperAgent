@@ -418,12 +418,10 @@ describe("RunTimeline", () => {
     render(<RunTimeline run={run} approvals={[]} />);
     fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
-    const rows = await screen.findAllByRole("listitem");
-    expect(rows.map((row) => row.textContent)).toEqual([
-      "The first part continues after usage.",
-      "Usage: 30 in · 8 out · 38 total",
-    ]);
-    expect(rows[0]).toHaveClass("run-process-reply");
+    expect(await screen.findByText("The first part continues after usage.")).toBeInTheDocument();
+    expect(screen.getByText("Run usage: 42 in · 12 out · 54 total · 2 calls")).toBeInTheDocument();
+    expect(screen.getByText("Latest call · Unassigned usage")).toBeInTheDocument();
+    expect(document.querySelectorAll(".run-process-reply")).toHaveLength(1);
   });
 
   it("opens markdown references from the response while a Run is active", async () => {
@@ -442,7 +440,7 @@ describe("RunTimeline", () => {
     );
   });
 
-  it("reports the latest usage event for the final-answer metadata", async () => {
+  it("reports cumulative usage for the final-answer metadata", async () => {
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
       handler({ kind: "model_usage", sequence: 1, payload: { input_tokens: 100, output_tokens: 10, total_tokens: 110 } });
       handler({ kind: "model_usage", sequence: 2, payload: { input_tokens: 200, output_tokens: 20, total_tokens: 220 } });
@@ -452,7 +450,10 @@ describe("RunTimeline", () => {
 
     render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} onRunUsage={onRunUsage} />);
 
-    expect(onRunUsage).toHaveBeenLastCalledWith(run.id, { input_tokens: 200, output_tokens: 20, total_tokens: 220 });
+    expect(onRunUsage).toHaveBeenLastCalledWith(run.id, expect.objectContaining({
+      input_tokens: 300, output_tokens: 30, total_tokens: 330, recorded_call_count: 2,
+      latest_call: expect.objectContaining({ input_tokens: 200, output_tokens: 20, total_tokens: 220 }),
+    }));
   });
 
   it("shows model activity while a Run is active and keeps the tool name visible during tool calls", () => {
@@ -735,7 +736,7 @@ describe("RunTimeline", () => {
     expect(screen.getByText("line two")).toBeInTheDocument();
   });
 
-  it("shows recorded token usage as a process line", async () => {
+  it("shows recorded token usage in the run summary", async () => {
     vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
       { kind: "tool.completed", sequence: 1, payload: { tool_call_id: "c1", tool: { name: "ls" } } },
       { kind: "model_usage", sequence: 2, payload: { input_tokens: 1200, output_tokens: 340, total_tokens: 1540 } },
@@ -744,7 +745,8 @@ describe("RunTimeline", () => {
     render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
     fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
-    expect(await screen.findByText("Usage: 1,200 in · 340 out · 1,540 total")).toBeInTheDocument();
+    expect(await screen.findByText("Run usage: 1,200 in · 340 out · 1,540 total · 1 calls")).toBeInTheDocument();
+    expect(document.querySelector(".run-tool-rows .run-process-note")).not.toBeInTheDocument();
   });
 
   it("renders a diff card for edits and keeps secrets out of the display", async () => {

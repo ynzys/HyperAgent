@@ -148,6 +148,37 @@ describe("mobile execution feedback", () => {
     expect(screen.getByText("Visible reply")).toBeInTheDocument();
   });
 
+  it("shows recorded usage for a completed run with no assistant body", () => {
+    vi.spyOn(api, "events").mockReturnValue({ close: vi.fn() });
+    const completed = {
+      ...detail,
+      messages: [detail.messages[0], { ...detail.messages[1], content: "", state: "complete" as const }],
+      runs: [{
+        ...detail.runs[0],
+        status: "succeeded",
+        usage_summary: {
+          input_tokens: 1200, output_tokens: 340, total_tokens: 1540,
+          recorded_call_count: 1, through_sequence: 2,
+          input_complete: true, output_complete: true, total_complete: true,
+          groups: [{
+            agent_role: "parent" as const, agent_name: null, agent_call_ids: [], delegation_count: 0, call_count: 1,
+            input_tokens: 1200, output_tokens: 340, total_tokens: 1540,
+            input_complete: true, output_complete: true, total_complete: true,
+          }],
+          latest_call: {
+            input_tokens: 1200, output_tokens: 340, total_tokens: 1540,
+            sequence: 2, model_call_id: "call-1", agent_role: "parent" as const,
+            agent_name: "parent-agent", agent_call_id: null,
+          },
+        },
+      }],
+    };
+    render(<I18nProvider><MobileChatTranscript {...props} detail={completed} /></I18nProvider>);
+
+    expect(screen.getByText("本轮用量：输入 1,200 · 输出 340 · 合计 1,540 · 1 次调用")).toBeInTheDocument();
+    expect(screen.getByText("主 Agent")).toBeInTheDocument();
+  });
+
   it("keeps assistant message actions and usage visible when the Run timeline owns the reply", async () => {
     vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
       { kind: "user.interjection", sequence: 1, payload: { message_ids: ["i1"] } },

@@ -554,6 +554,9 @@ def test_conversation_detail_returns_public_run_summaries(main_app, tmp_path):
     assert payload["side_effect_event_count"] == 1
     assert payload["reasoning_event_count"] == 1
     assert payload["latest_usage"] == {"input_tokens": 12, "output_tokens": 3, "total_tokens": 15}
+    assert payload["usage_summary"]["recorded_call_count"] == 1
+    assert payload["usage_summary"]["total_tokens"] == 15
+    assert payload["usage_summary"]["latest_call"]["sequence"] > 0
 
 
 def test_reasoning_only_run_is_available_to_the_historical_process_timeline(main_app, tmp_path):

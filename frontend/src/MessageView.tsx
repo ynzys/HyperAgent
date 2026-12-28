@@ -2,14 +2,54 @@ import { ATTACHMENT_MARKER_PREFIX, LEGACY_ATTACHMENT_MARKER_PREFIX } from "./pro
 import { Bot, Check, Copy, FileText, Image, Pencil, User, X } from "lucide-react";
 import { type FormEvent, memo, useCallback, useRef, useState } from "react";
 import { toPng } from "html-to-image";
-import { api, type Message, type MessageAttachment } from "./api";
+import { api, type Message, type MessageAttachment, type RunUsageCall, type RunUsageGroup, type RunUsageSummary as ApiRunUsageSummary } from "./api";
 import "./MessageView.css";
 import { MessageAttachments } from "./MessageAttachments";
 import { useI18n } from "./i18n";
 import { ChatLinkedText, type OpenChatReference } from "./ChatLinkedText";
 import { ChatMarkdown } from "./ChatMarkdown";
 
-export type RunUsageSummary = { input_tokens: number | null; output_tokens: number | null; total_tokens: number | null };
+export type RunUsageSummary = Pick<ApiRunUsageSummary, "input_tokens" | "output_tokens" | "total_tokens">
+  & Partial<Omit<ApiRunUsageSummary, "input_tokens" | "output_tokens" | "total_tokens">>;
+
+function usageRoleLabel(group: RunUsageGroup, t: ReturnType<typeof useI18n>["t"]) {
+  if (group.agent_role === "parent") return t("chat.usageMainAgent");
+  if (group.agent_role === "child") return group.agent_name || t("chat.usageChildAgent");
+  if (group.agent_role === "other") return group.agent_name || t("chat.usageOtherAgent");
+  return t("chat.usageUnassigned");
+}
+
+export function RunUsageView({ usage }: { usage: RunUsageSummary }) {
+  const { t } = useI18n();
+  const hasBreakdown = Boolean(usage.groups?.length);
+  const format = (value: number | null | undefined) => value?.toLocaleString() ?? "-";
+  const summary = usage.recorded_call_count
+    ? t("chat.usageSummaryLine", {
+      input: format(usage.input_tokens), output: format(usage.output_tokens), total: format(usage.total_tokens),
+      count: usage.recorded_call_count,
+    })
+    : t("chat.usageLine", {
+      input: format(usage.input_tokens), output: format(usage.output_tokens), total: format(usage.total_tokens),
+    });
+  const renderValues = (values: Pick<RunUsageGroup, "input_tokens" | "output_tokens" | "total_tokens">) => t("chat.usageLine", {
+    input: format(values.input_tokens), output: format(values.output_tokens), total: format(values.total_tokens),
+  });
+  const latest = usage.latest_call as RunUsageCall | null | undefined;
+  if (!hasBreakdown && !latest) return <span className="message-run-usage">{summary}</span>;
+  return <details className="message-run-usage-details">
+    <summary>{summary}</summary>
+    <ul>
+      {usage.groups?.map((group) => <li key={`${group.agent_role}:${group.agent_name || ""}`}>
+        <span>{usageRoleLabel(group, t)}</span>
+        <span>{renderValues(group)}</span>
+      </li>)}
+      {latest && (usage.recorded_call_count || 0) > 1 && <li className="message-run-usage-latest">
+        <span>{t("chat.usageLatestCall", { agent: latest.agent_role === "child" ? latest.agent_name || t("chat.usageChildAgent") : latest.agent_role === "other" ? latest.agent_name || t("chat.usageOtherAgent") : latest.agent_role === "parent" ? t("chat.usageMainAgent") : t("chat.usageUnassigned") })}</span>
+        <span>{renderValues(latest)}</span>
+      </li>}
+    </ul>
+  </details>;
+}
 
 function trimLeadingBlankLines(content: string) {
   return content.replace(/^(?:[ \t]*\r?\n)+/, "");
@@ -275,23 +315,21 @@ export const MessageView = memo(function MessageView({ message, projectId, conve
         <MessageAttachments attachments={message.attachments || []} onOpen={onPreviewImage} conversationId={conversationId} onDeleted={onAttachmentDeleted} />
       </div>
       {timestamp && <div className="message-meta">
-        <time className="message-timestamp" dateTime={timestamp}>{formatDateTime(timestamp, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</time>
-        {!editing && content && <button type="button" className="message-copy" onClick={() => void copyMessage()} title={copied ? t("chat.copiedMessage") : t("chat.copyMessage")} aria-label={copied ? t("chat.copiedMessage") : t("chat.copyMessage")}>
-          {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-        </button>}
-        {!editing && assistant && content && projectId && <>
-          <button type="button" className="message-export" onClick={() => void exportMessage("png")} title={t("chat.saveMessageImage")} aria-label={t("chat.saveMessageImage")} disabled={exporting}><Image size={14} aria-hidden="true" /></button>
-          <button type="button" className="message-export" onClick={() => void exportMessage("md")} title={t("chat.saveMessageMarkdown")} aria-label={t("chat.saveMessageMarkdown")} disabled={exporting}><FileText size={14} aria-hidden="true" /></button>
-          {exportFeedback && <span className="message-export-feedback" role="status" aria-live="polite">{exportFeedback}</span>}
-        </>}
-        {!editing && assistant && content && runUsage && <span className="message-run-usage">{t("chat.usageLine", {
-          input: runUsage.input_tokens?.toLocaleString() ?? "-",
-          output: runUsage.output_tokens?.toLocaleString() ?? "-",
-          total: runUsage.total_tokens?.toLocaleString() ?? "-",
-        })}</span>}
-        {!editing && editable && content && <button type="button" className="message-edit" onClick={startEdit} title={t("chat.editMessage")} aria-label={t("chat.editMessage")}>
-          <Pencil size={14} aria-hidden="true" />
-        </button>}
+        <div className="message-meta-actions">
+          <time className="message-timestamp" dateTime={timestamp}>{formatDateTime(timestamp, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</time>
+          {!editing && content && <button type="button" className="message-copy" onClick={() => void copyMessage()} title={copied ? t("chat.copiedMessage") : t("chat.copyMessage")} aria-label={copied ? t("chat.copiedMessage") : t("chat.copyMessage")}>
+            {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+          </button>}
+          {!editing && assistant && content && projectId && <>
+            <button type="button" className="message-export" onClick={() => void exportMessage("png")} title={t("chat.saveMessageImage")} aria-label={t("chat.saveMessageImage")} disabled={exporting}><Image size={14} aria-hidden="true" /></button>
+            <button type="button" className="message-export" onClick={() => void exportMessage("md")} title={t("chat.saveMessageMarkdown")} aria-label={t("chat.saveMessageMarkdown")} disabled={exporting}><FileText size={14} aria-hidden="true" /></button>
+            {exportFeedback && <span className="message-export-feedback" role="status" aria-live="polite">{exportFeedback}</span>}
+          </>}
+          {!editing && editable && content && <button type="button" className="message-edit" onClick={startEdit} title={t("chat.editMessage")} aria-label={t("chat.editMessage")}>
+            <Pencil size={14} aria-hidden="true" />
+          </button>}
+        </div>
+        {!editing && assistant && content && runUsage && <RunUsageView usage={runUsage} />}
       </div>}
     </article>
   );

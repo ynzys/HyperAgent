@@ -31,6 +31,7 @@ function shouldShowRunTimeline(run: Run) {
   if (ACTIVE_RUN_STATUSES.has(run.status)) return true;
   if (RUN_TIMELINE_TERMINAL_VISIBLE_STATUSES.has(run.status)) return true;
   if (run.error_code || run.error_message) return true;
+  if (run.usage_summary || run.latest_usage) return true;
   if ((run.reasoning_event_count ?? 0) > 0) return true;
   if (typeof run.side_effect_event_count !== "number") return true;
   return run.side_effect_event_count > 0;
@@ -143,10 +144,7 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
   const recordRunUsage = useCallback((runId: string, usage: RunUsageSummary | null) => {
     setRunUsageById((current) => {
       const previous = current.get(runId);
-      if (usage && previous
-        && previous.input_tokens === usage.input_tokens
-        && previous.output_tokens === usage.output_tokens
-        && previous.total_tokens === usage.total_tokens) return current;
+      if (usage && previous && JSON.stringify(previous) === JSON.stringify(usage)) return current;
       if (!usage && !previous) return current;
       const next = new Map(current);
       if (usage) next.set(runId, usage);
@@ -243,6 +241,14 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
     }
     return { map, owned };
   }, [detail, runTimelineGroups]);
+  const runById = useMemo(() => new Map((detail?.runs || []).map((run) => [run.id, run])), [detail?.runs]);
+  const lastAssistantMessageByRun = useMemo(() => {
+    const result = new Map<string, string>();
+    for (const message of detail?.messages || []) {
+      if (message.role === "assistant" && message.run_id) result.set(message.run_id, message.id);
+    }
+    return result;
+  }, [detail?.messages]);
   const transcriptMessages = detail?.messages ?? [];
   const runNavigationSourceKey = JSON.stringify((detail?.messages || [])
     .filter((message) => message.role === "user")
@@ -540,12 +546,12 @@ export function ConversationWorkbench({ project, detail, draftMode = false, imBi
               if (turnsByMessage.owned.has(message.id)) return null;
               const turns = turnsByMessage.map.get(message.id) || [];
               return <Fragment key={message.id}>
-                <MessageView message={message} projectId={project?.id} conversationId={detail.conversation.id} onPreviewImage={onPreviewImage} onAttachmentDeleted={onAttachmentDeleted} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} {...editHandlersFor(message.id)} />
+                <MessageView message={message} projectId={project?.id} conversationId={detail.conversation.id} onPreviewImage={onPreviewImage} onAttachmentDeleted={onAttachmentDeleted} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} runUsage={message.role === "assistant" && message.run_id && lastAssistantMessageByRun.get(message.run_id) === message.id ? runUsageById.get(message.run_id) || runById.get(message.run_id)?.usage_summary || runById.get(message.run_id)?.latest_usage : undefined} {...editHandlersFor(message.id)} />
                 {turns.map(({ run, answers }) => {
                   const visibleAnswers = answers;
                   return <Fragment key={run.id}>
                   <RunTimeline run={run} approvals={detail.approvals} messages={detail.messages} onInterjectionEvents={recordInterjectionEvents} onAssistantReplyEvents={recordTimelineReply} onRunUsage={recordRunUsage} density={chatDensity} onOpenPath={openProcessPath} onOpenReference={onOpenReference} onPreviewAttachment={onPreviewImage} activity={isRunning && run.id === currentRunId ? "thinking" : undefined} />
-                  {visibleAnswers.map((answer, index) => <MessageView key={answer.id} message={answer} projectId={project?.id} conversationId={detail.conversation.id} onPreviewImage={onPreviewImage} onAttachmentDeleted={onAttachmentDeleted} onOpenReference={onOpenReference} hideAssistantBody={visibleTimelineReplyRunIds.has(run.id)} runUsage={index === visibleAnswers.length - 1 ? runUsageById.get(run.id) || run.latest_usage : undefined} />)}
+                  {visibleAnswers.map((answer, index) => <MessageView key={answer.id} message={answer} projectId={project?.id} conversationId={detail.conversation.id} onPreviewImage={onPreviewImage} onAttachmentDeleted={onAttachmentDeleted} onOpenReference={onOpenReference} hideAssistantBody={visibleTimelineReplyRunIds.has(run.id)} runUsage={index === visibleAnswers.length - 1 ? runUsageById.get(run.id) || run.usage_summary || run.latest_usage : undefined} />)}
                   </Fragment>;
                 })}
               </Fragment>;

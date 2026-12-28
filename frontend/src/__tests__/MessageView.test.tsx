@@ -113,6 +113,23 @@ describe("MessageView", () => {
     expect(screen.getByText("Usage: 1,200 in · 84 out · 1,284 total")).toBeInTheDocument();
   });
 
+  it("keeps message actions grouped beside expandable Run usage", () => {
+    const { container } = render(<MessageView
+      message={{ id: "run-answer-expand", role: "assistant", content: "Finished work", state: "complete", created_at: "2026-12-17T00:00:00Z" }}
+      runUsage={{
+        input_tokens: 1200, output_tokens: 84, total_tokens: 1284, recorded_call_count: 2,
+        groups: [{ agent_role: "parent", agent_name: null, agent_call_ids: ["call-1"], delegation_count: 0, call_count: 2, input_tokens: 1200, output_tokens: 84, total_tokens: 1284, input_complete: true, output_complete: true, total_complete: true }],
+      }}
+    />);
+
+    const actions = container.querySelector(".message-meta-actions");
+    const usage = container.querySelector(".message-run-usage-details");
+    expect(actions).toContainElement(container.querySelector(".message-timestamp"));
+    expect(actions).toContainElement(screen.getByRole("button", { name: "Copy message" }));
+    expect(actions?.nextElementSibling).toBe(usage);
+    expect(usage).toContainElement(screen.getByText("Main agent"));
+  });
+
   it("copies visible user and assistant message text from the metadata row", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });

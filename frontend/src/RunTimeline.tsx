@@ -7,7 +7,8 @@ import { approvalToolActions, approvalToolListSummary } from "./approval-details
 import { type MessageKey, useI18n } from "./i18n";
 import { enUS } from "./i18n/locales/en-US";
 import type { OpenChatReference } from "./ChatLinkedText";
-import { AssistantMessageMarkdown, MessageView, type RunUsageSummary } from "./MessageView";
+import { AssistantMessageMarkdown, MessageView, RunUsageView, type RunUsageSummary } from "./MessageView";
+import { runUsageFromLatest, summarizeRunUsageEvents } from "./run-usage";
 import "./RunTimeline.css";
 
 type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
@@ -852,18 +853,10 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
     isOwnedInterjection(message)
     && !eventInterjectionMessageIds.has(message.id)
   )), [eventInterjectionMessageIds, isOwnedInterjection, messages]);
-  const latestUsage = useMemo<RunUsageSummary | null>(() => {
-    const event = visibleEvents
-      .filter((item) => item.kind === "model_usage")
-      .reduce<Extract<RunEvent, { kind: "model_usage" }> | null>((latest, item) => (
-        item.kind === "model_usage" && (!latest || (item.sequence ?? -1) > (latest.sequence ?? -1)) ? item : latest
-      ), null);
-    if (!event) return null;
-    const value = (key: "input_tokens" | "output_tokens" | "total_tokens") => (
-      typeof event.payload[key] === "number" && Number.isFinite(event.payload[key]) ? event.payload[key]! : null
-    );
-    return { input_tokens: value("input_tokens"), output_tokens: value("output_tokens"), total_tokens: value("total_tokens") };
-  }, [visibleEvents]);
+  const latestUsage = useMemo<RunUsageSummary | null>(() => (
+    summarizeRunUsageEvents(visibleEvents, run.usage_summary || null)
+      || runUsageFromLatest(run.latest_usage)
+  ), [run.latest_usage, run.usage_summary, visibleEvents]);
   useLayoutEffect(() => {
     const ids = events.flatMap((event) => event.kind === "user.interjection" ? event.payload.message_ids || [] : [])
       .filter((id) => {
@@ -892,16 +885,11 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
     || event.kind === "skill.loaded"
     || event.kind === "context_compacted"
     || event.kind === "vision_input_rejected"
-    || event.kind === "model_usage"
     || event.kind === "error"
     || (event.kind === "runtime" && isRecord(event.payload) && (event.payload.phase === "mcp_loaded" || event.payload.phase === "agent_loaded"))
   )), [visibleEvents]);
   const processItems = useMemo(() => {
     const items: { seq: number; key: string; row: ToolCallRow | null; event: RunEvent | null; reasoning: ReasoningGroup | null; replyText?: string; replyStartsTurn?: boolean; interjection?: Message; continuation?: true }[] = [];
-    const latestUsageEvent = noteEvents
-      .filter((event) => event.kind === "model_usage")
-      .sort((left, right) => (left.sequence ?? -1) - (right.sequence ?? -1))
-      .at(-1);
     for (const row of toolRows) {
       items.push({ seq: row.seq, key: `call:${row.callId}`, row, event: null, reasoning: null });
     }
@@ -961,7 +949,6 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
       items.push({ seq: Number.MAX_SAFE_INTEGER, key: `interjection:${message.id}`, row: null, event: null, reasoning: null, interjection: message });
     }
     const orderedItems = items.sort((a, b) => a.seq - b.seq);
-    if (latestUsageEvent) orderedItems.push({ seq: latestUsageEvent.sequence ?? Number.MAX_SAFE_INTEGER, key: `usage:${latestUsageEvent.sequence ?? latestUsageEvent.kind}`, row: null, event: latestUsageEvent, reasoning: null });
     return orderedItems;
   }, [active, hasAppliedInterjection, toolRows, noteEvents, unrepresentedInterjections, reasoningList, visibleEvents, messageById]);
   const compactConversationItems = useMemo(() => processItems.filter((item) => item.replyText || item.interjection), [processItems]);
@@ -971,6 +958,9 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
     onAssistantReplyEvents?.(run.id, hasReply && (processOpen || showCompactConversation));
   }, [events, onAssistantReplyEvents, processOpen, run.id, showCompactConversation]);
   const hasProcessContent = toolRows.length > 0 || noteEvents.length > 0 || reasoningList.length > 0 || processItems.some((item) => item.replyText || item.interjection) || (hasAppliedInterjection && run.error_code === "user_cancelled");
+  const hasVisibleAssistantAnswer = messages.some((message) => (
+    message.role === "assistant" && message.run_id === run.id && message.state !== "discarded" && Boolean(message.content.trim())
+  ));
   const streamingReasoningKey = active ? reasoningList.at(-1)?.key ?? null : null;
   const mayHaveProcess = active || hasProcessContent || processOpen || (!loaded && (run.side_effect_event_count > 0 || (run.reasoning_event_count ?? 0) > 0));
   const runningTool = toolRows.filter((row) => row.status === "running").at(-1);
@@ -993,6 +983,7 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, messages 
       {run.status === "cancelled" && <span className="run-timeline-detail-line">{t("chat.runCancelledBeforeComplete")}</span>}
       {activity && completedToolCount > 0 && <span className="run-timeline-detail-line">{t("chat.completedTools", { count: completedToolCount })}</span>}
       {(showCapabilitySummary || (run.error_message && run.error_code !== "user_cancelled")) && <span className="run-timeline-detail-line">{showCapabilitySummary && capabilitySummary(run, t)}{run.error_message && run.error_code !== "user_cancelled" ? `${showCapabilitySummary ? " · " : ""}${run.error_message}` : ""}</span>}
+      {latestUsage && !hasVisibleAssistantAnswer && <RunUsageView usage={latestUsage} />}
     </div>
     {mayHaveProcess && <button type="button" className="run-timeline-toggle" aria-expanded={processOpen} onClick={() => setProcessOpen((value) => { const next = !value; if (!next) manuallyCollapsedRef.current = true; return next; })}>
       {processOpen ? t("chat.hideProcess", { count: processItems.length }) : t("chat.showProcess")}

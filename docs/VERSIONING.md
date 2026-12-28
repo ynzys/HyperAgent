@@ -4,6 +4,8 @@ HyperAgent 以 `0.2.103` 作为从 HydroAgent 派生后的首个产品基线。�
 
 ## 当前基线
 
+2026-12-28 发布计划使用源码版本 `0.2.130`，同一提交对应 Windows `v0.2.128`、Apple Silicon `macos-aarch64-v0.2.127`、Intel `macos-x86_64-v0.2.127` 和 Web `web-v0.2.130`。本批更新包括工作区粘贴文件、分 Agent 用量统计、模型输出上限和行业情报助手联网配置。各平台的成功状态以标签触发的工作流和发布产物核验结果为准。
+
 The release entries below record the source HydroAgent history. They are not HyperAgent releases. The new HyperAgent repository starts from source version `0.2.103` and validates its own per-target version sequence. If its updater channel is empty, the first desktop release starts at `0.2.104` or later, based on that source version.
 
 - Windows `v0.2.119` 指向发布提交 `54111d82a81382729416cd7fdb351d512e330edb`。CI run [#48551228117](https://github.com/ynzys/HyperAgent/actions/runs/48551228117) 由 tag push 触发并成功；改用 GitHub 托管 Runner 构建，签名更新包、GitHub Release、OSS 更新清单与安装包均已核验。安装包大小为 `140532016` bytes，SHA-256 为 `d11425d555cd9b36cd5169fd44171d27ccc91d0070291a2573e8234e99a8179f`。[Windows Release](https://github.com/ynzys/HyperAgent/releases/tag/v0.2.119)

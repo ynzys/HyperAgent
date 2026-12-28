@@ -1,5 +1,7 @@
 # HyperAgent
 
+[官网 / Website](https://ha.hydrocoder.com) · [下载 / Download](https://ha.hydrocoder.com/download.html)
+
 Local-first agent runtime and its first project-scoped desktop application.
 
 ## Licensing / 开源与商业授权

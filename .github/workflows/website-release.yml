@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: website-release-${{ github.ref }}
+  group: website-release
   cancel-in-progress: false
 
 jobs:
@@ -224,20 +224,8 @@ jobs:
           generate_release_notes: true
           draft: false
 
-      - name: Prune old OSS website releases (keep newest 3)
-        run: python scripts/prune-oss-website-releases.py --keep 3
-
-      - name: Prune old GitHub website releases (keep newest 20)
-        shell: bash
+      - name: Verify published assets and apply release retention
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release list --limit 100 --json tagName,createdAt \
-            --jq '[.[] | select(.tagName | startswith("website-v"))] | sort_by(.createdAt) | reverse | .[20:][] | .tagName' \
-            > /tmp/old-website-tags.txt
-          while IFS= read -r tag; do
-            [[ -n "$tag" ]] || continue
-            echo "Deleting old website release: $tag"
-            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
-          done < /tmp/old-website-tags.txt
+        run: python3 scripts/prune-releases.py --channel website --tag "$GITHUB_REF_NAME" --apply

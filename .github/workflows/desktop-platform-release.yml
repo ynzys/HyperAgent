@@ -737,6 +737,8 @@ jobs:
             release-artifacts/download.html
           generate_release_notes: true
           draft: false
-      - name: Prune old OSS releases (keep newest 3)
-        run: |
-          python scripts/prune-oss-releases.py --keep 3
+      - name: Verify published assets and apply release retention
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prune-releases.py --channel "${{ inputs.channel }}" --tag "$GITHUB_REF_NAME" --apply

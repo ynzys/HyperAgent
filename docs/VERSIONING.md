@@ -288,6 +288,23 @@ backend\.venv\Scripts\python.exe scripts/make-update-manifest.py --check-notes -
 
 正式构建和发布均检查摘要，缺失、重复或空白时停止。手动验证构建跳过这项检查。发布后核对 GitHub Release 正文和对应 `latest-<channel>.json` 的 `notes`。桌面端在「设置 → 更新」中显示该字段，待安装时以已下载的版本为准。
 
+## 发布产物保留策略
+
+正式标签推送后，发布工作流在上传成功的最后一步运行 [prune-releases.py](../scripts/prune-releases.py)。脚本按数字版本号排序，先检查本次 GitHub 发布附件、适用的 OSS 产物和当前清单，再清理历史版本。校验失败时停止清理。手动验证、补传和普通分支推送都不清理。
+
+| 存储位置 | 保留规则 |
+| --- | --- |
+| GitHub Release | Windows、macOS Apple Silicon、macOS Intel、Web、Android、iOS、官网分别保留最新 5 个正式版本。仅处理本次发布渠道，跳过草稿、预发布、非标准标签和不可变的 Release。 |
+| OSS | 桌面端共用一个版本目录，Web、Android、官网各自独立。每个目录保留最新 3 个正式版本，额外保护当前清单和下载地址引用的版本。桌面端同时读取三个架构清单和旧版统一清单。iOS 不使用 OSS。 |
+| Git 标签和提交历史 | 永久保留。删除 GitHub Release 会移除该发布页和附件，原有标签仍可定位到源代码。 |
+| GitHub Actions 临时构建产物 | 保留 7 天。 |
+
+可在仓库根目录用 GitHub CLI 已登录的账号预览一个渠道的清理范围，示例中的标签应替换为该渠道最新的正式版本。去掉 `--github-only` 可在已配置 OSS 的发布环境中同时预览 OSS。以下命令不会删除文件。
+
+```powershell
+backend\.venv\Scripts\python.exe scripts/prune-releases.py --channel windows-x86_64 --tag v0.2.127 --github-only
+```
+
 ## 发布流程
 
 1. 明确发布目标和版本；检查工作区、分支、远端与待发布改动。只提交本次发布范围内的改动，不混入无关文件。先检查本地与远端目标标签是否存在；已有标签不得删除、移动或强制覆盖，发布修复使用新版本。

@@ -205,6 +205,9 @@ jobs:
 
   publish:
     needs: [build, build-docker]
+    concurrency:
+      group: web-oss-release
+      cancel-in-progress: false
     if: startsWith(github.ref, 'refs/tags/web-v') || (github.event_name == 'workflow_dispatch' && inputs.publish_oss == true)
     runs-on: ubuntu-22.04
     env:
@@ -298,3 +301,9 @@ jobs:
           /tmp/ossutil cp -f release-artifacts/download.html "oss://${OSS_BUCKET}/${{ steps.release.outputs.oss_prefix }}/download.html" \
             -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
             --sign-version v4 --region "$OSS_REGION" --cache-control no-cache
+
+      - name: Verify published assets and apply release retention
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prune-releases.py --channel web --tag "$GITHUB_REF_NAME" --apply

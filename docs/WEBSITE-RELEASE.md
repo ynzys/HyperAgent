@@ -14,7 +14,7 @@ The release records below document historical HydroAgent website packages. New H
 - ZIP 和 `latest.json` 发布到 GitHub Release；ZIP 上传至 `oss://<bucket>/hyperagent/website/releases/website-vX.Y.Z/`。
 - OSS 固定索引 `oss://<bucket>/hyperagent/website/latest.json` 指向最新包，并设置为不缓存。
 - 桌面下载页随官网包更新，链接到桌面发行 OSS 中的安装包；无需由桌面发布工作流生成官网专页。
-- OSS 仅保留最新 3 个官网版本；GitHub 官网 Release 保留最新 20 个。
+- 官网遵循[统一保留策略](VERSIONING.md#发布产物保留策略)。GitHub 保留最新 5 个正式 Release，OSS 保留最新 3 个版本和当前清单引用的包，Git 标签永久保留。
 - 官网下载页中的 Windows/macOS 入口使用稳定 OSS 地址 `https://hdupdate.myseek.fun/hyperagent/website/desktop/`。官网包发布时镜像首页、下载页和资源到该前缀；每次桌面发布成功后，独立工作流自动刷新该前缀下的三个桌面版本页和安装帮助页。
 
 首发 `0.1.0` 已完成：tag `website-v0.1.0` 指向提交 `17c33e5ed6db7af331d2e5a400bfdd0aa7509020`，CI run `44289036105` 成功。官网包 URL 为 `https://hdupdate.myseek.fun/hydroagent/website/releases/website-v0.1.0/HydroAgent-website-0.1.0.zip`，SHA-256 为 `5ac86237eb9c05fc3ff2a9024a1f53faa0e4fca6d173e0dc3be68e4914cb985a`；OSS `latest.json` 和下载 URL 已核对。

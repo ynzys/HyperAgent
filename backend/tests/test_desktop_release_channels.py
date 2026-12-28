@@ -15,10 +15,6 @@ SPEC = importlib.util.spec_from_file_location("validate_desktop_release_version"
 assert SPEC and SPEC.loader
 version_policy = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(version_policy)
-PRUNER_SPEC = importlib.util.spec_from_file_location("prune_oss_releases", ROOT / "scripts" / "prune-oss-releases.py")
-assert PRUNER_SPEC and PRUNER_SPEC.loader
-pruner = importlib.util.module_from_spec(PRUNER_SPEC)
-PRUNER_SPEC.loader.exec_module(pruner)
 
 
 def test_leading_platform_increments_and_lagging_platform_catches_up() -> None:
@@ -255,18 +251,6 @@ def test_release_validation_rejects_older_tag_when_every_request_fails(monkeypat
     with pytest.raises(SystemExit) as exit_info:
         version_policy.main()
     assert "Could not reach the updater endpoint" in str(exit_info.value)
-
-
-def test_oss_pruning_preserves_each_platforms_current_artifact_directory() -> None:
-    directories = ["v0.2.80", "v0.2.81", "v0.2.82", "v0.2.83"]
-
-    removable = pruner.release_dirs_to_prune(
-        directories,
-        keep=2,
-        protected_versions={(0, 2, 80)},
-    )
-
-    assert removable == ["v0.2.81"]
 
 
 def test_equal_version_channel_manifests_merge(tmp_path: Path) -> None:

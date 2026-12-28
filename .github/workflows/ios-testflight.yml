@@ -144,3 +144,9 @@ jobs:
         with:
           files: .build/ios-release/HyperAgent-iOS-${{ steps.resolve-version.outputs.version }}.ipa
           generate_release_notes: true
+
+      - name: Verify published assets and apply release retention
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prune-releases.py --channel ios --tag "$GITHUB_REF_NAME" --apply
